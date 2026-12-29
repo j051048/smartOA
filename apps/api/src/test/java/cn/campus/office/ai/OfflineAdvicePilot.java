@@ -34,15 +34,31 @@ class OfflineAdvicePilot {
                 && "local".equals(env.getProperty("spring.profiles.active"))
                 && Set.of(env.getActiveProfiles()).equals(Set.of("local"))
                 && "127.0.0.1".equals(env.getProperty("server.address"))
-                && "1".equals(env.getProperty("CAMPUS_AI_ENABLED"))
-                && !env.containsProperty("CAMPUS_AI_API_KEY") && !env.containsProperty("CAMPUS_AI_BASE_URL"));
+                && "1".equals(env.getProperty("CAMPUS_AI_ENABLED")));
+        for (String prefix : List.of("CAMPUS_AI_", "CAMPUS_AI_A_", "CAMPUS_AI_B_", "CAMPUS_AI_C_"))
+            require(!env.containsProperty(prefix+"API_KEY") && !env.containsProperty(prefix+"BASE_URL"));
         var isolated = new StandardEnvironment();
+        isolated.getPropertySources().remove(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME);
+        isolated.getPropertySources().remove(StandardEnvironment.SYSTEM_PROPERTIES_PROPERTY_SOURCE_NAME);
         isolated.setActiveProfiles("local");
-        isolated.getPropertySources().addFirst(new MapPropertySource("synthetic", Map.of(
-                "CAMPUS_AI_ENABLED", "1", "CAMPUS_AI_API_KEY", "fixture-only",
-                "CAMPUS_AI_BASE_URL", "https://models.invalid/v1", "CAMPUS_AI_CHAT_MODEL", "fixture",
-                "CAMPUS_AI_REQUESTS_PER_MINUTE", env.getProperty("CAMPUS_AI_REQUESTS_PER_MINUTE", "30"))));
+        var settings = new HashMap<String, Object>(fixtureSettings(env.getProperty("CAMPUS_AI_CHAT_MODEL")));
+        settings.put("CAMPUS_AI_REQUESTS_PER_MINUTE", env.getProperty("CAMPUS_AI_REQUESTS_PER_MINUTE", "30"));
+        isolated.getPropertySources().addFirst(new MapPropertySource("synthetic", settings));
         return new OpenAiCampusProvider(isolated, OfflineAdvicePilot::answer, System::nanoTime);
+    }
+
+    static Map<String, String> fixtureSettings(String alias) {
+        return Map.ofEntries(
+                Map.entry("CAMPUS_AI_ENABLED", "1"), Map.entry("CAMPUS_AI_API_KEY", "fixture-only"),
+                Map.entry("CAMPUS_AI_BASE_URL", "https://models.invalid/v1"),
+                Map.entry("CAMPUS_AI_CHAT_MODEL", alias == null ? "fixture" : alias),
+                Map.entry("CAMPUS_AI_A_API_KEY", "fixture-a-key"),
+                Map.entry("CAMPUS_AI_A_BASE_URL", "https://a.models.invalid/hidden-a/v1"),
+                Map.entry("CAMPUS_AI_A_CHAT_MODEL", "fixture-a"),
+                Map.entry("CAMPUS_AI_A_MODELS", "fixture-a,fixture-a-alt" + (alias == null ? "" : "," + alias)),
+                Map.entry("CAMPUS_AI_B_API_KEY", "fixture-b-key"),
+                Map.entry("CAMPUS_AI_B_BASE_URL", "https://b.models.invalid/hidden-b/v1"),
+                Map.entry("CAMPUS_AI_B_CHAT_MODEL", "fixture-b"));
     }
 
     private static void require(boolean ok) {
@@ -68,8 +84,14 @@ class OfflineAdvicePilot {
                             Map<Field, List<Advice>> candidates) {}
 
     static OpenAiCampusProvider.Reply answer(HttpRequest request) throws InterruptedException {
-        require(request.uri().toString().equals("https://models.invalid/v1/chat/completions"));
         var root = JSON.readTree(body(request));
+        String endpoint = request.uri().toString();
+        String model = root.path("model").asString();
+        boolean primary = endpoint.equals("https://models.invalid/v1/chat/completions");
+        boolean alternate = endpoint.equals("https://a.models.invalid/hidden-a/v1/chat/completions");
+        boolean failure = endpoint.equals("https://b.models.invalid/hidden-b/v1/chat/completions")
+                && model.equals("fixture-b");
+        require(primary || alternate || failure);
         var messages = root.get("messages");
         require(root.size() == 6 && messages.size() == 2 && messages.get(1).size() == 2
                 && messages.get(1).get("role").asString().equals("user"));
@@ -102,7 +124,15 @@ class OfflineAdvicePilot {
             if (input.allows(field, Advice.CHECK_DUPLICATE)) action = Advice.CHECK_DUPLICATE;
             decisions.put(field, input.allows(field, action) ? action : Advice.COMPARE_ORIGINAL);
         }
-        if (input.task() == Task.CLAIM_GUIDE) {
+        if (failure) return reply(503, "{}");
+        // Deliberately invert the check on a candidate that is never selected by production tests.
+        if (alternate && model.equals("fixture-a-alt") && !input.facts().containsKey(Field.CATEGORY))
+            decisions.replaceAll((field,action) -> action == Advice.COMPARE_ORIGINAL || action == Advice.CONFIRM
+                    ? Advice.REQUEST_REVIEW : Advice.COMPARE_ORIGINAL);
+        if (alternate && input.task() == Task.CLAIM_GUIDE
+                && input.signals().getOrDefault(Field.CATEGORY, List.of()).contains("travel"))
+            decisions.put(Field.CATEGORY, Advice.ADD_INVOICE); // Billed completion with an invalid candidate.
+        if (primary && input.task() == Task.CLAIM_GUIDE) {
             var codes = input.signals().getOrDefault(Field.CATEGORY, List.of());
             if (codes.contains("travel")) return reply(200, "{");
             if (codes.contains("rental")) return reply(503, "{}");

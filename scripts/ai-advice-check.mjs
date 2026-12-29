@@ -4,6 +4,7 @@ import {execFileSync} from 'node:child_process'
 import {readFileSync} from 'node:fs'
 import {setTimeout as delay} from 'node:timers/promises'
 
+import {prepareModels,verifyModels,verifyFeedback} from './model-center-check.mjs'
 const path='ai/advice'
 const guide=category=>({scene:'guide',category,amountCents:200000,materials:[]})
 async function wait(raw,user,body,expected='ready') {
@@ -52,6 +53,7 @@ export async function verifyAdvice({raw,claimId,contractId,port,tokens,schemaCas
   const form=guide('procurement'),contract={scene:'contract',...base,attachmentId:contractId}
   const voucher={scene:'voucher',...base}, supplement={scene:'supplement',...base}
   const wallet=async()=>(await raw(actor,'agents')).wallet
+  await prepareModels(raw,schemaCases)
   const before=await wallet()
   await raw(null,path,form,401)
   for(const user of ['root','admin','vendor','finance'])await raw(user,path,form,403)
@@ -83,6 +85,7 @@ export async function verifyAdvice({raw,claimId,contractId,port,tokens,schemaCas
   assert.ok(analysis.items.some(i=>i.title.includes('高风险')))
   for(const data of [malformed,requests[0],guidance,bill,cross,analysis])schemaCases.push(['AiAdviceReport',data])
   for(const body of [form,voucher,supplement,contract])schemaCases.push(['AiAdviceRequest',body])
+  await verifyFeedback({raw,form,guidance,voucher,bill,contract,analysis,schemaCases})
   const current=await raw(finance,'claims/'+claimId)
   assert.ok(current.canDecide && current.stage===2 && current.state==='in_review')
   assert.equal((await raw(finance,'claims/'+claimId+'/contracts')).complete,false)
@@ -94,14 +97,10 @@ export async function verifyAdvice({raw,claimId,contractId,port,tokens,schemaCas
   }),stdio:['pipe','inherit','inherit'],windowsHide:true})
 }
 
-export async function verifyRecovery({raw,claimId,dir}) {
+export async function verifyRecovery({raw,claimId,dir,port,tokens,schemaCases}) {
   const voucher={scene:'voucher',claimId,revision:1}
   await wait(raw,'finance',voucher)
-  await wait(raw,'teacher',guide('service'),'fallback')
-  const cached=await raw('finance',path,voucher)
-  assert.equal(cached.source,'llm','breaker must not discard a valid cached result')
-  const fallback=await raw('teacher',path,{...guide('procurement'),materials:['voucher']})
-  assert.equal(fallback.state,'fallback','a new task must not start while circuit is open')
+
   // Inspect only sanitized worker event counts. No session or prompt content in test output.
   await delay(300)
   const events=readFileSync(dir+'/api.log','utf8').split(/\r?\n/).filter(line=>line.includes('event=ai_advice scene='))
@@ -111,10 +110,18 @@ export async function verifyRecovery({raw,claimId,dir}) {
   assert.equal(count('guide','UNAVAILABLE'),3)
   assert.equal(count('guide','DISABLED'),1)
   assert.equal(count('guide','TIMEOUT'),1)
-  assert.equal(count('guide','BUSY'),1)
+  assert.equal(count('guide','BUSY'),0)
   assert.equal(count('contract','OK'),1)
   assert.equal(count('supplement','OK'),1)
   assert.equal(count('voucher','OK'),2)
   assert.ok(events.filter(v=>v.includes('status=OK ')).every(v=>v.includes('input_tokens=137 output_tokens=11')))
+  await verifyModels({raw,wait,guide,port,tokens,schemaCases})
+  // Deliberately open the primary's circuit only after both paired comparisons are finished.
+  await wait(raw,'teacher',guide('service'),'fallback')
+  const cached=await raw('finance',path,voucher)
+  assert.equal(cached.source,'llm','breaker must not discard a valid cached result')
+  const fallback=await raw('teacher',path,{...guide('procurement'),materials:['voucher']})
+  assert.equal(fallback.state,'fallback','a new task must not start while circuit is open')
+  assert.equal((readFileSync(dir+'/api.log','utf8').match(/event=ai_advice scene=guide status=BUSY /g)||[]).length,1)
   console.log('PASS exactly one run per projection, new run after correction, token metering, 429 breaker and cached reads')
 }

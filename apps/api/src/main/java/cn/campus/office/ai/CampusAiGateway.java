@@ -1,6 +1,7 @@
 package cn.campus.office.ai;
 
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.*;
 import org.springframework.beans.factory.ObjectProvider;
@@ -14,6 +15,11 @@ import static cn.campus.office.ai.CampusAiProvider.*;
 /** For background jobs only. Every fallback leaves local rules and human review in charge. */
 @Service
 public final class CampusAiGateway {
+    static final List<String> SLOTS = List.of("default", "a", "b", "c");
+    static final int MAX_INPUT = 16_384, MAX_OUTPUT = 512;
+    public record Slot(String code, String host, String model, boolean configured) {}
+    private static final Request PROBE = new Request(Task.CLAIM_GUIDE, Map.of(Field.CATEGORY, Fact.REQUIRED),
+            Map.of(Field.CATEGORY, List.of("procurement")));
     public enum Status { OK, DISABLED, WRONG_CONTEXT, BUSY, TIMEOUT, UNAVAILABLE, INVALID }
     public record Result(Status status, Map<Field, Advice> advice, int inputTokens, int outputTokens) {
         public String source() { return status == Status.OK ? "llm" : "rule"; }
@@ -28,7 +34,8 @@ public final class CampusAiGateway {
         this.providers = providers;
         int seconds = bounded(env.getProperty("CAMPUS_AI_TIMEOUT_SECONDS", "60"), 120);
         concurrency = bounded(env.getProperty("CAMPUS_AI_MAX_CONCURRENCY", "2"), 8);
-        enabled = "1".equals(env.getProperty("CAMPUS_AI_ENABLED")) && seconds > 0 && concurrency > 0;
+        enabled = !env.matchesProfiles("demo") && "1".equals(env.getProperty("CAMPUS_AI_ENABLED"))
+                && seconds > 0 && concurrency > 0;
         timeout = Duration.ofSeconds(seconds);
         slots = new Semaphore(concurrency);
     }
@@ -43,29 +50,72 @@ public final class CampusAiGateway {
 
     public boolean enabled() { return enabled; }
     public int maxConcurrency() { return concurrency; }
+    public static boolean trustedEvidence(Request input) { return OpenAiCampusProvider.acceptsSignals(input); }
 
-    public boolean available() {
-        if (!enabled) return false;
+    private CampusAiProvider provider() {
+        if (!enabled) return null;
         try {
-            var provider = providers.getIfUnique();
-            return provider != null && provider.available();
+            return providers.getIfUnique();
+        } catch (RuntimeException unavailable) {
+            return null;
+        }
+    }
+
+    public List<Slot> slots() {
+        var provider = provider();
+        return SLOTS.stream().map(code -> provider instanceof Routed routed ? routed.slot(code)
+                : new Slot(code, "", "", false)).toList();
+    }
+
+    public List<String> models(String code) {
+        if (code == null || !SLOTS.contains(code)) return List.of();
+        return provider() instanceof Routed routed ? routed.models(code) : List.of();
+    }
+
+    private static boolean legacy(String slot, String model) {
+        return "default".equals(slot) && (model == null || model.isEmpty());
+    }
+
+    public boolean available() { return available("default", ""); }
+
+    public boolean available(String slot, String model) {
+        if (slot == null || !SLOTS.contains(slot)) return false;
+        try {
+            var provider = provider();
+            return provider instanceof Routed routed ? routed.available(slot, model)
+                    : provider != null && legacy(slot, model) && provider.available();
         } catch (RuntimeException unavailable) {
             return false;
         }
     }
 
-    public Result suggest(Request request) {
+    public Result probe(String slot, String model) {
+        return dispatch(slot, model, PROBE, Duration.ofSeconds(Math.min(8, timeout.toSeconds())));
+    }
+    public Result suggest(Request request) { return suggest("default", "", request); }
+
+    public Result suggest(String slot, String model, Request request) {
+        return dispatch(slot, model, request, timeout);
+    }
+
+    private Result dispatch(String slot, String model, Request request, Duration deadline) {
         if (!enabled) return fallback(Status.DISABLED);
-        if (request == null) return fallback(Status.INVALID);
+        if (request == null || slot == null || !SLOTS.contains(slot)) return fallback(Status.INVALID);
         if (TransactionSynchronizationManager.isActualTransactionActive()
                 || RequestContextHolder.getRequestAttributes() != null) return fallback(Status.WRONG_CONTEXT);
         if (!slots.tryAcquire()) return fallback(Status.BUSY);
         var call = new FutureTask<>(() -> {
-            var provider = providers.getIfUnique();
+            var provider = provider();
             if (provider == null) return fallback(Status.UNAVAILABLE);
             Proposal answer;
             try {
-                answer = provider.suggest(request, timeout);
+                if (provider instanceof Routed routed) answer = routed.suggest(slot, model, request, deadline);
+                else if (legacy(slot, model)) answer = provider.suggest(request, deadline);
+                else return fallback(Status.INVALID);
+            } catch (InvalidAdvice rejected) {
+                if (rejected.inputTokens < 1 || rejected.inputTokens > MAX_INPUT
+                        || rejected.outputTokens < 1 || rejected.outputTokens > MAX_OUTPUT) return fallback(Status.INVALID);
+                return new Result(Status.INVALID, Map.of(), rejected.inputTokens, rejected.outputTokens);
             } catch (java.net.http.HttpTimeoutException | TimeoutException late) {
                 return fallback(Status.TIMEOUT);
             } catch (RejectedExecutionException unavailable) {
@@ -75,8 +125,8 @@ public final class CampusAiGateway {
                     || !request.facts().keySet().containsAll(answer.advice().keySet())
                     || !answer.advice().values().stream().allMatch(Advice.class::isInstance)
                     || !answer.advice().entrySet().stream().allMatch(e -> request.allows(e.getKey(), e.getValue()))
-                    || answer.inputTokens() < 0 || answer.inputTokens() > 1_000_000
-                    || answer.outputTokens() < 0 || answer.outputTokens() > 16_384) return fallback(Status.INVALID);
+                    || answer.inputTokens() < 0 || answer.inputTokens() > MAX_INPUT
+                    || answer.outputTokens() < 0 || answer.outputTokens() > MAX_OUTPUT) return fallback(Status.INVALID);
             return new Result(Status.OK, answer.advice(), answer.inputTokens(), answer.outputTokens());
         });
         try {
@@ -89,7 +139,7 @@ public final class CampusAiGateway {
             return fallback(Status.UNAVAILABLE);
         }
         try {
-            return call.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
+            return call.get(deadline.toMillis(), TimeUnit.MILLISECONDS);
         } catch (TimeoutException e) {
             call.cancel(true);
             return fallback(Status.TIMEOUT);

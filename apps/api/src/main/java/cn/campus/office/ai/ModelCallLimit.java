@@ -5,7 +5,7 @@ import java.util.ArrayDeque;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.function.LongSupplier;
 
-/** Single-model version of nexus-ai-command's open/half-open circuit, plus a rolling rate cap. */
+/** One circuit and rolling rate cap per credential slot, shared across models and probes. */
 final class ModelCallLimit {
     private static final long MINUTE = Duration.ofMinutes(1).toNanos();
     private final ArrayDeque<Long> attempts = new ArrayDeque<>();

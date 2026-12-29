@@ -10,10 +10,10 @@ const types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=
   '.webmanifest':'application/manifest+json; charset=utf-8'}
 const ip='127.0.0.1'
 const fail=(res,status)=>{if(!res.headersSent)res.writeHead(status);res.end()}
-function api(req,res) {
-  const headers={host:ip+':18180'}
+function api(req,res,port) {
+  const headers={host:ip+':'+port}
   for(const name of ['authorization','content-type','accept','content-length'])if(req.headers[name])headers[name]=req.headers[name]
-  const upstream=request({host:ip,port:18180,path:req.url,method:req.method,headers},reply=>{
+  const upstream=request({host:ip,port,path:req.url,method:req.method,headers},reply=>{
     for(const name of ['content-type','content-disposition','content-length','www-authenticate','retry-after']){
       if(reply.headers[name])res.setHeader(name,reply.headers[name])
     }
@@ -26,7 +26,8 @@ function api(req,res) {
   res.on('close',()=>{if(!res.writableEnded)upstream.destroy()})
   req.pipe(upstream)
 }
-export async function site(directory,files,port){
+export async function site(directory,files,port,apiPort=18180){
+  if(![18180,18181].includes(apiPort))throw Error('Invalid isolated API port')
   const local=ip+':'+port
   const assets=new Map(files.map(name=>['/'+name,readFileSync(join(directory,name))]))
   const server=createServer((req,res)=>{
@@ -35,7 +36,7 @@ export async function site(directory,files,port){
     res.setHeader('Referrer-Policy','no-referrer')
     res.setHeader('Cache-Control','no-store')
     if(req.headers.host!==local || (req.headers.origin && req.headers.origin!=='http://'+local))return fail(res,403)
-    if(req.url.startsWith('/api/v1/'))return api(req,res)
+    if(req.url.startsWith('/api/v1/'))return api(req,res,apiPort)
     if(!['GET','HEAD'].includes(req.method))return fail(res,405)
     let name
     try{name=decodeURIComponent(req.url.split('?')[0])}catch{return fail(res,400)}

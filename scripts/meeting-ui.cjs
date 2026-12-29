@@ -60,6 +60,9 @@ async function web(){
   await p.click('#nav-meetings')
   host=p
   if(data.id){
+    // Other scenarios publish new records. Find this exact fixture even after it leaves page one.
+    assert.ok(data.no)
+    await p.fill('#meeting-search',data.no)
     await p.click(row(data.id))
     await p.waitForSelector('#meeting-stats')
   }

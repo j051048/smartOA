@@ -7,7 +7,13 @@ import cn.campus.office.platform.AdviceEvidence.Hint;
 /** The model gets only task, fact and evidence codes. Display strings stay on the same side as the claim. */
 record AdvicePlan(String scene,Task task,String revision,List<Hint> hints,boolean enabled) {
     record Item(String title,String detail,String action,String level,Integer page) {}
-    record Report(String scene,String source,String state,String message,List<Item> items,boolean manualReview) {}
+    record Report(String scene,String source,String state,String message,List<Item> items,boolean manualReview,
+                  Long adviceId,String rating,String reason) {
+        Report withFeedback(long adviceId,String rating,String reason) {
+            if(!"llm".equals(source) || !"ready".equals(state)) return this;
+            return new Report(scene,source,state,message,items,manualReview,adviceId,rating,reason);
+        }
+    }
 
     AdvicePlan {
         hints=List.copyOf(hints);
@@ -51,7 +57,7 @@ record AdvicePlan(String scene,Task task,String revision,List<Hint> hints,boolea
                 action+=" 模型建议："+explain(extra);
             items.add(new Item(h.title(),h.detail(),action,h.warning()?"warning":"info",h.page()));
         }
-        return new Report(scene,actions.isEmpty()?"rule":"llm",state,message,List.copyOf(items),true);
+        return new Report(scene,actions.isEmpty()?"rule":"llm",state,message,List.copyOf(items),true,null,null,null);
     }
 
     // The response never replaces a rule or supplies new facts, evidence coordinates or approval decisions.

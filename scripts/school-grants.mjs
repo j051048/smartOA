@@ -39,9 +39,15 @@ export function grants({action,conn:{db},accounts,passwords},bundle,partialRevok
     ]
   }
   const tables=[...expected(bundle,bundle.length)].filter(([,type])=>type==='InnoDB')
+  const qualityWrites=new Map([
+    ['campus_quality_sample','INSERT,UPDATE'],
+    ['campus_quality_run','INSERT,UPDATE'],
+    ['campus_quality_charge','INSERT']
+  ])
   return [
     'GRANT SELECT,SHOW VIEW ON '+scope+' TO '+app+','+backup+';',
-    ...tables.map(([name])=>'GRANT INSERT,UPDATE,DELETE ON '+identifier(db)+'.'+identifier(name)+' TO '+app+';')
+    ...tables.map(([name])=>'GRANT '+(qualityWrites.get(name)??'INSERT,UPDATE,DELETE')+
+      ' ON '+identifier(db)+'.'+identifier(name)+' TO '+app+';')
   ]
 }
 

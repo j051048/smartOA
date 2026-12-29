@@ -9,7 +9,8 @@ import { fileURLToPath } from 'node:url'
 import { createServer } from 'node:net'
 
 process.chdir(fileURLToPath(new URL('../',import.meta.url)))
-const apiBuild=process.env.CAMPUS_QA_BUILD==='release'?'.local/verification/release/target':'apps/api/target'
+const apiBuild=process.env.CAMPUS_QA_BUILD==='release'?'.local/verification/release/target'
+  :process.env.CAMPUS_QA_BUILD==='school'&&process.argv.includes('--advice')?'.local/verification/school/target':'apps/api/target'
 const reservation=createServer()
 await new Promise((ok,fail)=>reservation.once('error',fail).listen(0,'127.0.0.1',ok))
 const port=reservation.address().port
@@ -24,6 +25,9 @@ const cfg=JSON.parse(readFileSync(pilot+'/.local/mysql-local.json','utf8'))
 assert.equal(cfg.port,formal?13356:13346)
 const origin='http://127.0.0.1:'+port+'/api/v1/'
 const tokens={}, passwords=new Map()
+// Each offline guide replay gets an independent pilot teacher. Never reset live hourly usage.
+let guideUser
+const adviceRaw=(user,...args)=>raw(user==='teacher'?'guideTeacher':user,...args)
 const samples=resolve('output/材料联合审核联调')
 const files={'invoice.pdf':resolve('output/图文财务审核联调/invoice.pdf'),'receipt-first.pdf':samples+'/receipt-first.pdf',
   'invoice.png':resolve('output/智能财务复核联调/invoice.png'),
@@ -55,6 +59,12 @@ async function setup(child){
     const [u,p]=line.split('\t');passwords.set(u,p)
   }
   for(const u of roots)tokens[u]=(await raw(null,'auth/login',{username:u,password:passwords.get(u)})).token
+  if(advice) {
+    const unitId=(await raw('teacher','auth/me')).unitId
+    const username='guide'+key().slice(0,8),password=key()
+    guideUser=await raw('root','admin/users',{username,password,name:'引导验收教师',unitId,roles:['teacher'],enabled:true})
+    tokens.guideTeacher=(await raw(null,'auth/login',{username,password})).token
+  }
   await api.login('teacher',passwords.get('teacher'))
   const options=await api.getBudgetOptions()
   if(!options.version){
@@ -248,7 +258,7 @@ async function verify(){
   const contracts=await raw('finance',claim+'/contracts')
   const doc=contracts.documents[0]
   assert.ok(doc.cached && !contracts.complete && doc.state==='ready' && !doc.review)
-  if(advice) await (await import('./ai-advice-check.mjs')).verifyAdvice({raw,claimId,contractId,port,tokens,schemaCases,dir})
+  if(advice) await (await import('./ai-advice-check.mjs')).verifyAdvice({raw:adviceRaw,claimId,contractId,port,tokens,schemaCases,dir})
   else {
     const local=await raw('finance','ai/advice',{scene:'contract',claimId,revision:1,attachmentId:contractId})
     assert.ok(local.source==='rule' && local.state==='fallback' && local.manualReview && local.items.length>=6)
@@ -277,7 +287,7 @@ async function verify(){
   if(advice) {
     const rerun=await raw('finance','ai/advice',{scene:'voucher',claimId,revision:1})
     assert.equal(rerun.state,'pending','corrections must invalidate the original inference')
-    await (await import('./ai-advice-check.mjs')).verifyRecovery({raw,claimId,dir})
+    await (await import('./ai-advice-check.mjs')).verifyRecovery({raw:adviceRaw,claimId,dir,port,tokens,schemaCases})
   }
   const reviewedContracts=await raw('finance',claim+'/contracts/'+contractId+'/review',{
     taskId:doc.taskId,attempt:doc.attempt,manual:false,summary:'联调人工核对六类条款与原件，已登记风险。',
@@ -323,7 +333,7 @@ async function main(){
     assert.ok(existsSync(testClasses))
     launcher.splice(0,2,'-Dcampus.qa-advice=true','-Dloader.path='+testClasses,'-cp',jar,
       'org.springframework.boot.loader.launch.PropertiesLauncher')
-    Object.assign(env,{CAMPUS_AI_ENABLED:'1',CAMPUS_AI_TIMEOUT_SECONDS:'2',CAMPUS_AI_CHAT_MODEL:'advice-fixture-'+key()})
+    Object.assign(env,{CAMPUS_AI_ENABLED:'1',CAMPUS_AI_REQUESTS_PER_MINUTE:'180',CAMPUS_AI_TIMEOUT_SECONDS:'2',CAMPUS_AI_CHAT_MODEL:'advice-fixture-'+key().slice(0,8)})
   }
   const child=spawn(resolve('.local/jdk-25.0.5.1+2/bin/java.exe'),[
     formal?'-Dcampus.isolated-formal=true':'-Dcampus.isolated-previews=true',...launcher,'--spring.profiles.active=local','--server.address=127.0.0.1',
@@ -338,7 +348,12 @@ async function main(){
     else if(process.argv.includes('--edges')) await edges()
     else await verify()
   }finally{
-    if(child.exitCode===null)child.kill()
+    try{
+      if(guideUser && child.exitCode===null){
+        const {name,unitId,id}=guideUser
+        await raw('root','admin/users/'+id,{name,unitId,roles:['teacher'],enabled:false},200,'PUT')
+      }
+    }finally{ if(child.exitCode===null)child.kill() }
   }
 }
-main().catch(err=>{console.error(err.message,err.stack?.split('\n').filter(l=>/material-preview-|formal-clearance-|ai-advice-/.test(l)).slice(0,4));process.exitCode=1})
+main().catch(err=>{console.error(err.message,err.stack?.split('\n').filter(l=>/material-preview-|formal-clearance-|ai-advice-|model-center-|quality-check/.test(l)).slice(0,4));process.exitCode=1})

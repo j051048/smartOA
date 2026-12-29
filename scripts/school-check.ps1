@@ -74,7 +74,7 @@ function Invoke-SchoolMigration([string]$Action,[string]$ClientPath) {
             Write-Host "PASS school accounts $Action"
             return
         }
-        if($result.pending.Count -or $result.latest -lt 35 -or ($Action -eq 'apply' -and $result.applied -ne $result.latest)){
+        if($result.pending.Count -or $result.latest -lt 37 -or ($Action -eq 'apply' -and $result.applied -ne $result.latest)){
             throw "Unexpected migration result during $Action."
         }
         Write-Host "PASS migration $Action, version $($result.latest), applied $($result.applied)"
@@ -107,7 +107,7 @@ function Initialize-SchoolDatabase([string]$RecoveryId) {
     $schema=@()
     if(!$RecoveryId -and !$Operations){
         $schema=@(Get-ChildItem -LiteralPath (Join-Path $base 'infra/mysql/init') -Filter '*.sql' -File |Sort-Object Name)
-        if($schema.Count -lt 35){throw 'Incomplete schema.'}
+        if($schema.Count -lt 37){throw 'Incomplete schema.'}
     }
     $proc=[Diagnostics.Process]::Start($start)
     $out=$proc.StandardOutput.ReadToEndAsync()

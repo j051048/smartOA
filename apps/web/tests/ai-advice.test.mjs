@@ -1,11 +1,101 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { adviceId, guideInput, readAdvice, validAdvice } from '../../shared/ai-advice.ts'
+import { adviceId, guideInput, openAdvice, readAdvice, validAdvice } from '../../shared/ai-advice.ts'
 
 const input = { scene: 'contract', attachmentId: 8, claimId: 7, revision: 3 }
 const pending = { scene: input.scene, source: 'rule', state: 'pending', message: '核对中', manualReview: true,
   items: [{ title: '预付款', detail: '前置付款', action: '核对付款条件', level: 'warning', page: 2 }] }
 const ready = { ...pending, source: 'llm', state: 'ready' }
+const model = { ...ready, adviceId: 36, rating: null, reason: null }
+
+test('只有带有效编号的模型建议可以评价，兼容旧版只读结果', async () => {
+  for (const report of [ready, { ...pending, state: 'fallback', adviceId: null, rating: null, reason: null }]) {
+    const calls = [], states = []
+    const card = openAdvice(input, async path => { calls.push(path); return report }, () => true, v => states.push(v))
+    await Promise.resolve()
+    assert.equal(states.at(-1).feedback, undefined)
+    card.rate('accurate')
+    await card.save()
+    assert.deepEqual(calls, ['ai/advice'])
+  }
+  for (const bad of [{ adviceId: 0 }, { adviceId: 1.5 }, { adviceId: '1' }, { rating: 'bad' },
+    { reason: 'logic' }, { rating: 'wrong', reason: '自由文本' }, { source: 'rule', state: 'fallback' }])
+    assert.equal(validAdvice({ ...model, ...bad }, input.scene), false)
+})
+
+test('以原始请求评价、修改、取消选填原因，不重跑模型或重复提交', async () => {
+  const calls = [], states = []
+  const card = openAdvice(input, async (path, body) => {
+    calls.push([path, body])
+    if (path === 'ai/advice') return { ...model, rating: 'partial', reason: 'logic' }
+    return { adviceId: body.adviceId, rating: body.rating, reason: body.reason }
+  }, () => true, v => states.push(v))
+  await Promise.resolve()
+  assert.equal(states.at(-1).feedback.rating, 'partial')
+  assert.equal(states.at(-1).feedback.reason, 'logic')
+  await card.save()
+  card.rate('wrong')
+  card.reason('material')
+  const first = card.save()
+  card.rate('accurate')
+  await Promise.all([first, card.save()])
+  assert.equal(states.at(-1).result.rating, 'wrong')
+  assert.equal(states.at(-1).feedback.changed, false)
+  card.rate('accurate')
+  card.reason('material')
+  await card.save()
+  assert.equal(states.at(-1).result.reason, null)
+  assert.deepEqual(calls, [['ai/advice', input],
+    ['ai/advice/feedback', { input, adviceId: 36, rating: 'wrong', reason: 'material' }],
+    ['ai/advice/feedback', { input, adviceId: 36, rating: 'accurate', reason: null }]])
+})
+
+test('评价失败保留可重试选项，身份失效、拒绝访问或版本冲突时清空建议', async () => {
+  for (const status of [0, 401, 403, 404, 409, 500]) {
+    const states = []
+    const card = openAdvice(input, async path => {
+      if (path === 'ai/advice') return model
+      if (!status) return { adviceId: 37, rating: 'wrong', reason: null }
+      throw { status }
+    }, () => true, v => states.push(v))
+    await Promise.resolve()
+    card.rate('wrong')
+    await card.save()
+    const last = states.at(-1)
+    if (!status || status === 500) {
+      assert.ok(last.feedback.error)
+      assert.equal(last.feedback.saving, false)
+      assert.equal(last.feedback.changed, true)
+      assert.equal(last.result.rating, null)
+    } else {
+      assert.ok(last.error)
+      assert.equal(last.result, undefined)
+      assert.equal(last.feedback, undefined)
+    }
+  }
+})
+
+test('收起建议或切换账号后不回填迟到的评价响应', async () => {
+  for (const close of [true, false]) {
+    const states = [], wait = Promise.withResolvers()
+    let active = true, aborted = false
+    const card = openAdvice(input, (path, _body, cancel) => {
+      if (path === 'ai/advice') return Promise.resolve(model)
+      cancel(() => { aborted = true })
+      return wait.promise
+    }, () => active, v => states.push(v))
+    await Promise.resolve()
+    card.rate('accurate')
+    const request = card.save()
+    const count = states.length
+    if (close) card.stop()
+    else active = false
+    wait.resolve({ adviceId: 36, rating: 'accurate', reason: null })
+    await request
+    assert.equal(aborted, close)
+    assert.equal(states.length, count)
+  }
+})
 
 test('按类别统计已选材料，保留重复份数，排除待分类项和附件详情', () => {
   const files = [{ code: 'application_a' }, { code: 'invoice', name: '原件', id: 6 }, { code: 'invoice' }, {}, { code: '票号' }]

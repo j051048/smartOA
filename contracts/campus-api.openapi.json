@@ -2,13 +2,213 @@
   "openapi": "3.1.0",
   "info": {
     "title": "校园智慧办公 · 本地联调接口",
-    "version": "0.23.0",
-    "description": "本地示范学校的合成数据联调。除服务状态、登录和微信公开配置外均需 Bearer 会话。正式制度需超级管理员按校方依据确认后发布。JSON 金额统一使用人民币分。工作台日期、通知截止日、请假与返岗时段、日程、场馆预约时段及会议注明的本地时间按北京时间。创建与更新时间戳为 UTC。"
+    "version": "0.25.0",
+    "description": "本地示范学校的合成数据联调。除服务状态、登录和微信公开配置外均需 Bearer 会话。正式制度需超级管理员按校方依据确认后发布。JSON 金额使用人民币分。模型管理中的已用、预占及调用费用使用人民币元的十进制字符串，单价和月限额仍以分为单位。工作台日期、通知截止日、请假与返岗时段、日程、场馆预约时段及会议注明的本地时间按北京时间。创建与更新时间戳为 UTC。"
   },
   "servers": [{"url": "http://127.0.0.1:8080"}],
   "security": [{"bearerAuth": []}],
-  "tags": [{"name": "服务"},{"name": "会话"},{"name": "微信与业务消息"},{"name": "工作台"},{"name": "请假审批"},{"name": "报修维保"},{"name": "食堂安全"},{"name": "陪餐管理"},{"name": "事前采购与批次对账"},{"name": "智能体与积分"},{"name": "组织与人员"},{"name": "材料校验"},{"name": "附件"},{"name": "报账"},{"name": "站内通知"},{"name": "行政通知"},{"name": "会议签到"},{"name": "场馆预约"},{"name": "风控管理"},{"name": "预算管理"}],
+  "tags": [{"name": "服务"},{"name": "会话"},{"name": "微信与业务消息"},{"name": "工作台"},{"name": "请假审批"},{"name": "报修维保"},{"name": "食堂安全"},{"name": "陪餐管理"},{"name": "事前采购与批次对账"},{"name": "智能体与积分"},{"name": "模型管理"},{"name": "组织与人员"},{"name": "材料校验"},{"name": "附件"},{"name": "报账"},{"name": "站内通知"},{"name": "行政通知"},{"name": "会议签到"},{"name": "场馆预约"},{"name": "风控管理"},{"name": "预算管理"}],
   "paths": {
+    "/api/v1/admin/models": {
+      "get": {
+        "tags": ["模型管理"],
+        "operationId": "getModelConfig",
+        "summary": "读取学校模型配置、当月费用和变更记录",
+        "description": "仅限超级管理员。连接由部署环境提供，只展示主机名和可选模型。",
+        "responses": {
+          "200": {"description":"模型配置与最近 20 条变更记录","content":{"application/json":{"schema":{"$ref":"#/components/schemas/ModelConfig"}}}},
+          "400": {"$ref":"#/components/responses/BadRequest"},
+          "401": {"$ref":"#/components/responses/Unauthorized"},
+          "403": {"$ref":"#/components/responses/Forbidden"},
+          "409": {"$ref":"#/components/responses/Conflict"}
+        }
+      },
+      "post": {
+        "tags": ["模型管理"],
+        "operationId": "saveModelConfig",
+        "summary": "按版本发布供应商、场景路由、价格及月限额",
+        "description": "仅限超级管理员。提交完整配置和变更原因，版本不一致或切换在用模型时返回 409。切换在用模型须通过升级评测后发布。相同配置不新增版本。不得传入地址、凭据或场景权限。",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ModelSave"}}}},
+        "responses": {
+          "200": {"description":"生效后的配置","content":{"application/json":{"schema":{"$ref":"#/components/schemas/ModelConfig"}}}},
+          "400": {"$ref":"#/components/responses/BadRequest"},
+          "401": {"$ref":"#/components/responses/Unauthorized"},
+          "403": {"$ref":"#/components/responses/Forbidden"},
+          "409": {"$ref":"#/components/responses/Conflict"}
+        }
+      }
+    },
+    "/api/v1/admin/models/probe": {
+      "post": {
+        "tags": ["模型管理"],
+        "operationId": "probeModel",
+        "summary": "测试已保存的模型连接",
+        "description": "仅限超级管理员。使用固定测试数据并计入调用记录和预算。每人每分钟最多 10 次，连接尚未启用、版本失效或测试过频返回 409。预算不足在结果中标为 BUDGET。",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ModelProbeRequest"}}}},
+        "responses": {
+          "200": {"description":"连接测试状态、延迟、Token 数和费用","content":{"application/json":{"schema":{"$ref":"#/components/schemas/ModelProbe"}}}},
+          "400": {"$ref":"#/components/responses/BadRequest"},
+          "401": {"$ref":"#/components/responses/Unauthorized"},
+          "403": {"$ref":"#/components/responses/Forbidden"},
+          "409": {"$ref":"#/components/responses/Conflict"}
+        }
+      }
+    },
+    "/api/v1/admin/models/usage": {
+      "get": {
+        "tags": ["模型管理"],
+        "operationId": "getModelUsage",
+        "summary": "按月查询模型用量、费用、评价和调用明细",
+        "description": "仅限超级管理员。筛选条件留空表示不限。汇总和分组按全部命中记录计算，明细按调用编号倒序，每页 20 条。重试分次记录。",
+        "parameters": [
+          {"name":"month","in":"query","required":false,"description":"按北京时间统计，省略或留空取本月。","schema":{"anyOf":[{"$ref":"#/components/schemas/ModelMonth"},{"const":""}]}},
+          {"name":"slot","in":"query","required":false,"schema":{"enum":["","default","a","b","c"]}},
+          {"name":"scene","in":"query","required":false,"schema":{"enum":["","guide","contract","voucher","supplement","probe","evaluation"]}},
+          {"name":"rating","in":"query","required":false,"description":"unrated 仅筛选尚未评价的成功业务建议。","schema":{"enum":["","accurate","partial","wrong","unrated"]}},
+          {"name":"status","in":"query","required":false,"schema":{"enum":["","OK","BUSY","TIMEOUT","INVALID","UNAVAILABLE","DISABLED","BUDGET","RUNNING","EXPIRED"]}},
+          {"name":"page","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":1000000,"default":1}}
+        ],
+        "responses": {
+          "200": {"description":"筛选后的汇总、分组与明细","content":{"application/json":{"schema":{"$ref":"#/components/schemas/ModelUsage"}}}},
+          "400": {"$ref":"#/components/responses/BadRequest"},
+          "401": {"$ref":"#/components/responses/Unauthorized"},
+          "403": {"$ref":"#/components/responses/Forbidden"},
+          "409": {"$ref":"#/components/responses/Conflict"}
+        }
+      }
+    },
+    "/api/v1/admin/models/quality": {
+      "get": {
+        "tags": ["模型管理"],
+        "operationId": "getQualityCenter",
+        "summary": "查看审核质量中心",
+        "description": "仅限超级管理员。读取标准集、近期评测、待处理预警、配置历史和已授权的比较基准。",
+        "responses": {
+          "200": {"description":"审核质量中心","content":{"application/json":{"schema":{"$ref":"#/components/schemas/QualityCenter"}}}},
+          "400": {"$ref":"#/components/responses/BadRequest"},
+          "401": {"$ref":"#/components/responses/Unauthorized"},
+          "403": {"$ref":"#/components/responses/Forbidden"},
+          "404": {"$ref":"#/components/responses/NotFound"},
+          "409": {"$ref":"#/components/responses/Conflict"}
+        }
+      }
+    },
+    "/api/v1/admin/models/quality/sample": {
+      "post": {
+        "tags": ["模型管理"],
+        "operationId": "editQualitySample",
+        "summary": "新增、改标或停用评测样本",
+        "description": "仅限超级管理员。人工复核去标识化的财务纠错后可纳入标准集。有效样本总数最多 48 条，具有相同输入的样本只能启用一条。",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/QualityEdit"}}}},
+        "responses": {
+          "200": {"description":"审核质量中心","content":{"application/json":{"schema":{"$ref":"#/components/schemas/QualityCenter"}}}},
+          "400": {"$ref":"#/components/responses/BadRequest"},
+          "401": {"$ref":"#/components/responses/Unauthorized"},
+          "403": {"$ref":"#/components/responses/Forbidden"},
+          "404": {"$ref":"#/components/responses/NotFound"},
+          "409": {"$ref":"#/components/responses/Conflict"}
+        }
+      }
+    },
+    "/api/v1/admin/models/quality/run": {
+      "post": {
+        "tags": ["模型管理"],
+        "operationId": "startQualityRun",
+        "summary": "按同一标准集对比模型或评测配置升级",
+        "description": "仅限超级管理员。提交配置草案会自动选取受影响的场景。手动对比指定场景和型号，两者都使用当前预算并计入评测用量。可轮询任务详情。",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/QualityStart"}}}},
+        "responses": {
+          "200": {"description":"评测任务","content":{"application/json":{"schema":{"$ref":"#/components/schemas/QualityRun"}}}},
+          "400": {"$ref":"#/components/responses/BadRequest"},
+          "401": {"$ref":"#/components/responses/Unauthorized"},
+          "403": {"$ref":"#/components/responses/Forbidden"},
+          "404": {"$ref":"#/components/responses/NotFound"},
+          "409": {"$ref":"#/components/responses/Conflict"}
+        }
+      },
+      "get": {
+        "tags": ["模型管理"],
+        "operationId": "getQualityRun",
+        "summary": "查看评测进度及逐项对比",
+        "description": "仅限超级管理员。按任务编号读取固定样本、基准与候选的逐项建议、混淆矩阵、成本和状态。",
+        "parameters": [{"name":"id","in":"query","required":true,"schema":{"$ref":"#/components/schemas/Id"}}],
+        "responses": {
+          "200": {"description":"评测任务","content":{"application/json":{"schema":{"$ref":"#/components/schemas/QualityRun"}}}},
+          "400": {"$ref":"#/components/responses/BadRequest"},
+          "401": {"$ref":"#/components/responses/Unauthorized"},
+          "403": {"$ref":"#/components/responses/Forbidden"},
+          "404": {"$ref":"#/components/responses/NotFound"},
+          "409": {"$ref":"#/components/responses/Conflict"}
+        }
+      }
+    },
+    "/api/v1/admin/models/quality/publish": {
+      "post": {
+        "tags": ["模型管理"],
+        "operationId": "publishQualityUpgrade",
+        "summary": "发布已通过回归评测的模型升级",
+        "description": "仅限超级管理员。仅允许 24 小时内、当前配置和样本仍有效的最近一次通过评测的升级草案。手动对比和未通过的草案不能发布。",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/QualityPublish"}}}},
+        "responses": {
+          "200": {"description":"生效后的模型配置","content":{"application/json":{"schema":{"$ref":"#/components/schemas/ModelConfig"}}}},
+          "400": {"$ref":"#/components/responses/BadRequest"},
+          "401": {"$ref":"#/components/responses/Unauthorized"},
+          "403": {"$ref":"#/components/responses/Forbidden"},
+          "404": {"$ref":"#/components/responses/NotFound"},
+          "409": {"$ref":"#/components/responses/Conflict"}
+        }
+      }
+    },
+    "/api/v1/admin/models/quality/rollback": {
+      "post": {
+        "tags": ["模型管理"],
+        "operationId": "rollbackQualityVersion",
+        "summary": "按历史版本恢复模型配置",
+        "description": "仅限超级管理员。恢复历史供应商、单价及场景路由，保留当前月预算并新增配置版本。目标型号仍须获授权。",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/QualityRollback"}}}},
+        "responses": {
+          "200": {"description":"生效后的模型配置","content":{"application/json":{"schema":{"$ref":"#/components/schemas/ModelConfig"}}}},
+          "400": {"$ref":"#/components/responses/BadRequest"},
+          "401": {"$ref":"#/components/responses/Unauthorized"},
+          "403": {"$ref":"#/components/responses/Forbidden"},
+          "404": {"$ref":"#/components/responses/NotFound"},
+          "409": {"$ref":"#/components/responses/Conflict"}
+        }
+      }
+    },
+    "/api/v1/admin/models/quality/ack": {
+      "post": {
+        "tags": ["模型管理"],
+        "operationId": "ackQualityAlert",
+        "summary": "登记质量预警的处理意见",
+        "description": "仅限超级管理员。只受理未处理的质量下降或评测失败记录。登记不会改变评测结果或发布权限。",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/QualityAck"}}}},
+        "responses": {
+          "200": {"description":"审核质量中心","content":{"application/json":{"schema":{"$ref":"#/components/schemas/QualityCenter"}}}},
+          "400": {"$ref":"#/components/responses/BadRequest"},
+          "401": {"$ref":"#/components/responses/Unauthorized"},
+          "403": {"$ref":"#/components/responses/Forbidden"},
+          "404": {"$ref":"#/components/responses/NotFound"},
+          "409": {"$ref":"#/components/responses/Conflict"}
+        }
+      }
+    },
+    "/api/v1/ai/advice/feedback": {
+      "post": {
+        "tags": ["智能体与积分","报账"],
+        "operationId": "submitAiAdviceFeedback",
+        "summary": "评价或修改本人收到的模型建议",
+        "description": "提交原建议请求及建议编号，重新核验当前权限、业务版本和建议有效期。仅接受已完成的模型建议，相同评价重复提交只记录一次，评价不延长建议有效期。原因可传 null。",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/AiAdviceFeedbackRequest"}}}},
+        "responses": {
+          "200": {"description":"当前用户保存的评价","content":{"application/json":{"schema":{"$ref":"#/components/schemas/AiAdviceFeedback"}}}},
+          "400": {"$ref":"#/components/responses/BadRequest"},
+          "401": {"$ref":"#/components/responses/Unauthorized"},
+          "403": {"$ref":"#/components/responses/Forbidden"},
+          "409": {"$ref":"#/components/responses/Conflict"}
+        }
+      }
+    },
     "/api/v1/ai/advice": {
       "post": {
         "tags": ["智能体与积分","报账"],
@@ -2192,6 +2392,444 @@
       }
     },
     "schemas": {
+      "ModelSlotCode": {"enum":["default","a","b","c"]},
+      "ModelScene": {"enum":["guide","contract","voucher","supplement"]},
+      "ModelYuan": {"type":"string","pattern":"^(0|[1-9][0-9]*)(\\.[0-9]{1,8})?$","description":"人民币元，以普通十进制字符串返回，最多八位小数。"},
+      "ModelPrice": {"type":"integer","minimum":0,"maximum":100000000,"description":"每百万 Token 的单价，单位为人民币分。"},
+      "ModelMonthlyCents": {"type":["integer","null"],"minimum":0,"maximum":100000000,"description":"全校月限额，单位为人民币分。null 表示不限额，0 表示暂停调用。"},
+      "ModelSlot": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["code","host","configured","models"],
+        "properties": {
+          "code": {"$ref":"#/components/schemas/ModelSlotCode"},
+          "host": {"type":"string","description":"仅提供服务主机名，未配置时为空字符串。"},
+          "configured": {"type":"boolean"},
+          "models": {"type":"array","items":{"type":"string","pattern":"^(?!.*://)[A-Za-z0-9][A-Za-z0-9_./:-]{0,127}$"},"maxItems":32,"uniqueItems":true}
+        }
+      },
+      "ModelProvider": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["slot","name","model","enabled","inputPrice","outputPrice"],
+        "properties": {
+          "slot": {"$ref":"#/components/schemas/ModelSlotCode"},
+          "name": {"type":"string","minLength":1,"maxLength":40,"pattern":"^(?!\\s*$)[^\\x00-\\x1f\\x7f]+$"},
+          "model": {"anyOf":[{"type":"string","pattern":"^(?!.*://)[A-Za-z0-9][A-Za-z0-9_./:-]{0,127}$"},{"const":""}],"description":"从连接允许的列表中选择。未配置时可保留已有值，不能借此重新启用未授权模型。"},
+          "enabled": {"type":"boolean"},
+          "inputPrice": {"$ref":"#/components/schemas/ModelPrice"},
+          "outputPrice": {"$ref":"#/components/schemas/ModelPrice"}
+        }
+      },
+      "ModelRoute": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["scene","slot","enabled"],
+        "properties": {"scene":{"$ref":"#/components/schemas/ModelScene"},"slot":{"$ref":"#/components/schemas/ModelSlotCode"},"enabled":{"type":"boolean"}}
+      },
+      "ModelRouteView": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["scene","slot","enabled","permitted"],
+        "properties": {
+          "scene": {"$ref":"#/components/schemas/ModelScene"},
+          "slot": {"$ref":"#/components/schemas/ModelSlotCode"},
+          "enabled": {"type":"boolean"},
+          "permitted": {"type":"boolean","description":"当前部署是否允许该场景使用模型。"}
+        }
+      },
+      "ModelChange": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["actor","reason","createdAt","version"],
+        "properties": {
+          "actor": {"type":"string"},
+          "reason": {"type":"string","minLength":1,"maxLength":160,"pattern":"^(?!\\s*$)[^\\x00]+$"},
+          "createdAt": {"type":"string","format":"date-time"},
+          "version": {"$ref":"#/components/schemas/Id"}
+        }
+      },
+      "ModelConfig": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["version","enabled","month","monthlyCents","spent","reserved","slots","providers","routes","history"],
+        "properties": {
+          "version": {"$ref":"#/components/schemas/Id"},
+          "enabled": {"type":"boolean"},
+          "month": {"$ref":"#/components/schemas/ModelMonth"},
+          "monthlyCents": {"$ref":"#/components/schemas/ModelMonthlyCents"},
+          "spent": {"$ref":"#/components/schemas/ModelYuan"},
+          "reserved": {"$ref":"#/components/schemas/ModelYuan"},
+          "slots": {"type":"array","items":{"$ref":"#/components/schemas/ModelSlot"},"minItems":4,"maxItems":4},
+          "providers": {"$ref":"#/components/schemas/ModelProviders"},
+          "routes": {"type":"array","items":{"$ref":"#/components/schemas/ModelRouteView"},"minItems":4,"maxItems":4,"description":"四个场景各出现一次，连接必须在本次供应商列表中。"},
+          "history": {"type":"array","items":{"$ref":"#/components/schemas/ModelChange"},"maxItems":20}
+        }
+      },
+      "ModelProviders": {
+        "type": "array",
+        "items": {"$ref":"#/components/schemas/ModelProvider"},
+        "minItems": 1,
+        "maxItems": 4,
+        "allOf": [
+          {"contains":{"required":["slot"],"properties":{"slot":{"const":"default"}}},"minContains":0,"maxContains":1},
+          {"contains":{"required":["slot"],"properties":{"slot":{"const":"a"}}},"minContains":0,"maxContains":1},
+          {"contains":{"required":["slot"],"properties":{"slot":{"const":"b"}}},"minContains":0,"maxContains":1},
+          {"contains":{"required":["slot"],"properties":{"slot":{"const":"c"}}},"minContains":0,"maxContains":1}
+        ],
+        "description": "供应商名称和连接均须唯一，连接和模型须由服务端授权。"
+      },
+      "ModelSave": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["version","monthlyCents","providers","routes","reason"],
+        "allOf": [
+          {"if":{"properties":{"routes":{"contains":{"properties":{"slot":{"const":"default"}}}}}},"then":{"properties":{"providers":{"contains":{"properties":{"slot":{"const":"default"}}}}}}},
+          {"if":{"properties":{"routes":{"contains":{"properties":{"slot":{"const":"a"}}}}}},"then":{"properties":{"providers":{"contains":{"properties":{"slot":{"const":"a"}}}}}}},
+          {"if":{"properties":{"routes":{"contains":{"properties":{"slot":{"const":"b"}}}}}},"then":{"properties":{"providers":{"contains":{"properties":{"slot":{"const":"b"}}}}}}},
+          {"if":{"properties":{"routes":{"contains":{"properties":{"slot":{"const":"c"}}}}}},"then":{"properties":{"providers":{"contains":{"properties":{"slot":{"const":"c"}}}}}}}
+        ],
+        "properties": {
+          "version": {"$ref":"#/components/schemas/Id"},
+          "monthlyCents": {"$ref":"#/components/schemas/ModelMonthlyCents"},
+          "providers": {"$ref":"#/components/schemas/ModelProviders"},
+          "routes": {
+            "type": "array",
+            "items": {"$ref":"#/components/schemas/ModelRoute"},
+            "minItems": 4,
+            "maxItems": 4,
+            "allOf": [{"contains":{"required":["scene"],"properties":{"scene":{"const":"guide"}}},"minContains":1,"maxContains":1},{"contains":{"required":["scene"],"properties":{"scene":{"const":"contract"}}},"minContains":1,"maxContains":1},{"contains":{"required":["scene"],"properties":{"scene":{"const":"voucher"}}},"minContains":1,"maxContains":1},{"contains":{"required":["scene"],"properties":{"scene":{"const":"supplement"}}},"minContains":1,"maxContains":1}],
+            "description": "四个场景各出现一次，连接必须在本次供应商列表中。"
+          },
+          "reason": {"type":"string","minLength":1,"maxLength":160,"pattern":"^(?!\\s*$)[^\\x00]+$"}
+        }
+      },
+      "ModelProbeRequest": {"type":"object","additionalProperties":false,"required":["version","slot"],"properties":{"version":{"$ref":"#/components/schemas/Id"},"slot":{"$ref":"#/components/schemas/ModelSlotCode"}}},
+      "ModelMonth": {"type":"string","pattern":"^[1-9][0-9]{3}-(0[1-9]|1[0-2])$"},
+      "ModelStatus": {"enum":["OK","BUSY","TIMEOUT","INVALID","UNAVAILABLE","DISABLED","BUDGET","RUNNING","EXPIRED"]},
+      "ModelCallScene": {"enum":["guide","contract","voucher","supplement","probe","evaluation"]},
+      "ModelProbe": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id","status","model","latencyMs","inputTokens","outputTokens","cost"],
+        "properties": {
+          "id": {"$ref":"#/components/schemas/Id"},
+          "status": {"enum":["OK","BUSY","TIMEOUT","INVALID","UNAVAILABLE","DISABLED","BUDGET"]},
+          "model": {"type":"string","pattern":"^(?!.*://)[A-Za-z0-9][A-Za-z0-9_./:-]{0,127}$"},
+          "latencyMs": {"type":"integer","minimum":0},
+          "inputTokens": {"type":"integer","minimum":0,"maximum":16384},
+          "outputTokens": {"type":"integer","minimum":0,"maximum":512},
+          "cost": {"$ref":"#/components/schemas/ModelYuan"}
+        }
+      },
+      "ModelStats": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["key","calls","success","inputTokens","outputTokens","cost","accurate","partial","wrong","rated","eligible"],
+        "properties": {
+          "key": {"enum":["all","default","a","b","c","guide","contract","voucher","supplement","probe","evaluation"]},
+          "calls": {"type":"integer","minimum":0},
+          "success": {"type":"integer","minimum":0},
+          "inputTokens": {"type":"integer","minimum":0},
+          "outputTokens": {"type":"integer","minimum":0},
+          "cost": {"$ref":"#/components/schemas/ModelYuan"},
+          "accurate": {"type":"integer","minimum":0},
+          "partial": {"type":"integer","minimum":0},
+          "wrong": {"type":"integer","minimum":0},
+          "rated": {"type":"integer","minimum":0,"description":"已评价的成功建议数。准确率按准确数除以已评价数计算。"},
+          "eligible": {"type":"integer","minimum":0,"description":"成功且关联业务建议的调用数，排除连通测试、质量评测和失败尝试。"}
+        }
+      },
+      "ModelLog": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id","status","model","latencyMs","inputTokens","outputTokens","cost","createdAt","actor","scene","slot","provider","attempt","rating","reason","feedbackAt"],
+        "properties": {
+          "id": {"$ref":"#/components/schemas/Id"},
+          "status": {"$ref":"#/components/schemas/ModelStatus"},
+          "model": {"type":"string","pattern":"^(?!.*://)[A-Za-z0-9][A-Za-z0-9_./:-]{0,127}$"},
+          "latencyMs": {"type":"integer","minimum":0},
+          "inputTokens": {"type":"integer","minimum":0},
+          "outputTokens": {"type":"integer","minimum":0},
+          "cost": {"$ref":"#/components/schemas/ModelYuan"},
+          "createdAt": {"type":"string","format":"date-time"},
+          "actor": {"type":"string"},
+          "scene": {"$ref":"#/components/schemas/ModelCallScene"},
+          "slot": {"$ref":"#/components/schemas/ModelSlotCode"},
+          "provider": {"type":"string","maxLength":40},
+          "attempt": {"type":"integer","minimum":1,"maximum":2},
+          "rating": {"enum":["accurate","partial","wrong",null]},
+          "reason": {"enum":["amount","material","logic","other",null]},
+          "feedbackAt": {"type":["string","null"],"format":"date-time"}
+        }
+      },
+      "ModelUsage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["month","total","page","pageSize","summary","byScene","byProvider","logs"],
+        "properties": {
+          "month": {"$ref":"#/components/schemas/ModelMonth"},
+          "total": {"type":"integer","minimum":0},
+          "page": {"type":"integer","minimum":1,"maximum":1000000},
+          "pageSize": {"const":20},
+          "summary": {"$ref":"#/components/schemas/ModelStats","properties":{"key":{"const":"all"}}},
+          "byScene": {"type":"array","items":{"$ref":"#/components/schemas/ModelStats","properties":{"key":{"$ref":"#/components/schemas/ModelCallScene"}}},"maxItems":6},
+          "byProvider": {"type":"array","items":{"$ref":"#/components/schemas/ModelStats","properties":{"key":{"$ref":"#/components/schemas/ModelSlotCode"}}},"maxItems":4},
+          "logs": {"type":"array","items":{"$ref":"#/components/schemas/ModelLog"},"maxItems":20}
+        }
+      },
+      "QualityDigest": {"type":"string","pattern":"^[0-9a-f]{64}$","description":"仅按有效样本、标签和修订号计算，待标注样本不改变摘要。"},
+      "QualityField": {"enum":["CATEGORY","MATERIAL","APPROVAL","INVOICE","RECEIPT","CONTRACT","BUDGET","PARTY","AMOUNT","PAYMENT_TERMS","ACCEPTANCE","DEADLINE","LIABILITY","QUALITY","DATE","SIGNATURE"]},
+      "QualityFact": {"enum":["MISSING","UNCERTAIN","CONFLICT","REQUIRED","PENDING","WARNING","HIGH_RISK"]},
+      "QualityEvidenceCode": {
+        "enum": ["procurement","repair","rental","service","travel","formal_policy","pilot_policy","unconfirmed_policy","band_boundary","too_many_files","unexpected_kind","count_met","budget_enabled","missing_invoice","missing_receipt","missing_acceptance","missing_contract","missing_approval","missing_application_a","missing_application_b","missing_application_c","missing_minutes","missing_material","return_signature","return_amount","return_invoice","return_contract","return_quality","joint_amount","joint_contract","joint_date","joint_duplicate","joint_incomplete","joint_kind","joint_limit","joint_missing","joint_party","manual_check","manual_correction","verify_signature","negated","conditional","unilateral","liability_waiver","liability_cap","deemed_acceptance","advance_payment","after_acceptance","full_payment","late_charge","warranty_excluded","school_a","school_b","school_unknown","counterparty_venue","imbalance","exemption","payment","acceptance","warranty","jurisdiction","multiple_contracts","contract_amount_mismatch","low_attention","missing_evidence","low_confidence","duplicate_file","duplicate_text","duplicate_invoice","own_duplicate","invoice_amount_mismatch","receipt_amount_mismatch","document_amount_mismatch","unit_price_at_or_above_limit","line_amount_at_or_above_limit","quantity_mismatch","item_names_differ","line_tax_mismatch","tax_sum_mismatch","lines_tax_mismatch","missing_tax","line_amount_mismatch","lines_total_mismatch","missing_total","missing_line_amount","missing_unit_price","ambiguous_amount","price_precision","incomplete_totals","invalid_date","ambiguous_metadata","history_incomplete","invoice_number_format","missing_number","ambiguous_number","abnormal_invoice","mixed_documents","kind_mismatch","unknown_kind","recognition_failed","no_documents","missing_rows","incomplete_row","ocr_joined_columns"]
+      },
+      "QualityRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["task","facts","signals"],
+        "properties": {
+          "task": {"enum":["CLAIM_GUIDE","INVOICE","RECEIPT","CONTRACT","SUPPLEMENT"]},
+          "facts": {"type":"object","minProperties":1,"maxProperties":1,"propertyNames":{"$ref":"#/components/schemas/QualityField"},"additionalProperties":{"$ref":"#/components/schemas/QualityFact"}},
+          "signals": {"type":"object","maxProperties":1,"propertyNames":{"$ref":"#/components/schemas/QualityField"},"additionalProperties":{"type":"array","items":{"$ref":"#/components/schemas/QualityEvidenceCode"},"maxItems":8}}
+        }
+      },
+      "QualitySample": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id","source","scene","request","field","expected","active","version"],
+        "properties": {
+          "id": {"$ref":"#/components/schemas/Id"},
+          "source": {"enum":["builtin","manual","advice","risk","voucher"]},
+          "scene": {"$ref":"#/components/schemas/ModelScene"},
+          "request": {"$ref":"#/components/schemas/QualityRequest"},
+          "field": {"$ref":"#/components/schemas/QualityField"},
+          "expected": {"type":["boolean","null"],"description":"true 表示需要专项核查，false 表示常规核对。财务纠错只生成待标注样本。"},
+          "active": {"type":"boolean"},
+          "version": {"$ref":"#/components/schemas/Id"}
+        },
+        "allOf": [
+          {"if":{"properties":{"active":{"const":true}}},"then":{"properties":{"expected":{"type":"boolean"}}}},
+          {
+            "if": {"properties":{"scene":{"const":"guide"}}},
+            "then": {"properties":{"field":{"enum":["CATEGORY","MATERIAL","APPROVAL","INVOICE","RECEIPT","CONTRACT","BUDGET"]},"request":{"properties":{"task":{"const":"CLAIM_GUIDE"}}}}}
+          },
+          {
+            "if": {"properties":{"scene":{"const":"contract"}}},
+            "then": {"properties":{"field":{"enum":["PARTY","AMOUNT","PAYMENT_TERMS","ACCEPTANCE","DEADLINE","LIABILITY","CONTRACT","QUALITY"]},"request":{"properties":{"task":{"const":"CONTRACT"}}}}}
+          },
+          {
+            "if": {"properties":{"scene":{"const":"voucher"}}},
+            "then": {"properties":{"field":{"enum":["AMOUNT","DATE","PARTY","MATERIAL","SIGNATURE","INVOICE","RECEIPT","QUALITY"]},"request":{"properties":{"task":{"enum":["INVOICE","RECEIPT"]}}}}}
+          },
+          {
+            "if": {"properties":{"scene":{"const":"supplement"}}},
+            "then": {"properties":{"field":{"enum":["MATERIAL","APPROVAL","INVOICE","RECEIPT","CONTRACT","AMOUNT","DATE","PARTY","SIGNATURE"]},"request":{"properties":{"task":{"const":"SUPPLEMENT"}}}}}
+          },
+          {"if":{"properties":{"field":{"const":"CATEGORY"}}},"then":{"properties":{"request":{"properties":{"facts":{"required":["CATEGORY"]},"signals":{"propertyNames":{"const":"CATEGORY"}}}}}}},
+          {"if":{"properties":{"field":{"const":"MATERIAL"}}},"then":{"properties":{"request":{"properties":{"facts":{"required":["MATERIAL"]},"signals":{"propertyNames":{"const":"MATERIAL"}}}}}}},
+          {"if":{"properties":{"field":{"const":"APPROVAL"}}},"then":{"properties":{"request":{"properties":{"facts":{"required":["APPROVAL"]},"signals":{"propertyNames":{"const":"APPROVAL"}}}}}}},
+          {"if":{"properties":{"field":{"const":"INVOICE"}}},"then":{"properties":{"request":{"properties":{"facts":{"required":["INVOICE"]},"signals":{"propertyNames":{"const":"INVOICE"}}}}}}},
+          {"if":{"properties":{"field":{"const":"RECEIPT"}}},"then":{"properties":{"request":{"properties":{"facts":{"required":["RECEIPT"]},"signals":{"propertyNames":{"const":"RECEIPT"}}}}}}},
+          {"if":{"properties":{"field":{"const":"CONTRACT"}}},"then":{"properties":{"request":{"properties":{"facts":{"required":["CONTRACT"]},"signals":{"propertyNames":{"const":"CONTRACT"}}}}}}},
+          {"if":{"properties":{"field":{"const":"BUDGET"}}},"then":{"properties":{"request":{"properties":{"facts":{"required":["BUDGET"]},"signals":{"propertyNames":{"const":"BUDGET"}}}}}}},
+          {"if":{"properties":{"field":{"const":"PARTY"}}},"then":{"properties":{"request":{"properties":{"facts":{"required":["PARTY"]},"signals":{"propertyNames":{"const":"PARTY"}}}}}}},
+          {"if":{"properties":{"field":{"const":"AMOUNT"}}},"then":{"properties":{"request":{"properties":{"facts":{"required":["AMOUNT"]},"signals":{"propertyNames":{"const":"AMOUNT"}}}}}}},
+          {"if":{"properties":{"field":{"const":"PAYMENT_TERMS"}}},"then":{"properties":{"request":{"properties":{"facts":{"required":["PAYMENT_TERMS"]},"signals":{"propertyNames":{"const":"PAYMENT_TERMS"}}}}}}},
+          {"if":{"properties":{"field":{"const":"ACCEPTANCE"}}},"then":{"properties":{"request":{"properties":{"facts":{"required":["ACCEPTANCE"]},"signals":{"propertyNames":{"const":"ACCEPTANCE"}}}}}}},
+          {"if":{"properties":{"field":{"const":"DEADLINE"}}},"then":{"properties":{"request":{"properties":{"facts":{"required":["DEADLINE"]},"signals":{"propertyNames":{"const":"DEADLINE"}}}}}}},
+          {"if":{"properties":{"field":{"const":"LIABILITY"}}},"then":{"properties":{"request":{"properties":{"facts":{"required":["LIABILITY"]},"signals":{"propertyNames":{"const":"LIABILITY"}}}}}}},
+          {"if":{"properties":{"field":{"const":"QUALITY"}}},"then":{"properties":{"request":{"properties":{"facts":{"required":["QUALITY"]},"signals":{"propertyNames":{"const":"QUALITY"}}}}}}},
+          {"if":{"properties":{"field":{"const":"DATE"}}},"then":{"properties":{"request":{"properties":{"facts":{"required":["DATE"]},"signals":{"propertyNames":{"const":"DATE"}}}}}}},
+          {"if":{"properties":{"field":{"const":"SIGNATURE"}}},"then":{"properties":{"request":{"properties":{"facts":{"required":["SIGNATURE"]},"signals":{"propertyNames":{"const":"SIGNATURE"}}}}}}}
+        ]
+      },
+      "QualityDataset": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["digest","samples"],
+        "properties": {
+          "digest": {"$ref":"#/components/schemas/QualityDigest"},
+          "samples": {"type":"array","items":{"$ref":"#/components/schemas/QualitySample"},"minItems":10,"description":"包含内置、校方标准样本和停用记录，以及最近 100 个待标注样本。","contains":{"properties":{"active":{"const":true}}},"minContains":10,"maxContains":48}
+        }
+      },
+      "QualityEdit": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["scene","field","fact","expected"],
+            "properties": {"scene":{"$ref":"#/components/schemas/ModelScene"},"field":{"$ref":"#/components/schemas/QualityField"},"fact":{"$ref":"#/components/schemas/QualityFact"},"expected":{"type":"boolean"}},
+            "allOf": [
+              {"if":{"properties":{"scene":{"const":"guide"}}},"then":{"properties":{"field":{"enum":["CATEGORY","MATERIAL","APPROVAL","INVOICE","RECEIPT","CONTRACT","BUDGET"]}}}},
+              {"if":{"properties":{"scene":{"const":"contract"}}},"then":{"properties":{"field":{"enum":["PARTY","AMOUNT","PAYMENT_TERMS","ACCEPTANCE","DEADLINE","LIABILITY","CONTRACT","QUALITY"]}}}},
+              {"if":{"properties":{"scene":{"const":"voucher"}}},"then":{"properties":{"field":{"enum":["AMOUNT","DATE","PARTY","MATERIAL","SIGNATURE","INVOICE","RECEIPT","QUALITY"]}}}},
+              {"if":{"properties":{"scene":{"const":"supplement"}}},"then":{"properties":{"field":{"enum":["MATERIAL","APPROVAL","INVOICE","RECEIPT","CONTRACT","AMOUNT","DATE","PARTY","SIGNATURE"]}}}}
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id","version","active","expected"],
+            "properties": {"id":{"type":"integer","minimum":100},"version":{"$ref":"#/components/schemas/Id"},"active":{"type":"boolean"},"expected":{"type":["boolean","null"]}},
+            "if": {"properties":{"active":{"const":true}}},
+            "then": {"properties":{"expected":{"type":"boolean"}}}
+          }
+        ],
+        "description": "新增只接受枚举和布尔标签。修改须带当前版本号，未标注样本可将 expected 设为 null 并停用。内置样本只读。"
+      },
+      "QualityResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["slot","model","status","action","cost","positive","inputTokens","outputTokens"],
+        "properties": {
+          "slot": {"$ref":"#/components/schemas/ModelSlotCode"},
+          "model": {"$ref":"#/components/schemas/ModelProbe/properties/model"},
+          "status": {"$ref":"#/components/schemas/ModelStatus"},
+          "action": {
+            "enum": [
+              "CONFIRM",
+              "COMPARE_ORIGINAL",
+              "REQUEST_SUPPLEMENT",
+              "REQUEST_REVIEW",
+              "VERIFY_AMOUNT",
+              "VERIFY_PARTIES",
+              "VERIFY_DATE",
+              "VERIFY_SIGNATURE",
+              "CHECK_DUPLICATE",
+              "CLARIFY_PAYMENT",
+              "CLARIFY_DEADLINE",
+              "CLARIFY_ACCEPTANCE",
+              "CLARIFY_LIABILITY",
+              "CHECK_BUDGET",
+              "CONFIRM_POLICY",
+              "ADD_APPROVAL",
+              "ADD_INVOICE",
+              "ADD_RECEIPT",
+              "ADD_CONTRACT",
+              "REPLACE_SCAN",
+              null
+            ]
+          },
+          "cost": {"$ref":"#/components/schemas/ModelYuan"},
+          "positive": {"type":["boolean","null"]},
+          "inputTokens": {"$ref":"#/components/schemas/ModelProbe/properties/inputTokens"},
+          "outputTokens": {"$ref":"#/components/schemas/ModelProbe/properties/outputTokens"}
+        },
+        "if": {"properties":{"status":{"const":"OK"}}},
+        "then": {"properties":{"positive":{"type":"boolean"},"action":{"type":"string"}}},
+        "else": {"properties":{"positive":{"type":"null"},"action":{"type":"null"}}}
+      },
+      "QualityItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["sample","baseline","candidate"],
+        "properties": {
+          "sample": {"$ref":"#/components/schemas/QualitySample"},
+          "baseline": {"oneOf":[{"$ref":"#/components/schemas/QualityResult"},{"type":"null"}]},
+          "candidate": {"oneOf":[{"$ref":"#/components/schemas/QualityResult"},{"type":"null"}]}
+        }
+      },
+      "QualityStats": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["tp","tn","fp","fn","failed","inputTokens","outputTokens","cost","accuracy","missRate","falseRate"],
+        "properties": {
+          "tp": {"type":"integer","minimum":0},
+          "tn": {"type":"integer","minimum":0},
+          "fp": {"type":"integer","minimum":0},
+          "fn": {"type":"integer","minimum":0},
+          "failed": {"type":"integer","minimum":0},
+          "inputTokens": {"type":"integer","minimum":0},
+          "outputTokens": {"type":"integer","minimum":0},
+          "cost": {"$ref":"#/components/schemas/ModelYuan"},
+          "accuracy": {"type":["number","null"],"minimum":0,"maximum":100},
+          "missRate": {"type":["number","null"],"minimum":0,"maximum":100},
+          "falseRate": {"type":["number","null"],"minimum":0,"maximum":100}
+        },
+        "description": "正确率、漏报率和误报率按百分数返回。调用失败单独计数，分母为零时返回 null。"
+      },
+      "QualityRun": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id","version","dataset","upgrade","scenes","state","createdAt","actor","reason","message","acknowledged","ackReason","baseline","candidate","items","models","changes","total","completed"],
+        "properties": {
+          "id": {"$ref":"#/components/schemas/Id"},
+          "version": {"$ref":"#/components/schemas/Id"},
+          "dataset": {"$ref":"#/components/schemas/QualityDigest"},
+          "upgrade": {"type":"boolean"},
+          "scenes": {"type":"array","items":{"$ref":"#/components/schemas/ModelScene"},"minItems":1,"maxItems":4,"uniqueItems":true},
+          "state": {"enum":["QUEUED","RUNNING","PASSED","FAILED","ALERT","PUBLISHED"]},
+          "createdAt": {"type":"string","format":"date-time"},
+          "actor": {"type":"string"},
+          "reason": {"$ref":"#/components/schemas/ModelSave/properties/reason"},
+          "message": {"type":"string","maxLength":200},
+          "acknowledged": {"type":"boolean"},
+          "ackReason": {"type":["string","null"],"maxLength":160},
+          "baseline": {"$ref":"#/components/schemas/QualityStats"},
+          "candidate": {"$ref":"#/components/schemas/QualityStats"},
+          "items": {"type":"array","items":{"$ref":"#/components/schemas/QualityItem"},"maxItems":48,"description":"概览中为空数组。详情按样本返回两侧结果，尚未取得的结果为 null。"},
+          "models": {"type":"array","items":{"type":"string"},"minItems":1,"maxItems":4},
+          "changes": {"type":"array","items":{"type":"string"}},
+          "total": {"type":"integer","minimum":4,"maximum":96,"multipleOf":2},
+          "completed": {"type":"integer","minimum":0,"maximum":96}
+        }
+      },
+      "QualityVersion": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["version","actor","reason","createdAt","available","models"],
+        "properties": {
+          "version": {"$ref":"#/components/schemas/Id"},
+          "actor": {"type":"string"},
+          "reason": {"$ref":"#/components/schemas/ModelSave/properties/reason"},
+          "createdAt": {"type":"string","format":"date-time"},
+          "available": {"type":"boolean"},
+          "models": {"type":"string"}
+        }
+      },
+      "QualityReference": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["scene","slot","model"],
+        "properties": {"scene":{"$ref":"#/components/schemas/ModelScene"},"slot":{"$ref":"#/components/schemas/ModelSlotCode"},"model":{"$ref":"#/components/schemas/ModelProbe/properties/model"}}
+      },
+      "QualityCenter": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["dataset","runs","versions","references"],
+        "properties": {
+          "dataset": {"$ref":"#/components/schemas/QualityDataset"},
+          "runs": {"type":"array","items":{"$ref":"#/components/schemas/QualityRun"},"maxItems":70},
+          "versions": {"type":"array","items":{"$ref":"#/components/schemas/QualityVersion"},"maxItems":20},
+          "references": {"type":"array","items":{"$ref":"#/components/schemas/QualityReference"},"maxItems":4}
+        }
+      },
+      "QualityStart": {
+        "oneOf": [
+          {"type":"object","additionalProperties":false,"required":["dataset","config"],"properties":{"dataset":{"$ref":"#/components/schemas/QualityDigest"},"config":{"$ref":"#/components/schemas/ModelSave"}}},
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["dataset","version","scene","slot","model"],
+            "properties": {
+              "dataset": {"$ref":"#/components/schemas/QualityDigest"},
+              "version": {"$ref":"#/components/schemas/Id"},
+              "scene": {"anyOf":[{"$ref":"#/components/schemas/ModelScene"},{"const":"all"}]},
+              "slot": {"$ref":"#/components/schemas/ModelSlotCode"},
+              "model": {"$ref":"#/components/schemas/ModelProbe/properties/model"}
+            }
+          }
+        ]
+      },
+      "QualityPublish": {"type":"object","additionalProperties":false,"required":["id","version"],"properties":{"id":{"$ref":"#/components/schemas/Id"},"version":{"$ref":"#/components/schemas/Id"}}},
+      "QualityRollback": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["version","target","reason"],
+        "properties": {"version":{"$ref":"#/components/schemas/Id"},"target":{"$ref":"#/components/schemas/Id"},"reason":{"$ref":"#/components/schemas/ModelSave/properties/reason"}}
+      },
+      "QualityAck": {"type":"object","additionalProperties":false,"required":["id","reason"],"properties":{"id":{"$ref":"#/components/schemas/Id"},"reason":{"$ref":"#/components/schemas/ModelSave/properties/reason"}}},
       "AiAdviceRequest": {
         "oneOf": [
           {
@@ -2258,12 +2896,34 @@
           "state":{"enum":["pending","fallback","ready"]},
           "message":{"type":"string"},
           "items":{"type":"array","minItems":1,"items":{"$ref":"#/components/schemas/AiAdviceItem"}},
-          "manualReview":{"const":true}
+          "manualReview":{"const":true},
+          "adviceId":{"type":["integer","null"],"minimum":1,"description":"仅已完成的模型建议可带评价编号。"},
+          "rating":{"enum":["accurate","partial","wrong",null]},
+          "reason":{"enum":["amount","material","logic","other",null]}
         },
         "oneOf": [
-          {"properties":{"source":{"const":"rule"},"state":{"enum":["pending","fallback"]}}},
+          {"properties":{"source":{"const":"rule"},"state":{"enum":["pending","fallback"]},"adviceId":{"const":null},"rating":{"const":null},"reason":{"const":null}}},
           {"properties":{"source":{"const":"llm"},"state":{"const":"ready"}}}
         ]
+      },
+      "AiAdviceFeedbackRequest": {
+        "type":"object","additionalProperties":false,
+        "required":["input","adviceId","rating","reason"],
+        "properties": {
+          "input":{"$ref":"#/components/schemas/AiAdviceRequest"},
+          "adviceId":{"$ref":"#/components/schemas/Id"},
+          "rating":{"enum":["accurate","partial","wrong"]},
+          "reason":{"enum":["amount","material","logic","other",null]}
+        }
+      },
+      "AiAdviceFeedback": {
+        "type":"object","additionalProperties":false,
+        "required":["adviceId","rating","reason"],
+        "properties": {
+          "adviceId":{"$ref":"#/components/schemas/Id"},
+          "rating":{"enum":["accurate","partial","wrong"]},
+          "reason":{"enum":["amount","material","logic","other",null]}
+        }
       },
       "OnboardingApplicant": {"type":"object","required":["id","name","username","head","path","current","problem"],"additionalProperties":false,"properties":{"id":{"type":"integer","minimum":1},"name":{"type":"string"},"username":{"type":"string"},"head":{"type":"boolean"},"path":{"type":"array","items":{"type":"string"}},"current":{"type":"array","items":{"type":"string"}},"problem":{"type":"string"}}},
       "OnboardingUnit": {"type":"object","required":["id","name","staff","teachers","routed","projects","fundedProjects","ready","applicants"],"additionalProperties":false,"properties":{"id":{"type":"integer","minimum":1},"name":{"type":"string"},"staff":{"type":"integer","minimum":0},"teachers":{"type":"integer","minimum":0},"routed":{"type":"integer","minimum":0},"projects":{"type":"integer","minimum":0},"fundedProjects":{"type":"integer","minimum":0},"ready":{"type":"boolean"},"applicants":{"type":"array","items":{"$ref":"#/components/schemas/OnboardingApplicant"}}}},

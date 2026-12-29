@@ -55,6 +55,9 @@ async function web(){
   await login('admin')
   await p.click('#nav-announcements')
   if(data.id){
+    // Other scenarios publish new records. Find this exact fixture even after it leaves page one.
+    assert.ok(data.no)
+    await p.fill('#announcement-search',data.no)
     await p.click(row(data.id))
     await p.waitForSelector('#announcement-stats')
   }

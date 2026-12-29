@@ -56,11 +56,21 @@ function link(file,source){
   assert.equal(realpathSync(file),realpathSync(source))
 }
 async function start(){
-  for(const port of [18110,18180,15173,15174]){
+  async function checkPort(port) {
     const probe=createServer().listen(port,address)
     await once(probe,'listening')
     await new Promise(ok=>probe.close(ok))
   }
+  for(const port of [18110,15173,15174]) await checkPort(port)
+  // Never reuse an existing listener. Only the child launched here receives admission requests.
+  try { await checkPort(18180) }
+  catch(e) {
+    if(e.code!=='EADDRINUSE') throw e
+    await checkPort(18181)
+    test.CAMPUS_PORT='18181'
+    console.log('Isolated API uses 18181 because 18180 is occupied')
+  }
+  const apiPort=Number(test.CAMPUS_PORT)
   await pwsh('mysql',['-Action','start','-ReleaseTest'],'release-database')
   const cfg=JSON.parse(readFileSync(join(local,'mysql-local.json'),'utf8'))
   assert.ok(cfg.port===13366 && cfg.database==='campus_office' && cfg.username==='campus_app')
@@ -77,13 +87,13 @@ async function start(){
   // Reopen the isolated pilot under the explicit container demo profile on the second pass.
   const demo=mode==='verify'
   const api=launch('release-api',runtime.java,['-jar',join(dir,'api.jar'),'--spring.profiles.active='+(demo?'demo':'local'),
-    '--server.address=127.0.0.1','--server.port=18180','--campus.risk.port=18110',
+    '--server.address=127.0.0.1','--server.port='+apiPort,'--campus.risk.port=18110',
     ...demo?[]:['--spring.datasource.url=jdbc:mysql://127.0.0.1:13366/campus_office?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&connectTimeout=5000&sslMode=REQUIRED']],
     cwd,{...env,CAMPUS_MYSQL_PASSWORD:cfg.password,...demo?{CAMPUS_ENV:'demo',CAMPUS_CONTAINER:'true',CAMPUS_DEMO_DB_PORT:'13366'}:{}})
-  await waitFor(api,'http://127.0.0.1:18180/api/v1/status')
+  await waitFor(api,'http://127.0.0.1:'+apiPort+'/api/v1/status')
   for(const [prefix,port] of [['web',15173],['mobile',15174]]){
     const assets=files.filter(f=>f.startsWith(prefix+'/')).map(f=>f.slice(prefix.length+1))
-    servers.push(await site(join(dir,prefix),assets,port))
+    servers.push(await site(join(dir,prefix),assets,port,apiPort))
     const origin='http://127.0.0.1:'+port
     const html=await (await fetch(origin+'/')).text()
     assert.match(html,/<script/)

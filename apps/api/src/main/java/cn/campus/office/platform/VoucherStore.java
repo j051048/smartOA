@@ -17,7 +17,9 @@ class VoucherStore {
     private final OfficeStore store;
     private final ObjectMapper mapper;
     private final RiskCenterReports reports;
-    VoucherStore(OfficeStore store,ObjectMapper mapper,RiskCenterReports reports) {
+    private final QualitySamples samples;
+    VoucherStore(OfficeStore store,ObjectMapper mapper,RiskCenterReports reports,QualitySamples samples) {
+        this.samples=samples;
         this.store=store; this.mapper=mapper; this.reports=reports;
     }
 
@@ -111,6 +113,7 @@ class VoucherStore {
             mapper.writeValueAsString(updated.changes()),mapper.writeValueAsString(facts),source.engine,source.digest,
             facts.invoiceNumber(),facts.invoiceCode());
         store.audit(actor.id(),"voucher_edit",id);
+        samples.collect(actor.id(),()->QualitySamples.voucher(facts.kind(),updated.changes()));
         return view(claim,null);
     }
 }

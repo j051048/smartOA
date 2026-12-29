@@ -9,6 +9,7 @@ const backend = {
   timeout: 10_000,
 }
 const proxy = {
+  '/api/v1/admin/models/probe': { ...backend, timeout: 15_000 },
   '/api/v1/admin/staff-import/confirm': { ...backend, timeout: 120_000 },
   '/api': backend,
 }

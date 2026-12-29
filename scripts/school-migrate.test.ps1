@@ -124,6 +124,20 @@ function Test-MigrationScenario([int]$Version,[switch]$DenyAlter){
             Test-Run 'activate' '' 'fresh app'
             $null=Invoke-IsolatedSql "SELECT * FROM campus_schema_history; UPDATE campus_school SET code=code WHERE 1=0;" school_service $service
             $null=Invoke-IsolatedSql "SELECT * FROM campus_schema_history; SHOW CREATE VIEW campus_flow_assignment;" school_read $readOnlySecret
+            # Exercise the queue's table grants without creating a school, a user or a job.
+            $null=Invoke-IsolatedSql "SELECT id FROM campus_ai_advice; INSERT INTO campus_ai_advice(school_id,actor_id,scene,input_hash,request_json) SELECT 1,1,'guide',UNHEX(REPEAT('00',32)),JSON_OBJECT() WHERE FALSE; UPDATE campus_ai_advice SET state=state WHERE FALSE;" school_service $service
+            Invoke-IsolatedSql "UPDATE campus_ai_advice SET state=state WHERE FALSE;" school_read $readOnlySecret -Denied
+            $null=Invoke-IsolatedSql "SELECT * FROM campus_model_policy; SELECT * FROM campus_ai_feedback; UPDATE campus_model_call SET status_code=status_code WHERE FALSE;" school_service $service
+            Invoke-IsolatedSql "UPDATE campus_model_call SET status_code=status_code WHERE FALSE;" school_read $readOnlySecret -Denied
+            Write-Host 'PASS advice queue and model operations grants, backup account cannot write'
+            foreach($table in @('campus_quality_sample','campus_quality_run','campus_quality_charge')){
+                $null=Invoke-IsolatedSql "SELECT * FROM $table; INSERT INTO $table SELECT * FROM $table WHERE FALSE;" school_service $service
+                Invoke-IsolatedSql "DELETE FROM $table WHERE FALSE;" school_service $service -Denied
+                Invoke-IsolatedSql "INSERT INTO $table SELECT * FROM $table WHERE FALSE;" school_read $readOnlySecret -Denied
+            }
+            $null=Invoke-IsolatedSql "UPDATE campus_quality_sample SET active=active WHERE FALSE; UPDATE campus_quality_run SET state=state WHERE FALSE;" school_service $service
+            Invoke-IsolatedSql "UPDATE campus_quality_charge SET candidate=candidate WHERE FALSE;" school_service $service -Denied
+            Write-Host 'PASS quality sample and run update, append-only charge links, read-only backup'
             Invoke-IsolatedSql "UPDATE campus_schema_history SET sha256=sha256 WHERE 1=0;" school_service $service -Denied
             Invoke-IsolatedSql "UPDATE campus_school SET code=code WHERE 1=0;" school_read $readOnlySecret -Denied
             $null=Invoke-IsolatedSql "CREATE DATABASE campusXschooltest;"
@@ -132,6 +146,15 @@ function Test-MigrationScenario([int]$Version,[switch]$DenyAlter){
         }else{
             $sql=($files|Select-Object -First $Version|ForEach-Object {[IO.File]::ReadAllText($_.FullName)}) -join "`n"
             $null=Invoke-IsolatedSql ($sql+"`nINSERT INTO campus_school(id,code,name) VALUES(1,'schooltest','Migration QA');")
+            if($Version -eq 36){
+                $null=Invoke-IsolatedSql @'
+INSERT INTO campus_org_unit(id,school_id,code,name) VALUES(1,1,'QA','QA');
+INSERT INTO campus_user(id,school_id,home_unit_id,staff_code,display_name) VALUES(1,1,1,'QA','QA');
+INSERT INTO campus_model_call(school_id,actor_id,attempt,scene,provider_slot,provider_name,model_name,version_no,
+  month_start,input_price,output_price,cost_units,input_tokens,output_tokens,status_code,finished_at)
+VALUES(1,1,1,'probe','a','QA','sample',2,'2026-01-01',120,360,20400,137,11,'OK',UTC_TIMESTAMP(3));
+'@
+            }
             Test-Run 'apply' '' 'untracked schema'
             $prefix='{0:D3}' -f $Version
             if($Version -eq 32){Test-Run 'apply' '034' 'table or view set'}
@@ -147,6 +170,15 @@ function Test-MigrationScenario([int]$Version,[switch]$DenyAlter){
         }
         Test-Run 'check'
         Test-Run 'apply' '' '' 0
+        if($Version -eq 36){
+            $count=Invoke-IsolatedSql "SELECT COUNT(*) FROM campus_model_call WHERE scene='probe' AND cost_units=20400 AND input_tokens=137 AND output_tokens=11;"
+            if($count -ne 1 -or (Invoke-IsolatedSql "SELECT COUNT(*) FROM campus_quality_charge;") -ne 0){throw 'Existing probe reclassified.'}
+            Write-Host 'PASS historical probe cost and tokens preserved without evaluation charge'
+        }
+        if($Version -eq 37){
+            $null=Invoke-IsolatedSql "ALTER TABLE campus_quality_sample DROP INDEX uq_sample;"
+            Test-Run 'check' '' 'quality index drift'
+        }
         if($Version -eq 34){
             $null=Invoke-IsolatedSql "ALTER TABLE campus_maintenance_run ADD COLUMN unexpected INT NULL;"
             Test-Run 'check' '' 'column drift'
@@ -164,4 +196,7 @@ Test-MigrationScenario 0
 if($GrantsOnly){return}
 Test-MigrationScenario 32
 Test-MigrationScenario 34
+Test-MigrationScenario 35
+Test-MigrationScenario 36
+Test-MigrationScenario 37
 Test-MigrationScenario 32 -DenyAlter

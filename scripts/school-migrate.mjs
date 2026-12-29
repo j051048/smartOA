@@ -16,7 +16,7 @@ export function requireThat(ok,reason){if(!ok)throw new Refusal(reason)}
 export function options(args,env){
   const [action,flag]=args
   requireThat(['check','plan','apply'].includes(action) && args.length<=2 &&
-    (flag===undefined || /^--baseline=03[2345]$/.test(flag)), 'usage: check | plan | apply [--baseline=032|033|034|035]')
+    (flag===undefined || /^--baseline=03[234567]$/.test(flag)), 'usage: check | plan | apply [--baseline=032|033|034|035|036|037]')
   const {CAMPUS_SCHOOL_CODE:code='',CAMPUS_SCHOOL_DB_PORT:port='',CAMPUS_SCHOOL_DB_HOST:host='127.0.0.1',
     CAMPUS_SCHOOL_MIGRATION_USER:user='',CAMPUS_SCHOOL_MIGRATION_PASSWORD:secret='',
     CAMPUS_MYSQL_BIN:bin='',CAMPUS_SCHOOL_DB_CA:ca='',CAMPUS_SCHOOL_DB_TLS:tls=ca?'VERIFY_IDENTITY':'REQUIRED'}=env
@@ -46,7 +46,7 @@ export function scripts(){
   const dir=join(root,'infra','mysql','init')
   const files=readdirSync(dir,{withFileTypes:true}).filter(f=>/\.sql$/i.test(f.name))
     .sort((a,b)=>a.name<b.name?-1:1)
-  requireThat(files.length>=35,'incomplete migration bundle')
+  requireThat(files.length>=37,'incomplete migration bundle')
   return files.map(({name},i)=>{
     const version=i+1
     requireThat(files[i].isFile() && /^\d{3}_[a-z0-9_]+\.sql$/.test(name) &&
@@ -156,6 +156,16 @@ async function inspect(query,config,bundle,version,objects){
       AND table_name='campus_booking_event' AND constraint_name='ck_booking_system_actor');`)
   const flag=version>=34?1:0
   requireThat(checks===[1,1,version>=33?1:0,flag,flag,flag,flag,flag,flag].join('\t'),'schema drift at version '+pad(version))
+  if(version>=37){
+    // Do not adopt existing quality tables that permit duplicate samples or double billing.
+    const keys=await query(`SELECT table_name,GROUP_CONCAT(column_name ORDER BY seq_in_index)
+      FROM information_schema.statistics WHERE table_schema=DATABASE() AND non_unique=0 AND
+        ((table_name='campus_quality_sample' AND index_name='uq_sample') OR
+         (table_name='campus_quality_charge' AND index_name='uq_trial'))
+      GROUP BY table_name,index_name ORDER BY table_name;`)
+    requireThat(keys.length===2 && keys[0]==='campus_quality_charge\tschool_id,run_id,sample_id,candidate'
+      && keys[1]==='campus_quality_sample\tschool_id,source_key','quality index drift at version '+pad(version))
+  }
 }
 
 const createHistory=`CREATE TABLE campus_schema_history (
@@ -193,7 +203,7 @@ export async function run(config,bundle,query){
     current=validateHistory(rows,bundle)
     if(baseline)requireThat(rows.filter(r=>r.split('\t')[3]==='baseline').length===baseline,'unexpected baseline')
   }else if(objects.size){
-    requireThat(baseline,'untracked schema: explicitly verify and supply --baseline=032, 033, 034 or 035')
+    requireThat(baseline,'untracked schema: explicitly verify and supply --baseline=032, 033, 034, 035, 036 or 037')
     current=baseline
   }else requireThat(!baseline,'cannot baseline an empty database')
   await inspect(query,config,bundle,current,objects)

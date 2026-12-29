@@ -2,7 +2,7 @@
 import { computed, defineAsyncComponent, onMounted, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { ElButton, ElDrawer, ElMessage, ElMessageBox } from 'element-plus'
 import {
-  BadgeHelp, Landmark, ChevronRight, FilePenLine, Files, FolderOpen, MessagesSquare, Soup, Sparkles, ShoppingBasket,
+  BadgeHelp, Cpu, Landmark, ChevronRight, FilePenLine, Files, FolderOpen, MessagesSquare, Soup, Sparkles, ShoppingBasket,
   ListChecks, Menu, PanelLeftClose, PanelLeftOpen, RefreshCw, ShieldCheck, Trash2, X,
   ClipboardList, CheckCheck, Archive, ReceiptText, Users, Network, LogOut, KeyRound, UserRoundCog, Wallet,
   LayoutDashboard, CalendarDays, CalendarPlus, CalendarClock, ListTodo, Bell, Search, ArrowRight, Wrench, Megaphone, ScanLine, ScanText, Workflow, Clock3,
@@ -50,6 +50,8 @@ const WechatDrawer = defineAsyncComponent(() => import('./WechatDrawer.vue'))
 const ClaimDrafts = defineAsyncComponent(() => import('./ClaimDrafts.vue'))
 const SchoolOnboarding = defineAsyncComponent(() => import('./SchoolOnboarding.vue'))
 const SchoolMaintenance = defineAsyncComponent(() => import('./SchoolMaintenance.vue'))
+const ModelCenter = defineAsyncComponent(() => import('./ModelCenter.vue'))
+const models = ref<InstanceType<typeof ModelCenter>>()
 const setupUnit = ref(0)
 const routeUnit = ref<number>()
 const maintenance = ref<InstanceType<typeof SchoolMaintenance>>()
@@ -93,6 +95,7 @@ const sections = {
   budgets: { name: '预算管理', group: '经费管理', icon: Wallet, description: '按年度分配部门和项目经费。采购申请先预占额度，转报账不重复占用，终审通过后扣减。' },
   onboarding: { name:'新校开通',group:'组织管理',icon:ListChecks,description:'选择试办部门，检查首笔报账所需的人员、制度和预算。更新配置后回到这里复检。' },
   maintenance: { name:'后台维护',group:'组织管理',icon:RefreshCw,description:'查看场馆预约的到期情况，核对临时数据的清理范围与最近一次运行结果。' },
+  models: { name:'AI 模型管理',group:'组织管理',icon:Cpu,description:'' },
   modules: { name:'学校模块',group:'组织管理',icon:LayoutDashboard,description:'选择核心版、扩展版，或按学校实际需要调整服务。' },
   users: { name: '用户与权限', group: '组织管理', icon: Users, description: '管理职工账号、所属部门及业务角色。' },
   roles: { name: '角色权限', group: '组织管理', icon: UserRoundCog, description: '查看各角色的办理范围、人员分配与部门审批配置。' },
@@ -122,7 +125,7 @@ if (access.reviewer) pages.push('pending', 'processed')
 if (hasFood) pages.push('purchases')
 if (access.business) pages.push('archive')
 if (mayReview(props.user)) pages.push('budgets')
-if (access.root) pages.push('onboarding','users','modules','maintenance')
+if (access.root) pages.push('onboarding','users','modules','models','maintenance')
 if (access.admin) pages.push('units')
 if (access.root) pages.push('roles', 'approvals', 'meals', 'policies')
 if (!access.technician) pages.push('expense')
@@ -166,7 +169,7 @@ const loading = ref(false)
 const failure = ref('')
 const count = computed(() => desk.value && queues(desk.value).todo.length)
 const tones: Partial<Record<Page,string>> = {
-  agents: 'violet', purchases: 'orange',
+  agents: 'violet', models: 'aqua', purchases: 'orange',
   leaves: 'blue', repairs: 'orange', meetings: 'violet', announcements: 'red', venues: 'aqua', mine: 'blue',
   pending: 'blue', users: 'blue', budgets: 'orange', units: 'orange', drafts: 'orange', roles: 'violet',
   approvals: 'aqua', processed: 'violet', policies: 'red', archive: 'aqua', risk: 'violet', todo: 'violet', calendar: 'aqua',
@@ -372,6 +375,7 @@ async function navigate(target: Page, item?: Draft, filter: Role | '' = '', clai
   if (page.value === 'risk' && target !== page.value && risk.value && !await risk.value.canLeave()) return
   if (approvals.value && target !== page.value && !await approvals.value.canLeave()) return
   if (agents.value && target !== page.value && !await agents.value.canLeave()) return
+  if (models.value && target !== page.value && !await models.value.canLeave()) return
   if (settings.value && target !== page.value && !await settings.value.canLeave()) return
   if (maintenance.value?.busy && target !== page.value) return
   routeUnit.value = page.value === 'onboarding' && target === 'approvals' ? setupUnit.value : undefined
@@ -515,7 +519,7 @@ onBeforeUnmount(() => {
       </header>
       <main>
         <p v-if="demoService" class="offline-notice">演示环境 · 仅供体验，请勿上传真实合同、票据或个人资料。</p>
-        <section v-if="page !== 'home' && page !== 'food' && page !== 'meals' && page !== 'agents' && page !== 'purchases'" class="hero">
+        <section v-if="page !== 'home' && page !== 'food' && page !== 'meals' && page !== 'agents' && page !== 'purchases' && page !== 'models'" class="hero">
           <h1>{{ section.name }}</h1>
           <p>{{ section.description }}</p>
         </section>
@@ -532,6 +536,7 @@ onBeforeUnmount(() => {
           @open="openDeskRow" @service="service" @day="openCalendar" @leave="openLeave" @refresh="readDesk" />
         <SchoolOnboarding v-else-if="page==='onboarding' && access.root" v-model:unit-id="setupUnit" @open="openSetup" />
         <SchoolMaintenance v-else-if="page==='maintenance' && access.root" ref="maintenance" />
+        <ModelCenter v-else-if="page==='models' && access.root" ref="models" />
         <SchoolSettings v-else-if="page==='modules' && access.root" ref="settings" @saved="modules=$event" @handover="navigate('meals')" />
         <AgentCenter v-else-if="page === 'agents'" ref="agents" :user="user" @service="service" @changed="readDesk" />
         <PurchasesView v-else-if="page === 'purchases' || (page === 'mine' && application === 'purchases')" :key="page" ref="purchases"

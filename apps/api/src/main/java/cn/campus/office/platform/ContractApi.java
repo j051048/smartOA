@@ -21,7 +21,9 @@ class ContractApi {
     private final ContractWorker worker;
     private final ObjectMapper mapper;
     private final RiskCenterReports reports;
-    ContractApi(OfficeStore store,ClaimAccess access,ContractWorker worker,ObjectMapper mapper,RiskCenterReports reports) {
+    private final QualitySamples samples;
+    ContractApi(OfficeStore store,ClaimAccess access,ContractWorker worker,ObjectMapper mapper,RiskCenterReports reports,QualitySamples samples) {
+        this.samples=samples;
         this.store=store; this.access=access; this.worker=worker; this.mapper=mapper; this.reports=reports;
     }
 
@@ -78,7 +80,10 @@ class ContractApi {
             """,input.taskId(),input.attempt(),actor.id(),actor.name(),input.manual(),input.summary(),
             mapper.writeValueAsString(input.decisions()));
         store.audit(actor.id(),input.manual()?"contract_manual":"contract_review",input.taskId());
-        return report(actor,claim);
+        var result=report(actor,claim);
+        if(!input.manual()) result.documents().stream().filter(doc->doc.taskId()==input.taskId()).findFirst()
+            .ifPresent(doc->samples.collect(actor.id(),()->QualitySamples.contract(doc,claim.amountCents())));
+        return result;
     }
 
     @GetMapping("/{attachmentId}/pages/{page}")

@@ -89,6 +89,27 @@ public interface CampusAiProvider {
         public Proposal { advice = Map.copyOf(advice); }
     }
 
+    /** The response envelope reported verified usage, but the advice itself is unsafe or incomplete. */
+    final class InvalidAdvice extends java.io.IOException {
+        final int inputTokens, outputTokens;
+        InvalidAdvice(int inputTokens, int outputTokens) {
+            this.inputTokens = inputTokens;
+            this.outputTokens = outputTokens;
+        }
+    }
+
+    /** Optional routing metadata. Plain test providers stay single-target and cannot accept arbitrary model IDs. */
+    interface Routed extends CampusAiProvider {
+        CampusAiGateway.Slot slot(String code);
+        List<String> models(String code);
+        boolean available(String code, String model);
+        Proposal suggest(String code, String model, Request request, Duration timeout) throws Exception;
+        @Override default boolean available() { return available("default", ""); }
+        @Override default Proposal suggest(Request request, Duration timeout) throws Exception {
+            return suggest("default", "", request, timeout);
+        }
+    }
+
     default boolean available() { return true; }
     Proposal suggest(Request request, Duration timeout) throws Exception;
 }

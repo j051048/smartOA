@@ -85,6 +85,19 @@ export async function verifySchoolJourney({call,authority,admin,staff,expected,s
   const print=(who,id,status)=>api(who,'claims/'+id+'/archive-document',{kind:'print'},status)
   step('school login')
   await login('root')
+  step('initial quality set')
+  const qualityPath='admin/models/quality'
+  let quality=await api('root',qualityPath)
+  assert.ok(quality.dataset.digest && quality.dataset.samples.length>=8)
+  assert.deepEqual(quality.runs,[])
+  if(!expected){
+    const original=quality.dataset.digest
+    await api('root',qualityPath+'/sample',{scene:'voucher',field:'SIGNATURE',fact:'MISSING',expected:true})
+    quality=await api('root',qualityPath)
+    assert.notEqual(quality.dataset.digest,original)
+  }
+  const signature=quality.dataset.samples.find(s=>s.source==='manual' && s.scene==='voucher' && s.field==='SIGNATURE')
+  assert.ok(signature?.active && signature.expected && signature.request.facts.SIGNATURE==='MISSING')
   if(!expected){
     step('initial onboarding')
     const initial=await setup()
@@ -119,7 +132,7 @@ export async function verifySchoolJourney({call,authority,admin,staff,expected,s
   }
   step('staff logins and isolation')
   for(const who of names)await login(who)
-  for(const path of ['admin/directory','admin/onboarding','admin/maintenance','admin/approval-center','admin/staff-import/template','budgets'])
+  for(const path of ['admin/directory','admin/onboarding','admin/maintenance','admin/approval-center','admin/staff-import/template',qualityPath,'budgets'])
     await api('teacher',path,undefined,403)
   await api('root','budgets',undefined,403)
   const department=unit(await setup()),unitId=department.id
@@ -252,7 +265,7 @@ export async function verifySchoolJourney({call,authority,admin,staff,expected,s
   step('logout and compare')
   for(const who of ['root',...names])await api(who,'auth/logout',{})
   await api('teacher','attachments/'+originals[0],undefined,401)
-  const digest=hash(JSON.stringify([sheet,old,comparisons,review.history,budget,ledger,ids,pdfs.map(hash),notices]))
+  const digest=hash(JSON.stringify([sheet,old,comparisons,review.history,budget,ledger,ids,pdfs.map(hash),notices,quality.dataset.digest]))
   if(expected)assert.equal(digest,expected.digest)
   return {id,previous,digest,bytes:pdfs.reduce((n,f)=>n+f.length,0)}
 }

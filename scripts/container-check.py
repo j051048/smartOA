@@ -30,7 +30,8 @@ def fixture():
     import base64
     env["CAMPUS_SCHOOL_BACKUP_KEY"] = base64.b64encode(secrets.token_bytes(32)).decode()
     env["CAMPUS_MYSQL_PASSWORD"] = secrets.token_hex(24)
-    env["CAMPUS_AI_API_KEY"] = secrets.token_hex(24)
+    for prefix in ("", "A_", "B_", "C_"):
+        env["CAMPUS_AI_" + prefix + "API_KEY"] = secrets.token_hex(24)
     return env
 
 
@@ -45,7 +46,8 @@ def config(compose):
             env = school[service].get("environment", {})
             assert {k for k in env if k.endswith("_PASSWORD")} == {"CAMPUS_SCHOOL_" + role + "_PASSWORD" for role in roles}
             assert ("CAMPUS_SCHOOL_BACKUP_KEY" in env) == (service == "backup")
-            assert bool(env.get("CAMPUS_AI_API_KEY")) == (service == "api")
+            for prefix in ("", "A_", "B_", "C_"):
+                assert bool(env.get("CAMPUS_AI_" + prefix + "API_KEY")) == (service == "api")
             if service != "web":
                 assert not school[service].get("ports")
                 assert env["CAMPUS_SCHOOL_DB_TLS"] == tls
@@ -61,7 +63,8 @@ def config(compose):
     assert {v["target"]: v.get("read_only", False) for v in restore["volumes"]} == {"/backups": True, "/recovery": False}
     demo = load("demo")["api"]["environment"]
     assert demo["CAMPUS_ENV"] == "demo" and not any(k.startswith("CAMPUS_SCHOOL") for k in demo)
-    assert not any("CAMPUS_AI_API_KEY" in e for e in (demo, restore["environment"]))
+    assert not any(k.startswith("CAMPUS_AI_") and k.endswith("API_KEY")
+                   for e in (demo, restore["environment"]) for k in e)
     print("PASS compose school, private CA, demo, job credentials, model isolation, restore isolation")
 
 
@@ -103,7 +106,7 @@ def run_live(compose, execute, env):
         school("exec", "-T", "api", "python3", "-B", "-c", PROBE, data=env["CAMPUS_SCHOOL_INITIAL_PASSWORD"])
         print("PASS proxy, login, service health, queues, offline Paddle inference")
         result = json.loads(job("backup", "backup"))
-        assert result["counts"]["objects"] >= 103
+        assert result["counts"]["objects"] >= 109 and result["counts"]["migrationVersion"] >= 37
         saved = json.loads(job("backup", "verify", result["id"]))
         assert saved["hash"] == result["hash"]
         restored = json.loads(compose("restore", args=["run", "--rm", "-T", "restore", "restore", result["id"]]))
@@ -133,6 +136,8 @@ assert status['mode']=='school' and not status['rulesReady']
 token=call('auth/login',dict(username='school_admin',password=sys.stdin.read()))['token']
 health=call('admin/runtime-health',token=token)
 assert health['status']=='ok' and len(health['queues'])==4
+quality=call('admin/models/quality',token=token)
+assert quality['dataset']['digest'] and len(quality['dataset']['samples'])>=8 and not quality['runs']
 img=Image.new('RGB',(640,128),'white')
 ImageDraw.Draw(img).text((20,24),'TOTAL 12345',fill='black',font_size=48)
 buf=io.BytesIO()

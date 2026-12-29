@@ -1,8 +1,8 @@
 // Shared pilot-only helpers. Never follow redirects or log a user token.
 const fs=require('node:fs'),assert=require('node:assert/strict')
 const release=process.env.CAMPUS_RELEASE_QA==='1'
-if(release)assert.equal(process.env.CAMPUS_PORT,'18180','Release QA must use the isolated API')
-const api='http://127.0.0.1:'+(release?18180:8080)+'/api/v1/'
+if(release)assert.ok(['18180','18181'].includes(process.env.CAMPUS_PORT),'Release QA must use the isolated API')
+const api='http://127.0.0.1:'+(release?process.env.CAMPUS_PORT:8080)+'/api/v1/'
 const resultsDir='.local/verification/'+(release?'release/scenarios/':'')
 const accountFile=release?'.local/verification/release/pilot/.local/campus-accounts.txt':'.local/campus-accounts.txt'
 const clientOrigin=mobile=>'http://127.0.0.1:'+((release?15173:5173)+Number(mobile))+'/'

@@ -1,0 +1,35 @@
+package cn.campus.office.platform;
+
+import java.math.BigDecimal;
+import java.time.YearMonth;
+import java.util.*;
+import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.*;
+
+class ModelCenterTest {
+    @Test void exactCostFromRatesAndBudgetEdge() {
+        var p=new ModelSettings.Provider("default","合成","fixture",true,120,360);
+        assertEquals("0.000204",ModelMeter.yuan(BigDecimal.valueOf(ModelMeter.cost(p,137,11))));
+        assertEquals("0.00000001",ModelMeter.yuan(BigDecimal.ONE));
+        assertEquals("0",ModelMeter.yuan(BigDecimal.ZERO));
+        assertThrows(IllegalArgumentException.class,()->ModelMeter.cost(p,16385,1));
+        assertThrows(IllegalArgumentException.class,()->ModelMeter.cost(p,1,513));
+        var meter=new ModelMeter.Balance(BigDecimal.valueOf(600000),BigDecimal.valueOf(399999));
+        assertTrue(meter.accepts(1L,1));
+        assertFalse(meter.accepts(1L,2));
+        assertFalse(meter.accepts(0L,0));
+        assertTrue(meter.accepts(null,100000000L));
+    }
+    @Test void noFloatingMoneyOrUnknownReportScopes() {
+        for(Object n:List.of(0.01,"10",true,-1,100000001L)) assertThrows(OfficeError.class,()->ModelSettings.integer(n));
+        assertEquals(100000000,ModelSettings.integer(100000000));
+        assertEquals(YearMonth.of(2028,2),ModelReport.month("2028-02"));
+        for(String month:List.of("2026-00","2026-13","2026-1","0000-01","2026-01-01"))
+            assertThrows(OfficeError.class,()->ModelReport.month(month));
+    }
+    @Test void onlyCurrentSchoolSuperAdminCanManageConnections() {
+        for(String role:List.of("administrator","finance","teacher","school_leader","vendor"))
+            assertThrows(OfficeError.class,()->ModelSettings.requireAdmin(new OfficeStore.Account(1,"a","b",1,"u",List.of(role),true)));
+        assertThrows(OfficeError.class,()->ModelSettings.requireAdmin(new OfficeStore.Account(1,"a","b",1,"u",List.of("super_admin"),false)));
+    }
+}

@@ -50,12 +50,14 @@ test('数据表结构完整：表名唯一、全部使用 InnoDB，且每张表�
 });
 
 test('数据引用完整性：全部 FOREIGN KEY 指向已定义数据表，无跨库悬空引用', () => {
-  const references = [...allSql.matchAll(/\bREFERENCES\s+`?([A-Za-z0-9_]+)`?/gi)].map(match => match[1]);
+  // A full-line migration comment may discuss references without declaring any.
+  const ddl = allSql.replace(/^[ \t]*--[^\r\n]*/gm, '');
+  const references = [...ddl.matchAll(/\bREFERENCES\s+`?([A-Za-z0-9_]+)`?/gi)].map(match => match[1]);
   assert.ok(references.length >= 100, `foreign key baseline too small: ${references.length}`);
   const unresolved = [...new Set(references)].filter(name => !tableNames.has(name));
   assert.deepEqual(unresolved, [], `foreign keys reference unknown tables: ${unresolved.join(', ')}`);
-  const declaredForeignKeys = [...allSql.matchAll(/\bFOREIGN KEY\b/gi)].length;
-  assert.ok(declaredForeignKeys >= references.length, 'some foreign keys do not declare a reference target');
+  const declaredForeignKeys = [...ddl.matchAll(/\bFOREIGN KEY\b/gi)].length;
+  assert.equal(declaredForeignKeys, references.length, 'each foreign key must declare one reference target');
 });
 
 test('数据迁移安全：无破坏性 DDL/外部文件导入，回填语句必须带查询与条件', () => {

@@ -152,6 +152,39 @@ class OpenAiCampusProviderTest {
         assertFalse(log.getAll().contains(DUMMY));
     }
 
+    @Test void verifiedUsageSurvivesBadAdviceButStillTripsTheCircuit() {
+        String ok = envelope(OUTPUT);
+        var paid = new CampusAiGateway.Result(INVALID, Map.of(), 137, 11);
+        for (String response : List.of(ok.replace("stop", "length"), ok.replace("stop", "content_filter"),
+                ok.replace("\"role\"", "\"tool_calls\":[{}],\"role\""),
+                envelope("{"), envelope(OUTPUT.replace("VERIFY_AMOUNT", "CHECK_DUPLICATE")),
+                envelope(OUTPUT.replace("AMOUNT", "BUDGET")), envelope(OUTPUT.replace("VERIFY_AMOUNT", "APPROVE")))) {
+            var result = gateway(r -> reply(200, response)).suggest(BILL);
+            assertEquals(paid, result);
+            assertEquals("rule", result.source());
+        }
+        var gateway = gateway(r -> reply(200, envelope("{}")));
+        for (int i = 0; i < 3; i++) assertEquals(paid, gateway.suggest(BILL));
+        assertFalse(gateway.available());
+        assertEquals(new CampusAiGateway.Result(BUSY, Map.of(), 0, 0), gateway.suggest(BILL));
+    }
+
+    @Test void invalidEnvelopesAndUnverifiedUsageAreNeverBilled() {
+        String bad = envelope("{");
+        var free = new CampusAiGateway.Result(INVALID, Map.of(), 0, 0);
+        for (String response : List.of(bad + "{}", bad.replace("assistant", "user"), bad.replace("stop", "unknown"),
+                bad.replace("\"choices\"", "\"error\":{},\"choices\""),
+                bad.replace("137", "0"), bad.replace("137", "137.0"), bad.replace("137", "\"137\""),
+                bad.replace("137", "16385").replace("148", "16396"),
+                bad.replace(":11", ":513").replace("148", "650"), bad.replace("148", "149"),
+                bad.replace("137", "137,\"prompt_tokens\":137"), bad.replace("usage", "other"))) {
+            assertEquals(free, gateway(r -> reply(200, response)).suggest(BILL));
+        }
+        assertEquals(free, gateway(r -> reply(403, bad)).suggest(BILL));
+        assertEquals(new CampusAiGateway.Result(UNAVAILABLE, Map.of(), 0, 0),
+                gateway(r -> reply(503, bad)).suggest(BILL));
+    }
+
     @Test void transportFailuresAreNotRetriedAndThrottleImmediately() {
         var attempts = new AtomicInteger();
         var gateway = gateway(r -> { attempts.incrementAndGet(); return reply(429, DUMMY); });

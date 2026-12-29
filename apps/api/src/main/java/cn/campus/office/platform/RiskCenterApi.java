@@ -25,7 +25,9 @@ class RiskCenterApi {
     private final ObjectMapper mapper;
     private static final int BATCH=64;
     private final JointReports jointReports;
-    RiskCenterApi(OfficeStore store,RiskCenterReports reports,ObjectMapper mapper,JointReports jointReports) {
+    private final QualitySamples samples;
+    RiskCenterApi(OfficeStore store,RiskCenterReports reports,ObjectMapper mapper,JointReports jointReports,QualitySamples samples) {
+        this.samples=samples;
         this.jointReports=jointReports;
         this.store=store;
         jdbc=new NamedParameterJdbcTemplate(store.db);
@@ -84,6 +86,8 @@ class RiskCenterApi {
             """,row.revisionId(),key,change.baseId(),change.action(),change.note(),actor.id(),actor.name(),
             mapper.writeValueAsString(current.original));
         store.audit(actor.id(),"risk_feedback_"+change.action(),store.insertedId());
+        if(Set.of("correct","dismiss").contains(change.action()))
+            samples.collect(actor.id(),()->List.of(QualitySamples.risk(row.kind(),row.code(),row.level())));
         return find(actor,key,null).detail;
     }
 

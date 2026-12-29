@@ -10,7 +10,7 @@ import { compiledClient, compiledMeetingScan } from '../apps/miniapp/scripts/com
 
 const [mode] = process.argv.slice(2)
 assert.equal(process.env.CAMPUS_RELEASE_QA, '1')
-assert.equal(process.env.CAMPUS_PORT, '18180')
+assert.equal(pilot.api,'http://127.0.0.1:'+process.env.CAMPUS_PORT+'/api/v1/')
 assert.ok(mode === 'run' || mode === 'verify')
 assert.equal((await pilot.request(null,'status')).mode,'local')
 const marker = pilot.resultsDir + 'mobile-admin.json'

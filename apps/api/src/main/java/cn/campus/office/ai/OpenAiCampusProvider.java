@@ -11,6 +11,10 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.EnumMap;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.RejectedExecutionException;
@@ -27,6 +31,9 @@ import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
+import static cn.campus.office.ai.CampusAiGateway.MAX_INPUT;
+import static cn.campus.office.ai.CampusAiGateway.MAX_OUTPUT;
+
 /**
  * Port of nexus-ai-kuaiji's structured_chat transport and agent candidate selection.
  * Only server-owned codes leave this process. The provider gets no user instructions.
@@ -34,9 +41,8 @@ import tools.jackson.databind.json.JsonMapper;
 @Service
 @Profile("!demo")
 @ConditionalOnProperty(name = "CAMPUS_AI_ENABLED", havingValue = "1")
-final class OpenAiCampusProvider implements CampusAiProvider, AutoCloseable {
+final class OpenAiCampusProvider implements CampusAiProvider.Routed, AutoCloseable {
     private static final int MAX_BYTES = 65536;
-    private static final int MAX_OUTPUT = 512;
     // Final outbound boundary. Unknown codes, even if syntactically safe, may contain
     // user data or come from a stale queue. Keep this list synchronized with local projections.
     private static final Set<String> CODES = Set.of("""
@@ -76,8 +82,7 @@ final class OpenAiCampusProvider implements CampusAiProvider, AutoCloseable {
             仅输出一个 JSON 对象，格式 {"advice":{"输入字段名":"该字段的候选代码"}}。覆盖输入字段，不输出其他键、解释、原文或 Markdown。
             """;
 
-    private final Settings settings;
-    private final ModelCallLimit limit;
+    private final Map<String, Settings> pool;
     private final HttpClient client;
     private final Transport transport;
 
@@ -87,9 +92,15 @@ final class OpenAiCampusProvider implements CampusAiProvider, AutoCloseable {
     }
 
     OpenAiCampusProvider(Environment env, Transport alternative, LongSupplier clock) {
-        settings = Settings.read(env);
-        limit = new ModelCallLimit(settings == null ? 0 : settings.perMinute, clock);
-        client = settings != null && alternative == null ? HttpClient.newBuilder()
+        var entries = new HashMap<String, Settings>();
+        for (String code : CampusAiGateway.SLOTS) {
+            var settings = Settings.read(env, code, clock);
+            if (settings != null) entries.put(code, settings);
+        }
+        // All routes share one HTTP connection pool. Limits stay with the credential slot
+        // across model selection, probes, and retries.
+        pool = Map.copyOf(entries);
+        client = !pool.isEmpty() && alternative == null ? HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(5)).followRedirects(HttpClient.Redirect.NEVER)
                 .proxy(HttpClient.Builder.NO_PROXY).build() : null;
         transport = alternative == null ? this::send : alternative;
@@ -100,40 +111,71 @@ final class OpenAiCampusProvider implements CampusAiProvider, AutoCloseable {
     // Do not use a record here. A generated toString would disclose the runtime credential.
     private static final class Settings {
         final URI endpoint;
-        final String key, model;
-        final int perMinute;
+        final String key;
+        final List<String> models;
+        final ModelCallLimit limit;
 
-        private Settings(URI endpoint, String key, String model, int perMinute) {
+        private Settings(URI endpoint, String key, List<String> models, ModelCallLimit limit) {
             this.endpoint = endpoint;
             this.key = key;
-            this.model = model;
-            this.perMinute = perMinute;
+            this.models = models;
+            this.limit = limit;
         }
 
-        static Settings read(Environment env) {
+        String resolve(String model) {
+            if (model == null || model.isEmpty()) return models.getFirst();
+            return models.contains(model) ? model : null;
+        }
+
+        // nexus-ai-command's model allow-list and the accounting agent's pinned endpoints:
+        // administrator input only selects a slot and a model, never an environment key or URL.
+        static Settings read(Environment env, String code, LongSupplier clock) {
             try {
                 if (!"1".equals(env.getProperty("CAMPUS_AI_ENABLED")) || env.matchesProfiles("demo")) return null;
-                String key = env.getProperty("CAMPUS_AI_API_KEY", "");
-                String model = env.getProperty("CAMPUS_AI_CHAT_MODEL", "");
-                String base = env.getProperty("CAMPUS_AI_BASE_URL", "").replaceFirst("/$", "");
+                String prefix = code.equals("default") ? "CAMPUS_AI_" : "CAMPUS_AI_" + code.toUpperCase(Locale.ROOT) + "_";
+                String key = env.getProperty(prefix + "API_KEY", "");
+                String model = env.getProperty(prefix + "CHAT_MODEL", "");
+                String base = env.getProperty(prefix + "BASE_URL", "").replaceFirst("/$", "");
+                String extra = env.getProperty(prefix + "MODELS", "");
                 String rpm = env.getProperty("CAMPUS_AI_REQUESTS_PER_MINUTE", "30");
-                if (!key.matches("[!-~]{1,2048}") || !model.matches("[A-Za-z0-9][A-Za-z0-9_./:-]{0,127}")
+                if (!key.matches("[!-~]{1,2048}") || extra.length() > 8192
                         || !rpm.matches("[1-9][0-9]{0,2}") || Integer.parseInt(rpm) > 600
                         || base.length() > 512) return null;
+                var models = new LinkedHashSet<String>();
+                models.add(model);
+                if (!extra.isBlank()) for (String item : extra.split(",", -1)) models.add(item.strip());
+                if (models.size() > 32 || models.stream().anyMatch(id ->
+                        !id.matches("[A-Za-z0-9][A-Za-z0-9_./:-]{0,127}") || id.contains("://") || id.equals(key)))
+                    return null;
                 URI uri = URI.create(base);
                 if (!"https".equals(uri.getScheme()) || uri.getHost() == null || uri.getRawUserInfo() != null
                         || uri.getPort() == 0 || uri.getPort() > 65535 || uri.getRawAuthority().endsWith(":")
                         || uri.getRawQuery() != null || uri.getRawFragment() != null
                         || !uri.getRawPath().matches("(/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*")
                         || base.endsWith("/chat/completions")) return null;
-                return new Settings(URI.create(base + "/chat/completions"), key, model, Integer.parseInt(rpm));
+                return new Settings(URI.create(base + "/chat/completions"), key, List.copyOf(models),
+                        new ModelCallLimit(Integer.parseInt(rpm), clock));
             } catch (RuntimeException malformed) {
                 return null;
             }
         }
     }
 
-    @Override public boolean available() { return settings != null && limit.available(); }
+    @Override public CampusAiGateway.Slot slot(String code) {
+        var settings = pool.get(code);
+        return settings == null ? new CampusAiGateway.Slot(code, "", "", false)
+                : new CampusAiGateway.Slot(code, settings.endpoint.getHost(), settings.models.getFirst(), true);
+    }
+
+    @Override public List<String> models(String code) {
+        var settings = pool.get(code);
+        return settings == null ? List.of() : settings.models;
+    }
+
+    @Override public boolean available(String code, String model) {
+        var settings = pool.get(code);
+        return settings != null && settings.resolve(model) != null && settings.limit.available();
+    }
 
     @FunctionalInterface
     interface Transport {
@@ -149,29 +191,32 @@ final class OpenAiCampusProvider implements CampusAiProvider, AutoCloseable {
                 headers.firstValue("content-type").orElse(""), response.body());
     }
 
-    private byte[] payload(Request request) {
+    private byte[] payload(Request request, String model) {
         var candidates = new EnumMap<Field, Object>(Field.class);
         for (var field : request.facts().keySet()) {
             candidates.put(field, Arrays.stream(Advice.values()).filter(a -> request.allows(field, a)).toList());
         }
         String content = JSON.writeValueAsString(Map.of("task", request.task(), "facts", request.facts(),
                 "signals", request.signals(), "candidates", candidates));
-        return JSON.writeValueAsBytes(Map.of("model", settings.model, "stream", false, "store", false,
+        return JSON.writeValueAsBytes(Map.of("model", model, "stream", false, "store", false,
                 "max_tokens", MAX_OUTPUT, "response_format", Map.of("type", "json_object"),
                 "messages", java.util.List.of(Map.of("role", "system", "content", INSTRUCTIONS),
                         Map.of("role", "user", "content", content))));
     }
 
-    @Override public Proposal suggest(Request request, Duration timeout) throws IOException, InterruptedException {
+    @Override public Proposal suggest(String code, String model, Request request, Duration timeout)
+            throws IOException, InterruptedException {
+        var settings = pool.get(code);
         if (settings == null) throw new IOException();
-        if (!acceptsSignals(request)) return null;
-        byte[] payload = payload(request);
+        String selected = settings.resolve(model);
+        if (selected == null || !acceptsSignals(request)) return null;
+        byte[] payload = payload(request, selected);
         if (payload.length > 16384) return null;
         var outbound = HttpRequest.newBuilder(settings.endpoint).timeout(timeout)
                 .header("Accept", "application/json").header("Accept-Encoding", "identity")
                 .header("Authorization", "Bearer " + settings.key).header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofByteArray(payload)).build();
-        long ticket = limit.acquire();
+        long ticket = settings.limit.acquire();
         boolean success = false, throttled = false;
         try {
             var response = transport.post(outbound);
@@ -189,7 +234,7 @@ final class OpenAiCampusProvider implements CampusAiProvider, AutoCloseable {
             success = proposal != null;
             return proposal;
         } finally {
-            limit.finish(ticket, success, throttled);
+            settings.limit.finish(ticket, success, throttled);
         }
     }
 
@@ -199,24 +244,39 @@ final class OpenAiCampusProvider implements CampusAiProvider, AutoCloseable {
         return value.asInt();
     }
 
-    // The provider envelope may contain metadata. Only the exact local schema can reach the caller.
-    private static Proposal parse(Request request, byte[] body) {
+    // Meter only an intact, single-choice completion envelope. Its usage is independent
+    // of whether the generated content is safe to show.
+    private static Proposal parse(Request request, byte[] body) throws InvalidAdvice {
+        int input, output;
+        JsonNode message;
+        String finish;
         try {
             var text = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(body));
             var envelope = JSON.readTree(text.toString());
             var choices = envelope.path("choices");
             if (envelope.hasNonNull("error") || !choices.isArray() || choices.size() != 1) return null;
             var choice = choices.get(0);
-            var message = choice.path("message");
-            if (!"stop".equals(choice.path("finish_reason").asString(""))
-                    || !"assistant".equals(message.path("role").asString(""))
-                    || message.hasNonNull("tool_calls") || message.hasNonNull("function_call")
-                    || message.hasNonNull("refusal") || !message.path("content").isString()) return null;
+            finish = choice.path("finish_reason").asString("");
+            message = choice.path("message");
+            if (!Set.of("stop", "length", "content_filter", "tool_calls", "function_call").contains(finish)
+                    || !"assistant".equals(message.path("role").asString(""))) return null;
             var tokens = envelope.path("usage");
-            int input = usage(tokens.path("prompt_tokens"), 16384);
-            int output = usage(tokens.path("completion_tokens"), MAX_OUTPUT);
-            if (tokens.has("total_tokens") && usage(tokens.get("total_tokens"), 16384 + MAX_OUTPUT) != input + output)
+            input = usage(tokens.path("prompt_tokens"), MAX_INPUT);
+            output = usage(tokens.path("completion_tokens"), MAX_OUTPUT);
+            if (tokens.has("total_tokens") && usage(tokens.get("total_tokens"), MAX_INPUT + MAX_OUTPUT) != input + output)
                 return null;
+        } catch (RuntimeException | CharacterCodingException malformed) {
+            return null;
+        }
+        var advice = "stop".equals(finish) ? actions(request, message) : null;
+        if (advice == null) throw new InvalidAdvice(input, output);
+        return new Proposal(advice, input, output);
+    }
+
+    private static Map<Field, Advice> actions(Request request, JsonNode message) {
+        try {
+            if (message.hasNonNull("tool_calls") || message.hasNonNull("function_call")
+                    || message.hasNonNull("refusal") || !message.path("content").isString()) return null;
             var data = JSON.readTree(message.get("content").asString());
             var choicesByField = data.path("advice");
             if (!data.isObject() || data.size() != 1 || !choicesByField.isObject()
@@ -229,8 +289,8 @@ final class OpenAiCampusProvider implements CampusAiProvider, AutoCloseable {
                 if (!request.allows(field, action)) return null;
                 advice.put(field, action);
             }
-            return new Proposal(advice, input, output);
-        } catch (RuntimeException | CharacterCodingException malformed) {
+            return advice;
+        } catch (RuntimeException malformed) {
             // Jackson and provider diagnostics can contain the rejected document. Never relay them.
             return null;
         }

@@ -5,7 +5,7 @@ const {chromium}=require(fs.existsSync(runtime)?runtime:'playwright')
 let browser,step='input',failure=''
 async function main(){
   const {id,token,port,receiptId,invoiceId,contractId,approve=false,late=false,head=false,h5Port=5174}=JSON.parse(fs.readFileSync(0,'utf8'))
-  assert.ok(Number.isSafeInteger(port)&&port>1024&&port<=65535&&![5173,5174,8080,15173,15174,18180].includes(port))
+  assert.ok(Number.isSafeInteger(port)&&port>1024&&port<=65535&&![5173,5174,8080,15173,15174,18180,18181].includes(port))
   assert.equal(Number(process.env.CAMPUS_PORT),port)
   assert.ok(token&&[id,...(late?[]:approve||head?[receiptId]:[invoiceId,contractId,receiptId])].every(n=>Number.isSafeInteger(n)&&n>0))
   assert.ok([5174,15174].includes(h5Port))

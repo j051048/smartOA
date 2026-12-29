@@ -58,8 +58,13 @@ class CampusAiGatewayTest {
         assertThrows(UnsupportedOperationException.class, () -> result.advice().clear());
         for (var bad : new Proposal[]{null, new Proposal(Map.of(), 1, 1),
                 new Proposal(Map.of(Field.PARTY, Advice.CONFIRM), 1, 1),
-                new Proposal(HINT, -1, 0), new Proposal(HINT, 1, 16_385)}) {
+                new Proposal(HINT, -1, 0), new Proposal(HINT, 1, 16_385),
+                new Proposal(HINT, 16_385, 1), new Proposal(HINT, 1, 513)}) {
             fallback(INVALID, gateway(enabled(), (r,t) -> bad).suggest(INPUT));
+        }
+        for (var bad : new InvalidAdvice[]{new InvalidAdvice(16_385, 1), new InvalidAdvice(1, 513),
+                new InvalidAdvice(0, 11), new InvalidAdvice(137, -1)}) {
+            fallback(INVALID, gateway(enabled(), (r,t) -> { throw bad; }).suggest(INPUT));
         }
     }
 

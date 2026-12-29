@@ -1,23 +1,25 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, shallowRef, watch } from 'vue'
-import { adviceId, adviceNames, readAdvice, type AdviceRequest, type AdviceView } from '../../../shared/ai-advice'
+import { adviceId, adviceNames, openAdvice, ratings, reasons, type AdviceRequest, type AdviceView } from '../../../shared/ai-advice'
 import { request, currentUser } from '@/api'
 
 const props = defineProps<{ input: AdviceRequest; stamp?: string | number; pages?: number }>()
 const emit = defineEmits<{ page: [value: number] }>()
 const id = computed(() => adviceId(props.input))
 const view = shallowRef<AdviceView>({ busy: false })
-let stop: (() => void) | undefined
+let card: ReturnType<typeof openAdvice> | undefined
 function reset() {
-  stop?.()
+  card?.stop()
+  card = undefined
   view.value = { busy: false }
 }
 watch(() => JSON.stringify([props.input, props.stamp]), reset, { flush: 'sync' })
 onBeforeUnmount(reset)
 function start() {
   const user = currentUser()
-  if (!user || view.value.busy) return
-  stop = readAdvice(props.input, (input, cancel) => request('/ai/advice', input, true, undefined, cancel),
+  if (!user || view.value.busy || view.value.feedback?.saving) return
+  reset()
+  card = openAdvice(props.input, (path, input, cancel) => request('/' + path, input, true, undefined, cancel),
     () => currentUser() === user, state => { view.value = state })
 }
 </script>
@@ -25,7 +27,7 @@ function start() {
 <template>
   <view class="advice-card">
     <view class="advice-head">
-      <button :id="id" class="advice-trigger" hover-class="pressed" :disabled="view.busy" @tap="start">
+      <button :id="id" class="advice-trigger" hover-class="pressed" :disabled="view.busy || view.feedback?.saving" @tap="start">
         {{ adviceNames[input.scene] }}
         <text v-if="view.busy">{{ view.result ? ' · 分析中…' : ' · 读取中…' }}</text>
         <text v-else-if="view.error"> · 重试</text>
@@ -49,6 +51,24 @@ function start() {
         <view v-if="item.action" class="advice-next">{{ item.action }}</view>
       </view>
       <view class="advice-note">仅供参考，请按学校制度核对原件并完成人工复核。</view>
+      <view v-if="view.feedback" class="advice-item">
+        <text class="advice-title">这份模型建议准确吗？</text>
+        <view class="choices">
+          <button v-for="r in ratings" :key="r.code" :class="{ chosen: view.feedback.rating === r.code }"
+            :disabled="view.feedback.saving" @tap="card?.rate(r.code)">{{ r.label }}</button>
+        </view>
+        <view v-if="view.feedback.rating">
+          <text class="advice-note">原因（选填，再点取消）</text>
+          <view class="choices">
+            <button v-for="r in reasons" :key="r.code" :class="{ chosen: view.feedback.reason === r.code }"
+              :disabled="view.feedback.saving" @tap="card?.reason(r.code)">{{ r.label }}</button>
+          </view>
+          <button v-if="view.feedback.changed" class="submit-rating" :disabled="view.feedback.saving"
+            @tap="card?.save()">{{ view.feedback.saving ? '保存中…' : view.result.rating ? '保存修改' : '提交评价' }}</button>
+          <text v-else class="advice-next">评价已保存，可修改。</text>
+          <text v-if="view.feedback.error" class="risk">{{ view.feedback.error }}</text>
+        </view>
+      </view>
     </view>
     <view v-if="view.error" class="advice-note">{{ view.error }}</view>
   </view>
@@ -66,4 +86,8 @@ function start() {
 .advice-next, .advice-source { color: #106862 }
 .advice-source { margin-right: 10rpx; background: #dff2ed; padding: 3rpx 12rpx; border-radius: 24rpx }
 .advice-note { color: #506875; font-size: 24rpx; margin-bottom: 14rpx }
+.choices { display: flex; flex-wrap: wrap; gap: 10rpx; margin: 12rpx 0 }
+.choices button { flex: 1; min-width: 106rpx; white-space: nowrap; border: 1px solid #bddbd4; border-radius: 12rpx; background: white; color: #165751; font-size: 24rpx }
+.choices .chosen { border-color: #14867b; color: #09554f; background: #d8f2eb; font-weight: bold }
+.advice-card .submit-rating { color: white; background: #086864; border-radius: 12rpx; margin-bottom: 10rpx }
 </style>

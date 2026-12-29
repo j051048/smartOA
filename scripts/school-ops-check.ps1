@@ -31,6 +31,7 @@ function Test-SchoolHttps($ExpectedProof) {
         if($proof.digest -cnotmatch '^[a-f0-9]{64}$' -or !$proof.id -or !$proof.previous){throw 'HTTPS self-check failed during archive comparison.'}
         if(!$ExpectedProof){Write-Host 'PASS onboarding, XLSX staff, four named approvers, formal material rules, budget, return and replace, finance review, four signatures and archive print data'}
         Write-Host 'PASS draft replay, single return and archive notices, inbox-only delivery, matching message history'
+        Write-Host 'PASS quality test set, custom receipt signature label and teacher isolation'
         if($settings.ui){Write-Host "PASS Web onboarding, Excel import, department routing and A4 approval PDF. Artifacts in $homePath/.local"}
         Write-Host "PASS HTTPS trust, Web, strict host and origin, roles, upload, read-back ($($proof.bytes) bytes), logout"
         return $proof
@@ -96,7 +97,8 @@ function Test-SchoolRecovery($proof) {
         $counts=$recovered.counts
         if($recovered.hash -cne $saved.hash -or $counts.bytes -ne $proof.bytes -or $counts.uploads -ne 3 -or
             $counts.attachments -ne 4 -or $counts.archives -ne 1 -or $counts.ledger -ne 4 -or
-            $counts.modules -ne 2 -or !$counts.deliverySchema){throw 'Restored SQL or uploaded bytes differ.'}
+            $counts.modules -ne 2 -or !$counts.deliverySchema -or $counts.objects -lt 109 -or
+            $counts.migrationVersion -lt 37){throw 'Restored schema, SQL or uploaded bytes differ.'}
         Write-Host "PASS school backup, wrong school, wrong key and tamper rejection, isolated restore, matching SQL and PDF SHA-256. $($counts.objects) objects, $($saved.protectedBytes) encrypted bytes, $($saved.elapsedSeconds)s backup, $($recovered.elapsedSeconds)s restore."
         $recoveryId=$recovered.RestoreId
         if($recoveryId -cnotmatch '^[0-9a-f]{32}$'){throw 'Invalid school recovery identity.'}

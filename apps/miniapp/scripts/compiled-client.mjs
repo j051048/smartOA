@@ -7,7 +7,7 @@ import { strict as assert } from 'node:assert'
 const port = Number(process.env.CAMPUS_PORT || 8080)
 const build = new URL('../dist/build/mp-weixin/', import.meta.url)
 const releaseQA = process.env.CAMPUS_RELEASE_QA === '1'
-if (releaseQA) assert.equal(port, 18180, '隔离试点只能访问 18180')
+if (releaseQA) assert.ok([18180, 18181].includes(port), '隔离试点只能访问 18180 或 18181')
 const accounts = new URL(releaseQA
   ? '../../../.local/verification/release/pilot/.local/campus-accounts.txt'
   : '../../../.local/campus-accounts.txt', import.meta.url)
