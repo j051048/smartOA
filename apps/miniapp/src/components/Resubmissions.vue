@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { errorText, getResubmissions } from '@/api'
-import { categories, formatCents } from '@/domain'
+import { categoryLabels as category, formatCents } from '@/domain'
 import type { Resubmission } from '@/office'
 
 const props = defineProps<{ claimId: number }>()
@@ -9,7 +9,6 @@ const items = ref<Resubmission[]>()
 const error = ref('')
 const all = ref(false)
 const labels = { kept: '保留', replaced: '替换', added: '新增', removed: '移除', reclassified: '改类' }
-const category = Object.fromEntries(categories.map(c => [c.code, c.label]))
 const shown = computed(() => (all.value ? items.value : items.value?.slice(0, 1))?.map(item => {
   const prev = item.before, next = item.after
   const fields = prev ? [

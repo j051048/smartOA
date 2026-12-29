@@ -7,6 +7,7 @@ import { readDraft, discardDraft } from '@/draft'
 import { changePassword, currentUser, errorText, logout, requireUser } from '@/api'
 import { roleNames, validatePassword } from '@/office'
 import { confirmAction } from '@/routing'
+import { agentAccess } from '@/desk-services'
 
 const { status, busy, summary, error, refresh } = useService()
 const user = ref(currentUser())
@@ -62,9 +63,9 @@ async function exit() {
   saving.value = true
   try {
     await logout()
-    uni.reLaunch({ url: '/pages/login/index' })
+    if (!currentUser()) uni.reLaunch({ url: '/pages/login/index' })
   } catch {
-    uni.reLaunch({ url: '/pages/login/index?offline=1' })
+    if (!currentUser()) uni.reLaunch({ url: '/pages/login/index?offline=1' })
   } finally {
     saving.value = false
   }
@@ -87,6 +88,9 @@ async function exit() {
       </navigator>
       <navigator id="user-wechat" class="between settings" hover-class="pressed" url="/pages/wechat/index">
         <view class="heading">微信绑定与订阅</view><view class="chevron" />
+      </navigator>
+      <navigator v-if="agentAccess(user)" id="user-agents" class="between settings" hover-class="pressed" url="/pages/agents/index">
+        <view class="heading">智能体中心与积分</view><view class="chevron" />
       </navigator>
     </view>
     <view v-if="user.roles.includes('teacher')" class="card">

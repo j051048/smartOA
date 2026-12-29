@@ -34,12 +34,12 @@ test('全部应用按真实岗位授权，维修名册及行政账号不能借�
     assert.deepEqual(results(sections, '扫描'), [])
     assert.deepEqual(results(sections, '经费'), [])
     assert.deepEqual(results(sections, '我的申请'), role === 'administrator' ? ['applications'] : [])
-    assert.deepEqual(results(sections, '食堂'), role === 'administrator' ? ['food'] : [])
+    assert.deepEqual(results(sections, '食堂'), role === 'administrator' ? ['food','purchases'] : [])
     assert.deepEqual(results(sections, '归档查询'), [])
     assert.deepEqual(results(sections, '报修'), ['repairs'])
   }
   assert.deepEqual(results(catalog('vendor').sections, '服务号'), ['repairs'])
-  assert.deepEqual(results(catalog('finance').sections, '发票'), [])
+  assert.deepEqual(results(catalog('finance').sections, '发票'), ['purchases'])
   assert.deepEqual(results(catalog('administrator').sections, '场馆审批'), ['venues'])
 })
 

@@ -5,10 +5,29 @@ const {request,signOut}=require('./pilot-client.cjs')
 const work=user=>request(user,'workbench')
 const list=(user,date)=>request(user,'schedules?from='+date+'&to='+date)
 const teacher='teacher'
+const accounts=[teacher,'other','head','finance','leader','principal','root','admin']
+
+// Keep a private, synthetic task open while the same worker pool serves all eight identities.
+async function concurrentScope(taskId) {
+  const latencies=[]
+  for (let round=0;round<12;round++) {
+    await Promise.all(accounts.map(async(user,index)=>{
+      const identity=(index+round)%3===0
+      const start=performance.now()
+      const result=await request(user,identity?'auth/me':'workbench')
+      latencies.push(performance.now()-start)
+      if(identity)assert.equal(result.username,user)
+      else assert.equal(result.tasks.filter(t=>t.id===taskId).length,user===teacher?1:0,'private task scope '+user)
+    }))
+  }
+  latencies.sort((a,b)=>a-b)
+  const p95=latencies[Math.ceil(latencies.length*0.95)-1].toFixed(1)
+  console.log('PASS concurrent identity and private tasks, 8 sessions,',latencies.length,'reads, p95',p95,'ms')
+}
 async function verify() {
   assert.equal((await request(null,'status')).mode,'local')
   const base=await work(teacher)
-  for(const u of [teacher,'other','head','finance','leader','principal','root','admin']) {
+  for(const u of accounts) {
     const desk=await work(u)
     for(const scope of ['mine','pending']) {
       const allowed=scope==='mine'?[teacher,'other'].includes(u):['finance','head','leader','principal'].includes(u)
@@ -36,6 +55,7 @@ async function verify() {
     assert.equal(s.id,other.id);assert.equal(s.start,input.start);assert.equal(s.date,input.date)
     assert.equal((await work(teacher)).todayCount,base.todayCount+1)
     assert.equal((await work(teacher)).tasks.filter(t=>t.id===s.id).length,1)
+    if(process.env.CAMPUS_RELEASE_QA==='1')await concurrentScope(s.id)
     if(process.env.CAMPUS_SCHEMA_CHECK==='1') {
       const cases=[['ScheduleCreate',data],['Schedule',s],['Workbench',await work(teacher)],['Schedules',await list(teacher,s.date)],
         ['ScheduleEdit',{...input,version:s.version}],['ScheduleChange',{state:'done',version:s.version}],

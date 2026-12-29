@@ -1,8 +1,13 @@
 // Shared pilot-only helpers. Never follow redirects or log a user token.
 const fs=require('node:fs'),assert=require('node:assert/strict')
-const api='http://127.0.0.1:8080/api/v1/'
+const release=process.env.CAMPUS_RELEASE_QA==='1'
+if(release)assert.equal(process.env.CAMPUS_PORT,'18180','Release QA must use the isolated API')
+const api='http://127.0.0.1:'+(release?18180:8080)+'/api/v1/'
+const resultsDir='.local/verification/'+(release?'release/scenarios/':'')
+const accountFile=release?'.local/verification/release/pilot/.local/campus-accounts.txt':'.local/campus-accounts.txt'
+const clientOrigin=mobile=>'http://127.0.0.1:'+((release?15173:5173)+Number(mobile))+'/'
 const session=new Map()
-const localUsers=()=>new Map(fs.readFileSync('.local/campus-accounts.txt','utf8').trim().split(/\r?\n/).map(v=>v.split('\t')))
+const localUsers=()=>new Map(fs.readFileSync(accountFile,'utf8').trim().split(/\r?\n/).map(v=>v.split('\t')))
 async function request(user,route,body,status=200) {
   if(user && !session.has(user)) {
     const {token}=await request(null,'auth/login',{username:user,password:localUsers().get(user)})
@@ -32,4 +37,4 @@ async function sampleBudgetFor(amountCents,send=request) {
   return sampleBudget({getBudgetOptions:()=>send('teacher','budgets/options')},amountCents)
 }
 async function signOut() { for(const user of session.keys()) await request(user,'auth/logout',{}); session.clear() }
-module.exports={request,claim,route,decision,localUsers,signOut,sampleBudgetFor}
+module.exports={request,claim,route,decision,localUsers,signOut,sampleBudgetFor,api,resultsDir,accountFile,clientOrigin}

@@ -1,24 +1,34 @@
 import uni from '@dcloudio/vite-plugin-uni'
 import type { Plugin } from 'vite' with { 'resolution-mode': 'import' }
+import { checkPublicSettings, wechatTarget } from './scripts/device-config'
 
 // 仅修改微信开发者工具的构建配置，保留空配置时的游客模式。
-let appId = ''
+let env: Record<string, string>
+let device = false
 const wechatProject: Plugin = {
   name: 'campus-wechat-project',
   enforce: 'post',
   configResolved(config) {
-    appId = config.env.VITE_CAMPUS_WECHAT_APP_ID?.trim() || ''
+    checkPublicSettings(config.env)
+    env = config.env
+    device = config.mode === 'device'
   },
   generateBundle(_, bundle) {
     const file = bundle['project.config.json']
-    if (!appId || file?.type !== 'asset') return
-    if (!/^wx[a-zA-Z0-9]{16}$/.test(appId)) this.error('请检查 VITE_CAMPUS_WECHAT_APP_ID 的格式。')
+    if (file?.type !== 'asset') {
+      if (device) this.error('未生成微信工程配置，请检查构建目标。')
+      return
+    }
+    const target = wechatTarget(env.VITE_CAMPUS_WECHAT_APP_ID, env.VITE_CAMPUS_API_BASE_URL, device)
     const project = JSON.parse(String(file.source))
-    project.appid = appId
+    project.appid = target.appId
+    project.setting.urlCheck = target.device
     file.source = JSON.stringify(project, null, 2)
   },
 }
 
 export default {
+  // Keep nullish coalescing out of builds consumed directly by older WebViews.
+  build: { target: 'es2018' },
   plugins: [uni(), wechatProject],
 }

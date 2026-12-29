@@ -2,9 +2,9 @@
 // "verify" only reads the stored example. The private overlapping schedule is always cancelled.
 const fs=require('node:fs'),assert=require('node:assert/strict'),path=require('node:path')
 const {randomUUID}=require('node:crypto')
-const {request,signOut}=require('./pilot-client.cjs')
+const {request,signOut,resultsDir}=require('./pilot-client.cjs')
 process.chdir(path.resolve(__dirname,'..'))
-const dir='.local/verification/leaves',saveFile=dir+'/check.json',mode=process.argv[2]||'verify'
+const dir=resultsDir+'leaves',saveFile=dir+'/check.json',mode=process.argv[2]||'verify'
 const data=fs.existsSync(saveFile)?JSON.parse(fs.readFileSync(saveFile)):{}
 const save=patch=>{Object.assign(data,patch);fs.writeFileSync(saveFile,JSON.stringify(data,null,2))}
 const owner='other',head='otherhead'

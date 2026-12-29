@@ -9,6 +9,7 @@ import { strict as assert } from 'node:assert'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 process.chdir(fileURLToPath(new URL('../',import.meta.url)))
+const apiBuild=process.env.CAMPUS_QA_BUILD==='release'?'.local/verification/release/target':'apps/api/target'
 process.env.CAMPUS_PORT='18080'
 const {compiledClient,sampleBudget}=await import('../apps/miniapp/scripts/compiled-client.mjs')
 const dir='.local/verification/wechat', pilot=dir+'/pilot'
@@ -146,9 +147,10 @@ export async function runWechatPilot(partner){
   const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>!/^CAMPUS_|^SPRING_|^JAVA_TOOL_OPTIONS|^JDK_JAVA_OPTIONS/i.test(k)))
   env.CAMPUS_MYSQL_PASSWORD=cfg.password
   const proc=spawn(resolve('.local/jdk-25.0.5.1+2/bin/java.exe'),[
+    ...(partner?.meals?['-Dcampus.meal.scan-ms=1000']:[]),
     ...(partner?['-Dcampus.isolated-repair-partner=true','-Dcampus.repair.test-seconds=4','-Dcampus.repair.scan-ms=1000']:[]),
-    '-Dloader.path='+resolve('apps/api/target/test-classes'),'-Dloader.main=cn.campus.office.platform.WxPilot',
-    '-cp',resolve('apps/api/target/campus-api.jar'),'org.springframework.boot.loader.launch.PropertiesLauncher'
+    '-Dloader.path='+resolve(apiBuild,'test-classes'),'-Dloader.main=cn.campus.office.platform.WxPilot',
+    '-cp',resolve(apiBuild,'campus-api.jar'),'org.springframework.boot.loader.launch.PropertiesLauncher'
   ],{windowsHide:true,env,cwd:pilot,stdio:['ignore',log,log]})
   try{
     await ready(proc)
@@ -164,6 +166,9 @@ export async function runWechatPilot(partner){
 if(resolve(process.argv[1])===fileURLToPath(import.meta.url))runWechatPilot().catch(err=>{
   console.error(err.message,err.stack?.split('\n').filter(l=>l.includes('wechat-check.mjs')).slice(0,3));process.exitCode=1})
 async function workflows(){
+  const overviewBefore=await call('root','admin/wechat/overview')
+  const expected=new Set(['leave','repair','booking','meeting','announcement','claim'])
+  const delivered=new Map()
   const tag=key().slice(0,7)
   const today=(await call('teacher','workbench')).today
   const day=n=>new Date(Date.parse(today+'T12:00:00Z')+n*86400000).toISOString().slice(0,10)
@@ -176,6 +181,7 @@ async function workflows(){
         const sent=results.filter(r=>r.id===item.id && r.result===0)
         assert.equal(sent.length,delivery==='sent'?1:0)
         if(sent.length){
+          delivered.set(item.id,module)
           assert.equal(sent[0].recipient,identity(u))
           assert.equal(sent[0].template,'pilot_'+kind)
         }
@@ -267,6 +273,21 @@ async function workflows(){
   assert.equal(await remaining('teacher','progress'),0)
   console.log('PASS repeat submit, four distinct approvers, four progress updates including archive')
 
+  // A newly initialized school may not have a published budget. Never publish one to send a reminder.
+  if(form.projectCode) {
+    expected.add('purchase')
+    await grant('head')
+    await grant('teacher','progress')
+    const order=await api.createPurchase({requestId:key(),title:'采购'+tag,supplier:'模拟供应商',
+      amountCents:36700,reason:'隐私标记',...await sampleBudget(api,36700)})
+    const pending=await find('head','purchase',order.id,'todo')
+    assert.ok(pending.openable)
+    await action('head','purchases',order,'reject')
+    await find('teacher','purchase',order.id,'progress')
+    assert.ok(!(await call('head','messages/'+pending.id+'/read',{})).openable)
+    console.log('PASS purchase approval reminder, rejection progress and expired link')
+  }
+
   await grant('other');await grant('other')
   scenarios.set(identity('other'),[43101,'unknown'])
   const denied=await announcement('other')
@@ -281,6 +302,8 @@ async function workflows(){
   const pair=(await call('other','messages')).items.filter(m=>m.module==='announcement' && [x.id,y.id].includes(m.objectId))
   assert.equal(pair.length,2)
   assert.equal(pair.filter(m=>m.delivery==='sent').length,1)
+  const winner=pair.find(m=>m.delivery==='sent')
+  await find('other','announcement',winner.objectId,'todo')
   assert.equal(results.filter(r=>r.id===unknown.id).length,1)
   assert.ok(!transportFault)
   // A confirmed transient failure is safe to retry, unless already read or disabled.
@@ -296,9 +319,14 @@ async function workflows(){
   }
   assert.ok(!transportFault)
   const overview=await call('root','admin/wechat/overview')
-  assert.equal(overview.modules.filter(m=>m.sent>0).length,6)
+  assert.deepEqual(new Set(delivered.values()),expected)
+  for(const module of expected) {
+    const before=overviewBefore.modules.find(m=>m.module===module)?.sent??0
+    const current=overview.modules.find(m=>m.module===module)?.sent
+    assert.equal(current-before,[...delivered.values()].filter(name=>name===module).length,module+' send count')
+  }
   assert.ok(overview.counts.unknown && overview.counts.failed && overview.counts.inbox)
-  console.log('PASS refusal, uncertain outcome without replay, one grant under contention, read/disable cancels retry, six-module overview')
+  console.log('PASS refusal, uncertain outcome without replay, contention, read/disable cancels retry, verified module deltas',expected.size)
   if(process.argv.includes('--ui'))execFileSync(process.execPath,['scripts/wechat-ui.cjs'],{stdio:'inherit',windowsHide:true,timeout:100000})
   await wx('teacher','/unbind',{password:'wrong'},400)
   await api.unbindWechat(passes.get('teacher'))

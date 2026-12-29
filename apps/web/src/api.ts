@@ -51,8 +51,11 @@ async function send(path: string, body?: object, method = body ? 'POST' : 'GET',
 }
 
 export async function request<T>(path: string, body?: object, method?: 'PUT' | 'POST', signal?: AbortSignal): Promise<T> {
+  const session = token
   const response = await send(path, body, method, signal)
   const data = await response.json().catch(() => null)
+  // The response body can finish streaming after logout or an account switch.
+  if (path !== 'auth/logout' && session !== token) throw new ApiError('登录状态已改变，请重新加载。')
   if (data === null) throw new ApiError('本地服务响应无效。', true)
   return data
 }

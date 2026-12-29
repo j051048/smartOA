@@ -8,7 +8,7 @@ import Resubmissions from '@/components/Resubmissions.vue'
 import ContractResults from '@/components/ContractResults.vue'
 import { currentUser, decide, errorText, getClaim, getContracts, getFinanceClearance, requireUser } from '@/api'
 import { canSeeOriginal, needsReview, type ContractReport } from '@/contracts'
-import { categories, formatCents } from '@/domain'
+import { categoryLabels, formatCents } from '@/domain'
 import { fundingLabels } from '@/budget'
 import { clearanceMode, clearanceNotice, localTime, stages, statusText, type Claim, type Decision } from '@/office'
 import { confirmAction, openClaims } from '@/routing'
@@ -29,7 +29,6 @@ const clearanceError = ref(false)
 const approvalBlocked = computed(() => reviewPending.value || clearanceLoading.value || clearance.value?.late === false)
 let clearanceRequest = 0
 let clearanceTimer: ReturnType<typeof setTimeout> | undefined
-const categoryLabels = Object.fromEntries(categories.map(item => [item.code, item.label]))
 let id = 0
 let hidden = false
 let generation = 0

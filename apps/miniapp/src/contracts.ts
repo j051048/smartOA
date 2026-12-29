@@ -68,9 +68,12 @@ export function boxStyle(box: number[]) {
 }
 
 export function pageMarks(doc: ContractDocument, page: number) {
-  return (doc.analysis?.findings ?? []).flatMap(finding =>
-    (finding.evidence ?? []).flatMap(evidence => {
+  const marks = []
+  for (const finding of doc.analysis?.findings ?? []) {
+    for (const evidence of finding.evidence ?? []) {
       const style = evidence.page === page && boxStyle(evidence.box)
-      return style ? [{ finding, evidence, style }] : []
-    }))
+      if (style) marks.push({ finding, evidence, style })
+    }
+  }
+  return marks
 }

@@ -1,12 +1,13 @@
 import { mayReview, permissions, type User } from './office.ts'
 
 // 展示顺序只决定首页的八个位置。全部应用和搜索使用同一份已授权目录。
-export function shortcutOrder(user: User) {
+export function shortcutOrder(user: User, hasAgents = true) {
   const { root, admin, technician, teacher, reviewer } = permissions(user)
   if (technician) return ['repairs', 'todo', 'messages', 'calendar', 'create']
-  if (root) return ['users','approvals','policies','risk','announcements','meetings','venues','repairs']
+  if (root) return ['users','approvals','agents','policies','meals','risk','announcements','meetings','venues','repairs']
   if (admin) return ['announcements','meetings','venues','repairs','food','units','todo','calendar','create']
-  if (teacher) return ['claim','scan','leaves','repairs','venues',reviewer ? 'pending' : 'announcements','meetings','food','drafts']
+  if (teacher) return ['claim','scan','leaves','repairs','venues',reviewer ? 'pending' : 'announcements',
+    ...(hasAgents ? ['agents','food','meetings'] : ['meetings','food']),'drafts']
   if (mayReview(user)) return ['pending','processed','budgets','risk','archive','announcements','meetings','venues']
   if (reviewer) return ['pending','processed','leaves','repairs','food','archive','announcements','meetings','venues','calendar','create']
   return ['todo','calendar','create','messages']
@@ -14,7 +15,7 @@ export function shortcutOrder(user: User) {
 
 export function shortcutsFor<T extends {key: string}>(user: User, apps: T[]) {
   const granted = new Map(apps.map(app => [app.key, app]))
-  return shortcutOrder(user).flatMap(key => {
+  return shortcutOrder(user,granted.has('agents')).flatMap(key => {
     const entry = granted.get(key)
     return entry ? [entry] : []
   }).slice(0, 8)
@@ -23,7 +24,10 @@ export function shortcutsFor<T extends {key: string}>(user: User, apps: T[]) {
 const aliases: Record<string,string> = {
   claim: '经费报销 发起报账 新建报账 一句话填单 智能填单',
   scan: '发票识别 扫票 扫描填单 OCR',
+  agents: 'AI 智能体中心 积分 额度 计费 用量统计 调用记录 退还 智能填单 合同扫描',
   food: '食安 食品安全 餐厅 食堂自查 问题反馈 整改派单 验收 复核 超时催办 统计公示 众小合',
+  meals: '食堂安全 陪餐 排班 调班 陪餐记录 食安 督办 众小合',
+  purchases: '采购 事前申请 预算预占 合同审核 食堂采购 批次对账 到货验收 发票核销 转报账',
   drafts: '草稿箱', progress: '申请进度 在途', notices: '收件箱', announcements: '通知回执',
   calendar: '日历', repairs: '维修', venues: '场地', leaves: '销假',
 }

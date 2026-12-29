@@ -1,11 +1,11 @@
 // Pilot only. run creates two synthetic messages. verify checks them after restart without reading any new notice.
 const fs=require('node:fs'),assert=require('node:assert/strict'),path=require('node:path')
 const {randomUUID}=require('node:crypto')
-const {request,signOut,localUsers}=require('./pilot-client.cjs')
+const {request,signOut,localUsers,resultsDir,clientOrigin}=require('./pilot-client.cjs')
 process.chdir(path.resolve(__dirname,'..'))
 const runtime=path.join(process.env.USERPROFILE||'','.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright')
 const {chromium}=require(fs.existsSync(runtime)?runtime:'playwright')
-const out='.local/verification/announcements',marker=out+'/ui.json',mode=process.argv[2]||'verify'
+const out=resultsDir+'announcements',marker=out+'/ui.json',mode=process.argv[2]||'verify'
 const users=localUsers(),errors=[],data=fs.existsSync(marker)?JSON.parse(fs.readFileSync(marker)):{}
 let b,p,api,step='launch'
 const save=values=>{Object.assign(data,values);fs.writeFileSync(marker,JSON.stringify(data,null,2))}
@@ -13,7 +13,7 @@ const day=(date,delta)=>new Date(Date.parse(date+'T00:00Z')+86400000*delta).toIS
 const row=id=>'[data-announcement-id="'+id+'"]'
 async function login(user,h5=false) {
   if(p)await p.close()
-  const base='http://127.0.0.1:'+(h5?'5174':'5173')+'/'
+  const base=clientOrigin(h5)
   p=await b.newPage(h5?{viewport:{width:408,height:920},deviceScaleFactor:1.5,isMobile:true,hasTouch:true}:{viewport:{width:1490,height:1024}})
   p.setDefaultTimeout(10500)
   p.on('pageerror',e=>errors.push(e.message.slice(0,110)))

@@ -2,6 +2,8 @@
 
 面向经办教师、审批人、行政人员和维修人员的本地试点工程。基于 uni-app CLI、Vue 3、TypeScript 和 Wot UI，使用与 Web 端相同的 Java 服务。编译不依赖上游仓库。
 
+[微信真机兼容性与试点验收](../../contracts/mini-device.md)提供独立的真机构建、产物复检、手机操作清单和证据要求。本机执行 `npm.cmd run build:mp-weixin` 后可运行 `npm.cmd run check:mp-weixin`。真机试点使用 `npm.cmd run build:device` 并导入 `dist/device/mp-weixin`。
+
 ## 报账草稿与跨端续填
 
 1. 教师在工作台点「发起报账 → 上传凭证」。微信可选「拍照上传」「从相册选」或「聊天 PDF」，H5 可选择图片或 PDF。选择后即上传，点击文件名可查看原件。每份最多 5 MiB，合计最多 8 份。
@@ -25,7 +27,7 @@
 - 绑定后，分别点「待办提醒」「业务进度」下的「授权一次」。每次明确允许增加一次校内可用记录，只对后续消息生效。拒绝或停用会清空对应次数。实际发送由微信决定，微信已受理也不表示对方已读。授权失败可检查微信订阅设置，刷新状态后重试。
 - 「我的 → 业务消息」汇集报账、请假、报修、场馆预约、行政通知、会议的提醒，可按未读、待办、进度筛选最近 100 条。点铃铛也可进入。原报账和行政提醒计数保持独立，阅读业务消息不会自动处理待办、确认回执或签到。
 - 微信推送进入 `pages/messages/index?id=消息编号`。无会话时先登录，随后只用消息编号向服务端重新核验收件人与原单权限。无权访问的原单不能跳转。用本人测试消息验证冷启动时，可在开发者工具添加同路径的编译模式，或在 H5 地址后加 `#/pages/messages/index?id=消息编号`。
-- 真机需要与服务端一致的微信小程序 AppID、已配置的合法域名和已选用的订阅模板。在本目录被忽略的 `.env.local` 中设置 `VITE_CAMPUS_WECHAT_APP_ID` 为小程序 AppID，`VITE_CAMPUS_API_BASE_URL` 为 HTTPS 服务根地址（不含 `/api/v1`），重新构建并导入开发者工具。未配置时保持游客 AppID 与本机回环地址。AppSecret 和服务端凭据只配置在后端，严禁放入小程序环境。接口、可用次数与投递状态见[微信接口](../../contracts/wechat.md)。
+- 真机需要与服务端一致的微信小程序 AppID、已配置的合法域名和已选用的订阅模板。在本目录被忽略的 `.env.device.local` 中设置 `VITE_CAMPUS_WECHAT_APP_ID` 为小程序 AppID，`VITE_CAMPUS_API_BASE_URL` 为 HTTPS 服务根地址（不含 `/api/v1`），执行 `npm.cmd run build:device` 后导入开发者工具。缺少配置时真机构建会报错。普通本机构建默认使用游客 AppID 与本机回环地址。AppSecret 和服务端凭据只配置在后端，严禁放入小程序环境。接口、可用次数与投递状态见[微信接口](../../contracts/wechat.md)。
 
 ## 场馆预约
 
@@ -37,6 +39,7 @@
 
 - 工作台「会议签到」查看本人参会安排，支持按名称、编号、地点和发布人搜索。待签到会议同时进入统一待办，到场后打开对应会议，点「扫码签到」扫描发布人正在展示的二维码。
 - 微信仅调用相机。H5 选择二维码图片后在本机识别，不上传图片，识别成功会自动提交当前会议的扫码内容。已过期请向发布人获取最新现场码。签到窗口、准时、迟到和缺席均以服务端为准，详见[会议接口](../../contracts/meetings.md)。
+- 在本目录运行 `node scripts/qr-regression.mjs --compare`，使用安装好的 Web 端生成库、Edge 和 Playwright，离线对比旧读码器和当前实现。样例只在内存中生成，不访问学校服务或外部读码服务。
 
 ## 行政通知与回执
 
@@ -128,7 +131,7 @@ node scripts/contract-accept.mjs corrected-contract.pdf voucher.pdf 1
 
 ## 代码与许可
 
-- 会议与扫码图标沿用同事的《校园OA互动DEMO》。H5 读码复用 [qrcode-reader 1.0.4](licenses/qrcode-reader-Apache-2.0.txt)，Copyright 2011 Lazar Laszlo。
+- 会议与扫码图标沿用同事的《校园OA互动DEMO》。H5 读码使用 [jsQR 1.4.0](licenses/jsQR-Apache-2.0.txt)。[qrcode-reader 1.0.4](licenses/qrcode-reader-Apache-2.0.txt) 仅用于新旧解码器的离线对比测试，Copyright 2011 Lazar Laszlo。
 
 - 参考 [芋道 uni-app 管理端](https://github.com/yudaocode/yudao-ui-admin-uniapp) 的 `src/main.ts`、`pages.config.ts` 和 `src/tabbar/config.ts` 精简应用入口、Wot UI 自动解析和原生标签栏。借用 `src/utils/number.ts` 的十进制分组逻辑适配整数分展示。未引入其账号、租户、后台拦截器和环境配置。[MIT 授权](licenses/yudao-ui-admin-uniapp-MIT.txt)
 - 组件采用 [Wot UI](licenses/wot-ui-MIT.txt)，基础框架采用 [Vue](licenses/vue-MIT.txt) 和 [uni-app](licenses/uni-app-Apache-2.0.txt)。分发时须保留对应版权及许可说明。页面插图与本地标签图标为本模块绘制。

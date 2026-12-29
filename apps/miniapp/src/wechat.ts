@@ -17,6 +17,8 @@ export interface WxStatus extends WxConfig {
 
 export const modules = {
   food: '食堂安全',
+  meal: '陪餐管理',
+  purchase: '采购与对账',
   claim: '报账', leave: '请假', repair: '报修', booking: '场馆预约', announcement: '行政通知', meeting: '会议',
 }
 export const kinds = { todo: '待办提醒', progress: '业务进度' }

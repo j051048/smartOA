@@ -29,7 +29,7 @@ test('打开消息只按服务端允许的业务路由跳转，历史或异常�
   const visited = []
   globalThis.uni = { navigateTo: ({ url }) => visited.push(url) }
   t.after(() => { delete globalThis.uni })
-  const paths = { claim: 'detail', leave: 'leave', repair: 'repair', booking: 'booking', announcement: 'announcement', meeting: 'meeting', food: 'food-item' }
+  const paths = { claim: 'detail', leave: 'leave', repair: 'repair', booking: 'booking', announcement: 'announcement', meeting: 'meeting', food: 'food-item', meal: 'meal', purchase: 'purchase' }
   for (const module of Object.keys(modules)) {
     assert.equal(openMessageTarget({ module, openable: true, objectId: 123 }), true)
     assert.equal(visited.pop(), '/pages/' + paths[module] + '/index?id=123')

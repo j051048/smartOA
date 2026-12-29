@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch]$Offline, [switch]$ApiOnly)
+param([switch]$Offline, [switch]$ApiOnly, [switch]$ReleaseTest)
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot -Parent
 Push-Location -LiteralPath $root
@@ -13,6 +13,8 @@ try {
     } else { (Get-Command mvn.cmd -ErrorAction Stop).Source }
     $opts = @('-B','-ntp','-f','apps/api/pom.xml',"-Dmaven.repo.local=$root\.local\m2")
     if ($Offline) { $opts += '-o' }
+    # Keep the running development server's JAR untouched during a rehearsal.
+    if ($ReleaseTest) { $opts += "-Dcampus.build.directory=$root\.local\verification\release\target" }
     & $maven @opts package
     if ($LASTEXITCODE -ne 0) { throw 'Java build or tests failed' }
     if (!$ApiOnly) {

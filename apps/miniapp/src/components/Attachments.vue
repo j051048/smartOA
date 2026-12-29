@@ -4,10 +4,10 @@ import { downloadAttachment, errorText, uploadAttachment } from '@/api'
 import { requestId, sizeText, type Attachment } from '@/office'
 import type { Requirement } from '@/domain'
 
-declare const wx: { env: { USER_DATA_PATH: string } }
+declare const wx: { env: { USER_DATA_PATH: string }; chooseMedia?: typeof uni.chooseMedia }
 
-const props = defineProps<{ files: Attachment[]; editable?: boolean; disabled?: boolean; rules?: Requirement[]; contractVisible?: boolean; heading?: string; photosOnly?: boolean; optionalPhotos?: boolean; invoiceScan?: boolean }>()
-const limit = computed(() => props.photosOnly ? 4 : 8)
+const props = defineProps<{ files: Attachment[]; editable?: boolean; disabled?: boolean; rules?: Requirement[]; contractVisible?: boolean; heading?: string; photosOnly?: boolean; optionalPhotos?: boolean; invoiceScan?: boolean; single?: boolean; capacity?: number }>()
+const limit = computed(() => props.single ? 1 : props.photosOnly ? 4 : Math.min(8,props.capacity ?? 8))
 const emit = defineEmits<{ change: [files: Attachment[]]; busy: [value: boolean] }>()
 const uploading = ref(false)
 const opening = ref(0)
@@ -79,7 +79,7 @@ async function preview(file: Attachment) {
     // #endif
     // #ifdef MP-WEIXIN
     const fail = () => { error.value = '无法在当前设备打开此凭证。' }
-    if (/\.pdf$/i.test(file.name)) uni.openDocument({ filePath: path, fileType: 'pdf', fail })
+    if (/\.pdf$/i.test(file.name)) uni.openDocument({ filePath: path, fileType: 'pdf', showMenu: false, fail })
     else uni.previewImage({ urls: [path], fail })
     // #endif
   } catch (e) {
@@ -91,7 +91,7 @@ async function preview(file: Attachment) {
 
 async function add(path: string, size: number, name = '', browserFile?: File, material?: Requirement, replace?: number) {
   if (uploading.value || props.disabled || (!replace && props.files.length >= limit.value)) return
-  if (size < 1 || size > 5 * 1024 * 1024) {
+  if (!Number.isSafeInteger(size) || size < 1 || size > 5 * 1024 * 1024) {
     error.value = '凭证不能为空，每份最多 5 MB。'
     return
   }
@@ -165,26 +165,48 @@ function choose(source: 'message' | 'image' | 'camera', material?: Requirement, 
   input.click()
   // #endif
   // #ifdef MP-WEIXIN
-  const fail = (e: { errMsg: string }) => {
-    if (!e.errMsg.includes('cancel')) error.value = '暂时无法选择文件，请检查微信授权后重试。'
+  const fail = (e?: { errMsg?: string }) => {
+    if (!/cancel/i.test(e?.errMsg || '')) error.value = '暂时无法选择文件，请检查微信授权后重试。'
   }
   if (source === 'message') {
+    if (typeof uni.chooseMessageFile !== 'function') {
+      error.value = '当前微信暂不支持选择聊天文件，请更新微信或改用 Web 端。'
+      return
+    }
     uni.chooseMessageFile({
       count: 1, type: 'file', extension: ['pdf', 'PDF'],
       success: ({ tempFiles }) => {
-        const selected = tempFiles[0]
-        if (selected) void add(selected.path, selected.size, selected.name, undefined, material, replace)
+        const selected = tempFiles?.[0]
+        if (!selected?.path || !/\.pdf$/i.test(selected.name)) {
+          error.value = '请从聊天中选择 PDF 文件。'
+          return
+        }
+        void add(selected.path, selected.size, selected.name, undefined, material, replace)
       },
       fail,
     })
   } else {
+    const sourceType: ('camera' | 'album')[] = source === 'camera' ? ['camera']
+      : material || replace || props.photosOnly ? ['camera', 'album'] : ['album']
+    if (typeof wx.chooseMedia === 'function') {
+      wx.chooseMedia({
+        count: 1, mediaType: ['image'], sizeType: ['compressed'], sourceType,
+        success: ({ tempFiles }) => {
+          const file = tempFiles?.[0]
+          if (file?.tempFilePath) void add(file.tempFilePath, file.size, '', undefined, material, replace)
+          else fail()
+        },
+        fail,
+      })
+      return
+    }
     uni.chooseImage({
-      count: 1, sizeType: ['compressed'], sourceType: source === 'camera' ? ['camera']
-        : material || replace || props.photosOnly ? ['camera', 'album'] : ['album'],
+      count: 1, sizeType: ['compressed'], sourceType,
       success: ({ tempFiles, tempFilePaths }) => {
         const file = Array.isArray(tempFiles) ? tempFiles[0] : tempFiles
         const path = Array.isArray(tempFilePaths) ? tempFilePaths[0] : tempFilePaths
         if (path && file) void add(path, file.size, '', undefined, material, replace)
+        else fail()
       },
       fail,
     })
@@ -220,7 +242,7 @@ function remove(id: number) {
       <text class="hint">{{ files.length }}{{ editable ? ' / ' + limit : '' }} {{ photosOnly ? '张' : '份' }}</text>
     </view>
     <view v-if="editable && photosOnly" class="hint tip">{{ optionalPhotos ? '可附最多 4 张' : '上传 1 至 4 张' }} JPG 或 PNG 照片，每张最多 5 MB。</view>
-    <view v-else-if="editable" class="hint tip">每份凭证只选一种材料。支持 PDF、JPG、PNG，每份最多 5 MB。</view>
+    <view v-else-if="editable" class="hint tip">{{ single ? '上传不扣分。' : '每份凭证只选一种材料。' }}支持 PDF、JPG、PNG，每份最多 5 MB。</view>
     <view v-for="file in files" :key="file.id" class="file">
       <view class="row">
         <button :id="'attachment-' + file.id" class="row info" :disabled="restricted(file)" @tap="preview(file)" hover-class="pressed">
@@ -260,7 +282,7 @@ function remove(id: number) {
       <!-- #endif -->
     </view>
     <view v-if="editable && contractRule && !invoiceScan" class="contract-choice">
-      <button class="contract-upload" :disabled="disabled || uploading || contractFull || files.length >= 8"
+      <button class="contract-upload" :disabled="disabled || uploading || contractFull || files.length >= limit"
         hover-class="pressed" @tap="chooseDocument()">{{ contractFull ? '合同已达上限' : '上传合同' }}</button>
       <view class="hint">上传后自动预审合同。请使用完整清晰的原件。</view>
     </view>

@@ -262,6 +262,8 @@ class WxEvents {
         return switch(module) {
             case "claim" -> claimVisible(actor,id,key,todo);
             case "food" -> FoodService.messageVisible(store,actor,id,key,todo);
+            case "meal" -> MealService.messageVisible(store,actor,id,key,todo);
+            case "purchase" -> PurchaseBook.messageVisible(store,actor,id,key,todo);
             case "leave" -> LeaveService.find(store.db,id,false)
                 .filter(item->leaveVisible(item,actor,key,todo))
                 .filter(item->!todo || item.mine(actor) || latest(actor,module,id,key)).isPresent();

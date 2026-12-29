@@ -139,7 +139,8 @@ const claimKinds: [Category, RegExp][] = [
 function claimMoney(text: string) {
   const candidates = []
   let rest = '', cursor = 0
-  for (const match of text.matchAll(/\d+(?:[,，.．]\d+)*/g)) {
+  const amounts = /\d+(?:[,，.．]\d+)*/g
+  for (let match = amounts.exec(text); match; match = amounts.exec(text)) {
     const start = match.index!, end = start + match[0].length
     const before = text.slice(0, start), after = text.slice(end)
     const prefix = before.match(/(?:(?:价税合计|合计|总计|共计|总额|总价|金额|实付|共花费|花费|共)(?:为|是)?\s*[:：]?\s*)?(?:人民币\s*)?[¥￥]?\s*$/)![0]
@@ -239,10 +240,10 @@ export function smartFields(props: SentenceProps, sentence: string, now = Date.n
       if (kinds.length === 1 || /(?:请假|事由|原因)/.test(text)) offer('reason', '请假事由', reason, reason, 500)
     } else {
       const count = new RegExp('(' + numeral + ')\\s*(?:个)?人', 'g')
-      const people = Array.from(text.matchAll(count))
-      if (mode === 'booking' && people.length === 1 && !countRange.test(text)) {
-        const n = numberOf(people[0][1])
-        if (n > 0 && n <= 99999) offer('people', '使用人数', n, people[0][0])
+      const people = count.exec(text)
+      if (mode === 'booking' && people && !count.exec(text) && !countRange.test(text)) {
+        const n = numberOf(people[1])
+        if (n > 0 && n <= 99999) offer('people', '使用人数', n, people[0])
       }
       const parts = split(time.rest.replace(count,'').replace(/(?:预计|共计|共)\s*(?=[，,；;。]|$)/g,''))
       const purpose = /(?:^(?:会议主题|主题|用途|事由)(?:为|是)?|召开|举办|开展|举行|用于|进行|开(?!学|题|幕|班|放)(?=.{1,24}会$))[：:\s]*(.+)$/
@@ -272,5 +273,7 @@ export function smartFields(props: SentenceProps, sentence: string, now = Date.n
 }
 
 export function selectedFields(rows: Suggestion[]): SentenceFields {
-  return Object.fromEntries(rows.filter(r => r.selected).map(r => [r.key, r.value]))
+  const values: Record<string, string | number> = {}
+  for (const row of rows) if (row.selected) values[row.key] = row.value
+  return values
 }

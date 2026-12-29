@@ -6,13 +6,19 @@ import cn.campus.office.platform.OfficeStore.Account;
 import static cn.campus.office.platform.OfficeError.*;
 
 // A duty is scoped to one hall. Ordinary office permissions never imply a food duty.
-record FoodFlow(long owner,long inspector,long worker,String state,Instant due,boolean reminded) {
+record FoodFlow(long owner,long inspector,long worker,String state,Instant due,boolean reminded,
+                long originalWorker,Set<Long> contributors) {
+    FoodFlow(long owner,long inspector,long worker,String state,Instant due,boolean reminded) {
+        this(owner,inspector,worker,state,due,reminded,worker,Set.of());
+    }
     static boolean member(Account a) {
         return a.enabled() && !a.has("super_admin") && !a.repairWorker()
             && (a.has("administrator") || AnnouncementRules.eligible(a));
     }
     boolean overdue(Instant now) { return due!=null && !now.isBefore(due); }
-    boolean independent(long user) { return user!=owner && user!=inspector && user!=worker; }
+    boolean independent(long user) {
+        return user!=owner && user!=inspector && user!=worker && user!=originalWorker && !contributors.contains(user);
+    }
     boolean responsible(long user,String duty) {
         return switch(state) {
             case "triage" -> "inspect".equals(duty);

@@ -12,6 +12,7 @@
   <version>0.1.0-SNAPSHOT</version>
   <properties>
     <java.version>25</java.version>
+    <campus.build.directory>${project.basedir}/target</campus.build.directory>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
   </properties>
   <dependencies>
@@ -44,6 +45,7 @@
     </dependency>
   </dependencies>
   <build>
+    <directory>${campus.build.directory}</directory>
     <finalName>campus-api</finalName>
     <resources>
       <resource><directory>src/main/resources</directory></resource>

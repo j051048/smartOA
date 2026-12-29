@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { samplePdf } from '../apps/miniapp/scripts/sample-pdf.mjs'
 
 process.chdir(fileURLToPath(new URL('../',import.meta.url)))
+const apiBuild=process.env.CAMPUS_QA_BUILD==='release'?'.local/verification/release/target':'apps/api/target'
 process.env.CAMPUS_PORT='18090'
 const {compiledClient,sampleBudget,compiledClaimPhoto}=await import('../apps/miniapp/scripts/compiled-client.mjs')
 const dir='.local/verification/drafts', pilot=dir+'/pilot'
@@ -230,7 +231,7 @@ async function main(){
   const log=openSync(dir+'/api.log','w')
   env.CAMPUS_MYSQL_PASSWORD=cfg.password
   const child=spawn(resolve('.local/jdk-25.0.5.1+2/bin/java.exe'),[
-    '-jar',resolve('apps/api/target/campus-api.jar'),'--spring.profiles.active=local','--server.address=127.0.0.1',
+    '-jar',resolve(apiBuild,'campus-api.jar'),'--spring.profiles.active=local','--server.address=127.0.0.1',
     '--server.port=18090','--campus.risk.port=18010',
     '--spring.datasource.url=jdbc:mysql://127.0.0.1:13326/campus_office?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&sslMode=REQUIRED'
   ],{windowsHide:true,env,cwd:pilot,stdio:['ignore',log,log]})

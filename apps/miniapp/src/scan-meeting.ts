@@ -1,12 +1,8 @@
 // #ifdef H5
-import QR from 'qrcode-reader'
+import jsQR from 'jsqr'
 
 function readImage(data: ImageData): string | undefined {
-  let code: string | undefined
-  const reader = new QR()
-  reader.callback = (error, value) => { if (!error) code = value?.result }
-  reader.decode(data)
-  return code
+  return jsQR(data.data, data.width, data.height)?.data
 }
 
 async function decodeImage(file: File): Promise<string> {
@@ -19,10 +15,10 @@ async function decodeImage(file: File): Promise<string> {
     if (!ctx) throw new Error('浏览器无法读取图片。')
     const longest = Math.max(image.width, image.height)
     // User screenshots may have been scaled by the browser at fractional zoom.
-    for (const size of new Set([450, Math.min(1280, longest), 675])) {
+    for (const size of new Set([Math.min(1280, longest), 450, 675])) {
       const scale = size / longest
-      canvas.width = Math.round(image.width * scale)
-      canvas.height = Math.round(image.height * scale)
+      canvas.width = Math.max(1, Math.round(image.width * scale))
+      canvas.height = Math.max(1, Math.round(image.height * scale))
       ctx.fillStyle = '#fff'
       ctx.fillRect(0, 0, canvas.width, canvas.height)
       ctx.drawImage(image, 0, 0, canvas.width, canvas.height)

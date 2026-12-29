@@ -2,6 +2,9 @@
 export function isInProgress(kind: string, item: object): boolean {
   if (!('state' in item) || typeof item.state !== 'string') return false
   switch (kind) {
+    case 'purchase':
+      return ['pending','contract','review'].includes(item.state)
+        || item.state === 'active' && (!('heldCents' in item) || item.heldCents !== 0)
     case 'food':
       return ['triage', 'rectify', 'verify'].includes(item.state)
     case 'claim':

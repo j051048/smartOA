@@ -1,9 +1,9 @@
 // Local synthetic records only. run creates and settles a single test expense; verify is read-only.
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path')
 const {randomUUID}=require('node:crypto')
-const {request,signOut,decision}=require('./pilot-client.cjs')
+const {request,signOut,decision,resultsDir}=require('./pilot-client.cjs')
 process.chdir(path.resolve(__dirname,'..'))
-const dir='.local/verification/repairs', state=dir+'/pilot.json', mode=process.argv[2]||'verify'
+const dir=resultsDir+'repairs', state=dir+'/pilot.json', mode=process.argv[2]||'verify'
 const data=fs.existsSync(state)?JSON.parse(fs.readFileSync(state)):{}
 const keep=patch=>{ Object.assign(data,patch); fs.writeFileSync(state,JSON.stringify(data,null,2)) }
 const route=id=>'repairs/'+id
@@ -207,6 +207,13 @@ async function main() {
   api=client.compiledClient(name=>fs.readFileSync(dir+'/'+path.basename(name))).api
   await api.login(...client.teacherAccount())
   try {
+    // An isolated release starts with an empty budget. Never publish into the ordinary pilot.
+    if(mode==='run' && process.env.CAMPUS_RELEASE_QA==='1'){
+      const current=await api.getBudgetOptions()
+      if(!current.version)await request('finance','budgets',{year:current.year,baseVersion:0,reason:'隔离试点 · 维修经费',
+        warningPercent:80,limitCents:5000000,units:[{unitId:current.unitId,limitCents:5000000,
+          projects:[{code:'EDU-01',name:'日常维修',limitCents:5000000}]}]})
+    }
     if(mode==='run' && !data.last) {
       fs.mkdirSync(dir,{recursive:true})
       await generate()

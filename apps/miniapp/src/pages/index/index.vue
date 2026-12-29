@@ -4,7 +4,7 @@ import { onHide, onPullDownRefresh, onShow } from '@dcloudio/uni-app'
 import { categories } from '@/domain'
 import { currentUser, errorText, getMe, getWorkbench, requireUser, unreadCount } from '@/api'
 import { canReview, repairRole, roleNames } from '@/office'
-import { foodAccess } from '@/desk-services'
+import { agentAccess, foodAccess } from '@/desk-services'
 import { announcementAlerts } from '@/announcements'
 import { openClaims, openCalendar } from '@/routing'
 import { readDraft } from '@/draft'
@@ -41,6 +41,9 @@ const busy = ref(true)
 const error = ref('')
 const schedules = ref<InstanceType<typeof SchedulePanel>>()
 let sequence = 0
+function openAgents() {
+  uni.navigateTo({ url: '/pages/agents/index' })
+}
 
 async function refresh() {
   const id = ++sequence
@@ -119,6 +122,11 @@ onPullDownRefresh(async () => {
           </button>
           <button id="desk-stat-day" hover-class="pressed" @tap="openCalendar(day)">
             <view class="number">{{ desk.todayCount }}</view>今日日程
+          </button>
+          <button v-if="agentAccess(user)" id="desk-agents" hover-class="pressed" @tap="openAgents">
+            <view v-if="desk.agentWallet" class="number">{{ desk.agentWallet.balance }}</view>
+            <image v-else src="/static/desk-ke.png" mode="aspectFit" />
+            {{ desk.agentWallet ? '可用积分' : '智能体中心' }}
           </button>
         </view>
         <view v-else-if="error" class="error between">
@@ -201,6 +209,8 @@ onPullDownRefresh(async () => {
 .title { font-size: 40rpx; line-height: 1.4; font-weight: 700; margin: 12rpx 0 9rpx; }
 .identity { display: inline-block; vertical-align: middle; font-size: 23rpx; color: #135950; font-weight: 600; padding: 4rpx 15rpx; border-radius: 18rpx; background: #ffffffc9; max-width: 100%; }
 .stats { height: 122rpx; }
+#desk-agents .number { color: #276ba5; font-size: 36rpx; line-height: 53rpx; overflow-wrap: anywhere; }
+#desk-agents image { display: block; margin: auto; width: 64rpx; height: 54rpx; }
 .stats button { position: relative; flex: 1; text-align: center; color: var(--muted); font-size: 24rpx; }
 .stats button + button::before { content: ''; position: absolute; height: 48rpx; left: 0; top: 50%; transform: translateY(-50%); border-left: 1px solid var(--line); }
 .number { font-size: 41rpx; font-weight: 700; color: var(--brand); line-height: 1.3; }

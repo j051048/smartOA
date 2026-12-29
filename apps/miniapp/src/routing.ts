@@ -36,6 +36,13 @@ export function openRepair(id: number) {
 export function openFood(id: number) {
   uni.navigateTo({ url: '/pages/food-item/index?id=' + id })
 }
+export function openPurchase(id: number) {
+  uni.navigateTo({ url: '/pages/purchase/index?id=' + id })
+}
+
+export function openMeal(id: number) {
+  uni.navigateTo({ url: '/pages/meal/index?id=' + id })
+}
 
 export function openLeave(id: number) {
   uni.navigateTo({ url: '/pages/leave/index?id=' + id })
@@ -63,7 +70,7 @@ export function openMessageTarget(message: WxMessage) {
   if (message.openable !== true || !Number.isSafeInteger(message.objectId) || message.objectId <= 0) return false
   const routes = {
     claim: openDetail, leave: openLeave, repair: openRepair, booking: openBooking,
-    announcement: viewAnnouncement, meeting: viewMeeting, food: openFood,
+    announcement: viewAnnouncement, meeting: viewMeeting, food: openFood, meal: openMeal, purchase: openPurchase,
   }
   if (!Object.prototype.hasOwnProperty.call(routes, message.module)) return false
   routes[message.module](message.objectId)

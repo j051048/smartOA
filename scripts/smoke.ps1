@@ -1,6 +1,7 @@
 #requires -Version 7.2
+param([switch]$ReleaseTest)
 $ErrorActionPreference = 'Stop'
-$api = 'http://127.0.0.1:5173/api/v1'
+$api = if ($ReleaseTest) { 'http://127.0.0.1:15173/api/v1' } else { 'http://127.0.0.1:5173/api/v1' }
 $auth = @{}
 $contract = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../contracts/campus-api.openapi.json') -Encoding utf8 | ConvertFrom-Json -AsHashtable
 function Test-CampusRequest([string]$Route, [string]$Body, [int]$Expected = 200) {
@@ -30,6 +31,19 @@ Test-CampusRequest 'food' '{}' 401
 Test-CampusRequest 'food/1' '' 401
 Test-CampusRequest 'food/1/actions' '{}' 401
 Test-CampusRequest 'food/publish' '{}' 401
+Test-CampusRequest 'food/roles' '' 401
+Test-CampusRequest 'food/roles' '{}' 401
+Test-CampusRequest 'meals' '' 401
+Test-CampusRequest 'meals' '{}' 401
+Test-CampusRequest 'meals/1' '' 401
+Test-CampusRequest 'purchases' '' 401
+Test-CampusRequest 'purchases' '{}' 401
+Test-CampusRequest 'purchases/1' '' 401
+Test-CampusRequest 'purchases/1/actions' '{}' 401
+foreach ($path in 'agents','agents/runs/1','agents/usage','admin/agents') { Test-CampusRequest $path '' 401 }
+Test-CampusRequest 'agents/runs' '{}' 401
+Test-CampusRequest 'admin/agents' '{}' 401
+foreach ($action in 'change','cancel','submit','remind') { Test-CampusRequest "meals/1/$action" '{}' 401 }
 Test-CampusRequest 'material-previews' '{}' 401
 Test-CampusRequest 'material-previews/1/corrections' '{}' 401
 Test-CampusRequest 'material-previews/1/pages/1' '' 401
@@ -90,7 +104,7 @@ Test-CampusRequest 'risk/current' '' 401
 Test-CampusRequest 'risk/center' '' 401
 Test-CampusRequest 'claims/archive/export' '{"ids":[1]}' 401
 Test-CampusRequest 'reimbursements/precheck' '{}' 401
-$accounts = Join-Path $PSScriptRoot '../.local/campus-accounts.txt'
+$accounts = Join-Path $PSScriptRoot $(if ($ReleaseTest) { '../.local/verification/release/pilot/.local/campus-accounts.txt' } else { '../.local/campus-accounts.txt' })
 if (!(Test-Path -LiteralPath $accounts)) { throw 'Pilot account file missing, authenticated checks skipped.' }
 $entry = Get-Content -LiteralPath $accounts -Encoding utf8 | Where-Object { $_.StartsWith("teacher`t") } | Select-Object -First 1
 if (!$entry) { throw 'Teacher fixture missing' }
@@ -118,6 +132,22 @@ $options = Test-CampusRequest 'budgets/options' '' 200
 if ($options.unitId -lt 1) { throw 'Missing budget unit' }
 $desk = Test-CampusRequest 'workbench'
 $food = Test-CampusRequest 'food'
+Test-CampusRequest 'food/roles' '' 403
+$meals = Test-CampusRequest 'meals'
+$purchases = Test-CampusRequest 'purchases'
+if (!$purchases.canApply -or !$purchases.halls.Count -or $purchases.today -ne $desk.today) {
+    throw 'Missing purchase entry, dining halls or unexpected service day'
+}
+if (@($desk.purchases | Where-Object { !$_.mine -and !$_.todo }).Count) { throw 'Unexpected purchase workbench scope' }
+Test-CampusRequest 'purchases' '{}' 400
+$agents = Test-CampusRequest 'agents'
+if (!$agents.agents.Count -or $agents.canManage -or $agents.today -ne $desk.today -or
+    $agents.wallet.balance -ne $desk.agentWallet.balance) { throw 'Inconsistent agent catalog or wallet' }
+Test-CampusRequest 'admin/agents' '' 403
+Test-CampusRequest 'agents/runs' '{}' 400
+$null = Test-CampusRequest 'agents/usage'
+if (!$meals.halls.Count -or $meals.today -ne $desk.today) { throw 'Missing meal halls or unexpected service day' }
+if (@($desk.meals | Where-Object { !$_.mine -or !$_.todo -or $_.date -ne $desk.today }).Count) { throw 'Unexpected meal workbench scope' }
 if (!$food.halls.Count -or $food.today -ne $desk.today) { throw 'Missing food halls or unexpected service day' }
 if (@($desk.food | Where-Object { !$_.mine -and !$_.todo }).Count) { throw 'Unexpected food workbench scope' }
 $catalog = Test-CampusRequest 'venues'

@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import { onPullDownRefresh, onShow } from '@dcloudio/uni-app'
 import { errorText, getWorkbench, listClaims, requireUser } from '@/api'
-import { categories, formatCents } from '@/domain'
+import { categoryLabels, formatCents } from '@/domain'
 import { availableScopes, canReview, localTime, statusText, type Claim, type Scope } from '@/office'
 import { consumeFilter, openDetail, openSchedule } from '@/routing'
 import { foodAccess } from '@/desk-services'
@@ -37,7 +37,6 @@ const filtered = computed(() => {
   return rows.value.filter(c => !q || [c.title, c.claimNo, c.submitterName, c.archiveNo].some(text => text?.toLowerCase().includes(q)))
 })
 const hasReturns = computed(() => entries.value.some(row => row.kind === 'mine' && row.item.canResubmit))
-const categoryLabels = Object.fromEntries(categories.map(item => [item.code, item.label]))
 
 function change(scopeValue: ListScope) {
   if (scopeValue === scope.value) return

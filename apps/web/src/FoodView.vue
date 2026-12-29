@@ -11,7 +11,7 @@ import FoodDrawer from './FoodDrawer.vue'
 import xiaohe from '../../miniapp/src/static/desk-he.png'
 
 const props = defineProps<{ mine: boolean; focusId?: number }>()
-const emit = defineEmits<{ opened: []; changed: [] }>()
+const emit = defineEmits<{ opened: []; changed: []; meals: [] }>()
 const editor = ref<InstanceType<typeof FoodDrawer>>()
 const board = shallowRef<FoodBoard>()
 const guard = createReadGuard()
@@ -88,6 +88,9 @@ defineExpose({ canLeave: () => editor.value?.canLeave() ?? true, sync: () => { i
       </ElButton>
       <ElButton v-if="canInspect" id="food-inspection" @click="editor?.create('inspection', hall)">
         <ClipboardCheck :size="17" />食堂自查
+      </ElButton>
+      <ElButton id="food-meals" @click="emit('meals')">
+        <Utensils :size="17" />{{ canInspect ? '陪餐排班' : '陪餐管理' }}
       </ElButton>
     </div>
   </section>
@@ -207,7 +210,7 @@ defineExpose({ canLeave: () => editor.value?.canLeave() ?? true, sync: () => { i
   .food-hero div:nth-child(2) { flex:1; min-width:150px; }
   .food-hero h1 { font-size:21px; }
   .food-hero p { font-size:13px; }
-  .tools { width:100%; }
+  .tools { width:100%; flex-wrap:wrap; gap:7px; }
   .tools .el-button { flex:1; }
   .case-row { grid-template-columns:1fr auto; gap:6px; }
   .case-row .names { font-size:12px; color:var(--muted); }
@@ -216,5 +219,13 @@ defineExpose({ canLeave: () => editor.value?.canLeave() ?? true, sync: () => { i
   .hall { padding:13px; }
   .case-tabs { gap:15px; }
   .board-heading { gap:7px; }
+}
+@media(max-width:1040px) {
+  .food-hero { flex-wrap:wrap; }
+  .tools .el-button { padding:0 10px; }
+}
+@media(max-width:450px) {
+  .tools .el-button { padding:0 7px; }
+  .tools .el-button svg { display:none; }
 }
 </style>

@@ -49,11 +49,11 @@ onMounted(() => load(filters))
     <p v-if="!data.rows.length" class="result-placeholder">没有符合条件的预算流水。</p>
     <div v-else class="grid-scroll">
       <table class="office-table budget-rows" id="ledger-table">
-        <thead><tr><th>报账单</th><th>部门 / 项目</th><th>操作</th><th class="money">金额（元）</th>
+        <thead><tr><th>采购 / 报账单</th><th>部门 / 项目</th><th>操作</th><th class="money">金额（元）</th>
           <th class="money">操作后项目余额（元）</th><th>操作人 / 时间</th></tr></thead>
         <tbody>
           <tr v-for="row in data.rows" :key="row.id">
-            <td><strong>{{ row.claimNo }}</strong><small>第 {{ row.revision }} 版</small></td>
+            <td><strong>{{ row.claimNo }}</strong><small v-if="row.claimNo.startsWith('CG-')">事前采购</small><small v-else>第 {{ row.revision }} 版</small></td>
             <td>{{ row.projectName }}<small>{{ row.unitName }} · {{ row.projectCode }}</small></td>
             <td><span class="tag" :class="{ in_review: row.kind === 'hold', neutral: row.kind === 'release' }">{{ actions[row.kind] }}</span>
               <small v-if="row.warning" class="warn">提交时预警</small></td>

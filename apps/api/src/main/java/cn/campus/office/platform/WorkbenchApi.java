@@ -19,8 +19,15 @@ class WorkbenchApi {
     private final MeetingService meetings;
     private final BookingService bookings;
     private final FoodService food;
+    private final MealService meals;
+    private final AgentCredits credits;
+    private final PurchaseBook purchases;
     WorkbenchApi(ClaimAccess access,ScheduleService schedules,RepairOrders repairs,LeaveService leaves,
-                 AnnouncementService announcements,MeetingService meetings,BookingService bookings,FoodService food) {
+                 AnnouncementService announcements,MeetingService meetings,BookingService bookings,FoodService food,MealService meals,
+                 AgentCredits credits,PurchaseBook purchases) {
+        this.purchases=purchases;
+        this.credits=credits;
+        this.meals=meals;
         this.food=food;
         this.bookings=bookings;
         this.meetings=meetings;
@@ -32,7 +39,8 @@ class WorkbenchApi {
 
     record Workbench(String today,List<DeskClaim> pending,List<DeskClaim> mine,List<Schedule> tasks,int todayCount,
                      List<RepairOrders.Row> repairs,List<LeaveService.Row> leaves,List<AnnouncementService.InboxRow> announcements,
-                     List<MeetingService.MeetingRow> meetings,List<BookingService.BookingRow> bookings,List<FoodService.Row> food) {}
+                     List<MeetingService.MeetingRow> meetings,List<BookingService.BookingRow> bookings,List<FoodService.Row> food,
+                     List<MealService.Shift> meals,AgentCredits.Wallet agentWallet,List<PurchaseBook.Row> purchases) {}
 
     @GetMapping("/api/v1/workbench")
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
@@ -43,6 +51,6 @@ class WorkbenchApi {
         return new Workbench(today.toString(),claims.stream().filter(DeskClaim::canDecide).toList(),
             claims.stream().filter(c->!c.canDecide()).toList(),schedules.tasks(actor),schedules.todayCount(actor,today),
             repairs.list(actor,true),leaves.list(actor,true),announcements.inbox(actor,true),meetings.mine(actor,true),
-            bookings.list(actor,true),food.desk(actor));
+            bookings.list(actor,true),food.desk(actor),meals.desk(actor),credits.desk(actor,today),purchases.list(actor,true));
     }
 }

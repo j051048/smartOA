@@ -1,0 +1,122 @@
+[
+  {
+    "case": "offline-build",
+    "exit": 0,
+    "seconds": 38.27
+  },
+  {
+    "case": "ocr-smoke",
+    "exit": 0,
+    "seconds": 22.47
+  },
+  {
+    "case": "wechat-package",
+    "exit": 0,
+    "seconds": 0.55
+  },
+  {
+    "case": "meeting-qr",
+    "exit": 0,
+    "seconds": 4.42
+  },
+  {
+    "case": "qa",
+    "exit": 0,
+    "seconds": 0.51
+  },
+  {
+    "case": "quality-python",
+    "exit": 0,
+    "seconds": 1.7
+  },
+  {
+    "case": "claim-draft-check",
+    "exit": 0,
+    "seconds": 6.54
+  },
+  {
+    "case": "approval-check",
+    "exit": 0,
+    "seconds": 9.76
+  },
+  {
+    "case": "material-preview-check--sentences",
+    "exit": 0,
+    "seconds": 5.01
+  },
+  {
+    "case": "material-preview-check--edges",
+    "exit": 0,
+    "seconds": 12.06
+  },
+  {
+    "case": "material-preview-check--scan",
+    "exit": 0,
+    "seconds": 19.87
+  },
+  {
+    "case": "material-preview-check",
+    "exit": 0,
+    "seconds": 9.45
+  },
+  {
+    "case": "material-preview-check--formal",
+    "exit": 0,
+    "seconds": 12.39
+  },
+  {
+    "case": "wechat-check",
+    "exit": 0,
+    "seconds": 32.63
+  },
+  {
+    "case": "repair-partner-check",
+    "exit": 0,
+    "seconds": 19.24
+  },
+  {
+    "case": "food-check",
+    "exit": 0,
+    "seconds": 12.65
+  },
+  {
+    "case": "meal-check",
+    "exit": 0,
+    "seconds": 9.16
+  },
+  {
+    "case": "agent-check",
+    "exit": 0,
+    "seconds": 17.94
+  },
+  {
+    "case": "purchase-check",
+    "exit": 0,
+    "seconds": 26.74
+  },
+  {
+    "case": "settlement-qa",
+    "exit": 0,
+    "seconds": 6.86
+  },
+  {
+    "case": "journal",
+    "exit": 0,
+    "seconds": 4.33
+  },
+  {
+    "case": "package",
+    "exit": 0,
+    "seconds": 0.43
+  },
+  {
+    "case": "deploy",
+    "exit": 0,
+    "seconds": 31.37
+  },
+  {
+    "case": "restart",
+    "exit": 0,
+    "seconds": 29.11
+  }
+]

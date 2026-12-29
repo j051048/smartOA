@@ -1,0 +1,42 @@
+package cn.campus.office.platform;
+
+import java.util.Map;
+import org.springframework.context.annotation.Profile;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.transaction.annotation.*;
+import org.springframework.web.bind.annotation.*;
+import cn.campus.office.platform.OfficeSecurity.Ticket;
+
+@RestController @Profile("local")
+@RequestMapping("/api/v1")
+class MealApi {
+    private final OfficeStore store;
+    private final MealDuties duties;
+    private final MealService meals;
+    MealApi(OfficeStore store,MealDuties duties,MealService meals) { this.store=store; this.duties=duties; this.meals=meals; }
+
+    @GetMapping("/food/roles") @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public MealDuties.Roles roles(@AuthenticationPrincipal Ticket t) { return duties.roles(t.user()); }
+
+    @PostMapping("/food/roles") @Transactional(isolation=Isolation.READ_COMMITTED)
+    public MealDuties.Roles configure(@AuthenticationPrincipal Ticket t,@RequestBody Map<String,Object> body) {
+        return duties.configure(store.writing(t.token(),true),body);
+    }
+
+    @GetMapping("/meals") @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public MealService.Board list(@AuthenticationPrincipal Ticket t) { return meals.board(t.user()); }
+
+    @GetMapping("/meals/{id}") @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public MealService.Detail detail(@AuthenticationPrincipal Ticket t,@PathVariable long id) { return meals.detail(t.user(),id); }
+
+    @PostMapping("/meals") @Transactional(isolation=Isolation.READ_COMMITTED)
+    public MealService.Detail plan(@AuthenticationPrincipal Ticket t,@RequestBody Map<String,Object> body) {
+        return meals.plan(store.writing(t.token(),true),body);
+    }
+
+    @PostMapping("/meals/{id}/{action:change|cancel|submit|remind}") @Transactional(isolation=Isolation.READ_COMMITTED)
+    public MealService.Detail act(@AuthenticationPrincipal Ticket t,@PathVariable long id,@PathVariable String action,
+                                  @RequestBody Map<String,Object> body) {
+        return meals.act(store.writing(t.token(),action.equals("change")),id,action,body);
+    }
+}

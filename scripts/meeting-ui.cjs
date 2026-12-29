@@ -2,19 +2,19 @@
 // All active QR images and credentials remain in memory.
 const fs=require('node:fs'),assert=require('node:assert/strict'),path=require('node:path')
 const {randomUUID}=require('node:crypto')
-const {request,signOut,localUsers}=require('./pilot-client.cjs')
+const {request,signOut,localUsers,resultsDir,clientOrigin}=require('./pilot-client.cjs')
 process.chdir(path.resolve(__dirname,'..'))
 const runtime=path.join(process.env.USERPROFILE||'','.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright')
 const {chromium}=require(fs.existsSync(runtime)?runtime:'playwright')
 const rotation=process.argv[3]==='rotation'
-const out='.local/verification/meetings'+(rotation?'/rotation':''),marker=out+'/ui.json',mode=process.argv[2]||'verify'
+const out=resultsDir+'meetings'+(rotation?'/rotation':''),marker=out+'/ui.json',mode=process.argv[2]||'verify'
 const users=localUsers(),errors=[],data=fs.existsSync(marker)?JSON.parse(fs.readFileSync(marker)):{}
 let b,p,api,host,step='launch'
 const save=values=>{Object.assign(data,values);fs.writeFileSync(marker,JSON.stringify(data,null,2))}
 const row=id=>'[data-meeting-id="'+id+'"]'
 async function login(user,h5=false) {
   if(p && p!==host)await p.close()
-  const base='http://127.0.0.1:'+(h5?'5174':'5173')+'/'
+  const base=clientOrigin(h5)
   p=await b.newPage(h5?{viewport:{width:408,height:920},deviceScaleFactor:1.5,isMobile:true,hasTouch:true}:{viewport:{width:1490,height:1024}})
   p.setDefaultTimeout(10500)
   p.on('pageerror',e=>errors.push(e.message.slice(0,110)))
@@ -39,7 +39,7 @@ async function photo(name) {
 
 
 const {PNG}=require('../apps/miniapp/node_modules/pngjs')
-const QR=require('../apps/miniapp/node_modules/qrcode-reader')
+const jsQR=require('../apps/miniapp/node_modules/jsqr')
 const route=()=> 'meetings/'+data.id
 const admin=()=>request('admin',route()+'/attendance')
 const desk=async user=>(await request(user,'workbench')).meetings.find(x=>x.id===data.id)
@@ -113,11 +113,9 @@ async function image(){
 }
 async function decode(buffer){
   const png=PNG.sync.read(buffer)
-  return new Promise((resolve,reject)=>{
-    const reader=new QR()
-    reader.callback=(e,v)=>e?reject(new Error('QR image failed to decode')):resolve(v.result)
-    reader.decode(png)
-  })
+  const content=jsQR(new Uint8ClampedArray(png.data.buffer,png.data.byteOffset,png.data.length),png.width,png.height)
+  if(!content?.data)throw new Error('QR image failed to decode')
+  return content.data
 }
 async function scanMobile(buffer){
   step='H5 scanning Web QR'

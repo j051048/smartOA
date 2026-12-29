@@ -60,24 +60,30 @@ class AttachmentsApi {
         store.audit(actor.id(),"upload",id);
         return Map.of("id",id,"name",name,"size",data.length);
     }
-    private record FileInfo(String key,String name,String type,long owner,byte[] hash,boolean repair,boolean food) {}
+    private record FileInfo(String key,String name,String type,long owner,byte[] hash,boolean repair,boolean food,boolean meal) {}
     @GetMapping("/{id}") @Transactional
     public ResponseEntity<byte[]> download(@AuthenticationPrincipal Ticket ticket,@PathVariable long id) {
         var actor=store.writing(ticket.token(),false);
         var info=store.db.query("""
-            SELECT u.object_key,u.file_name,u.media_type,u.owner_id,u.content_sha256,f.repair_id IS NOT NULL,s.event_id IS NOT NULL
+            SELECT u.object_key,u.file_name,u.media_type,u.owner_id,u.content_sha256,f.repair_id IS NOT NULL,s.event_id IS NOT NULL,
+              m.shift_id IS NOT NULL
             FROM campus_upload u LEFT JOIN campus_repair_file f ON f.school_id=u.school_id AND f.upload_id=u.id
             LEFT JOIN campus_food_file s ON s.school_id=u.school_id AND s.upload_id=u.id
+            LEFT JOIN campus_meal_file m ON m.school_id=u.school_id AND m.upload_id=u.id
             WHERE u.school_id=1 AND u.id=?
-            """,(rs,n)->new FileInfo(rs.getString(1),rs.getString(2),rs.getString(3),rs.getLong(4),rs.getBytes(5),rs.getBoolean(6),rs.getBoolean(7)),id)
+            """,(rs,n)->new FileInfo(rs.getString(1),rs.getString(2),rs.getString(3),rs.getLong(4),rs.getBytes(5),
+                rs.getBoolean(6),rs.getBoolean(7),rs.getBoolean(8)),id)
             .stream().findFirst().orElseThrow(OfficeError::forbidden);
         // Grant access to a bound photo through its current work order or the linked claim.
         // A former provider who later becomes a teacher must not regain it by upload ownership.
-        if(info.food) {
+        if(info.meal) {
+            if(!FoodFlow.member(actor) || actor.id()!=info.owner) throw forbidden();
+        } else if(info.food) {
             if(!food.mayDownload(actor,id)) throw forbidden();
         } else {
             boolean allowed=info.repair?repairs.mayDownload(actor,id):actor.has("teacher") && info.owner==actor.id();
-            if(!allowed && (actor.repairWorker() || !access.mayDownload(actor,info.key))) throw forbidden();
+            if(!allowed && !PurchaseBook.mayDownload(store,actor,id) &&
+                (actor.repairWorker() || !access.mayDownload(actor,info.key))) throw forbidden();
         }
         byte[] data=store.db.queryForObject("SELECT payload FROM campus_upload WHERE school_id=1 AND id=?",byte[].class,id);
         if(!Arrays.equals(info.hash,OfficeStore.digest(data))) throw conflict("文件校验未通过");

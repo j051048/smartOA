@@ -7,6 +7,10 @@ export const categories = [
 ] as const
 
 export type Category = typeof categories[number]['code']
+export const categoryLabels = categories.reduce<Record<string, string>>((map, c) => {
+  map[c.code] = c.label
+  return map
+}, {})
 export const bands = {
   below_10000: '低于 1 万元',
   from_10000_to_100000: '1 万至 10 万元区间',

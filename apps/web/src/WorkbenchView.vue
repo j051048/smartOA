@@ -4,12 +4,12 @@ import { ArrowLeft, ArrowRight, CalendarCheck, CalendarClock, CalendarDays, Chec
 import { findRows, ongoing, preview, queues, type DeskRow, type Workbench } from './desk'
 import DeskCalendar from './DeskCalendar.vue'
 import { permissions, roles, type User } from './office'
-import { Soup } from '@lucide/vue'
+import { ShoppingBasket, Soup, Utensils } from '@lucide/vue'
 import { foodAccess } from './food'
 import partners from '../../miniapp/src/static/desk-partners.png'
 
 const props = defineProps<{
-  user: User; data?: Workbench; loading: boolean; failure: string; mode: 'home' | 'todo' | 'progress'
+  user: User; data?: Workbench; loading: boolean; failure: string; mode: 'home' | 'todo' | 'progress'; points?: number
   services: Array<{key: string; label: string; icon: Component; tone: string}>
 }>()
 const emit = defineEmits<{ service: [key: string]; open: [row: DeskRow]; refresh: []; day: [date: string]; leave: [id: number] }>()
@@ -33,6 +33,7 @@ const kinds = progress.value ? [
   { key: '', name: '全部' },
   ...(teacher ? [{ key: 'application', name: '报账' }, { key: 'leave', name: '请假' }, { key: 'repair', name: '报修' }] : []),
   ...(business ? [{ key: 'booking', name: '场馆预约' }] : []),
+  ...(teacher ? [{ key: 'purchase', name: '采购' }] : []),
   ...foodFilter,
 ] : [
   { key: '', name: '全部' },
@@ -41,12 +42,14 @@ const kinds = progress.value ? [
   ...(admin || business ? [{ key: 'booking', name: '场馆预约' }] : []),
   ...(leaves ? [{ key: 'leave', name: '请假与销假' }] : []),
   ...(repairs ? [{ key: 'repair', name: '报修工单' }] : []),
+  ...(hasFood ? [{ key: 'meal', name: '陪餐记录' }] : []),
+  ...(hasFood ? [{ key: 'purchase', name: '采购与对账' }] : []),
   ...foodFilter,
   ...(reviewer ? [{ key: 'approval', name: '待我审批' }] : []),
   ...(teacher ? [{ key: 'return', name: '退回补件' }] : []),
   { key: 'task', name: '个人日程' },
 ]
-const icon = { task: CalendarCheck, return: Undo2, approval: ClipboardCheck, application: FilePenLine, repair: Wrench, leave: CalendarClock, announcement: Megaphone, meeting: ScanLine, booking: Landmark, food: Soup }
+const icon = { task: CalendarCheck, return: Undo2, approval: ClipboardCheck, application: FilePenLine, repair: Wrench, leave: CalendarClock, announcement: Megaphone, meeting: ScanLine, booking: Landmark, food: Soup, meal: Utensils, purchase: ShoppingBasket }
 const lists = computed(() => queues(props.data))
 const todo = computed(() => lists.value.todo.length)
 const active = computed(() => ongoing(lists.value.mine))
@@ -92,6 +95,9 @@ defineExpose({ canLeave: () => calendar.value?.canLeave() ?? true, refreshCalend
           </button>
           <button id="desk-count-calendar" @click="emit('day', data.today)">
             <b>{{ data.todayCount }}</b>今日日程<ChevronRight :size="14" />
+          </button>
+          <button id="desk-count-agents" v-if="points !== undefined" @click="emit('service', 'agents')">
+            <b>{{ points }}</b>可用积分<ChevronRight :size="14" />
           </button>
         </div>
         <p v-else role="status">{{ failure ? '工作台数据暂时不可用' : '正在读取工作概览…' }}</p>
@@ -149,7 +155,8 @@ defineExpose({ canLeave: () => calendar.value?.canLeave() ?? true, refreshCalend
           <span class="tile" :class="row.kind"><component :is="icon[row.kind]" :size="19" /></span>
           <span class="row-info"><strong>{{ row.title }}</strong><small>{{ row.subtitle }}</small></span>
           <span class="desk-tag" :class="row.kind === 'repair' ? row.item.overdue ? 'return' : 'repair'
-            : row.kind === 'food' ? row.item.overdue ? 'return' : 'food'
+            : row.kind === 'food' || row.kind === 'meal' ? row.item.overdue ? 'return' : 'food'
+            : row.kind === 'purchase' ? row.item.state === 'rejected' ? 'return' : 'purchase'
             : row.kind === 'announcement' ? row.item.overdue ? 'return' : 'announcement'
             : row.kind === 'meeting' ? 'meeting'
             : row.kind === 'booking' ? row.item.state === 'returned' ? 'return' : 'booking'
@@ -192,6 +199,14 @@ defineExpose({ canLeave: () => calendar.value?.canLeave() ?? true, refreshCalend
 .stats b { color:var(--teal); font-size:24px; line-height:1.1; margin-right:9px; font-variant-numeric:tabular-nums; }
 .stats svg { margin-left:4px; color:#608b82; }
 .stats button:hover { color:var(--teal); text-decoration:underline; text-underline-offset:4px; }
+.stats:has(#desk-count-agents) { width:fit-content; max-width:62%; }
+.stats:has(#desk-count-agents) button { padding-right:10px; font-size:13px; }
+.stats:has(#desk-count-agents) button + button { padding-left:10px; }
+.stats:has(#desk-count-agents) svg { display:none; }
+@media (max-width:1170px) {
+  .stats:has(#desk-count-agents) button { flex-direction:column; gap:2px; }
+  .stats:has(#desk-count-agents) b { margin-right:0; }
+}
 .shortcuts { padding:16px 23px 12px; }
 .shortcuts h2 { margin-right:auto; }
 #desk-apps { color:var(--teal); font-weight:600; padding-left:12px; }
@@ -204,12 +219,12 @@ defineExpose({ canLeave: () => calendar.value?.canLeave() ?? true, refreshCalend
 .services button:hover { background:#f5faf8; color:var(--teal); }
 .tile,.empty-icon { width:48px; height:48px; display:grid; place-items:center; border-radius:15px; background:#e1f5e9; color:#087963; flex:none; }
 .approval,.leave { color:#386fd7; background:#e9f0ff; }
-.repair { color:#b55a17; background:#fff0de; }
+.repair,.purchase { color:#b55a17; background:#fff0de; }
 .announcement { color:#6c51ac; background:#f1eaff; }
 .return { color:#d85143; background:#ffede8; }
 .task,.meeting { color:#7359cc; background:#f0ecff; }
 .booking { color:#008a96; background:#ddf5f4; }
-.food { color:#137353; background:#def6e7; }
+.food,.meal { color:#137353; background:#def6e7; }
 .tools .switch { max-width:100%; overflow:auto; }
 .tools .switch button { flex-shrink:0; }
 .feed { min-width:0; padding:0 23px 8px; }
@@ -269,6 +284,8 @@ defineExpose({ canLeave: () => calendar.value?.canLeave() ?? true, refreshCalend
   .stats button, .stats button:first-child { padding:1px; flex:1; flex-direction:column; justify-content:center; font-size:12px; gap:2px; }
   .stats b { font-size:20px; margin:0; }
   .stats svg { display:none; }
+  .stats:has(#desk-count-agents) { width:auto; max-width:none; }
+  .stats:has(#desk-count-agents) button, .stats:has(#desk-count-agents) button + button { padding:1px; font-size:12px; }
 }
 @media(max-width:600px) {
   .shortcuts { padding:14px 8px 9px; }

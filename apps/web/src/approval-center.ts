@@ -6,7 +6,7 @@ export const modules = { claim: '报账', leave: '请假 / 销假', repair: '收
 export const statuses = { scheduled: '待生效', active: '生效中', expired: '已到期', revoked: '已撤销' }
 export type Commit = (path: string, body: object, title: string, message: string) => Promise<boolean>
 export const time = (value: string) => value.replace('T', ' ').slice(0, 16)
-export const identity = (user: User) => user.name + '（' + user.username + '）'
+export const identity = (user: Pick<User, 'name' | 'username'>) => user.name + '（' + user.username + '）'
 export interface Route {
   unitId: number
   version: number

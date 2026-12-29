@@ -2,7 +2,8 @@
 import { readFile } from 'node:fs/promises'
 import { randomBytes } from 'node:crypto'
 
-const api = 'http://127.0.0.1:8080/api/v1'
+import pilot from './pilot-client.cjs'
+const api = pilot.api.slice(0,-1)
 const code = 'ACL_TEST_9CB337D24D89'
 const username = 'acl_test_9cb337d24d89'
 const unitName = '联调教研组'
@@ -61,7 +62,7 @@ async function exercise() {
   await get('/auth/me', null, 401)
   await get('/admin/directory', null, 401)
 
-  const text = await readFile(new URL('../.local/campus-accounts.txt', import.meta.url), 'utf8')
+  const text = await readFile(new URL('../'+pilot.accountFile, import.meta.url), 'utf8')
   const pilots = new Map(text.trim().split(/\r?\n/).map(line => line.split('\t').slice(0, 2)))
   check(!pilots.has(username), '保留的联调账号与预置人员冲突')
   const teacher = await login('teacher', pilots.get('teacher'), 'teacher')

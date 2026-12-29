@@ -16,7 +16,11 @@ const query = ref('')
 const mode = ref<FoodFilter>('all')
 const halls = computed(() => (board.value?.halls ?? []).filter(h => !selected.value || h.id === selected.value))
 const canInspect = computed(() => inspectionHalls(halls.value).length > 0)
-const roles = computed(() => [...new Set(halls.value.flatMap(h => h.roles).map(key => foodRoles[key]).filter(Boolean))].join(' · ') || '校内职工')
+const roles = computed(() => {
+  const names = new Set<string>()
+  for (const hall of halls.value) for (const key of hall.roles) if (foodRoles[key]) names.add(foodRoles[key])
+  return [...names].join(' · ') || '校内职工'
+})
 const rows = computed(() => (board.value?.rows ?? []).filter(r => !selected.value || r.hallId === selected.value))
 const totals = computed(() => halls.value.reduce((sum, hall) => ({
   inspections: sum.inspections + hall.stats.inspections,
@@ -83,6 +87,7 @@ onPullDownRefresh(async () => {
       <view class="row shortcuts">
         <navigator id="food-feedback" class="launch" :url="'/pages/food-create/index?kind=feedback&hall=' + selected" hover-class="pressed">提交反馈</navigator>
         <navigator v-if="canInspect" id="food-inspection" class="launch check" :url="'/pages/food-create/index?kind=inspection&hall=' + selected" hover-class="pressed">食堂自查</navigator>
+        <navigator id="food-meals" class="launch check" :url="'/pages/meals/index?hall=' + selected" hover-class="pressed">陪餐管理</navigator>
       </view>
       <view class="card" id="food-stats">
         <view class="between">

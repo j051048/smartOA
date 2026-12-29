@@ -1,12 +1,13 @@
 // Local synthetic pilot only. "run" changes the configuration temporarily, "verify" only reads.
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict')
 const {execFileSync}=require('node:child_process')
-const {request,claim,route,decision,localUsers,signOut}=require('./pilot-client.cjs')
+const {request,claim,route,decision,localUsers,signOut,resultsDir,clientOrigin}=require('./pilot-client.cjs')
 process.chdir(path.resolve(__dirname,'..'))
 const runtime=path.join(process.env.USERPROFILE||'', '.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright')
 const {chromium}=require(fs.existsSync(runtime)?runtime:'playwright')
-const web='http://127.0.0.1:5173/',center='risk/center',policy='admin/risk-policies'
-const mode=process.argv[2]||'inspect',out='.local/verification/risk-center',sample='.local/verification/contracts/'
+const web=clientOrigin(false),center='risk/center',policy='admin/risk-policies'
+const mode=process.argv[2]||'inspect',out=resultsDir+'risk-center',sample=resultsDir+'contracts/'
+if(process.env.CAMPUS_RELEASE_QA==='1')assert.equal(mode,'inspect')
 const file=out+'/test.json',pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))
 fs.mkdirSync(out,{recursive:true})
 const data=fs.existsSync(file)?JSON.parse(fs.readFileSync(file,'utf8')):{}
@@ -45,8 +46,18 @@ async function leave() {
 }
 async function basic() {
   step='authorization'
-  const root=await request('root',center),f=await finance(center)
-  assert.ok(root.total>=f.total && !root.rows.length && !/BX-|DA-|revisionId|reviewNote|unitName|actor|attachmentId/.test(JSON.stringify(root)))
+  // OCR jobs can finish between the two HTTP responses. Compare only a stable reporting window.
+  let f,root
+  for(let attempt=0;attempt<8;attempt++){
+    const before=await finance(center)
+    root=await request('root',center)
+    assert.equal(root.rows.length,0,'administrator must not see individual risk rows')
+    assert.doesNotMatch(JSON.stringify(root),/BX-|DA-|revisionId|reviewNote|unitName|actor|attachmentId/)
+    f=await finance(center)
+    if(before.total===f.total && before.rows[0]?.key===f.rows[0]?.key)break
+    await pause(300)
+  }
+  assert.ok(root.total>=f.total,'school risk count must cover authorized finance rows')
   for(const key of ['levels','kinds','statuses'])
     assert.equal(Object.values(f[key]).reduce((a,b)=>a+b,0),f.total)
   for(const actor of ['teacher','admin','head','principal','leader']) await request(actor,center,null,403)

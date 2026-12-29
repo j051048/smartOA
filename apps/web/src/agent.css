@@ -1,0 +1,15 @@
+.tools { display:flex; align-items:center; gap:12px; padding:16px 22px; flex-wrap:wrap; }
+.tools label,.table-footer button { display:flex; align-items:center; gap:8px; white-space:nowrap; }
+input,textarea,select { padding:9px 11px; border:1px solid #d5e2df; background:white; border-radius:8px; min-width:0; max-width:100%; }
+input:focus,textarea:focus,select:focus { outline:2px solid #10857580; }
+small { color:var(--muted); font-size:13px; }
+.scroll { overflow-x:auto; }
+.office-table b { color:var(--teal); font-variant-numeric:tabular-nums; }
+.office-table .text-link { text-align:left; padding-block:3px; }
+.panel-title { flex-wrap:wrap; padding-block:10px; }
+.panel-title h2 { overflow-wrap:anywhere; }
+.empty { text-align:center; padding:28px; }
+@media(max-width:720px) {
+  .tools { padding:14px; gap:10px; }
+  .panel-title { padding-inline:14px; }
+}

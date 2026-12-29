@@ -15,9 +15,18 @@ final class SitePhotos {
         if(store.count("SELECT COUNT(*) FROM campus_claim_draft_file WHERE upload_id=?",file)>0)
             throw conflict("照片已保存在报账草稿，请另选现场照片");
         ensureNotFood(store,file);
+        if(store.count("SELECT COUNT(*) FROM campus_purchase_event WHERE school_id=1 AND upload_id=?",file)>0)
+            throw conflict("原件已用于采购，请另选照片");
+    }
+    static void lockRecord(OfficeStore store,long owner,long file) {
+        lock(store,owner,file);
+        if(store.count("SELECT COUNT(*) FROM campus_repair_file WHERE school_id=1 AND upload_id=?",file)>0
+            || store.count("SELECT COUNT(*) FROM campus_material_preview WHERE school_id=1 AND upload_id=?",file)>0)
+            throw conflict("照片已用于其他事项，请重新上传");
     }
     static void ensureNotFood(OfficeStore store,long file) {
-        if(store.count("SELECT COUNT(*) FROM campus_food_file WHERE school_id=1 AND upload_id=?",file)>0)
+        if(store.count("SELECT COUNT(*) FROM campus_food_file WHERE school_id=1 AND upload_id=?",file)>0 ||
+            store.count("SELECT COUNT(*) FROM campus_meal_file WHERE school_id=1 AND upload_id=?",file)>0)
             throw conflict("照片已用于食安记录，请另行上传");
     }
 }

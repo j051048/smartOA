@@ -1,9 +1,9 @@
 // Synthetic local pilot. No direct SQL or application clock changes.
 const fs=require('node:fs'),assert=require('node:assert/strict'),path=require('node:path')
 const {randomUUID}=require('node:crypto')
-const {request,signOut}=require('./pilot-client.cjs')
+const {request,signOut,resultsDir}=require('./pilot-client.cjs')
 process.chdir(path.resolve(__dirname,'..'))
-const dir='.local/verification/venues',marker=dir+'/race.json'
+const dir=resultsDir+'venues',marker=dir+'/race.json'
 const data=fs.existsSync(marker)?JSON.parse(fs.readFileSync(marker)):{}
 const save=patch=>{Object.assign(data,patch);fs.writeFileSync(marker,JSON.stringify(data,null,2))}
 const slot=(a,b,n=15)=>({venueId:data.id,start:data.day+'T'+a,end:data.day+'T'+b,people:n})

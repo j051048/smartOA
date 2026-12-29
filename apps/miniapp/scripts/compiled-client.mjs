@@ -6,7 +6,11 @@ import { strict as assert } from 'node:assert'
 
 const port = Number(process.env.CAMPUS_PORT || 8080)
 const build = new URL('../dist/build/mp-weixin/', import.meta.url)
-const accounts = new URL('../../../.local/campus-accounts.txt', import.meta.url)
+const releaseQA = process.env.CAMPUS_RELEASE_QA === '1'
+if (releaseQA) assert.equal(port, 18180, '隔离试点只能访问 18180')
+const accounts = new URL(releaseQA
+  ? '../../../.local/verification/release/pilot/.local/campus-accounts.txt'
+  : '../../../.local/campus-accounts.txt', import.meta.url)
 
 export function teacherAccount() {
   const teacher = readFileSync(accounts, 'utf8').replace(/^\uFEFF/, '').split(/\r?\n/)
@@ -56,6 +60,7 @@ export async function compiledClaimPhoto(api, path, size) {
   assert.ok(action, '找不到拍照上传按钮')
   let compiled, upload, changed, error
   const vendor = {
+    wx$1: {}, // No chooseMedia in this legacy camera fixture.
     defineComponent: v => v, _export_sfc: v => v, watch() {}, onUnmounted() {},
     ref: value => ({value}), computed: fn => ({get value() { return fn() }}),
     e: (...items) => Object.assign({}, ...items), f: (rows, fn) => rows.map(fn), unref: v => v,

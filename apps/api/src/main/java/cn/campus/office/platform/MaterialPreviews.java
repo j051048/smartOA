@@ -40,6 +40,7 @@ class MaterialPreviews {
     private static final String AVAILABLE="""
         AND NOT EXISTS (SELECT 1 FROM campus_repair_file r WHERE r.school_id=u.school_id AND r.upload_id=u.id)
         AND NOT EXISTS (SELECT 1 FROM campus_food_file f WHERE f.school_id=u.school_id AND f.upload_id=u.id)
+        AND NOT EXISTS (SELECT 1 FROM campus_meal_file m WHERE m.school_id=u.school_id AND m.upload_id=u.id)
         AND NOT EXISTS (SELECT 1 FROM campus_attachment a JOIN campus_claim_revision c
           ON c.school_id=a.school_id AND c.id=a.revision_id
           WHERE a.school_id=u.school_id AND a.object_key=u.object_key AND c.state<>'rejected')

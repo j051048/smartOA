@@ -7,6 +7,9 @@ import type { ContractReport } from './contracts'
 import type { PreviewInput, PreviewReport, PreviewCorrection } from './material-previews'
 import type { Provider, Repair, RepairCreate, RepairDraft, RepairInput, RepairRow } from './repairs'
 import type { FoodBoard, FoodDetail, FoodInput, FoodCreate } from '../../shared/food'
+import type { MealBoard, MealDetail, MealSubmit } from '../../shared/meals'
+import type { PurchaseBoard, PurchaseDetail, PurchaseApply, PurchaseInput } from '../../shared/purchases'
+import type { AgentCenter, AgentDimension, AgentInput, AgentRun, AgentUsage } from '../../shared/agents'
 import type { Leave, LeaveRow, LeaveCheck, LeaveRequest, LeaveInput } from './leaves'
 import type { InboxDetail, InboxRow } from './announcements'
 import type { MeetingRow, MeetingDetail } from './meetings'
@@ -22,6 +25,8 @@ const root = baseURL + '/api/v1'
 const offline = '未连接到校园服务，请检查网络后重试。'
 type Session = { token: string; user: User }
 let session: Session | undefined
+// Unauthenticated login requests have no bearer token to distinguish delayed responses.
+let loginAttempt = 0
 
 export function currentUser() {
   return session?.user
@@ -29,6 +34,7 @@ export function currentUser() {
 
 type Landing = number | RepairLanding
 export function toLogin(expired = false, landing?: Landing) {
+  ++loginAttempt
   session = undefined
   const target = typeof landing === 'number' ? 'message=' + landing
     : landing ? 'repair=' + landing.id + '&assignment=' + landing.assignment : ''
@@ -80,7 +86,9 @@ function request<T>(path: string, data?: object, authenticated = true, landing?:
 }
 
 async function signIn(path: string, credentials: object) {
+  const attempt = ++loginAttempt
   const result = await request<Session>(path, credentials, false)
+  if (attempt !== loginAttempt) throw new Error('当前账号已切换。')
   if (!result.token || !result.user?.enabled || !Array.isArray(result.user.roles)) {
     throw new Error('账号信息无效，暂时无法登录。')
   }
@@ -134,6 +142,37 @@ export function getWorkbench() {
   return request<Workbench>('/workbench')
 }
 
+export function getAgentCenter() {
+  return request<AgentCenter>('/agents')
+}
+
+export function runAgent(input: AgentInput) {
+  return request<AgentRun>('/agents/runs', input)
+}
+
+export function getAgentRun(id: number) {
+  return request<AgentRun>('/agents/runs/' + id)
+}
+
+export function getAgentUsage(filters: { from?: string; to?: string; group?: AgentDimension; key?: string; page?: number; mine?: boolean } = {}) {
+  const query = Object.entries(filters).filter(([, value]) => value !== undefined && value !== '')
+    .map(([name, value]) => name + '=' + encodeURIComponent(String(value))).join('&')
+  return request<AgentUsage>('/agents/usage' + (query ? '?' + query : ''))
+}
+
+export function getPurchases() {
+  return request<PurchaseBoard>('/purchases')
+}
+export function getPurchase(id: number) {
+  return request<PurchaseDetail>('/purchases/' + id)
+}
+export function createPurchase(data: PurchaseApply) {
+  return request<PurchaseDetail>('/purchases', data)
+}
+export function purchaseAction(id: number, data: PurchaseInput) {
+  return request<PurchaseDetail>('/purchases/' + id + '/actions', data)
+}
+
 export function getFoodBoard() {
   return request<FoodBoard>('/food')
 }
@@ -145,6 +184,18 @@ export function createFood(data: FoodCreate) {
 }
 export function foodAction(id: number, data: FoodInput) {
   return request<FoodDetail>('/food/' + id + '/actions', data)
+}
+export function getMeals() {
+  return request<MealBoard>('/meals')
+}
+export function getMeal(id: number) {
+  return request<MealDetail>('/meals/' + id)
+}
+export function submitMeal(id: number, data: MealSubmit) {
+  return request<MealDetail>('/meals/' + id + '/submit', data)
+}
+export function remindMeal(id: number, data: { version: number }) {
+  return request<MealDetail>('/meals/' + id + '/remind', data)
 }
 
 export function listVenues() {
@@ -247,10 +298,12 @@ export async function getMe() {
 }
 
 export async function logout() {
+  ++loginAttempt
+  const leaving = session
   try {
     await request('/auth/logout', {})
   } finally {
-    session = undefined
+    if (session === leaving) session = undefined
   }
 }
 

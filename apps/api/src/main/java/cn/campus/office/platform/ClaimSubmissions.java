@@ -42,6 +42,9 @@ class ClaimSubmissions {
     private record Existing(long revision,byte[] hash) {}
     private record Proof(long id,String key,byte[] hash) {}
     List<Proof> files(Account actor,List<Long> ids,Long previous,long draftId) {
+        return files(actor,ids,previous,draftId,null);
+    }
+    private List<Proof> files(Account actor,List<Long> ids,Long previous,long draftId,PurchaseSettlement.Transfer transfer) {
         var proofs=new ArrayList<Proof>();
         var hashes=new HashSet<String>();
         for(long file:ids) {
@@ -51,11 +54,17 @@ class ClaimSubmissions {
                 .stream().findFirst().orElseThrow(OfficeError::forbidden);
             if(!hashes.add(HexFormat.of().formatHex(proof.hash))) throw invalid("请勿重复上传内容相同的材料");
             SitePhotos.ensureNotFood(store,file);
+            boolean source=transfer!=null && transfer.sources().contains(file);
+            if(!source && (store.count("SELECT COUNT(*) FROM campus_purchase_event WHERE school_id=1 AND upload_id=?",file)>0 ||
+                store.count("SELECT COUNT(*) FROM campus_purchase_invoice WHERE school_id=1 AND active_hash=?",proof.hash)>0 ||
+                store.count("SELECT COUNT(*) FROM campus_purchase_batch WHERE school_id=1 AND active_receipt=?",proof.hash)>0))
+                throw conflict("凭证已登记采购，请从采购单对账并转报账");
             if(store.count("SELECT COUNT(*) FROM campus_repair_file WHERE school_id=1 AND upload_id=?",file)>0)
                 throw conflict("工单照片已随来源单附上，请另行提供报账材料");
             var bound=store.db.queryForList("SELECT revision_id FROM campus_attachment WHERE school_id=1 AND object_key=?",
                 Long.class,proof.key);
-            if(!bound.isEmpty() && (previous==null || !bound.contains(previous)))
+            if(!bound.isEmpty() && (previous==null || !bound.contains(previous)) &&
+                !(source && Objects.equals(transfer.order().contract(),file)))
                 throw conflict("附件已用于其他报账，请重新选择凭证");
             if(store.count("SELECT COUNT(*) FROM campus_claim_draft_file WHERE upload_id=? AND draft_id<>?",file,draftId)>0)
                 throw conflict("材料已在另一份草稿中，请从草稿箱继续填报");
@@ -77,6 +86,9 @@ class ClaimSubmissions {
     }
 
     ClaimAccess.Claim post(Account actor,Map<String,Object> body,long draftId) {
+        return post(actor,body,draftId,null);
+    }
+    ClaimAccess.Claim post(Account actor,Map<String,Object> body,long draftId,PurchaseSettlement.Transfer transfer) {
         if(!actor.has("teacher")) throw forbidden();
         Submission request=Submission.parse(body);
         var labeled=LabeledSubmission.parse(request,body);
@@ -109,7 +121,8 @@ class ClaimSubmissions {
             lockRevision(request.previous());
             var prior=access.get(actor,request.previous());
             if(prior.submitterId()!=actor.id()) throw forbidden();
-            if(!prior.canResubmit()) throw conflict("仅最新退回版本可补件重提");
+            if(transfer==null ? !prior.canResubmit() : !transfer.replaces(store,prior))
+                throw conflict("仅最新退回版本可补件重提，采购单请从采购对账页面重提");
             if(response.isEmpty() && catalog.formal(labeled.ruleVersion()))
                 throw invalid("正式制度下补件重提必须填写补正说明");
             if(!Objects.equals(repairId,prior.repair()==null?null:prior.repair().id()))
@@ -119,14 +132,15 @@ class ClaimSubmissions {
         }
         if(repairId!=null) repairs.attach(actor,repairId,request.category(),request.cents(),no,request.previous()!=null);
         checkSource(actor.id(),request.previous(),repairId,draftId);
-        var proofs=files(actor,request.files(),request.previous(),draftId);
+        var proofs=files(actor,request.files(),request.previous(),draftId,transfer);
         var route=routing.assign(actor);
         db.update("""
             INSERT INTO campus_claim_revision(school_id,claim_no,revision_no,submitter_id,unit_id,rule_version_id,
                 category,amount_cents,state,current_stage) VALUES(1,?,?,?,?,?,?,?,'in_review',1)
             """,no,revision,actor.id(),actor.unitId(),active.id(),request.category(),request.cents());
         long id=store.insertedId();
-        budgets.hold(actor,id,request.cents(),choice);
+        if(transfer==null) budgets.hold(actor,id,request.cents(),choice);
+        else transfer.bind(store,budgets,actor,id,request.cents());
         risk.bind(id);
         db.update("""
             INSERT INTO campus_submission(school_id,revision_id,previous_id,owner_id,request_id,request_hash,

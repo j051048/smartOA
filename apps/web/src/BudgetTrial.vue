@@ -5,7 +5,7 @@ import { trial, type Options } from './budgets'
 import { formatAmount } from './reimbursement'
 import { useBudgetRead } from './budget-read'
 
-const props = defineProps<{ amount: number | null; editing?: boolean; disabled?: boolean }>()
+const props = defineProps<{ amount: number | null; editing?: boolean; disabled?: boolean; purchase?: boolean }>()
 const { data, busy, failure, read } = useBudgetRead<Options>()
 const code = defineModel<string>({ default: '' })
 const project = computed(() => data.value?.projects.find(item => item.code === code.value))
@@ -28,7 +28,7 @@ defineExpose({ data, busy, refresh, project })
     </div>
     <p v-if="failure" class="hint error">{{ failure }}</p>
     <template v-else-if="data">
-      <p v-if="!data.projects.length" class="hint warn">{{ data.year }} 年度本部门暂无可选项目，请联系财务配置后再提交报账。</p>
+      <p v-if="!data.projects.length" class="hint warn">{{ data.year }} 年度本部门暂无可选项目，请联系财务配置后再提交{{ purchase ? '采购申请' : '报账' }}。</p>
       <template v-else>
         <select :id="editing ? 'draft-project' : 'budget-trial'" v-model="code" aria-label="经费项目" :disabled="disabled">
           <option value="">请选择{{ data.year }} 年度项目</option>
@@ -39,7 +39,8 @@ defineExpose({ data, busy, refresh, project })
           <template v-if="result && result.after >= 0"> · 预计剩余 ¥ {{ formatAmount(result.after) }}</template></p>
         <p v-if="result && result.after < 0" class="hint error">超预算 ¥ {{ formatAmount(-result.after) }}，此项目无法提交。</p>
         <p v-else-if="result?.warn" class="hint warn">预计使用率达到或超过 {{ data.warningPercent }}% 预警线。</p>
-        <p class="hint">试算和保存草稿均不占用额度，实际余额以正式提交时为准。</p>
+        <p class="hint" v-if="purchase">试算不占额度。提交采购申请后预占项目经费，转报账时沿用这笔额度。</p>
+        <p class="hint" v-else>试算和保存草稿均不占用额度，实际余额以正式提交时为准。</p>
       </template>
     </template>
   </div>

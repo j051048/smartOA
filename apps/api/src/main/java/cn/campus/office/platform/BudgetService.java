@@ -30,6 +30,10 @@ class BudgetService {
             LEFT JOIN campus_budget_entry t ON t.school_id=h.school_id AND t.revision_id=h.revision_id AND t.phase=2
             WHERE h.school_id=1 AND h.budget_year=? AND h.phase=1 GROUP BY h.project_code
             """,r->{ result.put(r.getString(1),new Usage(r.getLong(2),r.getLong(3))); },year);
+        db.query("""
+            SELECT project_code,SUM(held_cents) FROM campus_purchase
+            WHERE school_id=1 AND budget_year=? AND held_cents>0 GROUP BY project_code
+            """,r->{ result.merge(r.getString(1),new Usage(r.getLong(2),0),(a,b)->new Usage(a.held+b.held,a.spent)); },year);
         return result;
     }
     private static Balance total(long limit,List<Balance> parts,int percent) {
@@ -139,6 +143,15 @@ class BudgetService {
             (r,n)->year(r.getTimestamp(1).toInstant()),id);
         var current=lockYear(y);
         if(!current.required() && choice==null) return;
+        var checked=reserve(actor,amount,choice,current);
+        entry(actor,id,"hold",choice,checked.available,checked.warning);
+    }
+    record Checked(long available,boolean warning) {}
+    Checked reservePurchase(Account actor,long amount,Choice choice) {
+        return reserve(actor,amount,choice,lockYear(currentYear()));
+    }
+    private Checked reserve(Account actor,long amount,Choice choice,Overview current) {
+        int y=current.year();
         if(current.version()==0) throw conflict("当年预算尚未发布，请联系财务");
         if(choice==null || choice.year()!=y || choice.version()!=current.version())
             throw conflict("请选择当年最新预算中的经费项目，请刷新后重试");
@@ -149,7 +162,30 @@ class BudgetService {
         boolean warning=funds.reserve(amount,percent,"项目");
         warning|=unit.balance().reserve(amount,percent,"部门");
         warning|=current.balance().reserve(amount,percent,"年度");
-        entry(actor,id,"hold",choice,funds.availableCents()-amount,warning);
+        return new Checked(funds.availableCents()-amount,warning);
+    }
+    void purchaseEntry(Account actor,long id,String kind,long cents,long available) {
+        db.update("""
+            INSERT INTO campus_purchase_fund(school_id,purchase_id,kind,amount_cents,actor_id,available_after_cents)
+            VALUES(1,?,?,?,?,?)
+            """,id,kind,cents,actor.id(),available);
+    }
+    // Reserve -> claim is a transfer within the original budget year, even after a plan revision.
+    void movePurchase(Account actor,long id,Choice choice,long amount,Long claim,boolean restore,boolean warning) {
+        var current=lockYear(choice.year());
+        var funds=current.units().stream().flatMap(u->u.projects().stream())
+            .filter(p->p.code().equals(choice.projectCode())).findFirst()
+            .orElseThrow(()->conflict("请核对采购原预算项目")).balance();
+        if(restore) {
+            if(funds.availableCents()<amount) throw conflict("无法恢复采购预占，请核对经费");
+            db.update("UPDATE campus_purchase SET held_cents=held_cents+? WHERE school_id=1 AND id=?",amount,id);
+            purchaseEntry(actor,id,"hold",amount,funds.availableCents()-amount);
+        } else {
+            if(db.update("UPDATE campus_purchase SET held_cents=held_cents-? WHERE school_id=1 AND id=? AND held_cents>=?",
+                amount,id,amount)!=1) throw conflict("采购预占余额不足");
+            purchaseEntry(actor,id,"release",amount,funds.availableCents()+amount);
+            if(claim!=null) entry(actor,claim,"hold",choice,funds.availableCents(),warning);
+        }
     }
     void settle(Account actor,ClaimAccess.Claim claim,boolean spend) {
         var source=claim.budget();
@@ -171,26 +207,19 @@ class BudgetService {
         var jdbc=new NamedParameterJdbcTemplate(db);
         var args=new HashMap<String,Object>();
         args.put("year",year); args.put("size",size); args.put("offset",(page-1L)*size);
-        String from="""
-            FROM campus_budget_entry e
-            JOIN campus_claim_revision c ON c.school_id=e.school_id AND c.id=e.revision_id
-            JOIN campus_submission s ON s.school_id=e.school_id AND s.revision_id=c.id
-            JOIN campus_budget_project p ON p.school_id=e.school_id AND p.budget_year=e.budget_year
-              AND p.version_no=e.version_no AND p.project_code=e.project_code
-            WHERE e.school_id=1 AND e.budget_year=:year
-            """;
-        if(unitId!=null) { from+=" AND c.unit_id=:unit"; args.put("unit",unitId); }
+        String from=" FROM campus_budget_journal e WHERE e.school_id=1 AND e.budget_year=:year";
+        if(unitId!=null) { from+=" AND e.unit_id=:unit"; args.put("unit",unitId); }
         if(!project.isEmpty()) { from+=" AND e.project_code=:code"; args.put("code",code(project)); }
         if(!kind.isEmpty()) { from+=" AND e.kind=:kind"; args.put("kind",kind); }
         if(!query.isBlank()) {
-            from+=" AND LOCATE(:q,CONCAT_WS(' ',c.claim_no,s.unit_name,e.project_code,p.name))>0";
+            from+=" AND LOCATE(:q,CONCAT_WS(' ',e.claim_no,e.unit_name,e.project_code,e.name))>0";
             args.put("q",query.strip());
         }
         long total=jdbc.queryForObject("SELECT COUNT(*) "+from,args,Long.class);
         var rows=jdbc.query("""
-            SELECT e.id,c.unit_id,s.unit_name,e.project_code,p.name,c.claim_no,c.revision_no,e.kind,c.amount_cents,
+            SELECT e.id,e.unit_id,e.unit_name,e.project_code,e.name,e.claim_no,e.revision_no,e.kind,e.amount_cents,
                 e.available_after_cents,e.actor_name,e.created_at,e.warning
-            """+from+" ORDER BY e.id DESC LIMIT :size OFFSET :offset",args,
+            """+from+" ORDER BY e.created_at DESC,e.id DESC LIMIT :size OFFSET :offset",args,
             (r,n)->new Event(r.getLong(1),year,r.getLong(2),r.getString(3),r.getString(4),r.getString(5),
                 r.getString(6),r.getInt(7),r.getString(8),r.getLong(9),r.getLong(10),r.getString(11),
                 r.getTimestamp(12).toInstant().toString(),r.getBoolean(13)));

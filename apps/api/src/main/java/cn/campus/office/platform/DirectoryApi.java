@@ -106,6 +106,8 @@ class DirectoryApi {
             """,(rs,n)->!Routing.qualified(proposed,rs.getInt(1),rs.getLong(2)),id);
         if(blocked.contains(true)) throw conflict("该人员有未完成的审批安排，请先处理在途单据");
         ApprovalRouting.checkChanges(store,proposed);
+        MealDuties.checkDirectory(store,proposed);
+        PurchaseBook.checkDirectory(store,proposed);
         if(store.count("""
             SELECT COUNT(*) FROM campus_leave WHERE school_id=1 AND state IN ('pending','approved','closing')
               AND ((approver_id=? AND (unit_id<>? OR ?=0)) OR (owner_id=? AND ?=0))

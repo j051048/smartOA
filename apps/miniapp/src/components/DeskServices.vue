@@ -42,7 +42,8 @@ function launch(target: Destination) {
 .icon { display: flex; align-items: center; justify-content: center; width: 76rpx; height: 76rpx; border-radius: 22rpx; margin-bottom: 9rpx; background: #e1f5ed; }
 .icon image { width: 43rpx; height: 43rpx; }
 .food { background: #ecf8dd; }
-.food image { width: 64rpx; height: 64rpx; }
+.agent { background: #e3f1ff; }
+.food image, .agent image { width: 64rpx; height: 64rpx; }
 .scan { background: linear-gradient(140deg, #0a9183, #006d60); }
 .blue { background: #e8f1ff; }
 .orange { background: #fff0da; }

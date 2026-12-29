@@ -17,13 +17,13 @@ class ClaimsApi {
     private final OfficeStore store;
     private final ClaimAccess access;
     private final NoticeService notices;
-    private final BudgetService budgets;
+    private final PurchaseSettlement purchases;
     private final ClaimSubmissions submissions;
     private final FinanceClearance clearance;
-    ClaimsApi(OfficeStore store,ClaimAccess access,NoticeService notices,BudgetService budgets,ClaimSubmissions submissions,FinanceClearance clearance) {
+    ClaimsApi(OfficeStore store,ClaimAccess access,NoticeService notices,PurchaseSettlement purchases,ClaimSubmissions submissions,FinanceClearance clearance) {
         this.clearance=clearance;
         this.store=store; this.access=access; this.notices=notices;
-        this.budgets=budgets; this.submissions=submissions;
+        this.purchases=purchases; this.submissions=submissions;
     }
 
     @GetMapping @Transactional(readOnly=true)
@@ -127,7 +127,7 @@ class ClaimsApi {
                 """,id,claim.claimNo(),"DA-"+claim.claimNo().substring(3));
             store.audit(actor.id(),"archive",id);
         }
-        if(archive || !accept) budgets.settle(actor,claim,archive);
+        if(archive || !accept) purchases.finish(actor,claim,archive);
         notices.outcome(id,stage,claim.submitterId(),archive?"archived":accept?"progress":"rejected");
         if(accept && !archive) notices.pending(id,stage+1);
         return access.get(actor,id);

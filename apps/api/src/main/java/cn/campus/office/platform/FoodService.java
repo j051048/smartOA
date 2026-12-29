@@ -51,19 +51,24 @@ class FoodService {
 
     private static final String BASE="""
         SELECT c.id,c.case_no,c.kind,c.hall_id,h.name hall,c.category,c.version_no,c.state,c.owner_id,c.inspector_id,
-          c.worker_id,c.hours_limit,c.due_at,c.created_at,c.updated_at,COALESCE(u.display_name,'') worker,
+          c.worker_id,c.current_worker,c.contributors,c.hours_limit,c.due_at,c.created_at,c.updated_at,COALESCE(u.display_name,'') worker,
           (SELECT COUNT(*) FROM campus_food_event e WHERE e.school_id=c.school_id AND e.case_id=c.id
             AND e.action_code IN ('remind','auto')) reminders,
           EXISTS(SELECT 1 FROM campus_food_event e WHERE e.school_id=c.school_id AND e.case_id=c.id
             AND e.version_no=c.version_no AND e.action_code='remind') reminded
-        FROM campus_food_case c JOIN campus_food_hall h ON h.school_id=c.school_id AND h.id=c.hall_id
-        LEFT JOIN campus_user u ON u.school_id=c.school_id AND u.id=c.worker_id
+        FROM campus_food_routed c JOIN campus_food_hall h ON h.school_id=c.school_id AND h.id=c.hall_id
+        LEFT JOIN campus_user u ON u.school_id=c.school_id AND u.id=c.current_worker
         WHERE c.school_id=1
         """;
     private static FoodFlow flow(ResultSet r) throws SQLException {
         var due=r.getTimestamp("due_at");
-        return new FoodFlow(r.getLong("owner_id"),r.getLong("inspector_id"),r.getLong("worker_id"),
-            r.getString("state"),due==null?null:due.toInstant(),r.getBoolean("reminded"));
+        var contributors=new HashSet<Long>();
+        // The view aggregates numeric actor IDs only. Include prior rounds after a proxy or handover ends.
+        var list=r.getString("contributors");
+        if(list!=null && list.length()>2)
+            for(String value:list.substring(1,list.length()-1).split(",")) contributors.add(Long.parseLong(value.trim()));
+        return new FoodFlow(r.getLong("owner_id"),r.getLong("inspector_id"),r.getLong("current_worker"),
+            r.getString("state"),due==null?null:due.toInstant(),r.getBoolean("reminded"),r.getLong("worker_id"),contributors);
     }
     private static Item read(ResultSet r,int n) throws SQLException {
         return new Item(r.getLong("id"),r.getString("case_no"),r.getString("kind"),r.getLong("hall_id"),
@@ -79,19 +84,16 @@ class FoodService {
     private Map<Long,String> duties(Account actor) {
         require(actor);
         var map=new HashMap<Long,String>();
-        db.query("SELECT hall_id,duty FROM campus_food_duty WHERE school_id=1 AND user_id=?",
+        db.query("SELECT hall_id,duty FROM campus_food_effective WHERE school_id=1 AND user_id=?",
             r->{map.put(r.getLong(1),r.getString(2));},actor.id());
         return map;
     }
     private record Assignment(long id,String name,String duty) {}
     private List<Assignment> roster(long hall) {
         return db.query("""
-            SELECT d.user_id,u.display_name,d.duty FROM campus_food_duty d
+            SELECT d.user_id,u.display_name,d.duty FROM campus_food_effective d
             JOIN campus_user u ON u.school_id=d.school_id AND u.id=d.user_id
-            JOIN campus_role_grant g ON g.school_id=u.school_id AND g.user_id=u.id AND g.unit_id=u.home_unit_id
-            WHERE d.school_id=1 AND d.hall_id=? AND u.enabled
-            GROUP BY d.user_id,u.display_name,d.duty
-            HAVING MAX(g.role_code IN ('repairer','vendor','super_admin'))=0 ORDER BY d.user_id
+            WHERE d.school_id=1 AND d.hall_id=? ORDER BY d.owner_id
             """,(r,n)->new Assignment(r.getLong(1),r.getString(2),r.getString(3)),hall);
     }
     private List<Person> workers(long hall) {
@@ -99,7 +101,7 @@ class FoodService {
     }
     private List<Row> rows(long uid,Map<Long,String> duties,boolean desk,Instant now) {
         return db.query(BASE+"""
-            AND (c.owner_id=? OR EXISTS(SELECT 1 FROM campus_food_duty d
+            AND (c.owner_id=? OR EXISTS(SELECT 1 FROM campus_food_effective d
               WHERE d.school_id=c.school_id AND d.hall_id=c.hall_id AND d.user_id=?))
             ORDER BY c.updated_at DESC,c.id DESC
             """,FoodService::read,uid,uid).stream()
@@ -184,8 +186,9 @@ class FoodService {
     static boolean messageVisible(OfficeStore store,Account a,long id,String key,boolean todo) {
         if(!FoodFlow.member(a)) return false;
         return store.db.query("""
-            SELECT c.owner_id,c.worker_id,c.inspector_id,c.state,c.due_at,c.version_no,0 reminded,COALESCE(d.duty,'')
-            FROM campus_food_case c LEFT JOIN campus_food_duty d ON d.school_id=c.school_id
+            SELECT c.owner_id,c.worker_id,c.inspector_id,c.state,c.due_at,c.version_no,0 reminded,COALESCE(d.duty,''),
+              c.current_worker,c.contributors
+            FROM campus_food_routed c LEFT JOIN campus_food_effective d ON d.school_id=c.school_id
                 AND d.hall_id=c.hall_id AND d.user_id=?
             WHERE c.school_id=1 AND c.id=?
             """,(r,n)->{
@@ -201,10 +204,11 @@ class FoodService {
     boolean mayDownload(Account actor,long upload) {
         if(!FoodFlow.member(actor)) return false;
         return db.query("""
-            SELECT c.owner_id,c.worker_id,c.inspector_id,c.state,c.due_at,0 reminded,COALESCE(d.duty,''),e.action_code
+            SELECT c.owner_id,c.worker_id,c.inspector_id,c.state,c.due_at,0 reminded,COALESCE(d.duty,''),e.action_code,
+              c.current_worker,c.contributors
             FROM campus_food_file f JOIN campus_food_event e ON e.school_id=f.school_id AND e.id=f.event_id
-            JOIN campus_food_case c ON c.school_id=e.school_id AND c.id=e.case_id
-            LEFT JOIN campus_food_duty d ON d.school_id=c.school_id AND d.hall_id=c.hall_id AND d.user_id=?
+            JOIN campus_food_routed c ON c.school_id=e.school_id AND c.id=e.case_id
+            LEFT JOIN campus_food_effective d ON d.school_id=c.school_id AND d.hall_id=c.hall_id AND d.user_id=?
             WHERE f.school_id=1 AND f.upload_id=?
             """,(r,n)->{
                 var item=flow(r);
@@ -221,10 +225,7 @@ class FoodService {
             """,id,version,action,actor==null?null:actor.id(),actor==null?"系统":actor.name(),note);
         long event=store.insertedId();
         for(long file:photos) {
-            SitePhotos.lock(store,actor.id(),file);
-            if(store.count("SELECT COUNT(*) FROM campus_repair_file WHERE school_id=1 AND upload_id=?",file)>0
-                || store.count("SELECT COUNT(*) FROM campus_material_preview WHERE school_id=1 AND upload_id=?",file)>0)
-                throw conflict("照片已用于其他事项，请重新上传");
+            SitePhotos.lockRecord(store,actor.id(),file);
             db.update("INSERT INTO campus_food_file(school_id,event_id,upload_id) VALUES(1,?,?)",event,file);
         }
         if(actor!=null) store.audit(actor.id(),"food_"+action,id);
@@ -261,9 +262,37 @@ class FoodService {
             inbox.add(flow.owner(),"food",item.id,key+"-owner","progress","食安事项进度",progress);
         }
     }
+    // Persist the permanent position holder. Current actions, files and messages follow the live proxy.
+    private long position(long hall,long user) {
+        return db.queryForList("""
+            SELECT owner_id FROM campus_food_effective WHERE school_id=1 AND hall_id=? AND user_id=? AND duty='fix'
+            """,Long.class,hall,user).stream().findFirst().orElseThrow(OfficeError::forbidden);
+    }
+    void ensureCovered(long hall) {
+        var staff=roster(hall);
+        for(var item:db.query(BASE+" AND c.hall_id=? AND c.due_at IS NOT NULL",FoodService::read,hall)) {
+            if(staff.stream().noneMatch(u->item.flow.responsible(u.id,u.duty)))
+                throw conflict("变更后有食安事项缺少合格办理人，请先安排交接");
+        }
+    }
+    void handoff(long hall,long user,String eventKey) {
+        var duty=db.queryForList("SELECT duty FROM campus_food_effective WHERE school_id=1 AND hall_id=? AND user_id=?",
+            String.class,hall,user).stream().findFirst().orElse("");
+        if(!Set.of("inspect","fix","review").contains(duty)) return;
+        for(var i:db.query(BASE+" AND c.hall_id=? AND c.due_at IS NOT NULL",FoodService::read,hall)) {
+            if(i.flow.responsible(user,duty)) inbox.add(user,"food",i.id,"food-"+i.version+"-handoff-"+eventKey,
+                "todo","食安岗位交接","请接续办理食堂安全事项");
+        }
+    }
     Detail create(Account actor,Map<String,Object> body) {
+        return create(actor,FoodFlow.Create.parse(body));
+    }
+    Detail fromMeal(Account actor,long shift,long hall,String note,List<Long> files) {
+        // The reserved request namespace cannot be provided by the public feedback API.
+        return create(actor,new FoodFlow.Create("meal:"+shift,hall,"feedback","陪餐异常",note,false,files));
+    }
+    private Detail create(Account actor,FoodFlow.Create form) {
         var roles=duties(actor);
-        var form=FoodFlow.Create.parse(body);
         long uid=actor.id(), hall=form.hall();
         boolean inspection=form.kind().equals("inspection");
         var duty=roles.getOrDefault(hall,"");
@@ -278,7 +307,7 @@ class FoodService {
                 return r.getLong(1);
             },uid,form.requestId());
         if(!prior.isEmpty()) return detail(actor,get(prior.getFirst(),false),duty);
-        Long worker=form.abnormal()?workers(hall).stream().map(Person::id).findFirst()
+        Long worker=form.abnormal()?workers(hall).stream().map(w->position(hall,w.id)).findFirst()
             .orElseThrow(()->conflict("本食堂暂无在岗整改负责人")):null;
         var no="SA-"+UUID.randomUUID().toString().replace("-","").substring(0,12).toUpperCase(Locale.ROOT);
         db.update("""
@@ -287,7 +316,8 @@ class FoodService {
             """,hall,no,uid,form.requestId(),hash,form.kind(),form.category(),form.description(),form.initial(),
             inspection?uid:null,worker,form.initial().equals("recorded")?null:due(24));
         long id=store.insertedId();
-        event(id,1,actor,"create",!inspection?"提交就餐反馈":form.abnormal()?"自查发现问题，已自动派单":"自查未发现异常",form.files());
+        String origin=form.category().equals("陪餐异常")?"陪餐发现问题，已转核实":"提交就餐反馈";
+        event(id,1,actor,"create",!inspection?origin:form.abnormal()?"自查发现问题，已自动派单":"自查未发现异常",form.files());
         var result=get(id,false);
         notify(result,"create");
         return detail(actor,result,duty);
@@ -314,11 +344,10 @@ class FoodService {
         } else {
             String state;
             int hours=item.hours;
-            long worker=f.worker(),inspector=f.inspector();
+            long worker=f.originalWorker(),inspector=f.inspector();
             switch(action) {
                 case "assign" -> {
-                    if(workers(item.hallId).stream().noneMatch(w->w.id()==input.worker())) throw forbidden();
-                    worker=input.worker(); inspector=uid; hours=input.hours(); state="rectify";
+                    worker=position(item.hallId,input.worker()); inspector=uid; hours=input.hours(); state="rectify";
                 }
                 case "fix" -> state="verify";
                 case "reject" -> state="rectify";

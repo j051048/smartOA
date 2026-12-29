@@ -19,6 +19,10 @@ export function foodAccess(user: User) {
   return user.roles.length > 0 && !user.roles.some(role => ['super_admin', 'vendor', 'repairer'].includes(role))
 }
 
+export function agentAccess(user: User) {
+  return user.roles.length > 0 && !user.roles.some(role => role === 'vendor' || role === 'repairer')
+}
+
 // 先根据岗位生成可用入口，再从同一份目录中取首页快捷方式和搜索结果。
 export function serviceCatalog(user: User, reviewer: boolean, repair: ReturnType<typeof repairRole>) {
   const teacher = user.roles.includes('teacher')
@@ -51,6 +55,9 @@ export function serviceCatalog(user: User, reviewer: boolean, repair: ReturnType
       '维修 报修 ' + (user.roles.includes('vendor') ? '服务号 绑定' : '')))
   }
   if (food) office.push(service('food', '食堂安全', 'he', 'food', { url: '/pages/food/index' }, '食安 食品安全 餐厅 就餐 食堂自查 问题反馈 整改派单 验收 复核 超时催办 统计公示 众小合'))
+  if (food) office.push(service('meals', '陪餐管理', 'calendar', 'mint', { url: '/pages/meals/index' }, '我的陪餐 排班 记录 履职 督办'))
+  if (food) office.push(service('purchases', teacher ? '采购申请' : '采购对账', 'todo', 'blue',
+    { url: '/pages/purchases/index' }, '事前采购 采购审批 食堂采购 批次对账 预算预占 合同审核 到货验收 发票核销'))
   if (business || repair === 'dispatcher') {
     office.push(service('venues', repair === 'dispatcher' ? '场馆审批' : '场馆预约', 'calendar', 'cyan',
       { url: '/pages/venues/index' }, '会议室 场地'))
@@ -73,6 +80,10 @@ export function serviceCatalog(user: User, reviewer: boolean, repair: ReturnType
     service('create', '新增日程', 'plus', 'mint', { action: 'schedule' }, '添加'),
   )
   const account: Service[] = []
+  if (agentAccess(user)) {
+    office.push(service('agents', '智能体中心', 'ke', 'agent', { url: '/pages/agents/index' }, 'AI 积分 众小科 运行记录'))
+    account.push(service('usage', '用量统计', 'doc', 'purple', { url: '/pages/agent-usage/index' }, '智能体 积分 消耗 退还 运行记录'))
+  }
   if (business) account.push(service('notices', '站内通知', 'bell', 'mint', { url: '/pages/notifications/index' }))
   account.push(
     service('messages', '业务消息', 'bell', 'mint', { url: '/pages/messages/index' }, '微信 消息提醒'),
@@ -88,7 +99,8 @@ export function serviceCatalog(user: User, reviewer: boolean, repair: ReturnType
     : reviewer
       ? ['pending', 'processed', 'leaves', 'repairs', 'food', 'venues', 'announcements', 'meetings', 'archive', 'applications']
       : ['repairs', 'venues', 'food', 'schedule', 'create', 'messages', 'wechat', 'account']
-  const byKey = new Map(sections.flatMap(group => group.entries).map(entry => [entry.key, entry]))
+  const byKey = new Map<string, Service>()
+  for (const group of sections) for (const entry of group.entries) byKey.set(entry.key, entry)
   const favorites = order.map(key => byKey.get(key)).filter((s): s is Service => !!s).slice(0, 8)
   return { favorites, sections }
 }

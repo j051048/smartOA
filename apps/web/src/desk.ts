@@ -9,6 +9,9 @@ import { approvalPath, categories, formatAmount } from './reimbursement.ts'
 import { isInProgress } from '../../shared/desk-progress.ts'
 import { foodStates, type FoodRow } from '../../shared/food.ts'
 import { foodKeywords } from './food.ts'
+import { mealNames, mealPeriods, type MealShift } from '../../shared/meals.ts'
+import type { AgentWallet } from '../../shared/agents'
+import { purchaseStates, type PurchaseRow } from '../../shared/purchases.ts'
 
 export type DeskClaim = Pick<Claim, 'id' | 'claimNo' | 'revision' | 'submitterName' | 'unitName' |
   'category' | 'amountCents' | 'title' | 'state' | 'stage' | 'createdAt' | 'canDecide' | 'canResubmit'>
@@ -24,6 +27,9 @@ export interface Workbench {
   meetings?: MeetingRow[]
   bookings?: BookingRow[]
   food?: FoodRow[]
+  meals?: MealShift[]
+  purchases?: PurchaseRow[]
+  agentWallet?: AgentWallet | null
 }
 export type DeskRow = {
   id: number; key: string; title: string; subtitle: string; label: string; keywords: string
@@ -32,6 +38,8 @@ export type DeskRow = {
    | { kind: 'meeting'; item: MeetingRow }
    | { kind: 'booking'; item: BookingRow }
    | { kind: 'food'; item: FoodRow }
+   | { kind: 'meal'; item: MealShift }
+   | { kind: 'purchase'; item: PurchaseRow }
    | { kind: 'return' | 'approval' | 'application'; item: DeskClaim })
 
 function claimRow(c: DeskClaim, application = false): DeskRow {
@@ -89,6 +97,21 @@ function foodRow(item: FoodRow): DeskRow {
     subtitle: ['食堂安全', item.hall, item.no].join(' · '), label, keywords: foodKeywords(item) }
 }
 
+function mealRow(item: MealShift): DeskRow {
+  const title = item.hall + ' · ' + mealNames[item.meal] + '陪餐'
+  const subtitle = item.date + ' · ' + mealPeriods[item.meal] + (item.reminders ? ' · 已提醒 ' + item.reminders + ' 次' : '')
+  const label = item.overdue ? '待补记' : '待陪餐'
+  return { id: item.id, key: 'meal-' + item.id, kind: 'meal', item, title, subtitle, label,
+    keywords: ['食安', '陪餐记录', title, subtitle, label].join(' ') }
+}
+
+function purchaseRow(item: PurchaseRow): DeskRow {
+  const label = item.task || purchaseStates[item.state]
+  const subtitle = [item.hall || '采购申请', item.no, '¥ ' + formatAmount(item.amountCents)].join(' · ')
+  return { id:item.id, key:'purchase-'+item.id, kind:'purchase', item, title:item.title, subtitle, label,
+    keywords:['采购',item.title,subtitle,item.person,item.unit,item.supplier,item.projectName,label].join(' ') }
+}
+
 // Include the most recent application of each kind, up to the four-row limit.
 export function preview(rows: DeskRow[]) {
   const required = new Set([...new Set(rows.map(row => row.kind))].slice(0,4).map(k => rows.findIndex(r => r.kind === k)))
@@ -103,17 +126,21 @@ export function queues(data?: Workbench) {
   const bookings = data.bookings ?? []
   const leaveRows = data.leaves ?? []
   const food = data.food ?? []
+  const purchases = data.purchases ?? []
   const mine = [...data.mine.map(c => claimRow(c, true)), ...repairRows.filter(r => r.mine).map(repairRow),
     ...food.filter(r => r.mine).map(foodRow),
+    ...purchases.filter(r => r.mine).map(purchaseRow),
     ...leaveRows.filter(r => r.mine).map(leaveRow), ...bookings.filter(r => r.mine).map(bookingRow)]
-  const created = (row: DeskRow) => row.kind === 'task' ? 0 : Date.parse(row.item.createdAt)
+  const created = (row: DeskRow) => 'createdAt' in row.item ? Date.parse(row.item.createdAt) : 0
   mine.sort((a, b) => created(b) - created(a))
   return {
     todo: [
       ...tasks.filter(t => t.kind === 'task' && t.item.date <= data.today),
+      ...(data.meals ?? []).filter(m => m.todo && m.mine && m.date === data.today && m.state === 'scheduled').map(mealRow),
       ...(data.meetings ?? []).filter(m => m.status === 'pending' && m.phase !== 'closed').map(meetingRow),
       ...(data.announcements ?? []).filter(a => !a.ackAt).map(announcementRow),
       ...food.filter(r => r.todo).map(foodRow),
+      ...purchases.filter(r => r.todo).map(purchaseRow),
       ...bookings.filter(r => r.todo).map(bookingRow),
       ...leaveRows.filter(r => r.todo).map(leaveRow),
       ...repairRows.filter(r => r.todo).map(repairRow),

@@ -1,0 +1,99 @@
+#requires -Version 7.2
+# Offline Windows regression runner. Existing daily DB and service ports are never chosen as targets.
+[CmdletBinding()]
+param([ValidateSet('All','Build','Office','Finance','Accounts','Release')][string]$Phase='All',
+      [ValidatePattern('\A[A-Za-z0-9][A-Za-z0-9_-]{0,39}\z')][string]$ReleaseId=('pilot-'+(Get-Date -Format yyyyMMdd-HHmmss)))
+$ErrorActionPreference='Stop'
+$root=Split-Path $PSScriptRoot -Parent
+$logDir=Join-Path $root ('.local/verification/runs/'+[guid]::NewGuid().ToString('N'))
+$null=New-Item -ItemType Directory -Path $logDir
+$history=[Collections.Generic.List[object]]::new()
+$started=[Collections.Generic.List[string]]::new()
+$mysql=Join-Path $PSScriptRoot 'mysql.ps1'
+# The miniapp compiler recreates dist in place. Do not run another phase against a partial bundle.
+$lockPath=Join-Path $root '.local/verification/pilot-check.lock'
+try { $lease=[IO.File]::Open($lockPath,'OpenOrCreate','ReadWrite','None') }
+catch [IO.IOException] { throw "Cannot lock $lockPath. Finish any other pilot-check run before starting this phase." }
+$old=@{}
+foreach ($key in 'CAMPUS_QA_BUILD','CAMPUS_SCHEMA_CHECK','CAMPUS_RELEASE_QA','CAMPUS_PORT','CAMPUS_PROJECT_CODE'){
+    $old[$key]=[Environment]::GetEnvironmentVariable($key)
+    [Environment]::SetEnvironmentVariable($key,$null)
+}
+$env:CAMPUS_SCHEMA_CHECK='1'
+$env:CAMPUS_QA_BUILD='release'
+function Invoke-PilotGate([string]$Name,[string]$Command,[string[]]$Parameters){
+    $file=Join-Path $logDir "$Name.log"
+    $watch=[Diagnostics.Stopwatch]::StartNew()
+    Write-Host "RUN $Name"
+    & $Command @Parameters *> $file
+    $rc=$LASTEXITCODE
+    $history.Add([ordered]@{case=$Name;exit=$rc;seconds=[math]::Round($watch.Elapsed.TotalSeconds,2)})
+    ConvertTo-Json -InputObject $history -Depth 4 | Set-Content -LiteralPath (Join-Path $logDir 'summary.json') -Encoding utf8
+    if($rc -ne 0){throw "$Name failed ($rc). Details: $file"}
+    Write-Host "PASS $Name"
+}
+function Start-PilotFixture([string]$Kind){
+    if($Kind -notin 'WechatTest','DraftTest','FlowTest','PreviewTest','FormalTest','ReleaseTest'){throw 'Test instance required'}
+    $opts=@{}; $opts[$Kind]=$true
+    $before=(& $mysql -Action status @opts 6>&1 | Out-String)
+    if($before -match 'Campus MySQL is not running'){$started.Add($Kind)}
+    & $mysql -Action start @opts
+}
+function Invoke-PilotScenario([string]$Name,[string[]]$Flags=@()){
+    Invoke-PilotGate ($Name+($Flags -join '')) node.exe (@("scripts/$Name.mjs")+$Flags)
+}
+Push-Location -LiteralPath $root
+try{
+    Write-Host "Logs: $logDir"
+    if ($Phase -in 'All','Build'){
+        Invoke-PilotGate 'offline-build' pwsh.exe @('-NoProfile','-File','scripts/build.ps1','-Offline','-ReleaseTest')
+        # The fast Python suite skips PDF rendering and real inference without the isolated OCR runtime.
+        Invoke-PilotGate 'ocr-smoke' pwsh.exe @('-NoProfile','-File','scripts/setup-ocr.ps1','-Offline','-Smoke')
+        Invoke-PilotGate 'wechat-package' npm.cmd @('--prefix','apps/miniapp','run','check:mp-weixin')
+        Invoke-PilotGate 'meeting-qr' node.exe @('apps/miniapp/scripts/qr-regression.mjs')
+        Invoke-PilotGate 'qa' node.exe @('--experimental-strip-types','--test','qa/tests/*.test.mjs','scripts/reconcile-budgets.test.mjs')
+        Invoke-PilotGate 'quality-python' '.local/venv/Scripts/python.exe' @('-B','-m','pytest','-q','-p','no:cacheprovider','qa/python')
+    }
+    if (!(Test-Path '.local/verification/release/target/campus-api.jar')) { throw 'Run -Phase Build first.' }
+    if ($Phase -in 'All','Office'){
+        Start-PilotFixture DraftTest
+        Invoke-PilotScenario claim-draft-check
+        Start-PilotFixture FlowTest
+        Invoke-PilotScenario approval-check
+        Start-PilotFixture PreviewTest
+        Invoke-PilotScenario material-preview-check @('--sentences')
+    }
+    if ($Phase -in 'All','Finance'){
+        if($Phase -ne 'All'){Start-PilotFixture PreviewTest}
+        Invoke-PilotScenario material-preview-check @('--edges')
+        Invoke-PilotScenario material-preview-check @('--scan')
+        Invoke-PilotScenario material-preview-check
+        Start-PilotFixture FormalTest
+        Invoke-PilotScenario material-preview-check @('--formal')
+    }
+    if ($Phase -in 'All','Accounts'){
+        Start-PilotFixture WechatTest
+        foreach ($case in 'wechat-check','repair-partner-check','food-check','meal-check','agent-check','purchase-check','settlement-qa'){
+            Invoke-PilotScenario $case
+        }
+        Invoke-PilotGate 'journal' pwsh.exe @('-NoProfile','-File','scripts/reconcile-archives.ps1','-WechatTest')
+    }
+    if ($Phase -in 'All','Release'){
+        Start-PilotFixture ReleaseTest
+        Invoke-PilotGate 'package' node.exe @('scripts/pilot-package.mjs','pack',$ReleaseId)
+        Invoke-PilotGate 'deploy' node.exe @('scripts/pilot-release.mjs',$ReleaseId,'run')
+        Invoke-PilotGate 'restart' node.exe @('scripts/pilot-release.mjs',$ReleaseId,'verify')
+        Write-Host "Verified bundle $ReleaseId"
+    }
+} finally {
+    foreach ($key in $old.Keys){[Environment]::SetEnvironmentVariable($key,$old[$key])}
+    $started.Reverse()
+    $stopErrors=@()
+    foreach ($kind in $started) {
+        try { $opts=@{}; $opts[$kind]=$true; & $mysql -Action stop @opts }
+        catch { $stopErrors+=$kind }
+    }
+    $lease.Dispose()
+    Pop-Location
+    if ($stopErrors.Count){throw ('Check local test instances: '+($stopErrors -join ', '))}
+}

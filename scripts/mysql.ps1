@@ -1,6 +1,7 @@
 #requires -Version 7.2
 [CmdletBinding()]
-param([ValidateSet('start','stop','status')][string]$Action='start',[switch]$WechatTest,[switch]$DraftTest,[switch]$FlowTest,[switch]$PreviewTest,[switch]$FormalTest)
+param([ValidateSet('start','stop','status')][string]$Action='start',[switch]$WechatTest,[switch]$DraftTest,[switch]$FlowTest,[switch]$PreviewTest,[switch]$FormalTest,
+    [switch]$ReleaseTest,[ValidatePattern('\A[0-9a-f]{32}\z', Options='None')][string]$RestoreTest)
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -8,10 +9,10 @@ $local = Join-Path $root '.local'
 $package = 'mysql-8.4.13.1-winx64'
 $homeDir = Join-Path $local $package
 $archive = Join-Path $local "downloads/$package.zip"
-$selected = @($WechatTest,$DraftTest,$FlowTest,$PreviewTest,$FormalTest) | Where-Object { $_ }
+$selected = @($WechatTest,$DraftTest,$FlowTest,$PreviewTest,$FormalTest,$ReleaseTest,$RestoreTest) | Where-Object { $_ }
 if (@($selected).Count -gt 1) { throw 'Choose one test instance.' }
 if ($selected) {
-    $scenario = if ($FormalTest) { 'formal' } elseif ($PreviewTest) { 'previews' } elseif ($FlowTest) { 'approvals' } elseif ($DraftTest) { 'drafts' } else { 'wechat' }
+    $scenario = if ($RestoreTest) { "restore/$RestoreTest" } elseif ($ReleaseTest) { 'release' } elseif ($FormalTest) { 'formal' } elseif ($PreviewTest) { 'previews' } elseif ($FlowTest) { 'approvals' } elseif ($DraftTest) { 'drafts' } else { 'wechat' }
     $local = Join-Path $local "verification/$scenario/pilot/.local"
     if ($Action -eq 'start') { $null = New-Item -ItemType Directory -Force -Path $local }
 }
@@ -21,7 +22,7 @@ $credentials = Join-Path $local 'mysql-local.json'
 $identity = Join-Path $instance 'server.json'
 $daemon = Join-Path $homeDir 'bin/mysqld.exe'
 $client = Join-Path $homeDir 'bin/mysql.exe'
-$port = if ($FormalTest) { 13356 } elseif ($WechatTest) { 13316 } elseif ($DraftTest) { 13326 } elseif ($FlowTest) { 13336 } elseif ($PreviewTest) { 13346 } else { 13306 }
+$port = if ($RestoreTest) { 13376 } elseif ($ReleaseTest) { 13366 } elseif ($FormalTest) { 13356 } elseif ($WechatTest) { 13316 } elseif ($DraftTest) { 13326 } elseif ($FlowTest) { 13336 } elseif ($PreviewTest) { 13346 } else { 13306 }
 $expectedSha = 'b96b13299bd0e74deaf543ae77d7aea5dac57bfae24ae30902d8899912a43382'
 
 function Install-CampusMysql {
@@ -40,7 +41,7 @@ function Install-CampusMysql {
     # Reject a replaced executable even when the archive itself is intact.
     $zip = [IO.Compression.ZipFile]::OpenRead($archive)
     try {
-        foreach ($exe in @('mysqld.exe','mysql.exe')) {
+        foreach ($exe in @('mysqld.exe','mysql.exe','mysqldump.exe')) {
             $inputStream = $zip.GetEntry("$package/bin/$exe").Open()
             try { $digest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($inputStream)) }
             finally { $inputStream.Dispose() }
@@ -112,15 +113,22 @@ function Read-CampusMysqlConfig {
     return $cfg
 }
 
-function New-CampusMysqlPrivateDirectory {
-    $null = New-Item -ItemType Directory -Path $instance
+function Set-CampusPrivateDirectory([string]$Directory) {
     $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+    $existing = Get-Acl -LiteralPath $Directory
+    if ($existing.AreAccessRulesProtected -and $existing.Access.Count -eq 1 -and
+        $existing.Access[0].IdentityReference.Translate([Security.Principal.SecurityIdentifier]) -eq $sid -and
+        $existing.Access[0].AccessControlType -eq 'Allow' -and
+        $existing.Access[0].FileSystemRights -eq 'FullControl' -and
+        $existing.Access[0].InheritanceFlags -eq 'ContainerInherit, ObjectInherit') { return }
     $acl = [Security.AccessControl.DirectorySecurity]::new()
     $acl.SetAccessRuleProtection($true, $false)
     $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
         $sid, 'FullControl', 'ContainerInherit, ObjectInherit', 'None', 'Allow'))
-    Set-Acl -LiteralPath $instance -AclObject $acl
+    [IO.FileSystemAclExtensions]::SetAccessControl([IO.DirectoryInfo]::new($Directory), $acl)
 }
+
+if ($ReleaseTest -and $Action -eq 'start') { Set-CampusPrivateDirectory $local }
 
 $running = Find-CampusMysql
 if ($running) {
@@ -158,7 +166,8 @@ $serverOptions = $baseOptions + @(
 )
 if (!(Test-Path -LiteralPath $credentials)) {
     if (Test-Path -LiteralPath $instance) { throw 'Existing data directory without credentials; refusing initialization.' }
-    New-CampusMysqlPrivateDirectory
+    $null = New-Item -ItemType Directory -Path $instance
+    Set-CampusPrivateDirectory $instance
     # The temporary bootstrap password is never displayed. First normal startup resets it.
     $initLog = Join-Path $instance 'setup.tmp'
     try {

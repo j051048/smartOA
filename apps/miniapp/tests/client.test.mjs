@@ -280,6 +280,46 @@ test('前一会话迟到的响应不会泄露给新账号或撤销新会话', as
   assert.equal(transport.redirect, undefined)
 })
 
+test('微信登录回调迟于另一校园账号成功登录时不会覆盖当前身份', async () => {
+  const { api, login, transport } = client()
+  let finish
+  transport.handle = opts => { finish = opts.success }
+  const slow = api.wechatLogin('delayed')
+  await login(2)
+  finish({ statusCode: 200, data: { token: 'old', user: { id: 1, enabled: true, roles: ['teacher'] } } })
+  await assert.rejects(slow, /切换/)
+  assert.equal(api.currentUser().id, 2)
+})
+
+test('弱网退出期间登录新账号，旧的退出回调不会清除新会话', async () => {
+  const { api, login, transport } = client()
+  await login(1)
+  let finish
+  transport.handle = opts => { finish = opts.fail }
+  const leaving = api.logout()
+  await login(2)
+  finish()
+  await assert.rejects(leaving)
+  assert.equal(api.currentUser()?.id, 2)
+})
+
+test('换账号后旧凭证下载和上传的回调都应失效', async () => {
+  const { api, login, transport } = client()
+  await login(1)
+  const transfers = []
+  transport.handle = opts => transfers.push(opts)
+  const pending = Promise.allSettled([api.downloadAttachment(7), api.uploadAttachment('document.pdf')])
+  await login(2)
+  transfers[0].success({ statusCode: 200, tempFilePath: 'wxfile://preview' })
+  transfers[1].success({ statusCode: 401 })
+  for (const result of await pending) {
+    assert.equal(result.status, 'rejected')
+    assert.match(result.reason.message, /切换/)
+  }
+  assert.equal(api.currentUser().id, 2)
+  assert.equal(transport.redirect, undefined)
+})
+
 test('草稿保留原单号、材料分类和版本，兼容旧草稿', async () => {
   const { login, drafts } = client()
   await login(1)

@@ -17,6 +17,7 @@ import { bands, categories, formatCents, parseCents, type Category, type Prechec
 import { localTime, matchMaterials, materialIssue, materialProgress, requestId, validateApplication, type Application, type Attachment } from '@/office'
 import { confirmAction, openDetail, openClaims } from '@/routing'
 import type { ScanForm, ScanPatch } from '../../../../shared/scan-fill'
+import { takeAgentFile } from '@/agents'
 
 const title = ref('')
 const category = ref<Category>('procurement')
@@ -226,6 +227,12 @@ onLoad(async query => {
       identity = formKey(draft.ruleVersion)
     } else if (!previousId.value && !repair.value) {
       category.value = categories.find(item => item.code === query?.category)?.code ?? 'procurement'
+      if (query?.agentCall) {
+        const file = takeAgentFile(user.id, Number(query.agentCall))
+        if (!file) throw new Error('凭证交接已失效，请返回智能体结果重新带入。')
+        files.value = [file]
+        scanMessage.value = '已带入智能体凭证，请核对材料类别和识别内容。'
+      }
     }
     if (invoiceScan.value) uni.setNavigationBarTitle({ title: '发票扫描录入' })
   } catch (e) {
