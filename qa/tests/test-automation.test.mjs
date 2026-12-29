@@ -17,14 +17,14 @@ test('测试自动化编排器：标准九域映射唯一、文件齐备、无�
   assert.equal(DOMAINS.length, 9);
   assert.deepEqual(DOMAINS.map(domain => domain.title), [
     '功能测试',
-    '接口与集成测试',
-    '性能与稳定性测试',
+    'API接口测试',
+    '性能测试',
+    '可靠性测试',
     '安全测试',
-    '自动化测试',
-    '兼容性与专项测试',
-    '数据与数据库测试',
-    'DevOps 与持续测试',
-    'AI 与智能化测试',
+    '测试自动化',
+    '兼容性测试',
+    '专项测试',
+    '数据测试',
   ]);
   assert.equal(new Set(DOMAINS.map(domain => domain.id)).size, 9);
   const mappedFiles = [];
@@ -57,11 +57,11 @@ test('测试自动化命令行：--list 输出九个领域且与矩阵映射完�
   assert.deepEqual(rows.map(row => row[0]), DOMAINS.map(domain => domain.id));
   assert.deepEqual(rows.map(row => row[1]), DOMAINS.map(domain => domain.title));
   rows.forEach((row, index) => assert.equal(row[2], DOMAINS[index].files.join(',')));
-  assert.ok(result.stdout.includes('ai-testing\tAI 与智能化测试'));
+  assert.ok(result.stdout.includes('data\t数据测试'));
 });
 
 test('测试自动化命令行：--domain 真实执行测试、错误域拒绝并传播非零退出码', () => {
-  const ok = run(['--domain', 'data-database']);
+  const ok = run(['--domain', 'data']);
   assert.equal(ok.status, 0, `${ok.stdout}\n${ok.stderr}`);
   assert.match(`${ok.stdout}\n${ok.stderr}`, /tests\s+\d+/);
 
@@ -75,7 +75,7 @@ test('测试自动化命令行：--domain 真实执行测试、错误域拒绝�
   assert.match(missing.stderr, /Missing --domain/);
 });
 
-test('自动化测试资产自检：Node 测试均使用 node:test/node:assert，无 only/skip 残留', () => {
+test('测试自动化资产自检：Node 测试均使用 node:test/node:assert，无 only/skip 残留', () => {
   const testFiles = walk('qa/tests', { extensions: ['.mjs'] })
     .filter(file => file.endsWith('.test.mjs'));
   assert.ok(testFiles.length >= 10);
@@ -88,7 +88,7 @@ test('自动化测试资产自检：Node 测试均使用 node:test/node:assert�
   }
 });
 
-test('自动化测试左移：既有 JUnit / Node / Python 测试资产均被 CI 命令覆盖', () => {
+test('测试自动化左移：既有 JUnit / Node / Python 测试资产均被 CI 命令覆盖', () => {
   const workflow = read('.github/workflows/ci.yml');
   for (const app of ['apps/web', 'apps/miniapp']) {
     const tests = walk(`${app}/tests`, { extensions: ['.mjs'] }).filter(file => file.endsWith('.test.mjs'));

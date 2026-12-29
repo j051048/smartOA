@@ -1,4 +1,4 @@
-"""AI 与智能化测试（本地确定性评测，不调用外部大模型）。"""
+"""专项测试：AI 本地确定性评测（不调用外部大模型）。"""
 from __future__ import annotations
 
 import copy

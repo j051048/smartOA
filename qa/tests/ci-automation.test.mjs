@@ -20,7 +20,7 @@ test('持续测试触发与最小权限：push/pull_request/workflow_dispatch、
   assert.ok(!/scripts\/smoke\.ps1/.test(workflow), 'CI must not start a real backend or external service');
 });
 
-test('持续集成覆盖全部测试入口，QA matrix 与标准九域逐项一致', () => {
+test('测试自动化：持续集成覆盖全部测试入口，QA matrix 与标准九域逐项一致', () => {
   const matrixMatch = workflow.match(/domain:\s*\r?\n((?:\s+- [a-z-]+\s*\r?\n)+)/);
   assert.ok(matrixMatch, 'QA matrix not found');
   const matrix = [...matrixMatch[1].matchAll(/- ([a-z-]+)/g)].map(match => match[1]);

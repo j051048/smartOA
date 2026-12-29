@@ -1,4 +1,4 @@
-"""接口与集成测试：真实 FastAPI 应用 + 内存传输 + 测试替身引擎（不访问外网/数据库）。"""
+"""API接口测试：真实 FastAPI 应用 + 内存传输 + 测试替身引擎（不访问外网/数据库）。"""
 from __future__ import annotations
 
 import base64

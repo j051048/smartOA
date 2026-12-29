@@ -161,10 +161,10 @@ test('本地规则与 OCR 边界失败关闭：无外部模型调用，非法证
   }
 });
 
-test('AI 评测接入 CI 与 QA 文档：黄金集由 Python pytest 执行，Node 领域守护静态边界', () => {
+test('专项测试：AI 评测接入 CI 与 QA 文档，黄金集由 Python pytest 执行，Node 领域守护静态边界', () => {
   const workflow = read('.github/workflows/ci.yml');
   assert.match(workflow, /pytest -q services\/risk\/tests services\/paddle_ocr\/tests qa\/python/);
-  assert.match(workflow, /-\s+ai-testing\b/);
+  assert.match(workflow, /-\s+specialized\b/);
   assert.match(workflow, /workflow_dispatch:/);
   const evaluator = read('qa/python/test_ai_evaluation.py');
   assert.match(evaluator, /ocr-golden\.json/);
@@ -175,7 +175,7 @@ test('AI 评测接入 CI 与 QA 文档：黄金集由 Python pytest 执行，Nod
   assert.match(evaluator, /local-deterministic/);
   const readme = read('qa/README.md');
   for (const required of [
-    'AI 与智能化测试',
+    '专项测试',
     'qa/ai/ocr-golden.json',
     'qa/ai/contract-golden.json',
     '未调用外部大模型',

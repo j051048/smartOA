@@ -114,14 +114,14 @@ jobs:
       matrix:
         domain:
           - functional
-          - api-integration
-          - performance-reliability
+          - api
+          - performance
+          - reliability
           - security
           - test-automation
-          - compatibility-specialized
-          - data-database
-          - continuous-testing
-          - ai-testing
+          - compatibility
+          - specialized
+          - data
     steps:
       - uses: actions/checkout@v4
       - name: Set up Node 24
