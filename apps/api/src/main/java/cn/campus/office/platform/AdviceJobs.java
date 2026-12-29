@@ -20,6 +20,7 @@ import cn.campus.office.ai.CampusAiProvider.*;
 class AdviceJobs {
     private static final org.slf4j.Logger LOG=LoggerFactory.getLogger(AdviceJobs.class);
     private final OfficeStore store;
+    private final AdviceInputs inputs;
     private final JdbcTemplate db;
     private final TransactionTemplate tx;
     private final CampusAiGateway gateway;
@@ -28,29 +29,52 @@ class AdviceJobs {
     private final List<String> scenes;
     private final String engine;
 
-    AdviceJobs(OfficeStore store,TransactionTemplate tx,CampusAiGateway gateway,ObjectMapper mapper,Environment env) {
+    AdviceJobs(OfficeStore store,TransactionTemplate tx,CampusAiGateway gateway,ObjectMapper mapper,Environment env,
+               AdviceInputs inputs) {
+        this.inputs=inputs;
         this.store=store; db=store.db; this.tx=tx; this.gateway=gateway; this.mapper=mapper;
         slots=new Semaphore(gateway.maxConcurrency());
         scenes=env.matchesProfiles("demo")?List.of():Arrays.asList(env.getProperty(
             "CAMPUS_AI_SCENES","guide,contract,voucher,supplement").split(","));
-        engine="advice-v1/"+env.getProperty("CAMPUS_AI_CHAT_MODEL","")+"/"+env.getProperty("CAMPUS_AI_BASE_URL","");
+        String configuration="advice-v2/"+env.getProperty("CAMPUS_AI_CHAT_MODEL","")+"/"+env.getProperty("CAMPUS_AI_BASE_URL","");
+        engine=HexFormat.of().formatHex(OfficeStore.digest(configuration.getBytes(StandardCharsets.UTF_8)));
     }
 
     static byte[] fingerprint(AdvicePlan plan,Request request,String engine) {
-        var key=String.join("\n",engine,plan.scene(),plan.revision(),request.task().name(),
+        return fingerprint(plan.scene(),plan.revision(),request,engine);
+    }
+
+    private static byte[] fingerprint(String scene,String revision,Request request,String engine) {
+        var key=String.join("\n",engine,scene,revision,request.task().name(),
             new TreeMap<>(request.facts()).toString(),new TreeMap<>(request.signals()).toString());
         return OfficeStore.digest(key.getBytes(StandardCharsets.UTF_8));
     }
 
     private record Job(String state,String json) {}
-    private record Lease(String scene,String json,int attempt) {}
-    AdvicePlan.Report lookup(long actor,AdvicePlan plan) {
+    private record Lease(String scene,String json,int attempt,long actor,byte[] hash) {}
+    record Projection(String revision,Request request) {}
+    // References never leave this database. Rebuild finance projections using live access checks.
+    record Target(String engine,String guideVersion,Request guide,Long claimId,Long revision,Long attachmentId) {
+        static Target from(String engine,AdvicePlan plan,Request request,Map<String,Object> body) {
+            if(plan.scene().equals("guide")) return new Target(engine,plan.revision(),request,null,null,null);
+            var fields=new Fields(body);
+            return new Target(engine,null,null,fields.id("claimId"),fields.id("revision"),
+                plan.scene().equals("contract")?fields.id("attachmentId"):null);
+        }
+        Map<String,Object> reference(String scene) {
+            return scene.equals("contract")?Map.of("scene",scene,"claimId",claimId,"revision",revision,"attachmentId",attachmentId)
+                :Map.of("scene",scene,"claimId",claimId,"revision",revision);
+        }
+    }
+
+    AdvicePlan.Report lookup(long actor,AdvicePlan plan,Map<String,Object> body) {
         if(!plan.enabled() || !scenes.contains(plan.scene()) || !gateway.enabled())
             return plan.local("本次使用本地规则，请结合原件人工核对。");
         try {
             var request=plan.project();
             byte[] hash=fingerprint(plan,request,engine);
-            Job job=tx.execute(status->findOrStart(actor,plan.scene(),hash,request));
+            var target=Target.from(engine,plan,request,body);
+            Job job=tx.execute(status->findOrStart(actor,plan.scene(),hash,target));
             if(job==null) return plan.local("智能分析繁忙，已保留本地建议，稍后可重试。");
             if(job.state.equals("ready")) {
                 var actions=mapper.readValue(job.json,new TypeReference<Map<Field,Advice>>(){});
@@ -65,7 +89,7 @@ class AdviceJobs {
         }
     }
 
-    private Job findOrStart(long actor,String scene,byte[] hash,Request request) {
+    private Job findOrStart(long actor,String scene,byte[] hash,Target target) {
         // Same per-user ordering as AgentRuns. Replays do not create a second billable inference.
         db.queryForObject("SELECT id FROM campus_user WHERE school_id=1 AND id=? FOR UPDATE",Long.class,actor);
         var matches=db.query("""
@@ -86,7 +110,7 @@ class AdviceJobs {
             """,actor)>=3) return null;
         db.update("""
             INSERT INTO campus_ai_advice(school_id,actor_id,scene,input_hash,request_json) VALUES(1,?,?,?,?)
-            """,actor,scene,hash,mapper.writeValueAsString(request));
+            """,actor,scene,hash,mapper.writeValueAsString(target));
         long id=store.insertedId();
         store.audit(actor,"ai_advice_request",id);
         return new Job("queued",null);
@@ -105,9 +129,10 @@ class AdviceJobs {
             if(free==0) return;
             var ids=db.queryForList("""
                 SELECT id FROM campus_ai_advice WHERE school_id=1 AND state='queued'
+                  AND request_json->>'$.engine'=?
                   AND (attempt=0 OR updated_at<TIMESTAMPADD(SECOND,-2,UTC_TIMESTAMP(3)))
                 ORDER BY id LIMIT ?
-                """,Long.class,free);
+                """,Long.class,engine,free);
             for(long id:ids) {
                 if(!slots.tryAcquire()) break;
                 try {
@@ -127,14 +152,18 @@ class AdviceJobs {
             WHERE school_id=1 AND id=? AND state='queued' AND attempt<2
             """,id)!=1) return;
         var job=db.queryForObject("""
-            SELECT scene,request_json,attempt FROM campus_ai_advice WHERE school_id=1 AND id=? AND state='running'
-            """,(r,n)->new Lease(r.getString(1),r.getString(2),r.getInt(3)),id);
+            SELECT scene,request_json,attempt,actor_id,input_hash FROM campus_ai_advice WHERE school_id=1 AND id=? AND state='running'
+            """,(r,n)->new Lease(r.getString(1),r.getString(2),r.getInt(3),r.getLong(4),r.getBytes(5)),id);
         String scene=job.scene;
         CampusAiGateway.Result result;
         try {
-            var request=mapper.readValue(job.json,Request.class);
-            result=scenes.contains(scene)?gateway.suggest(request):new CampusAiGateway.Result(
-                CampusAiGateway.Status.DISABLED,Map.of(),0,0);
+            var target=mapper.readValue(job.json,Target.class);
+            if(!engine.equals(target.engine()) || !scenes.contains(scene)) throw OfficeError.forbidden();
+            var live=inputs.recheck(job.actor,scene,target);
+            if(!Arrays.equals(job.hash,fingerprint(scene,live.revision,live.request,engine))) throw OfficeError.forbidden();
+            result=gateway.suggest(live.request);
+        } catch(OfficeError lostAccess) {
+            result=new CampusAiGateway.Result(CampusAiGateway.Status.DISABLED,Map.of(),0,0);
         } catch(RuntimeException invalid) {
             result=new CampusAiGateway.Result(CampusAiGateway.Status.INVALID,Map.of(),0,0);
         }

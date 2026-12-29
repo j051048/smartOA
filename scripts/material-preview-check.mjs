@@ -248,7 +248,7 @@ async function verify(){
   const contracts=await raw('finance',claim+'/contracts')
   const doc=contracts.documents[0]
   assert.ok(doc.cached && !contracts.complete && doc.state==='ready' && !doc.review)
-  if(advice) await (await import('./ai-advice-check.mjs')).verifyAdvice({raw,claimId,contractId,port,tokens,schemaCases})
+  if(advice) await (await import('./ai-advice-check.mjs')).verifyAdvice({raw,claimId,contractId,port,tokens,schemaCases,dir})
   else {
     const local=await raw('finance','ai/advice',{scene:'contract',claimId,revision:1,attachmentId:contractId})
     assert.ok(local.source==='rule' && local.state==='fallback' && local.manualReview && local.items.length>=6)
@@ -341,4 +341,4 @@ async function main(){
     if(child.exitCode===null)child.kill()
   }
 }
-main().catch(err=>{console.error(err.message,err.stack?.split('\n').filter(l=>/material-preview-|formal-clearance-/.test(l)).slice(0,4));process.exitCode=1})
+main().catch(err=>{console.error(err.message,err.stack?.split('\n').filter(l=>/material-preview-|formal-clearance-|ai-advice-/.test(l)).slice(0,4));process.exitCode=1})

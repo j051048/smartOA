@@ -115,8 +115,8 @@ export async function verifyFormal({api,raw,ready,key,sampleBudget,port,tokens,d
  }else await end(id,2,'rejected')
  assert.equal((await api.getClaim(id)).budget.state,'released')
  const returned={scene:'supplement',claimId:id,revision:1}
- const suggestions=await raw('teacher','ai/advice',returned)
- assert.ok(suggestions.source==='rule' && suggestions.manualReview && suggestions.items[0].title.includes('退回'))
+ const supplementAdvice=await raw('teacher','ai/advice',returned)
+ assert.ok(supplementAdvice.source==='rule' && supplementAdvice.manualReview && supplementAdvice.items[0].title.includes('退回'))
  await raw('other','ai/advice',returned,403)
  console.log('PASS compiled WeChat submission, pinned line threshold, receipt decisions, role isolation, stale and duplicate writes, returned budget')
  const newId=await upload('receipt')

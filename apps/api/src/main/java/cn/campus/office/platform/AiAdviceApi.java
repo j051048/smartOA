@@ -20,8 +20,8 @@ class AiAdviceApi {
     // Start or poll. Every read reconstructs the current authorized evidence, including on a cache hit.
     @PostMapping("/api/v1/ai/advice")
     public AdvicePlan.Report advice(@AuthenticationPrincipal Ticket ticket,@RequestBody Map<String,Object> body) {
-        var plan=inputs.read(ticket,body);
-        return jobs.lookup(ticket.user().id(),plan);
+        var plan=inputs.read(ticket.user(),body);
+        return jobs.lookup(ticket.user().id(),plan,body);
     }
 }
 
@@ -52,9 +52,37 @@ class AdviceInputs {
         return result;
     }
 
+    // Recheck enabled account, current assignment, versions and agent switches before each attempt.
+    // The caller leaves this transaction before interacting with the model.
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
-    public AdvicePlan read(Ticket ticket,Map<String,Object> body) {
-        var actor=ticket.user();
+    public AdviceJobs.Projection recheck(long actorId,String scene,AdviceJobs.Target target) {
+        var actor=store.user(actorId);
+        if(scene.equals("guide")) {
+            if(!AgentCredits.member(actor) || actor.has("administrator") || !actor.has("teacher")
+                || !agents.policy().info(actor,AgentCredits.find("guide")).enabled()
+                || target.guide()==null || target.guide().task()!=Task.CLAIM_GUIDE
+                || !target.guideVersion().startsWith(catalog.current().policy().version()+"/")) throw forbidden();
+            return new AdviceJobs.Projection(target.guideVersion(),target.guide());
+        }
+        var plan=read(actor,target.reference(scene));
+        if(!plan.enabled()) throw forbidden();
+        return new AdviceJobs.Projection(plan.revision(),plan.project());
+    }
+
+    static Task voucherTask(List<FinanceReview.DocumentReview> docs,boolean invoiceOn,boolean receiptOn) {
+        boolean invoice=false,receipt=false,recognized=false;
+        for(var doc:docs) {
+            boolean isInvoice="invoice".equals(doc.kind()),isReceipt="receipt".equals(doc.kind());
+            recognized|=isInvoice || isReceipt;
+            invoice|=isInvoice || "invoice".equals(doc.declared());
+            receipt|=isReceipt || "receipt".equals(doc.declared()) || "acceptance".equals(doc.declared());
+        }
+        if(!recognized || (invoice && !invoiceOn) || (receipt && !receiptOn)) return null;
+        return receipt && !invoice?Task.RECEIPT:Task.INVOICE;
+    }
+
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public AdvicePlan read(OfficeStore.Account actor,Map<String,Object> body) {
         if(!AgentCredits.member(actor) || actor.has("administrator")) throw forbidden();
         var f=new Fields(body);
         var scene=f.text("scene",16);
@@ -101,13 +129,11 @@ class AdviceInputs {
         var bill=vouchers.view(finance,null);
         var policy=agents.policy();
         if(scene.equals("voucher")) {
-            boolean receipt=bill.documents().stream().anyMatch(d->"receipt".equals(d.kind()));
-            boolean invoice=bill.documents().stream().anyMatch(d->"invoice".equals(d.kind()));
-            boolean active=(!receipt || policy.info(actor,AgentCredits.find("receipt")).enabled())
-                && (!invoice || policy.info(actor,AgentCredits.find("invoice")).enabled());
-            return new AdvicePlan(scene,receipt && !invoice?Task.RECEIPT:Task.INVOICE,
+            var task=voucherTask(bill.documents(),policy.info(actor,AgentCredits.find("invoice")).enabled(),
+                policy.info(actor,AgentCredits.find("receipt")).enabled());
+            return new AdvicePlan(scene,task==null?Task.INVOICE:task,
                 version+bill.editVersion()+"/"+bill.sourceToken(),AdviceEvidence.voucher(bill),
-                active && !"running".equals(bill.status()) && !"not_run".equals(bill.status()));
+                task!=null && !"running".equals(bill.status()) && !"not_run".equals(bill.status()));
         }
         var combo=joint.view(finance,bill);
         return new AdvicePlan(scene,Task.SUPPLEMENT,version+combo.editVersion()+"/"+combo.token(),

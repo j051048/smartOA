@@ -88,11 +88,15 @@ final class AdviceMaterials {
 
     static List<Hint> supplement(JointReview.Result result) {
         var hints=new ArrayList<Hint>();
-        for(var c:result.requirements()) if(c.submitted()<c.min()) hints.add(missing(c.code(),c.label(),c.min(),c.submitted()));
-        boolean countedGap=!hints.isEmpty();
-        var seen=new HashSet<String>();
-        for(var f:result.findings()) {
-            if(!seen.add(f.group()+"/"+f.code()) || f.code().equals("joint_missing") && countedGap) continue;
+        var countedGaps=new HashSet<List<Long>>();
+        for(var c:result.requirements()) if(c.submitted()<c.min()) {
+            hints.add(missing(c.code(),c.label(),c.min(),c.submitted()));
+            countedGaps.add(result.documents().stream().filter(d->c.code().equals(d.code()))
+                .map(JointReview.Document::id).toList());
+        }
+        // JointChecks uses the same code for a short count and for enough uploads but invalid originals.
+        for(var f:new LinkedHashSet<>(result.findings())) {
+            if(f.code().equals("joint_missing") && countedGaps.contains(f.attachments())) continue;
             Field field=switch(f.group()) {
                 case "amount" -> Field.AMOUNT;
                 case "party" -> Field.PARTY;
@@ -108,9 +112,16 @@ final class AdviceMaterials {
                 case "joint_date" -> "核实审批、履约和开票顺序，对异常日期补充说明。";
                 default -> "核验对应原件，无法辨认时联系经办人补充清晰材料。";
             };
+            String detail=f.message().length()<=2000?f.message():"本项内容较长，请在联合审核报告中查看完整差异。";
             hints.add(new Hint(field,"manual".equals(f.level())?Fact.UNCERTAIN:Fact.CONFLICT,List.of(f.code()),
                 switch(field) {case AMOUNT -> "金额依据"; case PARTY -> "交易主体"; case DATE -> "时间顺序";
-                    case CONTRACT -> "合同复核"; default -> "材料齐套";},f.message(),action,true,null));
+                    case CONTRACT -> "合同复核"; default -> "材料齐套";},detail,action,true,null));
+        }
+        if(hints.size()>64) {
+            int remaining=hints.size()-63;
+            hints.subList(63,hints.size()).clear();
+            hints.add(new Hint(Field.MATERIAL,Fact.WARNING,List.of("manual_check"),"还有 "+remaining+" 项待核对",
+                "此处仅列出前 63 项。","请打开联合审核报告逐项核对全部差异。",true,null));
         }
         if(hints.isEmpty()) hints.add(new Hint(Field.MATERIAL,Fact.REQUIRED,List.of("manual_check"),
             "复核材料原件","暂未获得明确的补件依据。","核对各份原件与识别进度，确认后再办理。",false,null));

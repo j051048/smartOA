@@ -22,7 +22,32 @@ async function wait(raw,user,body,expected='ready') {
   throw Error('Advice worker timed out, scene '+body.scene)
 }
 
-export async function verifyAdvice({raw,claimId,contractId,port,tokens,schemaCases}) {
+// Pause the guide in the isolated QA database between a transport failure and its retry.
+async function verifyDisabledBeforeRetry(raw,dir) {
+  const route='admin/agents'
+  const config=await raw('root',route)
+  const agent=config.agents.find(a=>a.code==='guide')
+  assert.ok(agent.enabled)
+  const toggle=(enabled,version)=>raw('root',route,{action:'price',agent:'guide',enabled,points:agent.price,
+    reason:'合成材料 · 核验在途任务关闭后不再调用',version})
+  const query={...guide('rental'),materials:['voucher']}
+  const emitted=status=>readFileSync(dir+'/api.log','utf8').split(/\r?\n/)
+    .filter(s=>s.includes('event=ai_advice scene=guide status='+status+' ')).length
+  const before=emitted('UNAVAILABLE')
+  assert.equal((await raw('teacher',path,query)).state,'pending')
+  for(let i=0;i<80 && emitted('UNAVAILABLE')===before;i++)await delay(70)
+  assert.equal(emitted('UNAVAILABLE'),before+1)
+  const paused=await toggle(false,config.version)
+  try{
+    assert.equal((await raw('teacher',path,query)).state,'fallback')
+    for(let i=0;i<80 && !emitted('DISABLED');i++)await delay(100)
+    assert.equal(emitted('DISABLED'),1)
+    assert.equal(emitted('UNAVAILABLE'),before+1)
+  }finally{await toggle(true,paused.version)}
+  console.log('PASS agent disabled while queued prevents outbound retry, previous switch and price restored')
+}
+
+export async function verifyAdvice({raw,claimId,contractId,port,tokens,schemaCases,dir}) {
   const actor='teacher', finance='finance', base={claimId,revision:1}
   const form=guide('procurement'),contract={scene:'contract',...base,attachmentId:contractId}
   const voucher={scene:'voucher',...base}, supplement={scene:'supplement',...base}
@@ -50,6 +75,7 @@ export async function verifyAdvice({raw,claimId,contractId,port,tokens,schemaCas
   assert.deepEqual(await raw(actor,path,form),guidance)
   await wait(raw,actor,guide('rental'),'fallback')
   const bill=await wait(raw,finance,voucher)
+  await verifyDisabledBeforeRetry(raw,dir)
   await wait(raw,actor,guide('repair'),'fallback')
   const cross=await wait(raw,finance,supplement)
   const analysis=await wait(raw,finance,contract)
@@ -82,7 +108,8 @@ export async function verifyRecovery({raw,claimId,dir}) {
   const count=(scene,status)=>events.filter(line=>line.includes('scene='+scene+' status='+status+' ')).length
   assert.equal(count('guide','OK'),1,'concurrent replays must share one inference')
   assert.equal(count('guide','INVALID'),1)
-  assert.equal(count('guide','UNAVAILABLE'),2)
+  assert.equal(count('guide','UNAVAILABLE'),3)
+  assert.equal(count('guide','DISABLED'),1)
   assert.equal(count('guide','TIMEOUT'),1)
   assert.equal(count('guide','BUSY'),1)
   assert.equal(count('contract','OK'),1)

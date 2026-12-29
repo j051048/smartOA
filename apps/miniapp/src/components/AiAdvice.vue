@@ -28,7 +28,8 @@ function start() {
       <button :id="id" class="advice-trigger" hover-class="pressed" :disabled="view.busy" @tap="start">
         {{ adviceNames[input.scene] }}
         <text v-if="view.busy">{{ view.result ? ' · 分析中…' : ' · 读取中…' }}</text>
-        <text v-else-if="view.result || view.error"> · 重试</text>
+        <text v-else-if="view.error"> · 重试</text>
+        <text v-else-if="view.result"> · 重新核对</text>
         <text v-else> ›</text>
       </button>
       <button v-if="view.busy || view.result || view.error" class="advice-close" @tap="reset">
