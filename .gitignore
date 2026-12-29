@@ -1,0 +1,27 @@
+# Local runtimes, archives, build outputs and generated files
+.local/
+**/node_modules/
+**/target/
+**/dist/
+**/.vite/
+**/.test-artifacts/
+**/.pytest_cache/
+**/__pycache__/
+**/.venv/
+**/*.pyc
+*.tsbuildinfo
+*.log
+*.stackdump
+*.key
+*.pem
+*.p12
+*.jks
+*.db
+.env
+.env.*
+!.env.example
+**/project.private.config.json
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

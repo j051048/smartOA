@@ -1,0 +1,313 @@
+// Run after campus.cmd build and scripts/mysql.ps1 start -WechatTest. Loopback only.
+import { readFileSync, openSync, existsSync } from 'node:fs'
+import { createServer } from 'node:http'
+import { spawn, execFileSync } from 'node:child_process'
+import { randomUUID as key } from 'node:crypto'
+import { setTimeout as pause } from 'node:timers/promises'
+import { once } from 'node:events'
+import { strict as assert } from 'node:assert'
+import { resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+process.chdir(fileURLToPath(new URL('../',import.meta.url)))
+process.env.CAMPUS_PORT='18080'
+const {compiledClient,sampleBudget}=await import('../apps/miniapp/scripts/compiled-client.mjs')
+const dir='.local/verification/wechat', pilot=dir+'/pilot'
+const cfg=JSON.parse(readFileSync(pilot+'/.local/mysql-local.json','utf8'))
+assert.equal(cfg.port,13316)
+const origin='http://127.0.0.1:18080/api/v1/', codes=new Map(), results=[], scenarios=new Map()
+let authCount=0, authKey, transportFault=false
+let partnerGateway
+const identity=user=>'fake_wx_'+user
+function issue(user){
+  const code=key()
+  codes.set(code,identity(user))
+  return code
+}
+const mock=createServer(async (req,res)=>{
+  res.setHeader('Content-Type','application/json')
+  const reply=data=>res.end(JSON.stringify(data))
+  try{
+    const url=new URL(req.url,'http://127.0.0.1:18081')
+    const chunks=[]
+    for await (const c of req)chunks.push(c)
+    const data=chunks.length?JSON.parse(Buffer.concat(chunks).toString('utf8')):{}
+    if(partnerGateway && partnerGateway(url,data,reply,res))return
+    if(url.pathname==='/sns/jscode2session'){
+      const p=url.searchParams
+      assert.equal(p.get('grant_type'),'authorization_code')
+      assert.equal(p.get('appid'),'wx0000000000000000')
+      assert.ok(p.has('secret'))
+      const code=p.get('js_code'),openid=codes.get(code)
+      codes.delete(code)
+      return reply(openid?{openid,session_key:'SENSITIVE_SENTINEL'}:{errcode:40029,errmsg:'SENSITIVE_SENTINEL'})
+    }
+    if(url.pathname==='/cgi-bin/stable_token'){
+      assert.equal(data.grant_type,'client_credential')
+      assert.equal(data.force_refresh,authCount>0)
+      authKey=key();authCount++
+      return reply({access_token:authKey,expires_in:7200})
+    }
+    assert.equal(url.pathname,'/cgi-bin/message/subscribe/send')
+    assert.ok(url.searchParams.get('access_token')===authKey)
+    assert.match(data.page,/^pages\/messages\/index\?id=\d+$/)
+    assert.equal(data.miniprogram_state,'trial')
+    assert.equal(data.lang,'zh_CN')
+    assert.ok(['pilot_progress','pilot_todo'].includes(data.template_id))
+    assert.ok(data.touser.startsWith('fake_wx_'))
+    for(const k of ['thing1','thing2']) assert.ok(data.data[k].value.length>0 && data.data[k].value.length<=20)
+    if(data.template_id==='pilot_progress')assert.match(data.data.time3.value,/^\d{4}-\d\d-\d\d \d\d:\d\d$/)
+    assert.ok(!JSON.stringify(data).includes('隐私标记'))
+    const result=scenarios.get(data.touser)?.shift()??0
+    results.push({id:Number(data.page.split('=')[1]),recipient:data.touser,template:data.template_id,result})
+    if(result==='unknown'){res.writeHead(502);return res.end()}
+    return reply({errcode:result,errmsg:'SENSITIVE_SENTINEL'})
+  }catch{transportFault=true;res.writeHead(400);res.end()}
+})
+const sessions={}, people={}, passes=new Map()
+async function call(user,route,body,status=200){
+  const headers={'Content-Type':'application/json'}
+  if(user)headers.Authorization='Bearer '+sessions[user]
+  const resp=await fetch(origin+route,{method:body?'POST':'GET',headers,body:body?JSON.stringify(body):undefined,
+    signal:AbortSignal.timeout(8000),redirect:'error'})
+  const raw=await resp.text()
+  assert.ok(!/fake_wx_|openid|session_key|SENSITIVE_SENTINEL|access_token|local_fake_value_only/i.test(raw))
+  const out=JSON.parse(raw)
+  assert.equal(resp.status,status,route+' HTTP '+resp.status+' '+(out.message||''))
+  return out
+}
+const wx=(u,r='',body,status)=>call(u,'auth/wechat'+r,body,status)
+const subscribe=(u,kind='todo',decision='accept')=>wx(u,'/subscribe',{requestId:key(),code:issue(u),decisions:{[kind]:decision}})
+const sub=(status,kind='todo')=>status.subscriptions.find(s=>s.kind===kind)
+const login=async u=>{
+  const session=await call(null,'auth/login',{username:u,password:passes.get(u)})
+  sessions[u]=session.token
+  people[u]=session.user.id
+}
+const seed=async u=>{
+  await login(u)
+  if((await wx(u)).bound){
+    await wx(u,'/unbind',{password:passes.get(u)})
+    await login(u)
+  }
+  if(u!=='teacher')assert.ok((await wx(u,'/bind',{code:issue(u),password:passes.get(u)})).bound)
+}
+const ready=async proc=>{
+  for(let i=0;i<100 && proc.exitCode===null;i++){
+    try{
+      const c=await wx(null,'/config')
+      if(c.templates.map(t=>t.templateId).join(',')==='pilot_todo,pilot_progress' && existsSync(pilot+'/.local/campus-accounts.txt'))return
+    }catch{}
+    await pause(300)
+  }
+  throw Error('Isolated pilot not ready. See local test log.')
+}
+const {samplePdf}=await import('../apps/miniapp/scripts/sample-pdf.mjs')
+const pixel=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64')
+const client=compiledClient(name=>name==='site.png'?pixel:samplePdf(1)), api=client.api
+function loadPilotUsers(){
+  readFileSync(pilot+'/.local/campus-accounts.txt','utf8').replace(/^\uFEFF/,'').trim().split(/\r?\n/).forEach(line=>{
+    const [u,p]=line.split('\t');passes.set(u,p)
+  })
+}
+async function run(){
+  for(const u of ['teacher','admin','root','head','repairer','other','finance','leader','principal'])await seed(u)
+  await wx(null,'/login',{openid:'forged'},400)
+  await wx(null,'/login',{code:issue('teacher')},409)
+  await api.login('teacher',passes.get('teacher'))
+  const valid=issue('teacher')
+  await wx('teacher','/bind',{password:'invalid',code:issue('teacher')},400)
+  const bound=await api.bindWechat(valid,passes.get('teacher'))
+  assert.ok(bound.bound && bound.enabled && sub(bound).remaining===0)
+  await login('otherhead')
+  await wx('otherhead','/bind',{password:passes.get('otherhead'),code:issue('teacher')},409)
+  await wx(null,'/login',{code:valid},400)
+  await wx('teacher','/bind',{code:issue('newid'),password:passes.get('teacher')},409)
+  await wx('teacher','/subscribe',{requestId:key(),code:issue('other'),decisions:{todo:'accept'}},409)
+  assert.equal((await api.wechatLogin(issue('teacher'))).id,people.teacher)
+  const consent={requestId:key(),code:issue('teacher'),decisions:{todo:'accept',progress:'reject'}}
+  await api.subscribeWechat(consent)
+  const retry=await api.subscribeWechat(consent)
+  assert.equal(sub(retry).remaining,1)
+  assert.equal(sub(retry,'progress').remaining,0)
+  await wx('teacher','/subscribe',{...consent,decisions:{todo:'reject'}},409)
+  assert.equal(sub(await api.disableWechat('todo')).remaining,0)
+  await call('teacher','admin/wechat/overview',null,403)
+  await call('teacher','messages')
+  console.log('PASS compiled login, code reuse, binding conflicts, same-identity consent, idempotency, disable, role isolation')
+  await workflows()
+  assert.ok(!transportFault)
+}
+// Share the same isolated DB, mock-only transport, fake grants and compiled miniapp adapter.
+export async function runWechatPilot(partner){
+  partnerGateway=partner?.gateway
+  const log=openSync(dir+(partner?'/repair-simulator.log':'/simulator.log'),'w')
+  mock.listen(18081,'127.0.0.1')
+  await once(mock,'listening')
+  const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>!/^CAMPUS_|^SPRING_|^JAVA_TOOL_OPTIONS|^JDK_JAVA_OPTIONS/i.test(k)))
+  env.CAMPUS_MYSQL_PASSWORD=cfg.password
+  const proc=spawn(resolve('.local/jdk-25.0.5.1+2/bin/java.exe'),[
+    ...(partner?['-Dcampus.isolated-repair-partner=true','-Dcampus.repair.test-seconds=4','-Dcampus.repair.scan-ms=1000']:[]),
+    '-Dloader.path='+resolve('apps/api/target/test-classes'),'-Dloader.main=cn.campus.office.platform.WxPilot',
+    '-cp',resolve('apps/api/target/campus-api.jar'),'org.springframework.boot.loader.launch.PropertiesLauncher'
+  ],{windowsHide:true,env,cwd:pilot,stdio:['ignore',log,log]})
+  try{
+    await ready(proc)
+    loadPilotUsers()
+    if(partner){
+      await partner.verify({api,compiledClient,pixel,call,wx,issue,origin,login,seed,people,passes,sessions,subscribe})
+      assert.ok(!transportFault,'unexpected request to local WeChat simulator')
+    }else if(process.argv.includes('--ui-only'))execFileSync(process.execPath,['scripts/wechat-ui.cjs'],{stdio:'inherit',windowsHide:true,timeout:100000})
+    else await run()
+  }
+  finally{if(proc.exitCode===null)proc.kill();mock.closeAllConnections();mock.close()}
+}
+if(resolve(process.argv[1])===fileURLToPath(import.meta.url))runWechatPilot().catch(err=>{
+  console.error(err.message,err.stack?.split('\n').filter(l=>l.includes('wechat-check.mjs')).slice(0,3));process.exitCode=1})
+async function workflows(){
+  const tag=key().slice(0,7)
+  const today=(await call('teacher','workbench')).today
+  const day=n=>new Date(Date.parse(today+'T12:00:00Z')+n*86400000).toISOString().slice(0,10)
+  const remaining=async(u,k='todo')=>sub(await wx(u),k).remaining
+  const grant=async(u,k='todo')=>assert.ok(sub(await subscribe(u,k),k).remaining>0)
+  const find=async(u,module,id,kind,delivery='sent',after=0)=>{
+    for(let i=0;i<65;i++){
+      const item=(await call(u,'messages')).items.find(m=>m.id>after && m.module===module && m.objectId===id && m.kind===kind)
+      if(item?.delivery===delivery){
+        const sent=results.filter(r=>r.id===item.id && r.result===0)
+        assert.equal(sent.length,delivery==='sent'?1:0)
+        if(sent.length){
+          assert.equal(sent[0].recipient,identity(u))
+          assert.equal(sent[0].template,'pilot_'+kind)
+        }
+        return item
+      }
+      if(item && !['retry','queued','sending'].includes(item.delivery))
+        throw Error(module+' '+u+' expected '+delivery+' got '+item.delivery)
+      await pause(150)
+    }
+    throw Error(module+' '+u+' did not reach '+delivery)
+  }
+  const action=(u,route,item,action,extra={})=>call(u,route+'/'+item.id+'/actions',{version:item.version,action,note:'隐私标记',...extra})
+  // A token error may be retried. Both attempts reserve a single grant.
+  await grant('head')
+  scenarios.set(identity('head'),[42001])
+  let back=-2
+  const leave=async()=>{
+    let date
+    do{date=day(back--)}while((await call('teacher','leaves/check',{start:date+'T10:00',end:date+'T11:00'})).conflicts.length)
+    return api.createLeave({requestId:key(),kind:'其他',start:date+'T10:00',end:date+'T11:00',reason:'隐私标记',acknowledge:true})
+  }
+  const l=await leave()
+  const todo=await find('head','leave',l.id,'todo')
+  assert.ok(todo.openable && authCount===2)
+  assert.equal(await remaining('head'),0)
+  await call('teacher','messages/'+todo.id+'/read',{},404)
+  await grant('teacher','progress')
+  await action('head','leaves',l,'approve')
+  const approved=await find('teacher','leave',l.id,'progress')
+  assert.ok((await api.readMessage(approved.id)).readAt)
+  assert.equal((await call('head','messages/'+todo.id+'/read',{})).openable,false)
+  console.log('PASS leave, token refresh, single debit across retries, cross-account read blocked and obsolete approval closed')
+
+  await grant('admin')
+  await grant('repairer')
+  const r=await api.createRepair({title:'工单'+tag,place:'隐私标记',description:'隐私标记',requestId:key(),
+    attachmentIds:[(await api.uploadAttachment('site.png')).id]})
+  await find('admin','repair',r.id,'todo')
+  await find('root','repair',r.id,'todo','inbox')
+  await action('admin','repairs',r,'assign',{providerId:people.repairer})
+  await find('repairer','repair',r.id,'todo')
+  await find('teacher','repair',r.id,'progress','inbox')
+  console.log('PASS repair dispatcher, assigned worker, unconsented administrator and exhausted owner stay in inbox')
+
+  const venue=await call('admin','venues',{name:'模拟教室'+tag,location:'隐私标记',capacity:32,note:'',
+    enabled:true,hours:[{days:[1,2,3,4,5,6,7],start:'08:00',end:'20:00'}],requestId:key()})
+  const start=day(3)+'T10:00', end=day(3)+'T11:00'
+  await grant('admin')
+  await grant('teacher','progress')
+  const b=await api.createBooking({venueId:venue.id,start,end,people:12,purpose:'隐私标记',requestId:key()})
+  await find('admin','booking',b.id,'todo')
+  await action('admin','bookings',b,'approve')
+  await find('teacher','booking',b.id,'progress')
+  const roster=names=>({unitIds:[],userIds:names.map(u=>people[u]),recipientIds:names.map(u=>people[u])})
+  const announcement=(...names)=>call('admin','announcements',{title:'模拟通知'+key().slice(0,7),body:'隐私标记',due:day(4),requestId:key(),...roster(names)})
+  await grant('teacher')
+  const m=await call('admin','meetings',{title:'联调会议'+tag,place:venue.name,note:'隐私标记',start,end,
+    opens:day(3)+'T09:45',closes:day(3)+'T10:15',...roster(['teacher']),requestId:key()})
+  await find('teacher','meeting',m.id,'todo')
+  await grant('teacher')
+  const a=await announcement('teacher','head')
+  const published=await find('teacher','announcement',a.id,'todo')
+  await find('head','announcement',a.id,'todo','inbox')
+  await grant('teacher')
+  const remind={requestId:key(),userIds:[people.teacher]}
+  for(let i=0;i<2;i++)await call('admin','announcements/'+a.id+'/remind',remind)
+  const nudged=await find('teacher','announcement',a.id,'todo','sent',published.id)
+  assert.match(nudged.title,/催办/)
+  assert.ok(!(await api.readMessage(published.id)).openable)
+  console.log('PASS venue approval, meeting invite, targeted announcement, per-recipient consent and deduplicated reminder')
+
+  const roles=['head','finance','leader','principal']
+  for(const role of roles)await grant(role)
+  for(let i=0;i<4;i++)await grant('teacher','progress')
+  const form={category:'procurement',title:'耗材'+tag,description:'隐私标记',amountCents:36700,
+    ruleVersion:(await api.precheck('procurement',36700)).ruleVersion,requestId:key(),materialCodes:['voucher'],
+    attachmentIds:[(await api.uploadAttachment('voucher.pdf')).id],...await sampleBudget(api,36700)}
+  const c=await api.submitClaim(form)
+  assert.equal((await api.submitClaim(form)).id,c.id)
+  let progress=0
+  for(const [i,role] of roles.entries()){
+    const task=await find(role,'claim',c.id,'todo')
+    assert.ok(task.openable)
+    await call(role,'claims/'+c.id+'/decisions',{stage:i+1,decision:'approved',opinion:'隐私标记'})
+    const next=await find('teacher','claim',c.id,'progress','sent',progress)
+    progress=next.id
+    if(i===3)assert.match(next.title,/归档/)
+  }
+  assert.equal(await remaining('teacher','progress'),0)
+  console.log('PASS repeat submit, four distinct approvers, four progress updates including archive')
+
+  await grant('other');await grant('other')
+  scenarios.set(identity('other'),[43101,'unknown'])
+  const denied=await announcement('other')
+  await find('other','announcement',denied.id,'todo','failed')
+  assert.equal(await remaining('other'),0)
+  await grant('other')
+  const lost=await announcement('other')
+  const unknown=await find('other','announcement',lost.id,'todo','unknown')
+  await grant('other')
+  const [x,y]=await Promise.all([announcement('other'),announcement('other')])
+  await pause(1800)
+  const pair=(await call('other','messages')).items.filter(m=>m.module==='announcement' && [x.id,y.id].includes(m.objectId))
+  assert.equal(pair.length,2)
+  assert.equal(pair.filter(m=>m.delivery==='sent').length,1)
+  assert.equal(results.filter(r=>r.id===unknown.id).length,1)
+  assert.ok(!transportFault)
+  // A confirmed transient failure is safe to retry, unless already read or disabled.
+  scenarios.set(identity('other'),[-1,-1])
+  for(const action of ['read','disable']){
+    await grant('other')
+    const test=await announcement('other')
+    const waiting=await find('other','announcement',test.id,'todo','retry')
+    if(action==='read')await call('other','messages/'+waiting.id+'/read',{})
+    else await wx('other','/disable',{kind:'todo'})
+    await find('other','announcement',test.id,'todo','skipped')
+    assert.equal(results.filter(r=>r.id===waiting.id).length,1)
+  }
+  assert.ok(!transportFault)
+  const overview=await call('root','admin/wechat/overview')
+  assert.equal(overview.modules.filter(m=>m.sent>0).length,6)
+  assert.ok(overview.counts.unknown && overview.counts.failed && overview.counts.inbox)
+  console.log('PASS refusal, uncertain outcome without replay, one grant under contention, read/disable cancels retry, six-module overview')
+  if(process.argv.includes('--ui'))execFileSync(process.execPath,['scripts/wechat-ui.cjs'],{stdio:'inherit',windowsHide:true,timeout:100000})
+  await wx('teacher','/unbind',{password:'wrong'},400)
+  await api.unbindWechat(passes.get('teacher'))
+  await call('teacher','auth/me',null,401)
+  await wx(null,'/login',{code:issue('teacher')},409)
+  await login('teacher')
+  assert.ok(!(await wx('teacher')).bound)
+  await wx('teacher','/bind',{password:passes.get('teacher'),code:issue('newid')})
+  assert.equal(sub(await wx('teacher')).remaining,0)
+  assert.ok(!results.some(r=>r.recipient===identity('newid')))
+  console.log('PASS unbind revokes all sessions, old identity blocked, new binding empty. Mock accepted:',results.filter(x=>!x.result).length)
+}

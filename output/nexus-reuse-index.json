@@ -1,0 +1,413 @@
+{
+  "purpose": "下一阶段按需读取源码。仅索引，不自动复制或导入。路径相对校园智慧办公项目根目录。",
+  "projects": {
+    "C": {
+      "root": "../nexus-ai-command",
+      "gitHead": "f3ddb52506311be3585a3f41619b1048998e8fe5"
+    },
+    "K": {
+      "root": "../nexus-ai-kuaiji",
+      "gitHead": "931b6ae55677ae07832035b0e2d6be94ccf7252a"
+    }
+  },
+  "existing": "vendor/nexus/manifest.json",
+  "readme": "readLines 为从 1 开始的闭区间，只用于首轮定位，不代表可以单独复制。sha256 针对原文件字节。Python 文件的 fullTokens、selectedTokens 为本机 cl100k_base 按 UTF-8 读取并统一换行后的独立片段计数，不含测试、指令或生成内容。",
+  "mode": {
+    "copy-test": "候选独立工具，复制前补齐场景测试",
+    "adapt": "提取并改造",
+    "port": "按校园领域迁移规则",
+    "reference": "仅参考，不能原样启用"
+  },
+  "files": [
+    {
+      "area": "materials",
+      "project": "K",
+      "path": "nexus_backend/app/fsc/evidence.py",
+      "symbols": "evaluate",
+      "readLines": [
+        [
+          265,
+          364
+        ]
+      ],
+      "mode": "port",
+      "relatedTest": "nexus_backend/tests/test_fsc05_evidence.py",
+      "sha256": "8a5cf3bd6f03030acc64aa0e88d75928a7b6955f3fde527e7e3012ecb7997041",
+      "fullTokens": 5450,
+      "selectedTokens": 802
+    },
+    {
+      "area": "materials",
+      "project": "C",
+      "path": "nexus_backend/app/services/form_schema_service.py",
+      "symbols": "validate_form_data",
+      "readLines": [
+        [
+          247,
+          382
+        ]
+      ],
+      "mode": "port",
+      "relatedTest": null,
+      "sha256": "15235004663b59f68f7106a7e3995bd807d75eb8247d64f2287e2213236f4635",
+      "fullTokens": 3184,
+      "selectedTokens": 1166
+    },
+    {
+      "area": "materials",
+      "project": "C",
+      "path": "nexus_backend/app/services/approval_chain.py",
+      "symbols": "evaluate_condition",
+      "readLines": [
+        [
+          1049,
+          1107
+        ]
+      ],
+      "mode": "reference",
+      "relatedTest": "nexus_backend/tests/integration/test_approval_chain.py",
+      "sha256": "ebce691f89f390d17e915b059729c4297be1ba837bb9504d9bbccb4ac9335865",
+      "fullTokens": 9327,
+      "selectedTokens": 364
+    },
+    {
+      "area": "ledger",
+      "project": "K",
+      "path": "nexus_backend/app/reports/xlsx.py",
+      "symbols": "_Sheet, _cell_xml, _sheet_xml, render_report_xlsx",
+      "readLines": [
+        [
+          46,
+          108
+        ],
+        [
+          370,
+          400
+        ],
+        [
+          518,
+          551
+        ]
+      ],
+      "mode": "adapt",
+      "relatedTest": "nexus_backend/tests/test_p0_03_report_export.py",
+      "sha256": "5514056f8b82b56589ac8d7eae44a1864becbd47b72953c11264f4f123256cc4",
+      "fullTokens": 5752,
+      "selectedTokens": 1285
+    },
+    {
+      "area": "ledger",
+      "project": "C",
+      "path": "nexus_backend/app/services/data_export_service.py",
+      "symbols": "_generate_xlsx",
+      "readLines": [
+        [
+          686,
+          749
+        ]
+      ],
+      "mode": "reference",
+      "relatedTest": null,
+      "sha256": "ad2c5fb65779f9446c80a08f1e6950251e6c75027adb682d7f0e474ce2c3aec3",
+      "fullTokens": 5436,
+      "selectedTokens": 516
+    },
+    {
+      "area": "inbox",
+      "project": "K",
+      "path": "nexus_backend/app/firm_tasks/service.py",
+      "symbols": "_message_rows, mark_message_read, message_target",
+      "readLines": [
+        [
+          329,
+          364
+        ],
+        [
+          393,
+          464
+        ]
+      ],
+      "mode": "port",
+      "relatedTest": "nexus_backend/tests/test_ux06_material_notifications.py",
+      "sha256": "79fc4cab718916991447dbb55fb86d4d797197ec8018bc3de37adb15eaf400cb",
+      "fullTokens": 4469,
+      "selectedTokens": 1209
+    },
+    {
+      "area": "inbox",
+      "project": "C",
+      "path": "nexus_backend/app/services/notification_center_service.py",
+      "symbols": "create_notification, get_notifications, mark_read, notify_users",
+      "readLines": [
+        [
+          40,
+          134
+        ],
+        [
+          276,
+          314
+        ]
+      ],
+      "mode": "port",
+      "relatedTest": null,
+      "sha256": "dbab90aa56b1014efc90936904e8eea1f8f071c290534d5160ce589d77b9bce8",
+      "fullTokens": 2050,
+      "selectedTokens": 922
+    },
+    {
+      "area": "evidence",
+      "project": "C",
+      "path": "nexus_backend/app/services/knowledge_structure.py",
+      "symbols": "structural_chunks",
+      "readLines": [
+        [
+          134,
+          217
+        ]
+      ],
+      "mode": "adapt",
+      "relatedTest": "nexus_backend/tests/unit/test_knowledge_quality_v2.py",
+      "sha256": "d2e02abb9a64cb2a232b94fa2039200a200a6916fefd66d4325dd78f39fa5eab",
+      "fullTokens": 2171,
+      "selectedTokens": 727
+    },
+    {
+      "area": "evidence",
+      "project": "C",
+      "path": "nexus_backend/app/services/etl/located_parser.py",
+      "symbols": "parse_located_document",
+      "readLines": [
+        [
+          10,
+          39
+        ]
+      ],
+      "mode": "reference",
+      "relatedTest": "nexus_backend/tests/unit/test_connector_located_parser.py",
+      "sha256": "7362ae4c9577f53148020a9913d1a8ad02214900436ea05230cc8b11143043fd",
+      "fullTokens": 675,
+      "selectedTokens": 281
+    },
+    {
+      "area": "evidence",
+      "project": "C",
+      "path": "nexus_backend/app/services/evidence_selection.py",
+      "symbols": "select_evidence",
+      "readLines": [
+        [
+          1,
+          54
+        ]
+      ],
+      "mode": "adapt",
+      "relatedTest": "nexus_backend/tests/unit/test_evidence_selection.py",
+      "sha256": "5dfca7a09a14e6042391c54848fe409e7b8061d7a68c5fba27bcfe996dcce236",
+      "fullTokens": 383,
+      "selectedTokens": 383
+    },
+    {
+      "area": "evidence",
+      "project": "C",
+      "path": "nexus_backend/app/services/agent_evidence_service.py",
+      "symbols": "EvidenceRecord",
+      "readLines": [
+        [
+          17,
+          32
+        ]
+      ],
+      "mode": "reference",
+      "relatedTest": null,
+      "sha256": "61829f05906e90cc765c1ec0e1789bc72f574adbc01d086b28f963abc642f36b",
+      "fullTokens": 1731,
+      "selectedTokens": 132
+    },
+    {
+      "area": "evidence",
+      "project": "K",
+      "path": "nexus_backend/app/intelligence/fact_validation.py",
+      "symbols": "Claim, EvidenceFact, validate_bound_claims",
+      "readLines": [
+        [
+          34,
+          59
+        ],
+        [
+          372,
+          459
+        ]
+      ],
+      "mode": "adapt",
+      "relatedTest": "nexus_backend/tests/test_ak03_fact_validation.py",
+      "sha256": "69822d5001b5adf76375f6eb32e4a496ba1987c1c4384f303774989c68e5a842",
+      "fullTokens": 5177,
+      "selectedTokens": 1182
+    },
+    {
+      "area": "evidence",
+      "project": "K",
+      "path": "nexus_backend/app/intelligence/cache.py",
+      "symbols": "config_key, read_cache",
+      "readLines": [
+        [
+          13,
+          72
+        ]
+      ],
+      "mode": "port",
+      "relatedTest": null,
+      "sha256": "7fad70141b460025db86bd53182d59c0f642e0b8fa2975d0d45294553d9ab6d8",
+      "fullTokens": 699,
+      "selectedTokens": 468
+    },
+    {
+      "area": "evidence",
+      "project": "C",
+      "path": "nexus_backend/app/tools/contract_tools.py",
+      "symbols": "ContractAnalysisTool.run",
+      "readLines": [
+        [
+          105,
+          129
+        ]
+      ],
+      "mode": "reference",
+      "relatedTest": null,
+      "sha256": "34b09e16547bf83c83784aa0e6683ac4993e1c77ac1626ef5fbafdbf968ff11b",
+      "fullTokens": 1440,
+      "selectedTokens": 435
+    },
+    {
+      "area": "redaction",
+      "project": "C",
+      "path": "nexus_backend/app/core/pii_redactor.py",
+      "symbols": "redact_text, redact_value",
+      "readLines": [
+        [
+          1,
+          64
+        ]
+      ],
+      "mode": "copy-test",
+      "relatedTest": null,
+      "sha256": "3e330daca89d08789fa1c2e08bcf10c880e7d152b54c4360e3b7e15a48699515",
+      "fullTokens": 777,
+      "selectedTokens": 644
+    },
+    {
+      "area": "redaction",
+      "project": "K",
+      "path": "nexus_backend/app/security/redaction.py",
+      "symbols": "redact_sensitive",
+      "readLines": [
+        [
+          1,
+          66
+        ]
+      ],
+      "mode": "copy-test",
+      "relatedTest": "nexus_backend/tests/test_opt10_sensitive_redaction.py",
+      "sha256": "d529992df1897b357c5f9302690ea092039dfc366183a57ce1b8405b7c3514f2",
+      "fullTokens": 511,
+      "selectedTokens": 511
+    },
+    {
+      "area": "later",
+      "project": "K",
+      "path": "nexus_backend/app/analytics/reimbursement.py",
+      "symbols": "_link_invoices",
+      "readLines": [
+        [
+          400,
+          581
+        ]
+      ],
+      "mode": "reference",
+      "relatedTest": "nexus_backend/tests/test_e2e3e5_analytics.py",
+      "sha256": "728b2118e7fe4bed1e97cfd645ab0dd1a3e781af59ad649f943af76713a5e364",
+      "fullTokens": 11759,
+      "selectedTokens": 1631
+    },
+    {
+      "area": "later",
+      "project": "K",
+      "path": "nexus_backend/app/cases/service.py",
+      "symbols": "_respond, _accept_evidence",
+      "readLines": [
+        [
+          782,
+          801
+        ],
+        [
+          927,
+          972
+        ]
+      ],
+      "mode": "reference",
+      "relatedTest": "nexus_backend/tests/test_stage8_cases.py",
+      "sha256": "a74d488231d79b1a1616cc4a1d4f72a63cd9dd44af24ce544256e0de228326a9",
+      "fullTokens": 10680,
+      "selectedTokens": 730
+    },
+    {
+      "area": "web",
+      "project": "K",
+      "path": "src/scoped-read.ts",
+      "readLines": [
+        [
+          1,
+          47
+        ]
+      ],
+      "symbols": "createReadGuard",
+      "mode": "copy-test",
+      "relatedTest": "src/scoped-read.test.ts",
+      "sha256": "ac5432709963f8c95cee03147ce43a26702551529a243f8914e7c2064761b3f8"
+    },
+    {
+      "area": "web",
+      "project": "K",
+      "path": "src/firm-csv.ts",
+      "readLines": [
+        [
+          1,
+          4
+        ]
+      ],
+      "symbols": "csvCell",
+      "mode": "copy-test",
+      "relatedTest": null,
+      "sha256": "a0ddcb0e98998a302a53ba2a60e608e8af3c2f38db4b6aa626ce5af8518c37b8"
+    },
+    {
+      "area": "web",
+      "project": "K",
+      "path": "src/EvidenceViewer.tsx",
+      "readLines": [
+        [
+          187,
+          213
+        ]
+      ],
+      "symbols": "EvidenceViewer",
+      "mode": "reference",
+      "relatedTest": "src/entry-review-visual.test.ts",
+      "sha256": "a1e9c8696de59e4b3aef9cd1dd6b4b3a29bb16ec495659c23e3546cdf5a32c2f"
+    },
+    {
+      "area": "web",
+      "project": "K",
+      "path": "src/money.ts",
+      "readLines": [
+        [
+          7,
+          43
+        ]
+      ],
+      "symbols": "parseYuanToCents, formatCents, sumCents",
+      "mode": "reference",
+      "relatedTest": "src/money.test.ts",
+      "sha256": "8e4730d270d96d5240abb8df972b50d14d688e283454303d5cd9e9b10a504bc2"
+    }
+  ]
+}

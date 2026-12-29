@@ -1,0 +1,260 @@
+package cn.campus.office.platform;
+
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.util.*;
+import org.springframework.context.annotation.Profile;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.stereotype.Service;
+import cn.campus.office.platform.OfficeStore.Account;
+import static cn.campus.office.platform.OfficeError.*;
+
+@Profile("local")
+@Service
+class ClaimAccess {
+    private final NamedParameterJdbcTemplate jdbc;
+    private final MaterialCatalog catalog;
+    ClaimAccess(OfficeStore store,MaterialCatalog catalog) {
+        jdbc=new NamedParameterJdbcTemplate(store.db); this.catalog=catalog;
+    }
+
+    record Attachment(long id,String name,int size,String code,String label) {}
+    record RecordItem(int revision,int stage,String decision,String opinion,String actorName,String decidedAt) {}
+    record Claim(long id,String claimNo,int revision,long submitterId,String submitterName,String unitName,
+        String category,long amountCents,String title,String description,String state,int stage,String createdAt,
+        String archivedAt,String archiveNo,boolean canDecide,boolean canResubmit,List<Attachment> attachments,List<RecordItem> records,
+        int ruleVersion,String policyName,Budgets.Funding budget,RepairOrders.Source repair) {}
+
+    private static final String JOINS="""
+        FROM campus_claim_revision c
+        JOIN campus_submission s ON s.school_id=c.school_id AND s.revision_id=c.id
+        JOIN campus_flow_assignment a ON a.school_id=c.school_id AND a.revision_id=c.id AND a.stage=c.current_stage
+        LEFT JOIN campus_archive ar ON ar.school_id=c.school_id AND ar.revision_id=c.id
+        LEFT JOIN campus_submission newer ON newer.school_id=c.school_id AND newer.previous_id=c.id
+        """;
+    private static final String BASE=JOINS+" WHERE c.school_id=1 AND ";
+    private static final String BASE_WITH_RULES=JOINS+"""
+        JOIN campus_rule_version rv ON rv.school_id=c.school_id AND rv.id=c.rule_version_id
+        LEFT JOIN campus_repair wr ON wr.school_id=c.school_id AND wr.claim_no=c.claim_no
+        LEFT JOIN campus_budget_entry bh ON bh.school_id=c.school_id AND bh.revision_id=c.id AND bh.phase=1
+        LEFT JOIN campus_budget_entry bt ON bt.school_id=c.school_id AND bt.revision_id=c.id AND bt.phase=2
+        LEFT JOIN campus_budget_project bp ON bp.school_id=bh.school_id AND bp.budget_year=bh.budget_year
+          AND bp.version_no=bh.version_no AND bp.project_code=bh.project_code
+        WHERE c.school_id=1 AND
+        """;
+    private static final String OWN="(c.submitter_id=:uid AND :teacher=1)";
+    private static final String PENDING="""
+        (c.state='in_review' AND a.user_id=:uid AND c.submitter_id<>:uid AND
+          ((a.stage=1 AND :head=1 AND c.unit_id=:unit) OR (a.stage=2 AND :finance=1) OR
+           (a.stage=3 AND :leader=1) OR (a.stage=4 AND :principal=1)))
+        """;
+    private static final String DONE="""
+        EXISTS (SELECT 1 FROM campus_approval_record p WHERE p.school_id=1 AND p.revision_id=c.id
+          AND p.actor_id=:uid AND
+          ((p.stage=1 AND :head=1 AND c.unit_id=:unit) OR (p.stage=2 AND :finance=1) OR
+           (p.stage=3 AND :leader=1) OR (p.stage=4 AND :principal=1)))
+        """;
+    private static final String VIEW="("+OWN+" OR "+PENDING+" OR "+DONE+" OR (ar.revision_id IS NOT NULL AND :finance=1))";
+    // Messages inherit the same visibility as the revision they reference.
+    static final String VISIBLE_IDS="SELECT c.id "+BASE+VIEW;
+    // Keep the dashboard on the same permission predicates as the claim lists.
+    // Do not fetch vouchers, opinions, budgets or rule documents until the user opens a row.
+    record DeskClaim(long id,String claimNo,int revision,String submitterName,String unitName,
+                     String category,long amountCents,String title,String state,int stage,String createdAt,
+                     boolean canDecide,boolean canResubmit) {}
+    List<DeskClaim> desk(Account actor) {
+        if(actor.has("super_admin") || actor.has("administrator")) return List.of();
+        return jdbc.query("""
+            SELECT c.id,c.claim_no,c.revision_no,s.submitter_name,s.unit_name,c.category,c.amount_cents,
+                   s.title,c.state,c.current_stage,c.created_at,c.submitter_id,ar.archive_no
+            """+BASE+"newer.revision_id IS NULL AND ("+OWN+" OR "+PENDING+") ORDER BY c.id DESC",args(actor),(r,n)->{
+                boolean mine=r.getLong("submitter_id")==actor.id();
+                String state=r.getString("archive_no")!=null?"archived":r.getString("state");
+                return new DeskClaim(r.getLong("id"),r.getString("claim_no"),r.getInt("revision_no"),
+                    r.getString("submitter_name"),r.getString("unit_name"),r.getString("category"),
+                    r.getLong("amount_cents"),r.getString("title"),state,r.getInt("current_stage"),
+                    timestamp(r,"created_at"),!mine,mine && "rejected".equals(state));
+            });
+    }
+    static Map<String,Object> args(Account actor) {
+        var args=new HashMap<String,Object>();
+        args.put("uid",actor.id()); args.put("unit",actor.unitId());
+        args.put("teacher",actor.has("teacher")?1:0);
+        args.put("head",actor.has("department_head")?1:0);
+        args.put("finance",actor.has("finance")?1:0);
+        args.put("leader",actor.has("supervising_leader")?1:0);
+        args.put("principal",actor.has("school_leader")?1:0);
+        return args;
+    }
+    private static String timestamp(ResultSet r,String column) throws SQLException {
+        var value=r.getTimestamp(column);
+        return value==null ? null : value.toInstant().toString();
+    }
+    private static Budgets.Funding funding(ResultSet r) throws SQLException {
+        if(r.getObject("budget_year")==null) return null;
+        String kind=r.getString("budget_kind");
+        return new Budgets.Funding(r.getInt("budget_year"),r.getInt("budget_version"),r.getString("project_code"),
+            r.getString("project_name"),kind==null?"held":kind.equals("release")?"released":"spent",
+            r.getLong("amount_cents"),r.getLong("budget_after"),r.getBoolean("budget_warning"),
+            timestamp(r,"held_at"),timestamp(r,"settled_at"));
+    }
+    Claim get(Account actor,long id) {
+        return list(actor,"detail",id).stream().findFirst().orElseThrow(OfficeError::forbidden);
+    }
+
+    List<Resubmissions.Comparison> resubmissions(Account actor,Claim claim) {
+        if(claim.revision()<=1) return List.of();
+        var params=args(actor);
+        params.put("number",claim.claimNo());
+        params.put("owner",claim.submitterId());
+        params.put("last",claim.revision());
+        var versions=new TreeMap<Integer,Resubmissions.Version>();
+        var rules=new HashMap<Integer,MaterialRules>();
+        // Apply the same permissions to BOTH sides of each comparison, including reassigned tasks.
+        jdbc.query("""
+            SELECT c.revision_no,s.title,s.description,c.category,c.amount_cents,rv.version_no,rv.policy_json,
+                   COALESCE(note.note,'') AS response,t.object_key,t.material_code,f.file_name
+            FROM campus_claim_revision c
+            JOIN campus_submission s ON s.school_id=c.school_id AND s.revision_id=c.id
+            JOIN campus_rule_version rv ON rv.school_id=c.school_id AND rv.id=c.rule_version_id
+            LEFT JOIN campus_resubmission_note note ON note.school_id=c.school_id AND note.revision_id=c.id
+            JOIN campus_attachment t ON t.school_id=c.school_id AND t.revision_id=c.id
+            JOIN campus_upload f ON f.school_id=t.school_id AND f.object_key=t.object_key
+            WHERE c.school_id=1 AND c.claim_no=:number AND c.submitter_id=:owner AND c.revision_no<=:last
+              AND c.id IN (
+            """+VISIBLE_IDS+" AND c.claim_no=:number) ORDER BY c.revision_no,t.id",params,r->{
+                int number=r.getInt("revision_no"), version=r.getInt("version_no");
+                if(!rules.containsKey(version)) rules.put(version,catalog.decode(version,r.getString("policy_json")));
+                if(!versions.containsKey(number)) {
+                    var summary=new Resubmissions.Summary(r.getString("title"),r.getString("description"),
+                        r.getString("category"),r.getLong("amount_cents"),version);
+                    versions.put(number,new Resubmissions.Version(number,summary,r.getString("response"),new ArrayList<>()));
+                }
+                String code=r.getString("material_code");
+                versions.get(number).proofs().add(new Resubmissions.Proof(r.getString("object_key"),code,
+                    rules.get(version).label(code)+" · "+r.getString("file_name")));
+            });
+        var reasons=new HashMap<Integer,String>();
+        for(var item:claim.records()) if(item.decision().equals("rejected")) reasons.put(item.revision(),item.opinion());
+        return versions.descendingMap().values().stream().filter(v->v.number()>1)
+            .map(v->Resubmissions.compare(versions.get(v.number()-1),v,reasons.getOrDefault(v.number()-1,""))).toList();
+    }
+    // Resolve the role actually assigned to this revision, including dual-role users.
+    // Additional roles do not turn a personal or departmental preview into a finance assignment.
+    Claim finance(Account actor,long id) {
+        if(!actor.has("finance") || actor.has("super_admin") || actor.has("administrator")) throw forbidden();
+        return get(new Account(actor.id(),actor.username(),actor.name(),actor.unitId(),actor.unitName(),
+            List.of("finance"),actor.enabled()),id);
+    }
+
+    String contractScope(Account actor,Claim claim) {
+        if(actor.has("finance") && claim.archiveNo()!=null) return "full";
+        if(actor.has("teacher") && claim.submitterId()==actor.id()) return "preview";
+        var args=args(actor); args.put("revision",claim.id());
+        var stages=jdbc.queryForList("""
+            SELECT stage FROM campus_flow_assignment WHERE school_id=1 AND revision_id=:revision AND user_id=:uid
+            """,args,Integer.class);
+        if(stages.isEmpty()) throw forbidden();
+        return switch(stages.getFirst()) {
+            case 1 -> "preview";
+            case 2,4 -> "full";
+            default -> "summary";
+        };
+    }
+    boolean mayDownload(Account actor,String key) {
+        var params=args(actor); params.put("file",key);
+        if(!jdbc.queryForList("SELECT c.id "+BASE+VIEW+"""
+            AND EXISTS (SELECT 1 FROM campus_attachment t WHERE t.school_id=c.school_id
+             AND t.revision_id=c.id AND t.object_key=:file
+             AND (t.material_code<>'contract' OR (ar.revision_id IS NOT NULL AND :finance=1)
+                 OR EXISTS (SELECT 1 FROM campus_flow_assignment viewable WHERE viewable.school_id=1
+                    AND viewable.revision_id=c.id AND viewable.user_id=:uid AND viewable.stage IN (1,2,4)))) LIMIT 1
+            """,params,Long.class).isEmpty()) return true;
+        return !jdbc.queryForList("SELECT c.id "+BASE+VIEW+"""
+            AND EXISTS (SELECT 1 FROM campus_repair wr
+              JOIN campus_repair_file f ON f.school_id=wr.school_id AND f.repair_id=wr.id AND f.is_source
+              JOIN campus_upload u ON u.school_id=f.school_id AND u.id=f.upload_id
+              WHERE wr.school_id=c.school_id AND wr.claim_no=c.claim_no AND u.object_key=:file) LIMIT 1
+            """,params,Long.class).isEmpty();
+    }
+
+    List<Claim> list(Account actor,String scope,Long id) {
+        return list(actor,scope,id,null);
+    }
+    List<Claim> archivedSelection(Account actor,Set<Long> selection) {
+        return list(actor,"archive",null,selection);
+    }
+    private List<Claim> list(Account actor,String scope,Long id,Set<Long> selection) {
+        var params=args(actor); params.put("id",id);
+        String filter=switch(scope) {
+            case "mine" -> OWN+" AND newer.revision_id IS NULL";
+            case "pending" -> PENDING;
+            case "processed" -> DONE;
+            case "archive" -> "ar.revision_id IS NOT NULL AND "+VIEW;
+            case "detail" -> "c.id=:id AND "+VIEW;
+            default -> throw invalid("请选择有效的单据范围");
+        };
+        if(selection!=null) {
+            params.put("selected",selection);
+            filter+=" AND c.id IN (:selected)";
+        }
+        var byId=new LinkedHashMap<Long,Claim>();
+        var versions=new HashMap<Integer,MaterialRules>();
+        var claims=jdbc.query("SELECT c.*,s.title,s.description,s.submitter_name,s.unit_name,ar.archive_no,ar.archived_at,"
+            +"wr.id AS repair_id,wr.repair_no,wr.place AS repair_place,wr.quote_version,wr.source_description,"
+            +"bh.budget_year,bh.version_no AS budget_version,bh.project_code,bp.name AS project_name,bh.warning AS budget_warning,"
+            +"COALESCE(bt.available_after_cents,bh.available_after_cents) AS budget_after,"
+            +"bh.created_at AS held_at,bt.created_at AS settled_at,bt.kind AS budget_kind,"
+            +"rv.version_no,rv.policy_json,newer.revision_id AS newer_id,"+PENDING+" AS allowed "+BASE_WITH_RULES+filter
+            +("archive".equals(scope) ? " ORDER BY ar.archived_at DESC,c.id DESC" : " ORDER BY c.id DESC"),params,(r,n)->{
+            boolean archived=r.getString("archive_no")!=null;
+            String state=archived?"archived":r.getString("state");
+            int version=r.getInt("version_no");
+            if(!versions.containsKey(version)) versions.put(version,catalog.decode(version,r.getString("policy_json")));
+            return new Claim(r.getLong("id"),r.getString("claim_no"),r.getInt("revision_no"),r.getLong("submitter_id"),
+                r.getString("submitter_name"),r.getString("unit_name"),r.getString("category"),r.getLong("amount_cents"),
+                r.getString("title"),r.getString("description"),state,r.getInt("current_stage"),timestamp(r,"created_at"),
+                timestamp(r,"archived_at"),r.getString("archive_no"),r.getBoolean("allowed"),
+                actor.has("teacher") && actor.id()==r.getLong("submitter_id") && state.equals("rejected") && r.getObject("newer_id")==null,
+                new ArrayList<>(),new ArrayList<>(),version,versions.get(version).name(),funding(r),
+                r.getObject("repair_id")==null?null:new RepairOrders.Source(r.getLong("repair_id"),r.getString("repair_no"),
+                    r.getString("repair_place"),r.getLong("amount_cents"),r.getInt("quote_version"),
+                    r.getString("source_description"),new ArrayList<>()));
+        });
+        if(claims.isEmpty()) return claims;
+        for(Claim claim:claims) byId.put(claim.id,claim);
+        params.put("ids",byId.keySet());
+        if(claims.stream().anyMatch(c->c.repair!=null)) jdbc.query("""
+            SELECT c.id,u.id,u.file_name,u.file_size FROM campus_claim_revision c
+            JOIN campus_repair wr ON wr.school_id=c.school_id AND wr.claim_no=c.claim_no
+            JOIN campus_repair_file f ON f.school_id=wr.school_id AND f.repair_id=wr.id AND f.is_source
+            JOIN campus_upload u ON u.school_id=f.school_id AND u.id=f.upload_id
+            WHERE c.school_id=1 AND c.id IN (:ids) ORDER BY c.id,f.version_no,u.id
+            """,params,r->{
+                byId.get(r.getLong(1)).repair.files().add(new RepairOrders.Proof(r.getLong(2),r.getString(3),r.getInt(4)));
+            });
+        jdbc.query("""
+            SELECT t.revision_id,f.id,f.file_name,f.file_size,t.material_code FROM campus_attachment t
+            JOIN campus_upload f ON f.school_id=t.school_id AND f.object_key=t.object_key
+            WHERE t.school_id=1 AND t.revision_id IN (:ids) ORDER BY t.id
+            """,params,rs->{
+            var claim=byId.get(rs.getLong(1));
+            String code=rs.getString(5);
+            claim.attachments.add(new Attachment(rs.getLong(2),rs.getString(3),rs.getInt(4),code,versions.get(claim.ruleVersion).label(code)));
+        });
+        jdbc.query("""
+            SELECT current_rev.id,h.revision_no,p.stage,p.decision,p.opinion,a.actor_name,p.decided_at
+            FROM campus_claim_revision current_rev
+            JOIN campus_claim_revision h ON h.school_id=current_rev.school_id AND h.claim_no=current_rev.claim_no
+                AND h.revision_no<=current_rev.revision_no
+            JOIN campus_approval_record p ON p.school_id=h.school_id AND p.revision_id=h.id
+            JOIN campus_assignment a ON a.school_id=p.school_id AND a.revision_id=p.revision_id AND a.stage=p.stage
+            WHERE current_rev.school_id=1 AND current_rev.id IN (:ids)
+            ORDER BY current_rev.id,h.revision_no,p.stage
+            """,params,rs->{
+            byId.get(rs.getLong(1)).records.add(new RecordItem(rs.getInt(2),rs.getInt(3),rs.getString(4),
+                rs.getString(5),rs.getString(6),timestamp(rs,"decided_at")));
+        });
+        return claims;
+    }
+}

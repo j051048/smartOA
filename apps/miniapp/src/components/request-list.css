@@ -1,0 +1,18 @@
+.header { padding: 28rpx; border-radius: 28rpx; background: linear-gradient(120deg, #e0f5eb, #ceefea); }
+.header image { width: 52rpx; height: 52rpx; margin-right: 12rpx; }
+.header .heading { font-size: 34rpx; color: #134c49; }
+.launch { padding: 16rpx 24rpx; color: white; background: var(--brand); border-radius: 16rpx; font-weight: 600; }
+.modes { display: flex; margin-top: 28rpx; gap: 8rpx; }
+.modes button { flex: 1; text-align: center; border-radius: 14rpx; padding: 14rpx 0; font-size: 26rpx; color: #456660; }
+.modes text { font-weight: 650; }
+.modes .active { background: white; color: var(--brand); font-weight: 650; }
+.search { background: white; margin: 22rpx 0; border-radius: 18rpx; padding: 0 24rpx; }
+.search image { width: 34rpx; height: 34rpx; margin-right: 16rpx; }
+.search input { flex: 1; min-width: 0; height: 86rpx; }
+.ticket { width: 100%; text-align: left; }
+.ticket .row { margin-top: 16rpx; }
+.summary { flex: 1; min-width: 0; margin-right: 28rpx; }
+.summary .address { margin-top: 6rpx; }
+.ticket .chevron { margin-right: 6rpx; color: #8ba49e; }
+.foot { margin-top: 20rpx; padding-top: 18rpx; border-top: 1px solid var(--line); gap: 12rpx; flex-wrap: wrap; }
+.foot text { overflow-wrap: anywhere; }

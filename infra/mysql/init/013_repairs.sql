@@ -1,0 +1,68 @@
+-- One mutable head and a write-once event for each accepted version.
+CREATE TABLE IF NOT EXISTS campus_repair (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  school_id BIGINT UNSIGNED NOT NULL,
+  repair_no VARCHAR(32) NOT NULL,
+  owner_id BIGINT UNSIGNED NOT NULL,
+  request_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+  request_hash BINARY(32) NOT NULL,
+  applicant VARCHAR(60) NOT NULL,
+  unit_id BIGINT UNSIGNED NOT NULL,
+  unit_name VARCHAR(80) NOT NULL,
+  title VARCHAR(80) NOT NULL,
+  place VARCHAR(120) NOT NULL,
+  description VARCHAR(1000) NOT NULL,
+  version_no INT UNSIGNED NOT NULL DEFAULT 1,
+  state ENUM('new','assigned','checking','pricing','returned','working','paused','accepting','closed','draft','submitted','rejected') NOT NULL DEFAULT 'new',
+  prior_state VARCHAR(20) NOT NULL DEFAULT '',
+  provider_id BIGINT UNSIGNED,
+  provider_binding_version BIGINT UNSIGNED,
+  assigned_at_version INT UNSIGNED NOT NULL DEFAULT 0,
+  worker VARCHAR(180) NOT NULL DEFAULT '',
+  quote_version INT UNSIGNED NOT NULL DEFAULT 0,
+  amount_cents BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  source_description VARCHAR(1000) NOT NULL DEFAULT '',
+  claim_no VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin,
+  created_at DATETIME(3) DEFAULT CURRENT_TIMESTAMP(3) NOT NULL,
+  updated_at DATETIME(3) DEFAULT CURRENT_TIMESTAMP(3) NOT NULL,
+  UNIQUE KEY uq_repair_no (school_id,repair_no),
+  UNIQUE KEY uq_repair_request (school_id,owner_id,request_id),
+  UNIQUE KEY uq_repair_claim (school_id,claim_no),
+  UNIQUE KEY uq_repair_id (school_id,id),
+  KEY ix_repair_provider (school_id,provider_id,state),
+  KEY ix_repair_unit (school_id,unit_id,state),
+  FOREIGN KEY (school_id,owner_id) REFERENCES campus_user(school_id,id),
+  FOREIGN KEY (school_id,unit_id) REFERENCES campus_org_unit(school_id,id),
+  FOREIGN KEY (school_id,provider_id) REFERENCES campus_user(school_id,id),
+  CHECK ((state='submitted') = (claim_no IS NOT NULL)),
+  CHECK (state NOT IN ('pricing','returned','draft','submitted') OR amount_cents>0)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS campus_repair_event (
+  school_id BIGINT UNSIGNED NOT NULL,
+  repair_id BIGINT UNSIGNED NOT NULL,
+  version_no INT UNSIGNED NOT NULL,
+  action_code VARCHAR(20) NOT NULL,
+  actor_id BIGINT UNSIGNED NOT NULL,
+  actor_name VARCHAR(60) NOT NULL,
+  note VARCHAR(800) NOT NULL,
+  amount_cents BIGINT UNSIGNED NOT NULL,
+  quote_version INT UNSIGNED NOT NULL,
+  basis VARCHAR(500) NOT NULL,
+  created_at DATETIME(3) DEFAULT CURRENT_TIMESTAMP(3) NOT NULL,
+  PRIMARY KEY (school_id,repair_id,version_no),
+  FOREIGN KEY (school_id,repair_id) REFERENCES campus_repair(school_id,id),
+  FOREIGN KEY (school_id,actor_id) REFERENCES campus_user(school_id,id)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS campus_repair_file (
+  school_id BIGINT UNSIGNED NOT NULL,
+  repair_id BIGINT UNSIGNED NOT NULL,
+  version_no INT UNSIGNED NOT NULL,
+  upload_id BIGINT UNSIGNED NOT NULL,
+  is_source BOOLEAN NOT NULL DEFAULT FALSE,
+  PRIMARY KEY (school_id,repair_id,version_no,upload_id),
+  UNIQUE KEY uq_repair_upload (school_id,upload_id),
+  FOREIGN KEY (school_id,repair_id,version_no) REFERENCES campus_repair_event(school_id,repair_id,version_no),
+  FOREIGN KEY (upload_id) REFERENCES campus_upload(id)
+) ENGINE=InnoDB;

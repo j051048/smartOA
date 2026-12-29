@@ -1,0 +1,82 @@
+import type { Scope } from './office'
+import type { WxMessage } from './wechat'
+
+export type Filter = Scope | 'rejected' | 'progress' | 'todo' | 'search'
+let nextFilter: Filter | undefined
+
+export function openClaims(filter: Filter) {
+  nextFilter = filter
+  uni.switchTab({ url: '/pages/tasks/index' })
+}
+
+export function consumeFilter() {
+  const filter = nextFilter
+  nextFilter = undefined
+  return filter
+}
+
+let calendarDay = ''
+export function openCalendar(date: string) {
+  calendarDay = date
+  uni.switchTab({ url: '/pages/calendar/index' })
+}
+export function selectedDay() {
+  const date = calendarDay
+  calendarDay = ''
+  return date
+}
+export function openSchedule(date: string, id?: number) {
+  uni.navigateTo({ url: '/pages/schedule/index?date=' + date + (id ? '&id=' + id : '') })
+}
+
+export function openRepair(id: number) {
+  uni.navigateTo({ url: '/pages/repair/index?id=' + id })
+}
+
+export function openFood(id: number) {
+  uni.navigateTo({ url: '/pages/food-item/index?id=' + id })
+}
+
+export function openLeave(id: number) {
+  uni.navigateTo({ url: '/pages/leave/index?id=' + id })
+}
+
+export function openBooking(id: number) {
+  uni.navigateTo({ url: '/pages/booking/index?id=' + id })
+}
+
+export function viewAnnouncement(id: number) {
+  uni.navigateTo({ url: '/pages/announcement/index?id=' + id })
+}
+
+export function viewMeeting(id: number) {
+  uni.navigateTo({ url: '/pages/meeting/index?id=' + id })
+}
+
+export function openDetail(id: number, replace = false) {
+  const url = '/pages/detail/index?id=' + id
+  if (replace) uni.redirectTo({ url })
+  else uni.navigateTo({ url })
+}
+
+export function openMessageTarget(message: WxMessage) {
+  if (message.openable !== true || !Number.isSafeInteger(message.objectId) || message.objectId <= 0) return false
+  const routes = {
+    claim: openDetail, leave: openLeave, repair: openRepair, booking: openBooking,
+    announcement: viewAnnouncement, meeting: viewMeeting, food: openFood,
+  }
+  if (!Object.prototype.hasOwnProperty.call(routes, message.module)) return false
+  routes[message.module](message.objectId)
+  return true
+}
+
+export function confirmAction(title: string, content: string, confirmText: string, warning = false) {
+  return new Promise<boolean>(resolve => {
+    uni.showModal({
+      title, content, confirmText,
+      confirmColor: warning ? '#ad412a' : '#006d60',
+      success: result => resolve(result.confirm),
+      fail: () => resolve(false),
+    })
+  })
+}

@@ -1,0 +1,46 @@
+package cn.campus.office.platform;
+
+import java.time.*;
+import java.util.List;
+import org.springframework.context.annotation.Profile;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.transaction.annotation.*;
+import org.springframework.web.bind.annotation.*;
+import cn.campus.office.platform.ClaimAccess.DeskClaim;
+import cn.campus.office.platform.OfficeSecurity.Ticket;
+
+@RestController @Profile("local")
+class WorkbenchApi {
+    private final ClaimAccess access;
+    private final ScheduleService schedules;
+    private final RepairOrders repairs;
+    private final LeaveService leaves;
+    private final AnnouncementService announcements;
+    private final MeetingService meetings;
+    private final BookingService bookings;
+    WorkbenchApi(ClaimAccess access,ScheduleService schedules,RepairOrders repairs,LeaveService leaves,
+                 AnnouncementService announcements,MeetingService meetings,BookingService bookings) {
+        this.bookings=bookings;
+        this.meetings=meetings;
+        this.announcements=announcements;
+        this.leaves=leaves;
+        this.access=access; this.repairs=repairs;
+        this.schedules=schedules;
+    }
+
+    record Workbench(String today,List<DeskClaim> pending,List<DeskClaim> mine,List<Schedule> tasks,int todayCount,
+                     List<RepairOrders.Row> repairs,List<LeaveService.Row> leaves,List<AnnouncementService.InboxRow> announcements,
+                     List<MeetingService.MeetingRow> meetings,List<BookingService.BookingRow> bookings) {}
+
+    @GetMapping("/api/v1/workbench")
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public Workbench read(@AuthenticationPrincipal Ticket ticket) {
+        var actor=ticket.user();
+        var today=LocalDate.now(ZoneId.of("Asia/Shanghai"));
+        var claims=access.desk(actor);
+        return new Workbench(today.toString(),claims.stream().filter(DeskClaim::canDecide).toList(),
+            claims.stream().filter(c->!c.canDecide()).toList(),schedules.tasks(actor),schedules.todayCount(actor,today),
+            repairs.list(actor,true),leaves.list(actor,true),announcements.inbox(actor,true),meetings.mine(actor,true),
+            bookings.list(actor,true));
+    }
+}

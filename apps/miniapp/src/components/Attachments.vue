@@ -1,0 +1,310 @@
+<script setup lang="ts">
+import { computed, onUnmounted, ref, watch } from 'vue'
+import { downloadAttachment, errorText, uploadAttachment } from '@/api'
+import { requestId, sizeText, type Attachment } from '@/office'
+import type { Requirement } from '@/domain'
+
+declare const wx: { env: { USER_DATA_PATH: string } }
+
+const props = defineProps<{ files: Attachment[]; editable?: boolean; disabled?: boolean; rules?: Requirement[]; contractVisible?: boolean; heading?: string; photosOnly?: boolean; optionalPhotos?: boolean; invoiceScan?: boolean }>()
+const limit = computed(() => props.photosOnly ? 4 : 8)
+const emit = defineEmits<{ change: [files: Attachment[]]; busy: [value: boolean] }>()
+const uploading = ref(false)
+const opening = ref(0)
+const error = ref('')
+const previewUrl = ref('')
+// 工单图片提交前只在当前页面预览本地副本。已关联照片下载仍走服务端授权。
+const pendingPhotos = new Map<number, File | string>()
+const previewName = ref('')
+const previewContract = ref(false)
+const selecting = ref(0)
+const contractRule = computed(() => props.rules?.find(rule => rule.code === 'contract'))
+const contractFull = computed(() => props.files.filter(file => file.code === 'contract').length >= (contractRule.value?.max ?? 0))
+
+watch(() => props.rules, () => { selecting.value = 0 })
+
+function obsolete(file: Attachment) {
+  return file.code && !props.rules?.some(r => r.code === file.code)
+}
+
+function assign(id: number, rule: Requirement) {
+  if (props.disabled || uploading.value) return
+  const updated = props.files.map(f => f.id === id ? { ...f, code: rule.code, label: rule.label } : f)
+  emit('change', updated)
+  selecting.value = 0
+}
+
+function closePreview() {
+  // #ifdef H5
+  if (previewUrl.value) URL.revokeObjectURL(previewUrl.value)
+  previewUrl.value = ''
+  previewName.value = ''
+  previewContract.value = false
+  // #endif
+}
+onUnmounted(() => {
+  opening.value = 0
+  closePreview()
+})
+watch(() => props.contractVisible, allowed => {
+  if (!allowed && previewContract.value) closePreview()
+})
+
+function restricted(file: Attachment) {
+  return file.code === 'contract' && !props.editable && !props.contractVisible
+}
+
+async function preview(file: Attachment) {
+  if (opening.value || restricted(file)) return
+  error.value = ''
+  opening.value = file.id
+  try {
+    const local = pendingPhotos.get(file.id)
+    let path = typeof local === 'string' ? local : ''
+    // #ifdef H5
+    if (local && typeof local !== 'string') path = URL.createObjectURL(local)
+    // #endif
+    if (!path) path = await downloadAttachment(file.id)
+    if (opening.value !== file.id || !props.files.some(f => f.id === file.id) || restricted(file)) {
+      // #ifdef H5
+      URL.revokeObjectURL(path)
+      // #endif
+      return
+    }
+    // #ifdef H5
+    closePreview()
+    previewUrl.value = path
+    previewName.value = file.name
+    previewContract.value = file.code === 'contract'
+    // #endif
+    // #ifdef MP-WEIXIN
+    const fail = () => { error.value = '无法在当前设备打开此凭证。' }
+    if (/\.pdf$/i.test(file.name)) uni.openDocument({ filePath: path, fileType: 'pdf', fail })
+    else uni.previewImage({ urls: [path], fail })
+    // #endif
+  } catch (e) {
+    error.value = errorText(e)
+  } finally {
+    opening.value = 0
+  }
+}
+
+async function add(path: string, size: number, name = '', browserFile?: File, material?: Requirement, replace?: number) {
+  if (uploading.value || props.disabled || (!replace && props.files.length >= limit.value)) return
+  if (size < 1 || size > 5 * 1024 * 1024) {
+    error.value = '凭证不能为空，每份最多 5 MB。'
+    return
+  }
+  if (name && !/\.(pdf|png|jpe?g)$/i.test(name)) {
+    error.value = '请选用 PDF、JPG 或 PNG 文件。'
+    return
+  }
+  if (props.photosOnly && name && !/\.(png|jpe?g)$/i.test(name)) {
+    error.value = '请上传 JPG 或 PNG 照片。'
+    return
+  }
+  uploading.value = true
+  emit('busy', true)
+  let staged = ''
+  try {
+    // #ifdef MP-WEIXIN
+    // 部分微信临时路径没有原扩展名。仅在需要时准备带后缀的副本，供服务端按文件名和实际内容双重核验。
+    if (!/\.(pdf|png|jpe?g)$/i.test(path)) {
+      const suffix = name ? 'pdf' : await new Promise<string>((resolve, reject) => {
+        uni.getImageInfo({
+          src: path,
+          success: info => {
+            const kind = info.type?.toLowerCase()
+            if (kind === 'jpeg' || kind === 'jpg' || kind === 'png') resolve(kind)
+            else reject(new Error('图片格式不支持，请选择 JPG 或 PNG。'))
+          },
+          fail: () => reject(new Error('读取图片失败，请更换图片。')),
+        })
+      })
+      const destination = wx.env.USER_DATA_PATH + '/' + requestId() + '.' + suffix
+      await new Promise<void>((resolve, reject) => uni.getFileSystemManager().copyFile({
+        srcPath: path, destPath: destination, success: () => resolve(),
+        fail: () => reject(new Error('无法准备凭证，请检查本机存储。')),
+      }))
+      staged = destination
+    }
+    // #endif
+    const file = await uploadAttachment(staged || path, browserFile)
+    if (props.photosOnly) pendingPhotos.set(file.id, browserFile || path)
+    if (replace) {
+      closePreview()
+      selecting.value = 0
+      emit('change', props.files.map(old => old.id === replace ? { ...file, code: old.code, label: old.label } : old))
+    } else emit('change', [...props.files, material ? { ...file, code: material.code, label: material.label } : file])
+  } catch (e) {
+    error.value = errorText(e)
+  } finally {
+    // #ifdef MP-WEIXIN
+    if (staged) uni.getFileSystemManager().unlink({ filePath: staged, fail: () => {
+      error.value = '本机临时副本未能清除，请检查设备存储。'
+    } })
+    // #endif
+    uploading.value = false
+    emit('busy', false)
+  }
+}
+
+function choose(source: 'message' | 'image' | 'camera', material?: Requirement, replace?: number) {
+  if (props.disabled || uploading.value) return
+  error.value = ''
+  // #ifdef H5
+  const input = document.createElement('input')
+  input.type = 'file'
+  input.accept = material || replace ? '.pdf,.jpg,.jpeg,.png' : source === 'message' ? '.pdf' : '.jpg,.jpeg,.png'
+  input.onchange = async () => {
+    const file = input.files?.[0]
+    if (!file) return
+    const url = URL.createObjectURL(file)
+    try { await add(url, file.size, file.name, file, material, replace) } finally { URL.revokeObjectURL(url) }
+  }
+  input.click()
+  // #endif
+  // #ifdef MP-WEIXIN
+  const fail = (e: { errMsg: string }) => {
+    if (!e.errMsg.includes('cancel')) error.value = '暂时无法选择文件，请检查微信授权后重试。'
+  }
+  if (source === 'message') {
+    uni.chooseMessageFile({
+      count: 1, type: 'file', extension: ['pdf', 'PDF'],
+      success: ({ tempFiles }) => {
+        const selected = tempFiles[0]
+        if (selected) void add(selected.path, selected.size, selected.name, undefined, material, replace)
+      },
+      fail,
+    })
+  } else {
+    uni.chooseImage({
+      count: 1, sizeType: ['compressed'], sourceType: source === 'camera' ? ['camera']
+        : material || replace || props.photosOnly ? ['camera', 'album'] : ['album'],
+      success: ({ tempFiles, tempFilePaths }) => {
+        const file = Array.isArray(tempFiles) ? tempFiles[0] : tempFiles
+        const path = Array.isArray(tempFilePaths) ? tempFilePaths[0] : tempFilePaths
+        if (path && file) void add(path, file.size, '', undefined, material, replace)
+      },
+      fail,
+    })
+  }
+  // #endif
+}
+
+function chooseDocument(replace?: number) {
+  const material = replace ? undefined : contractRule.value
+  if ((!replace && (!material || contractFull.value)) || uploading.value || props.disabled) return
+  // #ifdef H5
+  choose('message', material, replace)
+  // #endif
+  // #ifdef MP-WEIXIN
+  uni.showActionSheet({
+    itemList: ['从聊天选 PDF', '拍照或从相册选图'],
+    success: ({ tapIndex }) => choose(tapIndex === 0 ? 'message' : 'image', material, replace),
+  })
+  // #endif
+}
+
+function remove(id: number) {
+  if (props.disabled || uploading.value) return
+  pendingPhotos.delete(id)
+  emit('change', props.files.filter(file => file.id !== id))
+}
+</script>
+
+<template>
+  <view>
+    <view class="between">
+      <view class="heading">{{ heading || '报账凭证' }}</view>
+      <text class="hint">{{ files.length }}{{ editable ? ' / ' + limit : '' }} {{ photosOnly ? '张' : '份' }}</text>
+    </view>
+    <view v-if="editable && photosOnly" class="hint tip">{{ optionalPhotos ? '可附最多 4 张' : '上传 1 至 4 张' }} JPG 或 PNG 照片，每张最多 5 MB。</view>
+    <view v-else-if="editable" class="hint tip">每份凭证只选一种材料。支持 PDF、JPG、PNG，每份最多 5 MB。</view>
+    <view v-for="file in files" :key="file.id" class="file">
+      <view class="row">
+        <button :id="'attachment-' + file.id" class="row info" :disabled="restricted(file)" @tap="preview(file)" hover-class="pressed">
+          <view class="ext">{{ file.name.toLowerCase().endsWith('.pdf') ? 'PDF' : '图' }}</view>
+          <view class="name">
+            <view class="file-name">{{ file.name }}</view>
+            <view class="hint">{{ sizeText(file.size) }} · {{ restricted(file) ? '原件受限' : opening === file.id ? '下载中' : '查看' }}</view>
+          </view>
+        </button>
+        <button v-if="editable && !photosOnly" :id="'replace-' + file.id" class="replace" :disabled="disabled || uploading" hover-class="pressed" @tap="chooseDocument(file.id)">换件</button>
+        <button v-if="editable" :id="'remove-' + file.id" class="remove" :disabled="disabled || uploading" hover-class="pressed" @tap="remove(file.id)">移除</button>
+      </view>
+      <template v-if="editable && rules && rules.length && (rules.length > 1 || obsolete(file))">
+        <button :id="'material-' + file.id" class="material-select between" :disabled="disabled || uploading" hover-class="pressed"
+          :aria-label="file.name + ' 的材料类别'" @tap="selecting = selecting === file.id ? 0 : file.id">
+          <text v-if="obsolete(file)" class="wrap stale">原类别「{{ file.label || file.code }}」不适用，请重选</text>
+          <text v-else class="wrap">{{ file.label || '选择材料类别' }}</text>
+          <text class="chevron" />
+        </button>
+        <view v-if="selecting === file.id" class="options">
+          <button v-for="rule in rules" :key="rule.code" class="material-option wrap"
+            :class="{ selected: file.code === rule.code }" :disabled="disabled || uploading"
+            hover-class="pressed" @tap="assign(file.id, rule)">{{ rule.label }}</button>
+        </view>
+      </template>
+      <view v-else-if="file.label" class="material-label wrap">材料类别 · {{ file.label }}</view>
+    </view>
+    <view v-if="editable && files.length < limit" class="choices" :class="{ scanning: invoiceScan }">
+      <!-- #ifdef MP-WEIXIN -->
+      <button v-if="!photosOnly" id="attachment-camera" :disabled="disabled || uploading" @tap="choose('camera')" hover-class="pressed">{{ invoiceScan ? '拍照扫描' : '拍照上传' }}</button>
+      <button id="attachment-image" :disabled="disabled || uploading" @tap="choose('image')" hover-class="pressed">{{ photosOnly ? '拍照或相册' : '从相册选' }}</button>
+      <button v-if="!photosOnly" id="attachment-pdf" :disabled="disabled || uploading" @tap="choose('message')" hover-class="pressed">聊天 PDF</button>
+      <!-- #endif -->
+      <!-- #ifdef H5 -->
+      <button id="attachment-image" :disabled="disabled || uploading" @tap="choose('image')" hover-class="pressed">选择图片</button>
+      <button v-if="!photosOnly" id="attachment-pdf" :disabled="disabled || uploading" @tap="choose('message')" hover-class="pressed">选择 PDF</button>
+      <!-- #endif -->
+    </view>
+    <view v-if="editable && contractRule && !invoiceScan" class="contract-choice">
+      <button class="contract-upload" :disabled="disabled || uploading || contractFull || files.length >= 8"
+        hover-class="pressed" @tap="chooseDocument()">{{ contractFull ? '合同已达上限' : '上传合同' }}</button>
+      <view class="hint">上传后自动预审合同。请使用完整清晰的原件。</view>
+    </view>
+    <view v-if="uploading" class="hint tip">正在上传凭证，请稍候…</view>
+    <view v-if="error" class="error">{{ error }}</view>
+    <!-- #ifdef H5 -->
+    <view v-if="previewUrl" class="preview">
+      <view class="between tools">
+        <button @tap="closePreview">关闭预览</button>
+        <a :href="previewUrl" :download="previewName">下载凭证</a>
+      </view>
+      <iframe v-if="previewName.toLowerCase().endsWith('.pdf')" title="报账凭证预览" :src="previewUrl" />
+      <img v-else :src="previewUrl" :alt="previewName" />
+    </view>
+    <!-- #endif -->
+  </view>
+</template>
+
+<style scoped>
+.tip { margin-top: 14rpx; }
+.file { border-bottom: 1px solid var(--line); padding: 22rpx 0; }
+.info { flex: 1; min-width: 0; text-align: left; }
+.ext { color: var(--brand); background: var(--mist); width: 76rpx; height: 76rpx; line-height: 76rpx; text-align: center; font-size: 24rpx; border-radius: 15rpx; font-weight: 650; }
+.name { margin-left: 20rpx; min-width: 0; flex: 1; }
+.file-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.remove, .replace { color: #a54321; margin-left: 16rpx; padding: 20rpx 0 20rpx 12rpx; font-size: 26rpx; }
+.replace { color: var(--brand); }
+.material-label { color: var(--brand); margin-top: 12rpx; font-size: 26rpx; }
+.material-select { color: var(--brand); background: #f4f7f7; margin-top: 14rpx; padding: 18rpx 24rpx; border-radius: 14rpx; width: 100%; text-align: left; }
+.material-select .chevron { flex-shrink: 0; transform: rotate(135deg); margin-left: 16rpx; }
+.stale { color: #954521; }
+.options { display: flex; flex-wrap: wrap; gap: 12rpx; margin-top: 16rpx; }
+.material-option { padding: 15rpx 20rpx; max-width: 100%; border-radius: 14rpx; border: 1px solid var(--line); font-size: 26rpx; }
+.material-option.selected { color: var(--brand); background: var(--mist); border-color: var(--brand); }
+.choices { display: flex; gap: 20rpx; margin-top: 28rpx; }
+.choices.scanning button:first-child { background: var(--brand); color: #fff; }
+.choices button { flex: 1; background: var(--mist); color: var(--brand); font-size: 27rpx; padding: 20rpx 0; text-align: center; border-radius: 16rpx; }
+.contract-choice { margin-top: 20rpx; }
+.contract-upload { width: 100%; margin-bottom: 12rpx; padding: 18rpx; text-align: center; color: var(--brand); font-weight: 600; border: 1px solid currentColor; border-radius: 16rpx; }
+.contract-upload[disabled] { color: var(--muted); }
+/* #ifdef H5 */
+.preview { position: fixed; z-index: 2000; inset: 0; display: flex; flex-direction: column; background: #123744; padding-top: 48px; }
+.preview .tools { margin: 0 auto; width: min(95%, 620px); gap: 16px; }
+.preview button, .preview a { padding: 14px; font-size: 16px; color: white; }
+.preview iframe, .preview img { width: 100%; flex: 1; min-height: 0; object-fit: contain; border: 0; }
+/* #endif */
+</style>

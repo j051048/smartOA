@@ -1,0 +1,142 @@
+export class ApiError extends Error {
+  readonly disconnected: boolean
+  readonly status: number
+  constructor(message: string, disconnected = false, status = 0) {
+    super(message)
+    this.disconnected = disconnected
+    this.status = status
+  }
+}
+
+const key = 'campus-office.v1.session'
+let token = ''
+try { token = globalThis.sessionStorage?.getItem(key) ?? '' } catch { /* memory-only */ }
+export function hasSession() { return !!token }
+
+export function setToken(value = '') {
+  token = value
+  try {
+    if (value) globalThis.sessionStorage?.setItem(key, value)
+    else globalThis.sessionStorage?.removeItem(key)
+  } catch { /* 浏览器禁用存储时只保留当前页面的会话。 */ }
+}
+
+async function send(path: string, body?: object, method = body ? 'POST' : 'GET', signal?: AbortSignal) {
+  const credential = path === 'auth/login' ? '' : token
+  const headers = new Headers()
+  const multipart = body instanceof FormData
+  if (body && !multipart) headers.set('Content-Type', 'application/json')
+  if (credential) headers.set('Authorization', 'Bearer ' + credential)
+  let response: Response
+  try {
+    // 批量新增时服务端要对每名教职工的密码单独计算哈希。
+    const timeout = AbortSignal.timeout(path === 'admin/staff-import/confirm' ? 120_000 : 15_000)
+    response = await fetch('/api/v1/' + path, {
+      method, headers, body: multipart ? body : body ? JSON.stringify(body) : undefined,
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout, cache: 'no-store', redirect: 'error',
+    })
+  } catch {
+    throw new ApiError('无法连接本地服务，请启动后端后重试。', true)
+  }
+  if (credential && token !== credential && path !== 'auth/logout') throw new ApiError('登录状态已改变，请重新加载。')
+  if (!response.ok) {
+    if (response.status === 401 && credential && token === credential) {
+      setToken()
+      window.dispatchEvent(new Event('campus:expired'))
+    }
+    const error = await response.json().catch(() => null)
+    throw new ApiError(typeof error?.message === 'string' ? error.message : '请求失败，请稍后重试。', response.status >= 500, response.status)
+  }
+  return response
+}
+
+export async function request<T>(path: string, body?: object, method?: 'PUT' | 'POST', signal?: AbortSignal): Promise<T> {
+  const response = await send(path, body, method, signal)
+  const data = await response.json().catch(() => null)
+  if (data === null) throw new ApiError('本地服务响应无效。', true)
+  return data
+}
+
+export async function downloadAttachment(id: number, name: string) {
+  if (!Number.isSafeInteger(id) || id <= 0) throw new ApiError('附件编号无效。')
+  return download('attachments/' + id, name)
+}
+
+export async function repairPhoto(id: number, signal: AbortSignal) {
+  const session = token
+  if (!session || !Number.isSafeInteger(id) || id <= 0) throw new ApiError('照片编号无效。')
+  const response = await send('attachments/' + id, undefined, 'GET', signal)
+  const photo = await response.blob()
+  if (session !== token || !photo.size || !['image/png', 'image/jpeg'].includes(photo.type.split(';')[0]))
+    throw new ApiError('照片无效，请刷新后重试。')
+  return photo
+}
+
+export type PageSource = boolean | 'joint' | { previewTask: number }
+export async function documentPage(claimId: number, fileId: number, page: number, signal: AbortSignal, source: PageSource = false) {
+  const session = token
+  const task = typeof source === 'object' ? source.previewTask : undefined
+  if (!session || ![task ?? claimId, fileId, page].every(id => Number.isSafeInteger(id) && id > 0))
+    throw new ApiError('无法打开该页，请重新读取报账单。')
+  const section = source === 'joint' ? 'joint-review' : source ? 'review' : 'contracts'
+  const path = task ? 'material-previews/' + task : 'claims/' + claimId + '/' + section + '/' + fileId
+  const response = await send(path + '/pages/' + page, undefined, 'GET', signal)
+  const image = await response.blob()
+  if (session !== token || !image.size || image.type.split(';')[0] !== 'image/jpeg')
+    throw new ApiError('页面无效，请重新读取或下载原件。')
+  return image
+}
+
+export const contractPage = documentPage
+
+export async function downloadStaffTemplate() {
+  return download('admin/staff-import/template', '教职工导入模板.xlsx', undefined,
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+}
+
+export async function downloadAttendance(id: number, no: string) {
+  if (!Number.isSafeInteger(id) || id <= 0) throw new ApiError('会议编号无效。')
+  return download('meetings/' + id + '/export', no + '-attendance.xlsx', {},
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+}
+
+export async function downloadReceipts(id: number, no: string, scope: 'all' | 'pending') {
+  if (!Number.isSafeInteger(id) || id <= 0) throw new ApiError('通知编号无效。')
+  return download('announcements/' + id + '/export', no + (scope === 'all' ? '-回执明细' : '-待回执名单') + '.xlsx',
+    { scope }, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+}
+
+export async function downloadReview(id: number, claimNo: string, revision: number) {
+  if (![id, revision].every(n => Number.isSafeInteger(n) && n > 0))
+    throw new ApiError('请核对报账版本。')
+  return download('claims/' + id + '/review/export', '财务审核-' + claimNo + '-R' + revision + '.xlsx',
+    undefined, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+}
+
+export const exportLimit = 2000
+export async function downloadArchive(ids: number[]) {
+  if (!ids.length || ids.length > exportLimit || new Set(ids).size !== ids.length
+    || ids.some(id => !Number.isSafeInteger(id) || id <= 0))
+    throw new ApiError('请筛选 1 至 2000 笔不重复的归档单据。')
+  return download('claims/archive/export', '归档台账.xlsx', { ids })
+}
+
+async function download(path: string, name: string, body?: object, mime?: string) {
+  const session = token
+  if (!session) throw new ApiError('请重新登录后下载。')
+  const response = await send(path, body)
+  const type = response.headers.get('Content-Type')?.split(';')[0]
+  if (type === 'application/json' || (mime && type !== mime))
+    throw new ApiError('文件响应无效，请刷新后重试。')
+  const file = await response.blob()
+  if (!file.size || !session || session !== token) throw new ApiError('下载失败，请刷新后重试。')
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(file)
+  link.download = name.replace(/[\\/:*?"<>|]/g, '_')
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(link.href), 30_000)
+}
+
+export function errorText(err: unknown) {
+  return err instanceof ApiError ? err.message : '操作失败，请稍后重试。'
+}

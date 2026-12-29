@@ -1,0 +1,17 @@
+spring:
+  application:
+    name: campus-office
+  profiles:
+    default: local
+  jackson:
+    read:
+      strict-duplicate-detection: true
+server:
+  address: 127.0.0.1
+  port: ${CAMPUS_PORT:8080}
+  error:
+    include-message: never
+    include-stacktrace: never
+campus:
+  risk:
+    port: ${CAMPUS_RISK_PORT:8010}

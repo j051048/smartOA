@@ -1,0 +1,43 @@
+# 上传即时预审
+
+仅限经办教师本人，前缀 /api/v1。报账上传成功、草稿载入、材料分类或金额变化时调用，未填金额传 0，未分类传空串，最多 8 件。预审不占预算，也不代表审批通过。
+
+- POST /material-previews 传 {attachmentIds:number[],materialCodes:string[],amountCents:number,retryId?:number}。两数组严格对应，至少 1 件。retryId 是失败项的 taskId，仅手动重试时提交。幂等启动并返回 Report。items 与请求同序，空分类按通用凭证试识别。contract、invoice、receipt、voucher 和未分类支持预审，其他类显示 skipped。约 2 秒轮询至所有项目不再 running。切换文件后立即清空旧结果及原文，忽略迟到响应。支持不等待而保存草稿或提交，正式审核有独立兜底。
+- GET /material-previews/{taskId}/pages/{page} 返回 JPEG，页码从 1 起，box = [左,上,右,下] 均为 0..1。
+- POST /material-previews/{taskId}/corrections 传 {version:number,reason:string,changes:{field:string,lineIndex:number|null,value:string|null}[]}，返回 {ok:true}，刷新 Report。version 是 item.version，冲突 409。reason 必填 <= 500 字，changes 为空数组时仅补充说明。发票/签收单字段沿用 VoucherChanges（number、date、totalCents、invoiceCode、buyer、seller、netCents、taxCents，明细 name、quantity、unitPrice、amountCents、taxRate、taxCents）。Cents 传整数字符串分，明细从 0 编号。合同和未识别材料可提交核对说明，修改合同原件用换件。修正自动同步，与草稿保存独立，不覆盖财务原始识别。
+- GET /claims/{id}/material-previews 仅财务有单据权限时返回 {items:Snapshot[]}，展示经办人提交时的说明、修正前后值、实际复用情况。保留正式财务编辑及合同复核流程。
+ 
+```ts
+// Voucher 即现有 FinanceReview.DocumentReview，Analysis 即 ContractDoc['analysis']，Issue、Edit 同现有财务审核
+type Edit = {version:number,attachmentId:number,actor:string,createdAt:string,reason:string,changes:{field:string,lineIndex:number|null,before:string|null,after:string|null}[]}
+type Issue = {code:string,level:'warning'|'manual_review',message:string,attachmentId:number|null,page:number|null}
+type ScanSuggestion = {field:'amountCents'|'title'|'description'|'project'|'partyA'|'partyB'|'buyer'|'seller',value:string,page:number|null,text:string}
+type Item = {id:number,name:string,code:string,taskId:number,version:number,state:'running'|'ready'|'failed'|'skipped',error:string|null,pages:number,voucher:Voucher|null,contract:Analysis|null,history:Edit[],scan:ScanSuggestion[]}
+type Report = {ruleVersion:number,riskVersion:number,thresholdCents:number,thresholdBasis:'unit_price'|'line_amount',items:Item[],issues:Issue[],invoiceTotalCents:number|null,receiptTotalCents:number|null}
+type Snapshot = {id:number,name:string,code:string,reused:boolean,history:Edit[]}
+```
+
+id 表示上传 ID。风险提示同时展示 Report.issues 和各合同 findings、notices。等额核验用经办人修正后的值，正式复核按原件识别，财务独立判断。
+
+## 从预审结果填入报账单
+
+每个文件的 `scan` 最多返回三项建议。空数组表示没有可用建议。字段由后端提取，两端复用 [scan-fill.ts](../apps/shared/scan-fill.ts) 进行逐项对照与合并。无需另传图片或调用第三方模型。
+
+| 来源 | 可勾选项 | 采纳效果 |
+| --- | --- | --- |
+| 发票 | `amountCents` | 仅取价税合计的正整数分字符串，在表单显示为元。签收单和合同金额不参与。维修批复锁定金额时禁用。 |
+| 发票 | `title`、`description` | 从有可靠原文的品名拟写标题和事由。未识别到品名时可按销售方拟写。两项分别选择。 |
+| 合同 | `project` | 优先读取明确项目名，其次取有区分度的合同标题。填入报账标题，与发票标题互斥。经费项目单独选择。 |
+| 合同 | `partyA`、`partyB` 或 `buyer`、`seller` | 按原文角色逐行追加至事由。没有甲乙方时可使用联合审核已提取的明确采购角色。相同行不重复追加。 |
+
+原文页从 1 起算。若采用人工修正后的有效值，`page` 为 `null`，`text` 标明修正来源。仍可打开原件核对。金额存在歧义、红字作废、未区分票种、低置信度等情况会限制建议，保留手填。多张发票一次只选同一张的字段，合计由经办人核实。多份合同也需从同一份选择。
+
+修改所选项须重新确认。采纳前刷新预审，核对任务、版本、附件、表单原值及建议。采纳只修改本地表单，金额变化沿用制度预检与预算试算。跨端续填要保存云草稿。已带入的文字在换件后保留为可编辑的表单值，须重新核对。审批只认正式提交的数据及原件，建议和勾选状态不作为审批依据。
+
+## 重试、失效与复用
+
+- 只允许经办人修正本人尚可编辑的、状态为 `ready` 的预审。合同及无法分类的已识别材料只能补核对说明。状态为 `failed` 时，可显式重试该项、换件或提交原件交财务处理。两端同时修正同一版本时，收到 409 的一端须刷新后核对最新记录。
+- 预审按学校、经办人、上传 ID、文件摘要、分类、材料规则、风控版本和引擎版本匹配。只调整报账金额会重新比较合计。换件、改分类或更换规则版本后，旧任务的修正不会自动套到新任务。
+- 提交时保存当前附件对应的修正版本及复用状态。仅命中且完成的原始识别可供正式审核复用，其他情况由正式审核接手。正式流程仍执行全校范围的查重、材料联合审核及合同人工复核。
+
+参见[跨端验收记录及截图](../output/材料即时预审联调/验收记录.md)。

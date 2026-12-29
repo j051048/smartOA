@@ -1,0 +1,42 @@
+[
+  {
+    "name": "weixin-java-miniapp-4.8.6-20261108.214338-sources.jar",
+    "source": "https://repo.maven.apache.org/maven2/com/github/binarywang/weixin-java-miniapp/4.8.6-20261108.214338/weixin-java-miniapp-4.8.6-20261108.214338-sources.jar",
+    "sha256": "0ae79f4837e31bb69ef2f15584ff80acf13fef0b227ab5efa5c9ceff0f4b3e1b"
+  },
+  {
+    "name": "weixin-java-miniapp-4.8.6-20261108.214338.pom",
+    "source": "https://repo.maven.apache.org/maven2/com/github/binarywang/weixin-java-miniapp/4.8.6-20261108.214338/weixin-java-miniapp-4.8.6-20261108.214338.pom",
+    "sha256": "98763396ad3fbd26945ead1a88a95ca133eb39dfdf4ab00573b89725fd2b023f"
+  },
+  {
+    "name": "weixin-java-mp-4.8.6-20261108.214338-sources.jar",
+    "source": "https://repo.maven.apache.org/maven2/com/github/binarywang/weixin-java-mp/4.8.6-20261108.214338/weixin-java-mp-4.8.6-20261108.214338-sources.jar",
+    "sha256": "4ff39897d3fc5f5065956a0438dd9f40c0bbcb5abdb8be7773e3c5e9b3821475"
+  },
+  {
+    "name": "weixin-java-mp-4.8.6-20261108.214338.pom",
+    "source": "https://repo.maven.apache.org/maven2/com/github/binarywang/weixin-java-mp/4.8.6-20261108.214338/weixin-java-mp-4.8.6-20261108.214338.pom",
+    "sha256": "d6d7da134d6a9380108debd3ed2cd64887dd65cd5fbe4a1f36537de3064ad644"
+  },
+  {
+    "name": "weixin-java-common-4.8.6-20261108.214338-sources.jar",
+    "source": "https://repo.maven.apache.org/maven2/com/github/binarywang/weixin-java-common/4.8.6-20261108.214338/weixin-java-common-4.8.6-20261108.214338-sources.jar",
+    "sha256": "3053284e22e1b7272bc549be75870367ca794652327f011b1f260af58ef67ae9"
+  },
+  {
+    "name": "weixin-java-common-4.8.6-20261108.214338.pom",
+    "source": "https://repo.maven.apache.org/maven2/com/github/binarywang/weixin-java-common/4.8.6-20261108.214338/weixin-java-common-4.8.6-20261108.214338.pom",
+    "sha256": "9937e88182f3556f73bc9d2520e711312774c6d94c73fb88c0dcf5e7c7e16db9"
+  },
+  {
+    "name": "wx-java-4.8.6-20261108.214338.pom",
+    "source": "https://repo.maven.apache.org/maven2/com/github/binarywang/wx-java/4.8.6-20261108.214338/wx-java-4.8.6-20261108.214338.pom",
+    "sha256": "0a5a633512453c686749dac0cfe753b2d8d822b4dd2a7c58faa11061f6b4dc06"
+  },
+  {
+    "name": "LICENSE",
+    "source": "https://raw.githubusercontent.com/binarywang/WxJava/develop/LICENSE",
+    "sha256": "3760a0dba24568a5b4a4e41e8aabe5e5e23d81422f26e7623c8ba5cf13ef6c05"
+  }
+]

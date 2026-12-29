@@ -1,0 +1,225 @@
+// Runs only through material-preview-check.mjs --formal against its own empty or reusable pilot on 13356.
+import {strict as assert} from 'node:assert'
+import {setTimeout as pause} from 'node:timers/promises'
+import {execFileSync} from 'node:child_process'
+
+const req=(code,label,min=1,max=1)=>({code,label,min,max})
+const five={
+ procurement:[req('invoice','发票'),req('receipt','签收单',1,3),req('contract','合同',0,2),req('voucher','其他凭证',0,1)],
+ repair:[req('invoice','发票'),req('repair_detail','维修明细')],
+ rental:[req('invoice','发票'),req('contract','合同')],
+ service:[req('invoice','发票'),req('acceptance','验收单')],
+ travel:[req('itinerary','行程单')]
+}
+const bands=[[1,999999],[1000000,2999999,'a'],[3000000,4999999,'b'],[5000000,10000000,'c'],[10000001,99999999999]]
+function template(){
+  return Object.entries(five).flatMap(([category,base])=>bands.map(([fromCents,toCents,form])=>{
+    const requirements=[...base]
+    if(form)requirements.push(req('application_'+form,'事前申请单 '+form.toUpperCase()))
+    if(form==='c')requirements.push(req('minutes','会议纪要'))
+    return {category,fromCents,toCents,requirements,confirmed:true}
+  }))
+}
+
+export async function verifyFormal({api,raw,ready,key,sampleBudget,port,tokens,dir}) {
+ const materials='admin/material-policies',risk='admin/risk-policies'
+ const publish=async rules=>raw('root',materials,{name:'隔离验证五类材料制度',formal:true,confirmFormal:true,
+  basis:'合成案例，仅供隔离联调',baseVersion:(await raw('root',materials))[0].version,rules})
+ const setBasis=async thresholdBasis=>{
+   const p=(await raw('root',risk))[0]
+   return raw('root',risk,{baseVersion:p.version,reason:'合成数据口径核验',thresholdCents:100000,thresholdBasis,
+    paymentDays:p.paymentDays,warrantyMonths:p.warrantyMonths,checks:p.checks})
+ }
+ const upload=async f=>(await api.uploadAttachment(f+'.pdf')).id
+ const pay=200000
+ const make=async (version,ids,codes,amount=pay)=>({category:'procurement',amountCents:amount,attachmentIds:ids,
+   materialCodes:codes,title:'教学设备签收与报账 '+key().slice(0,6),description:'采购演示设备，核对财务凭据',
+   ruleVersion:version,requestId:key(),...await sampleBudget(api,amount)})
+ const cases=[]
+ const check=(id,user='finance')=>raw(user,'claims/'+id+'/clearance')
+ const end=(id,stage,decision='approved',code=200)=>raw(['','head','finance','leader','principal'][stage],
+  'claims/'+id+'/decisions',{stage,decision,opinion:decision==='rejected'?'签收单与发票金额不一致，请补交更正原件。':'核对本次报账材料及处理记录。'},code)
+ const post=(id,item,expected=200,decision='manual',note='已逐行核对原件及账单金额，记录预警原因。')=>raw('finance',
+  'claims/'+id+'/clearance',{key:item.key,token:item.token,decision,note},expected)
+ const settled=async id=>{
+  for(let i=0;i<130;i++){ let a=await check(id);if(!a.waiting)return a;await pause(500) }
+  throw Error('OCR did not finish')
+ }
+ const review=async (id,allowLate=false)=>{
+  const report=await check(id)
+  for(const item of report.items) if(item.level!=='info' && !report.history.some(x=>x.item.token===item.token)){
+    if(item.key==='followup')assert.ok(allowLate)
+    assert.notEqual(item.level,'block')
+    await post(id,item,200,item.key==='followup'?'followed':'manual')
+  }
+ }
+ const rules=template()
+ rules[0].confirmed=false
+ const draft=await publish(rules)
+ assert.equal((await raw(null,'status')).rulesReady,false)
+ const invoice=await upload('invoice'),old=await upload('receipt-first')
+ const codes=['invoice','receipt']
+ const first=await make(draft.version,[invoice,old],codes)
+ await raw('teacher','claims',first,409)
+ const save=await api.createClaimDraft({...first,requestId:key()})
+ await raw('teacher','claim-drafts/'+save.id+'/submit',{version:save.version},409)
+ await api.deleteClaimDraft(save.id,{version:save.version})
+ const policy=await publish(template())
+ assert.ok((await raw(null,'status')).rulesReady)
+ assert.ok(policy.formal && policy.rules.length===25)
+ await raw('teacher','claims',first,409)
+ await raw('root',materials,{baseVersion:policy.version,name:'禁止切回演示',rules:[]},409)
+ for(const category of Object.keys(five))for(const bound of [1000000,3000000,5000000,10000000])for(const delta of [-1,0,1]){
+   const n=bound+delta
+   const preview=await api.precheck(category,n)
+   const expected=template().find(a=>a.category===category && n>=a.fromCents && n<=a.toCents)
+   assert.ok(preview.formal && preview.confirmed && preview.fromCents===expected.fromCents && preview.toCents===expected.toCents)
+   assert.deepEqual(preview.requirements.map(d=>d.code).sort(),expected.requirements.map(d=>d.code).sort())
+ }
+ const minute=await make(policy.version,[invoice,old],codes)
+ await raw('teacher','claims',{...minute,amountCents:5000000},400)
+ // Check each wrong form before touching storage. Relaxing the UI must not bypass the policy.
+ const extra=await upload('contract')
+ for(const [amount,wrongCode] of [[1000000,'application_b'],[3000000,'application_a'],[5000000,'application_c']]){
+  await raw('teacher','claims',{...minute,requestId:key(),amountCents:amount,attachmentIds:[invoice,old,extra],
+   materialCodes:[...codes,wrongCode]},400)
+ }
+ console.log('PASS formal V'+policy.version+', unconfirmed draft only, stale publication, all 60 boundary checks, mandatory files')
+ const pinned=await setBasis('line_amount')
+ const initial=await ready({attachmentIds:[invoice,old],materialCodes:codes,amountCents:pay})
+ const suggestions=Object.fromEntries(initial.items[0].scan.map(s=>[s.field,s.value]))
+ assert.equal(suggestions.amountCents,String(pay))
+ assert.ok(suggestions.description.includes('展示台'))
+ assert.deepEqual(initial.items[1].scan,[])
+ assert.equal(initial.thresholdBasis,'line_amount')
+ assert.ok(initial.issues.some(i=>i.code==='receipt_amount_mismatch'))
+ const firstClaim=await api.submitClaim({...minute,amountCents:Number(suggestions.amountCents),description:suggestions.description})
+ const id=firstClaim.id
+ assert.equal(firstClaim.stage,1)
+ await end(id,1)
+ await raw('teacher','claims/'+id+'/clearance',undefined,403)
+ await raw('leader','claims/'+id+'/clearance',undefined,403)
+ await setBasis('unit_price')
+ const wrong=await settled(id)
+ assert.ok(wrong.formal && wrong.outstanding>0 && wrong.riskVersion===pinned.version && wrong.thresholdBasis==='line_amount')
+ await end(id,2,'approved',409)
+ const receipt=wrong.items.find(i=>i.key==='receipt-'+old)
+ assert.ok(receipt)
+ await post(id,receipt,400,'manual',' ')
+ await post(id,{...receipt,token:'0'.repeat(64)},409)
+ await post(id,receipt)
+ await post(id,receipt,409)
+ if(process.argv.includes('--ui')){
+  execFileSync(process.execPath,['scripts/formal-clearance-ui.cjs'],{input:JSON.stringify({port,id,claimNo:firstClaim.claimNo,token:tokens.finance,reject:true}),
+    stdio:['pipe','inherit','inherit'],windowsHide:true})
+ }else await end(id,2,'rejected')
+ assert.equal((await api.getClaim(id)).budget.state,'released')
+ console.log('PASS compiled WeChat submission, pinned line threshold, receipt decisions, role isolation, stale and duplicate writes, returned budget')
+ const newId=await upload('receipt')
+ const change={...await make(policy.version,[invoice,newId],codes),previousId:id}
+ await raw('teacher','claims',change,400)
+ const supplement={...change,requestId:key(),resubmissionNote:'已更换签收单，合计由 1800 元更正为 2000 元，发票保持不变。'}
+ const d=await api.createClaimDraft(supplement)
+ const renewed=await ready({attachmentIds:supplement.attachmentIds,materialCodes:codes,amountCents:pay})
+ assert.equal(renewed.thresholdBasis,'unit_price')
+ assert.deepEqual(renewed.items[0].scan,initial.items[0].scan)
+ assert.deepEqual(renewed.items[1].scan,[])
+ assert.ok(renewed.items.every(t=>t.state==='ready' && t.history.length===0))
+ const next=await api.submitClaimDraft(d.id,{version:d.version})
+ assert.equal(next.revision,2)
+ assert.equal(next.claimNo,firstClaim.claimNo)
+ await end(next.id,1)
+ const snapshot=await raw('finance','claims/'+next.id+'/material-previews')
+ assert.ok(snapshot.items.length===2 && snapshot.items.every(t=>t.reused && t.id!==old))
+ console.log('PASS both originals rechecked with new threshold basis, then 2/2 raw results reused')
+ const changes=await raw('finance','claims/'+next.id+'/resubmissions')
+ cases.push(['Resubmissions',changes])
+ assert.ok(changes.items.some(c=>c.note===supplement.resubmissionNote && c.files.some(f=>f.change==='replaced') && c.files.some(f=>f.change==='kept')))
+ await raw('other','claims/'+next.id+'/resubmissions',undefined,403)
+ const again=await settled(next.id)
+ assert.equal(again.history.length,0)
+ assert.equal(again.thresholdBasis,'unit_price')
+ assert.ok(again.items.some(d=>d.key==='receipt-'+newId))
+ cases.push(['ClearanceReport',again])
+ await end(next.id,2,'approved',409)
+ if(process.argv.includes('--ui')){
+  execFileSync(process.execPath,['scripts/formal-clearance-ui.cjs'],{input:JSON.stringify({port,dir,id:next.id,claimNo:next.claimNo,token:tokens.finance}),
+    stdio:['pipe','inherit','inherit'],windowsHide:true})
+ }else{
+  await review(next.id)
+  assert.equal((await end(next.id,2)).stage,3)
+ }
+ const after=await check(next.id)
+ assert.equal(after.outstanding,0)
+ assert.ok(after.history.some(h=>h.item.key==='receipt-'+newId))
+ cases.push(['ClearanceReport',after])
+ await post(next.id,again.items[0],403)
+ await end(next.id,3)
+ const archived=await end(next.id,4)
+ assert.ok(archived.state==='archived' && archived.budget.state==='spent')
+ await end(next.id,4,'approved',409)
+ console.log('PASS supplement diff, new review, no inherited opinions, four decisions, budget and archive',archived.archiveNo)
+
+ if(process.argv.includes('--edges')){
+  // A contract mislabelled as a general voucher must never silently satisfy the formal check.
+  const fresh=async extra=>api.submitClaim(await make(policy.version,
+    [await upload('invoice'),await upload('receipt'),...extra],extra.length?[...codes,'voucher']:codes))
+  const bad=await fresh([await upload('contract')])
+  await end(bad.id,1)
+  const mis=await settled(bad.id)
+  const blocked=mis.items.find(i=>i.level==='block')
+  assert.ok(blocked)
+  await post(bad.id,blocked,400)
+  await end(bad.id,2,'approved',409)
+  await end(bad.id,2,'rejected')
+  console.log('PASS wrong-type contract flagged after submission, ordinary confirmation refused, returned for reclassification')
+  const badForm=new FormData()
+  badForm.append('file',new Blob(['%PDF-1.7\nsynthetic damaged receipt\n%%EOF']),'damaged-receipt.pdf')
+  const unreadable=(await raw('teacher','attachments',badForm)).id
+  const multi=await api.submitClaim(await make(policy.version,[await upload('invoice'),await upload('receipt'),unreadable],
+    ['invoice','receipt','receipt']))
+  await end(multi.id,1)
+  const both=await settled(multi.id)
+  const separate=both.items.filter(i=>i.key.startsWith('receipt-'))
+  assert.equal(separate.length,2)
+  const damaged=separate.find(i=>i.attachmentId===unreadable)
+  assert.ok(damaged.messages.some(m=>m.includes('人工核对')))
+  await post(multi.id,separate.find(i=>i!==damaged))
+  await end(multi.id,2,'approved',409)
+  await post(multi.id,damaged,200,'manual','无法识读，须向经办人索取完整清晰原件。')
+  assert.equal((await check(multi.id)).history.length,2)
+  await end(multi.id,2,'rejected')
+  console.log('PASS two separate receipt records, unreadable evidence routed to manual review, return allowed')
+  const late=await fresh([])
+  await end(late.id,1)
+  const pending=await check(late.id)
+  assert.ok(pending.waiting,'expected independent queued recognition')
+  await review(late.id)
+  await end(late.id,2)
+  const more=await settled(late.id)
+  assert.ok(more.late && more.items.some(i=>i.key==='followup'))
+  await end(late.id,3,'approved',409)
+  let found=false
+  for(let i=0;i<14;i++){
+    const notices=await raw('finance','notifications')
+    if(notices.items.some(n=>n.claimId===late.id && n.title==='财务复核跟进' && !n.read)){found=true;break}
+    await pause(550)
+  }
+  assert.ok(found,'missing finance follow-up notice')
+  await review(late.id,true)
+  const final=await check(late.id)
+  assert.ok(!final.late && final.history.some(e=>e.decision==='followed'))
+  await end(late.id,3)
+  await end(late.id,4)
+  console.log('PASS late recognition, original approval retained, finance reminder, follow-up and release')
+ }
+ if(process.env.CAMPUS_SCHEMA_CHECK==='1'){
+   const schema=`import json,sys,jsonschema
+with open("contracts/campus-api.openapi.json",encoding="utf8") as f: components=json.load(f)["components"]
+for name,data in json.load(sys.stdin.buffer):
+    v=jsonschema.Draft202012Validator({"$ref":"#/components/schemas/"+name,"components":components})
+    for e in v.iter_errors(data): raise AssertionError((name,e.json_path,e.validator))
+print("PASS clearance and resubmission OpenAPI responses")`
+   execFileSync('python',['-B','-c',schema],{input:JSON.stringify(cases),windowsHide:true,stdio:['pipe','inherit','inherit']})
+ }
+}

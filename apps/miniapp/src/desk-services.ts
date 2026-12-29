@@ -1,0 +1,104 @@
+import type { repairRole, User } from './office'
+import type { Filter } from './routing'
+
+export type Destination = { url: string } | { filter: Filter } | { action: 'today' | 'schedule' | 'user' }
+interface Service {
+  key: string
+  name: string
+  icon: string
+  tone: string
+  target: Destination
+  keywords: string
+}
+interface Section { name: string; entries: Service[] }
+const service = (key: string, name: string, icon: string, tone: string, target: Destination, keywords = ''): Service =>
+  ({ key, name, icon: '/static/' + (icon === 'repair' ? icon : 'desk-' + icon) + '.png', tone, target, keywords })
+
+// 入口只对校内职工展示。自查、核实和验收等操作另按接口返回的食堂辖区和当前权限开放。
+export function foodAccess(user: User) {
+  return user.roles.length > 0 && !user.roles.some(role => ['super_admin', 'vendor', 'repairer'].includes(role))
+}
+
+// 先根据岗位生成可用入口，再从同一份目录中取首页快捷方式和搜索结果。
+export function serviceCatalog(user: User, reviewer: boolean, repair: ReturnType<typeof repairRole>) {
+  const teacher = user.roles.includes('teacher')
+  const business = teacher || reviewer
+  const food = foodAccess(user)
+  const claims: Service[] = []
+  const office: Service[] = []
+  const work: Service[] = []
+  if (teacher) {
+    claims.push(
+      service('submit', '经费报账', 'bill', 'mint', { url: '/pages/precheck/index' }, '报销 发起报账 智能填单 一句话 合同'),
+      service('scan', '发票扫描', 'scan', 'scan', { url: '/pages/precheck/index?scan=invoice' }, '拍照 识别 扫票 OCR'),
+      service('drafts', '报账草稿', 'doc', 'orange', { url: '/pages/drafts/index' }, '报销 云草稿箱 续填 补件'),
+      service('returns', '退回补件', 'reset', 'orange', { filter: 'rejected' }, '补正 重新提交'),
+    )
+  }
+  if (reviewer) {
+    claims.push(
+      service('pending', '待我审批', 'todo', 'mint', { filter: 'pending' }, '报账 报销 审核'),
+      service('processed', '我的已办', 'mine', 'blue', { filter: 'processed' }, '审批 已处理'),
+    )
+  }
+  if (business) claims.push(service('archive', '归档查询', 'leave', 'purple', { filter: 'archive' }, '台账 报账 报销'))
+  if (teacher || user.roles.includes('department_head')) {
+    office.push(service('leaves', teacher ? '请假申请' : '请假审批', 'clock', 'purple', { url: '/pages/leaves/index' }, '销假'))
+  }
+  if (repair) {
+    const name = { dispatcher: '报修派单', worker: '维修工单', reviewer: '维修费用', reporter: '校园报修' }[repair]
+    office.push(service('repairs', name, 'repair', 'mint', { url: '/pages/repairs/index' },
+      '维修 报修 ' + (user.roles.includes('vendor') ? '服务号 绑定' : '')))
+  }
+  if (food) office.push(service('food', '食堂安全', 'he', 'food', { url: '/pages/food/index' }, '食安 反馈 就餐 自查 整改 公示 催办 验收'))
+  if (business || repair === 'dispatcher') {
+    office.push(service('venues', repair === 'dispatcher' ? '场馆审批' : '场馆预约', 'calendar', 'cyan',
+      { url: '/pages/venues/index' }, '会议室 场地'))
+  }
+  if (business) {
+    office.push(
+      service('announcements', '行政通知', 'notice', 'red', { url: '/pages/notifications/index?tab=admin' }, '回执 公告'),
+      service('meetings', '会议签到', 'meet', 'purple', { url: '/pages/meetings/index' }, '参会'),
+    )
+  }
+  work.push(service('tasks', '待办中心', 'todo', 'mint', { filter: 'todo' }, '待我处理'))
+  if (business || food) {
+    work.push(
+      service('applications', '我的申请', 'mine', 'blue', { filter: 'mine' }, '已提交 历史'),
+      service('progress', '申请进行中', 'clock', 'purple', { filter: 'progress' }, '进度 跟踪'),
+    )
+  }
+  work.push(
+    service('schedule', '我的日程', 'calendar', 'cyan', { action: 'today' }, '日历'),
+    service('create', '新增日程', 'plus', 'mint', { action: 'schedule' }, '添加'),
+  )
+  const account: Service[] = []
+  if (business) account.push(service('notices', '站内通知', 'bell', 'mint', { url: '/pages/notifications/index' }))
+  account.push(
+    service('messages', '业务消息', 'bell', 'mint', { url: '/pages/messages/index' }, '微信 消息提醒'),
+    service('wechat', '微信订阅', 'notice', 'red', { url: '/pages/wechat/index' }, '绑定 解绑 授权'),
+    service('account', '个人中心', 'user', 'blue', { action: 'user' }, '账号 密码 我的'),
+  )
+  const sections = [
+    { name: '经费与审批', entries: claims }, { name: '校园服务', entries: office },
+    { name: '我的工作', entries: work }, { name: '账号与消息', entries: account },
+  ].filter(group => group.entries.length)
+  const order = teacher
+    ? ['submit', 'scan', 'leaves', 'repairs', 'venues', 'announcements', 'meetings', 'food', 'drafts']
+    : reviewer
+      ? ['pending', 'processed', 'leaves', 'repairs', 'food', 'venues', 'announcements', 'meetings', 'archive', 'applications']
+      : ['repairs', 'venues', 'food', 'schedule', 'create', 'messages', 'wechat', 'account']
+  const byKey = new Map(sections.flatMap(group => group.entries).map(entry => [entry.key, entry]))
+  const favorites = order.map(key => byKey.get(key)).filter((s): s is Service => !!s).slice(0, 8)
+  return { favorites, sections }
+}
+
+export function searchServices(sections: Section[], query: string) {
+  const term = query.trim().toLowerCase()
+  if (!term) return sections
+  return sections.map(group => ({
+    name: group.name,
+    entries: group.entries.filter(item =>
+      [group.name, item.name, item.keywords].some(field => field.toLowerCase().includes(term))),
+  })).filter(group => group.entries.length)
+}

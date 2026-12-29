@@ -1,0 +1,231 @@
+// Launch with material-preview-check.mjs --desk. All business traffic stays in the isolated preview pilot.
+import { strict as assert } from 'node:assert'
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import path from 'node:path'
+const require=createRequire(import.meta.url)
+const runtime=path.join(process.env.USERPROFILE||'','.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright')
+const {chromium}=require(existsSync(runtime)?runtime:'playwright')
+const output='.local/verification/desk-upgrade'
+const apiPath='/api/v1/'
+export async function verifyDesk({raw,port,tokens,files}){
+  assert.ok(Number.isInteger(port)&&port>1024&&port<=65535&&![5173,5174,8080].includes(port))
+  mkdirSync(output,{recursive:true})
+  const browser=await chromium.launch({channel:'msedge',headless:true})
+  const errors=[]
+  let active,step='login'
+  async function page(mobile=false,role='teacher'){
+    const url='http://127.0.0.1:'+(mobile?5174:5173)
+    const p=await browser.newPage({serviceWorkers:'block',viewport:mobile?{width:393,height:866}:{width:1440,height:940},
+      isMobile:mobile,hasTouch:mobile,deviceScaleFactor:mobile?1.25:1})
+    active=p
+    p.setDefaultTimeout(11000)
+    const user=await raw(role,'auth/me')
+    p.on('pageerror',()=>errors.push('page exception'))
+    if(p.routeWebSocket)await p.routeWebSocket('**/*',s=>s.close())
+    await p.route('**/*',async route=>{
+      const req=route.request(), u=new URL(req.url()), business=u.pathname.startsWith(apiPath)
+      if(u.origin!==url || u.username || u.password) return route.abort()
+      if(!business) return route.continue()
+      const endpoint=u.pathname.slice(apiPath.length)
+      if(endpoint==='auth/login')return route.fulfill({json:{user,token:tokens[role]}})
+      if(req.method()!=='GET' && !(role==='teacher' && req.method()==='POST' &&
+        /^(?:reimbursements\/precheck|attachments|material-previews|claim-drafts(?:\/\d+(?:\/submit)?)?)$/.test(endpoint))){
+        errors.push('unexpected '+endpoint);return route.abort()
+      }
+      try {
+        const response=await route.fetch({url:'http://127.0.0.1:'+port+u.pathname+u.search,maxRedirects:0})
+        if(!response.ok())errors.push(response.status()+' '+endpoint)
+        await route.fulfill({response})
+      }catch{await route.abort().catch(()=>{})}
+    })
+    if(!mobile) await p.addInitScript(t=>sessionStorage.setItem('campus-office.v1.session',t),tokens[role])
+    await p.goto(url+'/')
+    if(mobile){
+      await p.locator('input:visible').first().fill(user.username)
+      await p.locator('input:visible').last().fill('pilot')
+      await p.getByText('登录',{exact:true}).last().tap()
+    }
+    await p.waitForSelector(mobile?'#desk-stat-todo':'#desk-count-todo')
+    return p
+  }
+  async function photo(p,name){
+    await p.waitForTimeout(420)
+    await p.locator('uni-toast:visible,.el-message:visible').first().waitFor({state:'hidden'})
+    assert.equal(await p.locator('input[type=password]:visible').count(),0)
+    assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),name+' overflow')
+    await p.screenshot({path:output+'/'+name+'.png',animations:'disabled'})
+  }
+  async function post(p,pattern,action){
+    const [r]=await Promise.all([p.waitForResponse(r=>r.request().method()==='POST' && pattern.test(new URL(r.url()).pathname)),action()])
+    assert.equal(r.status(),200)
+    return r.json()
+  }
+  const progress=async (p,mobile=false)=>Number((await p.innerText(mobile?'#desk-stat-progress .number':'#desk-count-progress b')).trim())
+  try{
+    const m=await page(true)
+    step='mobile directory'
+    assert.equal(await m.locator('.shortcuts .tile').count(),8)
+    const count=await progress(m,true)
+    await photo(m,'mobile-home')
+    await m.tap('#desk-apps')
+    await m.waitForSelector('#app-scan')
+    await photo(m,'mobile-apps')
+    await m.fill('#app-search input','ocr')
+    await m.waitForSelector('#app-submit',{state:'hidden'})
+    await m.tap('#app-scan')
+    await m.waitForSelector('#scan-choose')
+    await photo(m,'mobile-scan')
+    step='mobile invoice OCR'
+    const [chooser]=await Promise.all([m.waitForEvent('filechooser'),m.tap('#attachment-image')])
+    // The intercepted multipart request must carry the actual file bytes across origins.
+    await post(m,/\/attachments$/,()=>chooser.setFiles({name:'invoice.png',mimeType:'image/png',buffer:readFileSync(files['invoice.png'])}))
+    const amount='[id^="scan-pick-"][id$="-amountCents"]'
+    await m.waitForSelector(amount,{timeout:85000})
+    await m.tap(amount)
+    await m.tap('[id^="scan-pick-"][id$="-description"]')
+    await m.tap('#scan-confirm')
+    await m.locator('#scan-fill').evaluate(el=>el.scrollIntoView({block:'center'}))
+    await photo(m,'mobile-check')
+    await post(m,/reimbursements\/precheck$/,()=>m.tap('#scan-apply'))
+    assert.equal(Number(await m.inputValue('#claim-amount input')),2000)
+    assert.equal(await m.inputValue('#claim-title input'),'')
+    const draft=await post(m,/\/claim-drafts$/,()=>m.tap('#claim-save'))
+    assert.equal(draft.amountCents,200000)
+    assert.ok(draft.description && draft.attachments.length===1)
+    console.log('PASS H5 catalog search, scan, invoice OCR, explicit amount and description, cloud save')
+    await m.close()
+
+    step='mobile draft selection'
+    const mobile=await page(true)
+    await mobile.tap('#desk-scan')
+    await mobile.tap('#scan-choose')
+    await mobile.tap('#draft-'+draft.id)
+    await mobile.waitForSelector('#attachment-'+draft.attachments[0].id)
+    await mobile.tap('#scan-manual')
+    await mobile.tap('#sentence-example')
+    await mobile.tap('#sentence-parse')
+    await mobile.waitForSelector('#sentence-title')
+    await photo(mobile,'mobile-sentence')
+    await mobile.tap('#sentence-apply')
+    await mobile.waitForFunction(()=>document.querySelector('#claim-title input')?.value==='采购实验课用品')
+    assert.equal(await mobile.inputValue('#claim-title input'),'采购实验课用品')
+    assert.equal(Number(await mobile.inputValue('#claim-amount input')),2000)
+    assert.equal(await mobile.inputValue('#claim-description textarea'),draft.description)
+    await mobile.close()
+    console.log('PASS mobile direct shortcut and existing draft selection, sentence did not replace scanned amount')
+
+    step='web home and catalog'
+    const w=await page()
+    assert.equal(await w.locator('.shortcuts .services button').count(),8)
+    assert.equal(await progress(w),count)
+    await photo(w,'web-home')
+    await w.setViewportSize({width:390,height:844})
+    await photo(w,'web-narrow')
+    await w.setViewportSize({width:1440,height:940})
+    await w.click('#desk-apps')
+    await w.waitForSelector('#app-scan')
+    await photo(w,'web-apps')
+    await w.fill('#desk-query','OCR')
+    await w.waitForSelector('#app-claim',{state:'hidden'})
+    await w.click('#app-scan')
+    step='web scan and cross-device continuation'
+    await w.waitForSelector('#scan-choose')
+    await photo(w,'web-scan')
+    await w.selectOption('#scan-choose',String(draft.id))
+    await w.waitForSelector('[data-draft-code="'+draft.attachments[0].id+'"]')
+    await w.click('#scan-manual')
+    assert.equal(await w.inputValue('#draft-description'),draft.description)
+    await w.fill('#sentence-input','采购教学展示台，合计 1260 元')
+    await w.click('#sentence-parse')
+    assert.equal(await w.isChecked('#sentence-amount'),false)
+    assert.equal(await w.isChecked('#sentence-title'),true)
+    await photo(w,'web-sentence')
+    await w.click('#sentence-apply')
+    assert.equal(await w.inputValue('#draft-title'),'采购教学展示台')
+    assert.equal(Number(await w.inputValue('#draft-amount')),2000)
+    assert.equal(await w.inputValue('#draft-description'),draft.description)
+    await w.selectOption('#draft-project',{index:1})
+    const saved=await post(w,new RegExp('claim-drafts/'+draft.id+'$'),()=>w.click('#draft-save'))
+    assert.equal(saved.version,draft.version+1)
+    step='web submission'
+    const claim=await post(w,/\/submit$/,async()=>{
+      await w.click('#draft-submit')
+      await w.click('.el-message-box .el-button--primary')
+    })
+    assert.equal(claim.amountCents,200000)
+    assert.equal(claim.attachments[0].id,draft.attachments[0].id)
+    assert.equal(claim.budget.state,'held')
+    await w.waitForSelector('.claim-summary')
+    await w.close()
+    console.log('PASS Web catalog search, invoice draft, selective sentence adoption and submission',claim.claimNo)
+
+    step='in-progress across devices'
+    const desk=await page()
+    assert.equal(await progress(desk),count+1)
+    await desk.click('#desk-count-progress')
+    await desk.fill('#desk-filter',claim.claimNo)
+    await desk.waitForSelector('[data-row="claim-'+claim.id+'"]')
+    await photo(desk,'web-progress')
+    await desk.close()
+    const phone=await page(true)
+    assert.equal(await progress(phone,true),count+1)
+    await phone.tap('#desk-stat-progress')
+    await phone.waitForSelector('#applications-progress.chosen')
+    await phone.waitForSelector('[data-claim-id="'+claim.id+'"]')
+    await photo(phone,'mobile-progress')
+    await phone.close()
+    step='approval'
+    let accepted
+    for(const [i,role] of ['head','finance','leader','principal'].entries()){
+      accepted=await raw(role,'claims/'+claim.id+'/decisions',{stage:i+1,decision:'approved',opinion:'教学用品采购联调，已核对票据'})
+    }
+    assert.equal(accepted.state,'archived')
+    assert.equal(accepted.budget.state,'spent')
+    const home=await page()
+    assert.equal(await progress(home),count)
+    console.log('PASS matching progress list, four approvals, spent budget, active count restored',accepted.archiveNo,count,'->',count+1,'->',count)
+    step='web direct invoice'
+    await home.click('#service-scan')
+    await home.waitForSelector('#draft-file',{state:'attached'})
+    await post(home,/\/attachments$/,()=>home.setInputFiles('#draft-file',{name:'invoice.png',mimeType:'image/png',buffer:readFileSync(files['invoice.png'])}))
+    await home.waitForSelector('[data-scan-field="amountCents"]',{timeout:85000})
+    await home.check('[data-scan-field="amountCents"]')
+    await home.check('#scan-confirm')
+    await post(home,/reimbursements\/precheck$/,()=>home.click('#scan-apply'))
+    assert.equal(Number(await home.inputValue('#draft-amount')),2000)
+    assert.equal(await home.inputValue('#draft-title'),'')
+    await home.close()
+    step='mobile new claim sentence'
+    const fresh=await page(true)
+    assert.equal(await progress(fresh,true),count)
+    await fresh.tap('#desk-submit')
+    await fresh.tap('#sentence-example')
+    await fresh.tap('#sentence-parse')
+    await post(fresh,/reimbursements\/precheck$/,()=>fresh.tap('#sentence-apply'))
+    assert.equal(Number(await fresh.inputValue('#claim-amount input')),1260)
+    assert.equal(await fresh.inputValue('#claim-title input'),'采购实验课用品')
+    await photo(fresh,'mobile-filled')
+    await fresh.close()
+    console.log('PASS direct web OCR, restored mobile count, new claim from one sentence')
+
+    step='role isolation'
+    const vendor=await page(true,'vendor')
+    await vendor.tap('#desk-apps')
+    await vendor.waitForSelector('#app-repairs')
+    assert.equal(await vendor.locator('#app-scan,#app-submit').count(),0)
+    await vendor.close()
+    const finance=await page(false,'finance')
+    await finance.click('#desk-apps')
+    await finance.waitForSelector('#app-budgets')
+    assert.equal(await finance.locator('#app-scan,#app-claim').count(),0)
+    await finance.close()
+    assert.deepEqual(errors,[])
+    console.log('PASS vendor and finance directories, no teacher scan grants')
+  } catch(e) {
+    if(active && !active.isClosed() && !await active.locator('input[type=password]:visible').count())
+      await active.screenshot({path:output+'/failure.png'}).catch(()=>{})
+    console.error('Desk step:',step,errors,e.stack?.split('\n').find(t=>t.includes('desk-upgrade-ui.mjs')))
+    throw e
+  }finally{await browser.close()}
+}

@@ -1,0 +1,231 @@
+import { strict as assert } from 'node:assert'
+import { test } from 'node:test'
+import { readFileSync } from 'node:fs'
+import { runInNewContext } from 'node:vm'
+import ts from 'typescript'
+import * as vue from 'vue'
+import * as previews from '../src/material-previews.ts'
+import * as scan from '../../shared/scan-fill.ts'
+import { pageMarks } from '../src/contracts.ts'
+
+const evidence = { field: '价税合计', value: '11.10', page: 2, line: 12, confidence: .9, box: [.1,.2,.3,.4], text: '价税合计 11.10' }
+const voucher = { kind: 'invoice', totalCents: 1110, evidence: [evidence],
+  lines: [{ ...evidence, name: '教学用品', quantity: '3', unitPrice: '3.70', amountCents: 1110, line: 11, evidence: '教学用品 3 x 3.70' }] }
+const item = { id: 5, taskId: 31, name: 'invoice.pdf', code: 'invoice', state: 'ready', pages: 2,
+  history: [], version: 0, voucher, contract: null }
+
+test('原件定位使用原文页行与坐标，申报值修正不改变证据', () => {
+  const doc = previews.original({ ...item, voucher: { ...voucher, totalCents: 1210 } })
+  assert.deepEqual(pageMarks(doc,1), [])
+  const rows = pageMarks(doc,2)
+  assert.equal(rows.length, 2)
+  assert.equal(rows[0].evidence.text, '价税合计 11.10')
+  assert.equal(rows[1].evidence.line, 11)
+  assert.equal(rows[0].style.left, '10%')
+  const contract = { findings: [] }
+  assert.equal(previews.original({ ...item, contract, voucher:null }).analysis,contract)
+})
+
+test('预审原文按所选列和等号标红，不用数量倒推缺失单价', () => {
+  const row=thresholdBasis=>previews.original(item,{thresholdCents:1110,thresholdBasis}).analysis.findings[1]
+  assert.equal(row('unit_price').level,'low')
+  assert.equal(row('line_amount').level,'high')
+  assert.match(row('line_amount').title,/行合计预警/)
+})
+
+test('金额按元输入、按分保存，只提交有变化的字段，区分头部和明细', () => {
+  const fields = previews.editFields(voucher)
+  const row = name => fields.find(r => r.id === name)
+  assert.equal(row('totalCents').text, '11.10')
+  assert.deepEqual(previews.correction(2, '仅核对说明', fields).changes, [])
+  row('totalCents').text = '1.15'
+  row('name-0').text = '纸张'
+  row('unitPrice-0').text = '0.3821'
+  row('amountCents-0').text = '0'
+  assert.deepEqual(previews.correction(2, ' 更正误识别 ', fields), { version: 2, reason: '更正误识别', changes: [
+    {field:'totalCents',lineIndex:null,value:'115'}, {field:'name',lineIndex:0,value:'纸张'},
+    {field:'unitPrice',lineIndex:0,value:'0.3821'}, {field:'amountCents',lineIndex:0,value:'0'}] })
+  assert.equal(voucher.totalCents, 1110)
+  row('totalCents').text = '0.115'
+  assert.throws(() => previews.correction(2, '核对', fields), /两位/)
+  assert.throws(() => previews.correction(2, ' ', fields), /填写/)
+  assert.deepEqual(previews.editFields(null), [])
+  const receipt = previews.editFields({ ...voucher, kind:'receipt' })
+  assert.ok(receipt.every(r => !['invoiceCode','taxCents','taxRate','buyer','seller','netCents'].includes(r.field)))
+})
+
+function panel(api){
+  const props = vue.reactive({ files: [{ id: 5, code:'invoice' }], amountCents:0, active:true,
+    scanForm: { title:'原题', amount:'', description:'已有手填事由' } })
+  const script=readFileSync(new URL('../src/components/MaterialPreviews.vue',import.meta.url),'utf8')
+    .split('<script setup lang="ts">')[1].split('</script>')[0]
+  const { outputText } = ts.transpileModule(script + '\nexport { report, refresh, cancel, toggle, selected, view, stale, failure, edit, save, cancelEdit, fields, reason, applyScan, pick, picks, confirmed, plan, conflict, scanHint, scanView, locate }', {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+  })
+  const app = { props, patches:[] }
+  const modules = { vue:{...vue,onUnmounted(f){app.cleanup=f}},'@/material-previews': previews,
+    '../../../shared/scan-fill':scan,
+    '@/api':{ ...api, errorText:e=>e.message } }
+  runInNewContext(outputText, {
+    exports:app, require:name=>modules[name], defineProps:()=>props, defineEmits:()=>(event,payload)=>{
+      if(event==='scan') app.patches.push(payload)
+    },
+    setTimeout(fn,ms){app.timer=fn;app.delay=ms},clearTimeout(){app.timer=undefined},
+  })
+  return app
+}
+const report = i => ({ items:[i], issues:[] })
+
+const scanned = { ...item, scan: [
+  { field:'amountCents', value:'1110', page:2, text:evidence.text },
+  { field:'title', value:'发票标题', page:2, text:'教学用品 3 x 3.70' },
+  { field:'description', value:'教学用品采购', page:2, text:'教学用品 3 x 3.70' },
+] }
+const contract = { ...item, id:6, name:'合同.pdf', taskId:41, code:'contract', voucher:null,
+  contract:{ findings:[], partyA:'示范学校', partyB:'教学用品中心' }, scan:[
+    { field:'project', value:'校园采购', page:1, text:'项目名称 校园采购' },
+    { field:'partyA', value:'示范学校', page:1, text:'甲方 示范学校' },
+    { field:'partyB', value:'教学用品中心', page:2, text:'乙方 教学用品中心' },
+  ] }
+
+test('核对原件后仅带入选中项，定位使用原页与原行，改变选择撤销确认', async () => {
+  let queries=0
+  const app=panel({previewMaterials:()=>{queries++;return {items:[scanned,contract],issues:[]}}})
+  app.props.files.push({id:6,code:'contract'})
+  await app.timer()
+  const source = field => app.plan.value.rows.find(row=>row.field===field).sources[0]
+  app.locate(source('amountCents'))
+  assert.equal(app.scanView.value.initial.line,12)
+  app.locate(source('partyB'))
+  assert.equal(app.scanView.value.initial.page,2)
+  assert.equal(app.scanView.value.taskId,41)
+  app.pick('5-amountCents')
+  await app.applyScan()
+  assert.equal(queries,1)
+  app.confirmed.value=true
+  app.pick('6-partyB')
+  assert.equal(app.confirmed.value,false)
+  app.pick('6-project')
+  app.pick('5-title')
+  assert.ok(app.conflict.value)
+  app.confirmed.value=true
+  await app.applyScan()
+  assert.equal(app.patches.length,0)
+  app.pick('5-title')
+  app.confirmed.value=true
+  await app.applyScan()
+  assert.equal(queries,2)
+  assert.deepEqual(app.patches,[{amount:'11.10',title:'校园采购',description:'已有手填事由\n乙方：教学用品中心'}])
+  assert.equal(app.picks.value.length,0)
+  app.cleanup()
+})
+
+test('确认时发现跨端核对更新、手填内容变化或换件，旧建议不能带入', async () => {
+  let next=()=>report(scanned)
+  const app=panel({previewMaterials:()=>next()})
+  await app.timer()
+  const select=()=>{app.pick('5-title');app.confirmed.value=true}
+  select()
+  const newer=report({...scanned,version:1})
+  next=()=>newer
+  await app.applyScan()
+  assert.equal(app.picks.value.length,0)
+  assert.match(app.scanHint.value,/重新勾选/)
+  let finish
+  next=()=>new Promise(resolve=>{finish=resolve})
+  select()
+  const editing=app.applyScan()
+  app.props.scanForm.title='刚刚手填'
+  finish(newer)
+  await editing
+  assert.equal(app.confirmed.value,false)
+  select()
+  const replacing=app.applyScan()
+  app.props.files=[{id:7,code:'invoice'}]
+  finish(newer)
+  await replacing
+  assert.equal(app.patches.length,0)
+  assert.equal(app.plan.value.rows.length,0)
+  app.cleanup()
+})
+
+test('维修锁定金额仍能采纳其他建议，页面隐藏或刷新失败清除勾选', async () => {
+  let online=true
+  const app=panel({previewMaterials:()=>{if(!online)throw Error('离线');return report(scanned)}})
+  app.props.scanForm.repairId=35
+  await app.timer()
+  app.pick('5-amountCents')
+  assert.equal(app.picks.value.length,0)
+  app.pick('5-title')
+  app.confirmed.value=true
+  await app.applyScan()
+  assert.deepEqual(app.patches,[{title:'发票标题'}])
+  app.pick('5-title')
+  app.props.active=false
+  assert.equal(app.picks.value.length,0)
+  app.props.active=true
+  await app.refresh()
+  app.pick('5-title')
+  app.confirmed.value=true
+  online=false
+  await app.applyScan()
+  assert.match(app.failure.value,/离线/)
+  assert.equal(app.patches.length,1)
+  assert.equal(app.picks.value.length,0)
+  app.cleanup()
+})
+
+test('页面自动发起预审、轮询，换件后清空定位，拒绝迟到旧响应和错分类响应', async () => {
+  let finish
+  const calls=[]
+  const app=panel({previewMaterials(input){
+    calls.push(input)
+    if(calls.length===1)return report({...item,state:'running'})
+    if(calls.length===2)return report(item)
+    if(calls.length===3)return new Promise(r=>{finish=r})
+    if(calls.length===4)return report({...item,id:6, taskId:32})
+    return report({...item,id:6, taskId:33, code:'receipt'})
+  }})
+  await app.timer()
+  assert.equal(app.delay,2000)
+  await app.timer()
+  assert.equal(app.timer,undefined)
+  app.toggle(5)
+  app.view.value={page:2}
+  const late=app.refresh()
+  app.props.files=[{id:6,code:'receipt'}]
+  assert.equal(app.report.value,undefined)
+  assert.equal(app.view.value,undefined)
+  await app.timer()
+  assert.match(app.failure.value,/不一致/)
+  app.props.amountCents=5010
+  await app.timer()
+  assert.equal(calls.at(-1).amountCents,5010)
+  finish(report(item))
+  await late
+  assert.equal(app.report.value.items[0].taskId,33)
+  app.props.active=false
+  await vue.nextTick()
+  app.props.files=[{id:8}]
+  assert.equal(app.timer,undefined)
+  app.cleanup()
+})
+
+test('跨端修正冲突不丢输入，取消编辑后刷新到最新版本', async () => {
+  let version=0
+  const app=panel({previewMaterials:()=>report({...item, version}),
+    correctMaterial(task,payload){assert.equal(task,31);assert.equal(payload.version,0);throw {status:409}}})
+  await app.timer()
+  app.toggle(5)
+  app.edit(app.selected.value)
+  app.reason.value='按票面核对'
+  app.fields.value[0].text='3.17'
+  version++
+  await app.save()
+  assert.equal(app.stale.value,true)
+  assert.equal(app.fields.value[0].text,'3.17')
+  app.cancelEdit()
+  await vue.nextTick()
+  assert.equal(app.selected.value.version,1)
+  app.cleanup()
+})

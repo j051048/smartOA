@@ -1,0 +1,2 @@
+# Keep the source snapshot byte-identical to vendor/nexus/manifest.json.
+* -text

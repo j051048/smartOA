@@ -1,0 +1,62 @@
+name: campus-office-dev
+
+services:
+  mysql:
+    image: mysql:8.4
+    ports:
+      - "127.0.0.1:${MYSQL_PORT:-13306}:3306"
+    environment:
+      MYSQL_ROOT_HOST: localhost
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-campus_office}
+      MYSQL_USER: ${MYSQL_USER:-campus_app}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD for local development}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD for local development}
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_0900_ai_ci
+      - --default-time-zone=+00:00
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./mysql/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          MYSQL_PWD="$${MYSQL_PASSWORD}" mysql --protocol=tcp --host=127.0.0.1
+          --user="$${MYSQL_USER}" --database="$${MYSQL_DATABASE}"
+          --execute='SELECT 1 FROM campus_risk_task LIMIT 0'
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 45s
+
+  redis:
+    image: redis:7.4-alpine
+    user: redis
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-16379}:6379"
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD for local development}
+    tmpfs:
+      - /tmp
+      - /data
+    command:
+      - sh
+      - -ec
+      - |
+        umask 077
+        digest=$$(printf '%s' "$${REDIS_PASSWORD}" | sha256sum | cut -d ' ' -f 1)
+        test "$${#digest}" -eq 64
+        printf 'user default reset on #%s ~* &* +@all\n' "$$digest" > /tmp/campus.acl
+        unset REDIS_PASSWORD digest
+        exec redis-server --aclfile /tmp/campus.acl --protected-mode yes --save '' --appendonly no
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - REDISCLI_AUTH="$${REDIS_PASSWORD}" redis-cli -h 127.0.0.1 ping | grep -qx PONG
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  mysql-data:

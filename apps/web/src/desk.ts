@@ -1,0 +1,143 @@
+import type { Claim } from './office'
+import { states as bookingStates, keywords as bookingKeywords, type BookingRow } from './venues.ts'
+import type { Schedule } from './schedule'
+import type { InboxRow } from './announcements'
+import type { MeetingRow } from './meetings'
+import { repairLabel, type RepairRow } from './repairs.ts'
+import { duration, interval, keywords, label, title, type LeaveRow } from './leaves.ts'
+import { approvalPath, categories, formatAmount } from './reimbursement.ts'
+import { isInProgress } from '../../shared/desk-progress.ts'
+import { foodStates, type FoodRow } from '../../shared/food.ts'
+import { foodKeywords } from './food.ts'
+
+export type DeskClaim = Pick<Claim, 'id' | 'claimNo' | 'revision' | 'submitterName' | 'unitName' |
+  'category' | 'amountCents' | 'title' | 'state' | 'stage' | 'createdAt' | 'canDecide' | 'canResubmit'>
+export interface Workbench {
+  today: string
+  todayCount: number
+  pending: DeskClaim[]
+  mine: DeskClaim[]
+  tasks: Schedule[]
+  repairs?: RepairRow[]
+  leaves?: LeaveRow[]
+  announcements?: InboxRow[]
+  meetings?: MeetingRow[]
+  bookings?: BookingRow[]
+  food?: FoodRow[]
+}
+export type DeskRow = {
+  id: number; key: string; title: string; subtitle: string; label: string; keywords: string
+} & ({ kind: 'task'; item: Schedule } | { kind: 'repair'; item: RepairRow } | { kind: 'leave'; item: LeaveRow }
+   | { kind: 'announcement'; item: InboxRow }
+   | { kind: 'meeting'; item: MeetingRow }
+   | { kind: 'booking'; item: BookingRow }
+   | { kind: 'food'; item: FoodRow }
+   | { kind: 'return' | 'approval' | 'application'; item: DeskClaim })
+
+function claimRow(c: DeskClaim, application = false): DeskRow {
+  const label = c.canResubmit ? '待补件' : c.canDecide ? '待审批'
+    : c.state === 'archived' ? '已归档' : c.state === 'rejected' ? '已退回' : '待' + approvalPath[c.stage - 1] + '审批'
+  const subtitle = [c.canDecide ? c.submitterName : '', categories[c.category] + '报账', '¥ ' + formatAmount(c.amountCents), c.claimNo]
+    .filter(Boolean).join(' · ')
+  return { id: c.id, key: 'claim-' + c.id, item: c, kind: application ? 'application' : c.canResubmit ? 'return' : 'approval',
+    title: c.title, label, subtitle, keywords: [c.title, subtitle, c.unitName, label].join(' ') }
+}
+
+function taskRow(item: Schedule, today: string): DeskRow {
+  const subtitle = [item.date === today ? '今天' : item.date, item.start + '–' + item.end, item.place].filter(Boolean).join(' · ')
+  return { id: item.id, key: 'task-' + item.id, item, kind: 'task', title: item.title,
+    label: item.date < today ? '已过期' : item.date === today ? '今日日程' : '个人日程',
+    subtitle, keywords: [item.title, subtitle, item.date, '个人日程'].join(' ') }
+}
+
+function repairRow(item: RepairRow): DeskRow {
+  const label = repairLabel(item)
+  const subtitle = ['报修', item.place, item.no].join(' · ')
+  return { id: item.id, key: 'repair-' + item.id, item, kind: 'repair', title: item.title,
+    label, subtitle, keywords: [item.title, subtitle, item.applicant, item.worker, item.unitName, label].join(' ') }
+}
+
+function leaveRow(item: LeaveRow): DeskRow {
+  const subtitle = interval(item.start,item.end) + ' · ' + duration(item.minutes)
+  return { id: item.id, key: 'leave-' + item.id, kind: 'leave', item, title: title(item), label: label(item),
+    subtitle, keywords: keywords(item) + ' ' + subtitle }
+}
+
+function bookingRow(item: BookingRow): DeskRow {
+  const subtitle = [item.mine ? '场馆预约' : item.applicant, interval(item.start,item.end), item.people + ' 人'].join(' · ')
+  return { id: item.id, key: 'booking-' + item.id, kind: 'booking', item, title: item.venueName + ' · ' + item.purpose,
+    label: bookingStates[item.state], subtitle, keywords: '场馆预约 ' + bookingKeywords(item) }
+}
+
+function meetingRow(item: MeetingRow): DeskRow {
+  const label = item.phase === 'open' ? '签到中' : '待签到'
+  const subtitle = [item.place, '签到 ' + interval(item.opens, item.closes)].join(' · ')
+  return { id: item.id, key: 'meeting-' + item.id, kind: 'meeting', item, title: item.title,
+    label, subtitle, keywords: ['会议签到', item.title, item.no, item.publisher, item.unitName, label, subtitle].join(' ') }
+}
+
+function announcementRow(item: InboxRow): DeskRow {
+  const label = item.overdue ? '回执逾期' : '待回执'
+  const subtitle = [item.unitName, item.publisher, item.due + ' 截止', item.unread ? item.remindCount ? '催办提醒' : '未读' : '已读'].join(' · ')
+  return { id: item.id, key: 'announcement-' + item.id, kind: 'announcement', item, title: item.title,
+    label, subtitle, keywords: ['行政通知', item.title, item.no, label, subtitle].join(' ') }
+}
+
+function foodRow(item: FoodRow): DeskRow {
+  const label = (item.overdue ? '超时 · ' : '') + foodStates[item.state]
+  return { id: item.id, key: 'food-' + item.id, kind: 'food', item, title: item.title,
+    subtitle: ['食堂安全', item.hall, item.no].join(' · '), label, keywords: foodKeywords(item) }
+}
+
+// Include the most recent application of each kind, up to the four-row limit.
+export function preview(rows: DeskRow[]) {
+  const required = new Set([...new Set(rows.map(row => row.kind))].slice(0,4).map(k => rows.findIndex(r => r.kind === k)))
+  let rest = 4 - required.size
+  return rows.filter((_, index) => required.has(index) || rest-- > 0)
+}
+
+export function queues(data?: Workbench) {
+  if (!data) return { todo: [], mine: [] }
+  const tasks = data.tasks.filter(t => !t.leaveId && t.inTodo && t.state === 'open').map(t => taskRow(t, data.today))
+  const repairRows = data.repairs ?? []
+  const bookings = data.bookings ?? []
+  const leaveRows = data.leaves ?? []
+  const food = data.food ?? []
+  const mine = [...data.mine.map(c => claimRow(c, true)), ...repairRows.filter(r => r.mine).map(repairRow),
+    ...food.filter(r => r.mine).map(foodRow),
+    ...leaveRows.filter(r => r.mine).map(leaveRow), ...bookings.filter(r => r.mine).map(bookingRow)]
+  const created = (row: DeskRow) => row.kind === 'task' ? 0 : Date.parse(row.item.createdAt)
+  mine.sort((a, b) => created(b) - created(a))
+  return {
+    todo: [
+      ...tasks.filter(t => t.kind === 'task' && t.item.date <= data.today),
+      ...(data.meetings ?? []).filter(m => m.status === 'pending' && m.phase !== 'closed').map(meetingRow),
+      ...(data.announcements ?? []).filter(a => !a.ackAt).map(announcementRow),
+      ...food.filter(r => r.todo).map(foodRow),
+      ...bookings.filter(r => r.todo).map(bookingRow),
+      ...leaveRows.filter(r => r.todo).map(leaveRow),
+      ...repairRows.filter(r => r.todo).map(repairRow),
+      ...data.pending.filter(c => c.canDecide).map(c => claimRow(c)),
+      ...data.mine.filter(c => c.canResubmit).map(c => claimRow(c)),
+      ...tasks.filter(t => t.kind === 'task' && t.item.date > data.today),
+    ],
+    mine,
+  }
+}
+
+export function findRows(rows: DeskRow[], text: string, kind = '') {
+  const keyword = text.trim().toLowerCase()
+  return rows.filter(r => (!kind || r.kind === kind) && r.keywords.toLowerCase().includes(keyword))
+}
+
+// 和“我的申请”共用归属过滤、排序及原单链接。已退给本人补正的报账仍在待办中。
+export function ongoing(rows: DeskRow[]) {
+  return rows.filter(row => isInProgress(row.kind, row.item))
+}
+
+export function deskSearch(data: Workbench | undefined, keyword: string) {
+  if (!keyword.trim()) return []
+  const { todo, mine } = queues(data)
+  const active = new Set(todo.map(r => r.key))
+  return findRows([...todo, ...mine.filter(r => !active.has(r.key))], keyword)
+}

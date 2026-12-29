@@ -1,0 +1,149 @@
+{
+  "source_root": "../nexus-ai-kuaiji",
+  "files": [
+    {
+      "source": "services/paddle_ocr/__init__.py",
+      "path": "services/paddle_ocr/__init__.py",
+      "sha256": "7b0d38eb6ce126c82066e8430410ad43fc8972c1863486032ac658c854e688c6",
+      "bytes": 81
+    },
+    {
+      "source": "services/paddle_ocr/app.py",
+      "path": "services/paddle_ocr/app.py",
+      "sha256": "fa9f9d682fb3b03dabc81e96a2c619c6e7220b5195c5c164d2562188de24be30",
+      "bytes": 10553
+    },
+    {
+      "source": "services/paddle_ocr/engine.py",
+      "path": "services/paddle_ocr/engine.py",
+      "sha256": "e1c1b0301a14026a42053191bdae8a8f65effc2dba0f0bebfba74f47b27df1e0",
+      "bytes": 6271
+    },
+    {
+      "source": "services/paddle_ocr/model_manifest.json",
+      "path": "services/paddle_ocr/model_manifest.json",
+      "sha256": "02a481da5d74722961ec065739f2adc26a0970e005359da0e7ac5d240ce0f55b",
+      "bytes": 611
+    },
+    {
+      "source": "services/paddle_ocr/smoke.py",
+      "path": "services/paddle_ocr/smoke.py",
+      "sha256": "b87d8007aaf720b39f4864bd13fad301fc56b864c5183740d17dfe16715d2e89",
+      "bytes": 2978
+    },
+    {
+      "source": "services/paddle_ocr/requirements.txt",
+      "path": "services/paddle_ocr/requirements.txt",
+      "sha256": "a871f375533eed73799429daa36fb6724a7c0fb5e7ebd0e8b4581502afe32b73",
+      "bytes": 206
+    },
+    {
+      "source": "services/paddle_ocr/requirements-dev.txt",
+      "path": "services/paddle_ocr/requirements-dev.txt",
+      "sha256": "ca0f801e585407867b6b4dab7a6819f99c6f801fd5ff033e3d42787a381329a2",
+      "bytes": 48
+    },
+    {
+      "source": "services/paddle_ocr/requirements.lock",
+      "path": "services/paddle_ocr/requirements.lock",
+      "sha256": "0bc2f3c78f03f22681c1257dacf4b67e55b79791e74eff8c953813dfcbbdae5e",
+      "bytes": 196333
+    },
+    {
+      "source": "services/paddle_ocr/Dockerfile",
+      "path": "services/paddle_ocr/Dockerfile",
+      "sha256": "ef9fa2b72dcb4dc1376db596d468074349d2b1e8b29299a6559fc0c90f760934",
+      "bytes": 1248
+    },
+    {
+      "source": "services/paddle_ocr/.dockerignore",
+      "path": "services/paddle_ocr/.dockerignore",
+      "sha256": "46663466dfc93f43beba88280bcdf589453907e38560e2207872ae98b27c7825",
+      "bytes": 60
+    },
+    {
+      "source": "services/paddle_ocr/licenses/PaddleOCR-LICENSE",
+      "path": "services/paddle_ocr/licenses/PaddleOCR-LICENSE",
+      "sha256": "3840c5c0c61c294264d2dd77b8777be6ddd90121ef4e0e64abcd22edea581d6e",
+      "bytes": 11376
+    },
+    {
+      "source": "services/paddle_ocr/licenses/PaddleOCR-NOTICE",
+      "path": "services/paddle_ocr/licenses/PaddleOCR-NOTICE",
+      "sha256": "e09319846b1eb577b09e6508cfc7aea9e63a0860eda077022d4933ecbff9c71e",
+      "bytes": 1038
+    },
+    {
+      "source": "services/paddle_ocr/tests/test_service.py",
+      "path": "services/paddle_ocr/tests/test_service.py",
+      "sha256": "d56ebe927314dd379523e99c62799593e24d0bc9b5fc4557c30ba94a809f3119",
+      "bytes": 11392
+    },
+    {
+      "source": "nexus_backend/app/intelligence/checks.py",
+      "path": "vendor/nexus/reference/nexus_backend/app/intelligence/checks.py.txt",
+      "sha256": "45fa2b2b4ee18b23edddfc63442e45303b53f6acab3cb831e5b23275772d88b9",
+      "bytes": 14552
+    },
+    {
+      "source": "nexus_backend/app/intelligence/documents.py",
+      "path": "vendor/nexus/reference/nexus_backend/app/intelligence/documents.py.txt",
+      "sha256": "5746979b3b3705938ea1bb1d9a1862f208480d51aa4a77c4030905573ad537e7",
+      "bytes": 10922
+    },
+    {
+      "source": "nexus_backend/app/intelligence/models.py",
+      "path": "vendor/nexus/reference/nexus_backend/app/intelligence/models.py.txt",
+      "sha256": "c6423d2618a8a0d5129c80c8403cf495c71c5998f62dc2af5385c330364f7b10",
+      "bytes": 7054
+    },
+    {
+      "source": "nexus_backend/app/intelligence/ocr.py",
+      "path": "vendor/nexus/reference/nexus_backend/app/intelligence/ocr.py.txt",
+      "sha256": "274ed4ed9425a608b6ba57ed9109de85d6a16727c34ae9caa092dd1b8c72329d",
+      "bytes": 30227
+    },
+    {
+      "source": "nexus_backend/tests/test_paddle_evidence_restoration.py",
+      "path": "vendor/nexus/reference/nexus_backend/tests/test_paddle_evidence_restoration.py.txt",
+      "sha256": "e2daa9d9b2fd6d7b313bbe01281d1d9f6a7d2bdb83ad76c4ba551e590bc7c265",
+      "bytes": 23301
+    },
+    {
+      "source": "nexus_backend/tests/test_paddle_saved_evidence_version.py",
+      "path": "vendor/nexus/reference/nexus_backend/tests/test_paddle_saved_evidence_version.py.txt",
+      "sha256": "15dae16c79ef8b1e3a09f633ea6893593f008607da1f02c5cb45bb1ccff9643c",
+      "bytes": 5459
+    },
+    {
+      "source": "nexus_backend/tests/test_ocr_field_evaluation.py",
+      "path": "vendor/nexus/reference/nexus_backend/tests/test_ocr_field_evaluation.py.txt",
+      "sha256": "91058833fd9eb1e4d7410821a82490fe3ec1bb9ed029bcd0405d80269ff271e0",
+      "bytes": 3966
+    },
+    {
+      "source": "scripts/evaluate_ocr_fields.py",
+      "path": "vendor/nexus/reference/scripts/evaluate_ocr_fields.py.txt",
+      "sha256": "9dbbceb8737e6c88e6b6ec69196622600b861360bbd01c38f065720a4ae2fbbb",
+      "bytes": 8220
+    },
+    {
+      "source": "nexus_backend/app/intelligence/provider.py",
+      "path": "vendor/nexus/reference/nexus_backend/app/intelligence/provider.py.txt",
+      "sha256": "4ffdfd6c00afb0ecdce8eddf20b5453b631b61e0ca2b4701c869ea63620018d9",
+      "bytes": 37434
+    },
+    {
+      "source": "nexus_backend/app/agent_runtime/contracts.py",
+      "path": "vendor/nexus/reference/nexus_backend/app/agent_runtime/contracts.py.txt",
+      "sha256": "c5c98fb8418b97a5261ed0f8ebd2545b6edabc5a8f0ee32ae970fc32ab56c713",
+      "bytes": 1445
+    },
+    {
+      "source": "nexus_backend/app/agent_runtime/planner.py",
+      "path": "vendor/nexus/reference/nexus_backend/app/agent_runtime/planner.py.txt",
+      "sha256": "2ef495691d22baddc46a11f6b1020dcc98b9393b10bb620532206ee2e90d543f",
+      "bytes": 2374
+    }
+  ]
+}

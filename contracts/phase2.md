@@ -1,0 +1,37 @@
+# 材料、台账和站内通知接口
+
+沿用 [现有接口](office.md) 的 /api/v1 前缀、令牌与错误格式。所有金额均为整数分，时间为 UTC 的 ISO 字符串。下列协议补充旧版。
+
+## 材料
+
+- 统一的材料项 Requirement = {code:string,label:string,min:number,max:number}。每种单独标明最少与最多份数。code 为 2 到 32 位小写字母、数字和下划线，首位字母。label 为 1 到 24 字。0 ≤ min ≤ max ≤ 8 且 max ≥ 1。
+- GET /admin/material-policies 仅 super_admin 返回 Policy[] 按版本倒序。Policy = {version:number,name:string,publishedAt:string,publisher:string,rules:Rule[],formal:boolean,basis:string}。第一条为当前生效版本。Rule = {category:string,fromCents:number,toCents:number,requirements:Requirement[],confirmed:boolean}。五类沿用原五个英文 code。每个区间两端均包含，从 1 到 99999999999 分，各类别可独立分档，必须连续无重叠，最多 50 条规则。每档 1 到 8 种材料，code 与 label 在同一档内不可重复，同版同 code 必须同名，最小份数合计 1 到 8。整单总数仍最多 8。初始试点版本 1 五类各一档，通用凭证 voucher，1–8 份。新库还会发布试点 V2，允许选交合同。
+- POST /admin/material-policies 仅 super_admin，试点提交 {baseVersion:number,name:string,rules:Rule[]}，可省略每档 confirmed，名称 1 到 48 字。返回新 Policy 并立即生效。每次发布追加一版，恢复历史版本也发布为新版本。baseVersion 必须等于当前版本，否则 409。
+- 正式发布另传 formal=true、confirmFormal=true 和 1–200 字的 basis（校方制度或确认依据），每档显式传 confirmed 布尔值。已确认档至少一项必交材料应有明确分类，不能只设通用凭证。每档可不设 A/B/C 或选其中一种必交 1 份，会议纪要 minutes 由该档份数控制。正式发布后不能退回试点版本。发布人与时间沿用原版本表，制度依据、核定档数与版本同事务写入[发布记录](../infra/mysql/init/022_formal_material.sql)。
+- 原 POST /reimbursements/precheck 请求不变。返回 ruleVersion、policyName、requirements、formal、confirmed、fromCents 和 toCents。原 band 保持 1 万、10 万提示语义。正式档位以实际返回的起止金额为准，含两端。canSubmit=false 仍表示预检本身不授权。正式制度下未确认档位可保存草稿，直接提交或草稿转提交返回 409。GET /status 的 rulesReady 仅在当前正式版本所有档位已确认时为真。
+- POST /claims 沿用 attachmentIds，补充 {ruleVersion:number,materialCodes:string[]}，materialCodes 与 attachmentIds 一一对应。每份凭证只属一种材料。版本不一致返回 409，需重新预检；缺少必填或超限返回 400。已提交版本保留原规则，退回重提使用最新版。仅在初始 v1 兼容两字段都省略的旧请求。Claim 新增 ruleVersion、policyName。关联材料在 Claim.attachments 中增加 code 和 label。上传原始接口仍返回 {id,name,size}。
+- 建议的常用可选材料 code 见 voucher 报账凭证、invoice 发票、contract 合同、receipt 签收单、purchase_approval 采购审批单、application_a/b/c 事前申请单 A/B/C、minutes 会议纪要、itinerary 行程单、acceptance 验收单。允许自定义。采购五项草稿与核验范围详见[材料联合审核](joint-review.md)。
+
+### 五类分档示例与校方确认
+
+Web「材料规则 → 载入五类分档示例」只替换本地待编辑内容。示例金额按 1 万元、3 万元、5 万元起依次选用 A、B、C，C 档截至 10 万元含并要求会议纪要。区间外示例仅列基础材料。全部 25 档默认待确认，发布依据为空。以上数值不代表校方制度。
+
+| 业务 | 示例材料 |
+| --- | --- |
+| 采购 | 发票、签收单、采购合同 |
+| 维修 | 发票、维修明细、完工凭据 |
+| 设备租赁 | 发票、租赁协议、设备清单 |
+| 服务 | 发票、服务合同、验收单 |
+| 差旅 | 发票、出差审批单、行程单 |
+
+各类合同或租赁协议统一归入 contract，便于进入合同风控。管理员应按校方文件修改材料和每档上限，明确两个等号及区间外清单。修改分界会重置相邻两档的核定状态，修改材料会重置本档。保存并发布后，退回重提按最新制度复验并填写补正说明。原版本及历史单据不变。详见[接口定义](campus-api.openapi.json)。
+
+## Excel 台账
+
+- POST /claims/archive/export 仅 finance。请求 {ids:number[]}，传当前筛选结果所有页的归档 ID，1–2000 个不得重复。返回 xlsx 原始文件，仅业务授权下载。
+
+## 站内通知
+
+- 所有业务账号 GET /notifications → {unread:number,items:Notice[]}，倒序，包含已读。Notice = {id:number,claimId:number,claimNo:string,title:string,body:string,kind:'pending'|'progress'|'rejected'|'archived',createdAt:string,read:boolean}。title 和 body 为系统产生的中文标题与简短提示，不包含附件或敏感详情。部门、角色或授权变化后不可见的通知不再返回。
+- POST /notifications/{id}/open {} 重新校验权限并标为已读，返回最新 Claim，可按 canDecide、canResubmit、state 打开相应页面。旧单据的提醒打开对应旧版，不自动跳转新单。POST /notifications/read-all {} → {ok:true}。GET /notifications/unread → {unread:number}。
+- 提交后提醒当前分派人，审批通过后通知经办人和下一位分派人，退回或归档后通知经办人。通知与业务变更在同一事务写入。同一报账版本、节点、接收人和事件只记一次。直接处理待办也会标记对应提醒已读。通知正文区分报账版本，不包含审批意见。旧单不补发历史通知，所有通知仅在本系统内产生，无外部发送。

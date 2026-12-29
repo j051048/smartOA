@@ -1,0 +1,586 @@
+<script setup lang="ts">
+import { computed, defineAsyncComponent, onMounted, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { ElButton, ElDrawer, ElMessage, ElMessageBox } from 'element-plus'
+import {
+  BadgeHelp, Landmark, ChevronRight, FilePenLine, Files, FolderOpen, MessagesSquare,
+  ListChecks, Menu, PanelLeftClose, PanelLeftOpen, RefreshCw, ShieldCheck, Trash2, X,
+  ClipboardList, CheckCheck, Archive, ReceiptText, Users, Network, LogOut, KeyRound, UserRoundCog, Wallet,
+  LayoutDashboard, CalendarDays, CalendarPlus, CalendarClock, ListTodo, Bell, Search, ArrowRight, Wrench, Megaphone, ScanLine, ScanText, Workflow, Clock3,
+} from '@lucide/vue'
+import { categories, formatAmount, getStatus, readDrafts, saveDrafts, type Draft, type Expense } from './reimbursement'
+import ExpenseForm from './ExpenseForm.vue'
+import ReceiptPreview from './ReceiptPreview.vue'
+import RiskCenter from './RiskCenter.vue'
+import Claims from './Claims.vue'
+import Notifications from './Notifications.vue'
+import PoliciesView from './PoliciesView.vue'
+import BudgetsView from './BudgetsView.vue'
+import DirectoryView from './DirectoryView.vue'
+import RolesView from './RolesView.vue'
+import { mayReview, notificationScope, permissions, roles, type Claim, type Role, type Scope, type User } from './office'
+import { errorText, request } from './api'
+import { createReadGuard } from './scoped-read'
+import { deskSearch, queues, type DeskRow, type Workbench } from './desk'
+import { appGroups, shortcutsFor } from './desk-apps'
+import type { RecordTarget } from './wechat'
+import type { StartDraft } from './claim-drafts'
+import DeskCalendar from './DeskCalendar.vue'
+import WorkbenchView from './WorkbenchView.vue'
+import RepairsView from './RepairsView.vue'
+import LeavesView from './LeavesView.vue'
+import AnnouncementsView from './AnnouncementsView.vue'
+
+const VenuesView = defineAsyncComponent(() => import('./VenuesView.vue'))
+const MeetingsView = defineAsyncComponent(() => import('./MeetingsView.vue'))
+const WechatDrawer = defineAsyncComponent(() => import('./WechatDrawer.vue'))
+const ClaimDrafts = defineAsyncComponent(() => import('./ClaimDrafts.vue'))
+const ApprovalCenter = defineAsyncComponent(() => import('./ApprovalCenter.vue'))
+const approvals = ref<InstanceType<typeof ApprovalCenter>>()
+const importStaff = ref(false)
+const cloud = ref<InstanceType<typeof ClaimDrafts>>()
+const startDraft = ref<StartDraft>()
+const wechat = ref<'settings' | 'messages'>()
+
+const props = defineProps<{ user: User }>()
+const emit = defineEmits<{ logout: []; password: []; unbound: [] }>()
+const access = permissions(props.user)
+const center = access.root || mayReview(props.user)
+
+const sections = {
+  home: { name: '工作台', group: '日常办公', icon: LayoutDashboard, description: '' },
+  todo: { name: '待办中心', group: '日常办公', icon: ListTodo, description: '集中办理需要你处理的事项，点击对应记录查看详情。' },
+  progress: { name: '申请进行中', group: '日常办公', icon: Clock3,
+    description: access.teacher ? '只显示本人尚在办理的申请。已退回待补正的单据请到待办中心查看。' : '查看本人待审批及已获批、尚未结束的场馆预约。' },
+  calendar: { name: '我的日程', group: '日常办公', icon: CalendarDays, description: '按月或按周查看个人安排。加入待办的日程会同步显示在工作台。' },
+  meetings: { name: access.admin ? '会议管理' : '会议签到', group: '日常办公', icon: ScanLine,
+    description: access.admin ? '创建会议，在签到时段出示二维码，查看出勤情况并导出名单。' : '查看参会安排和个人出勤记录。请在签到时段使用微信小程序扫描现场二维码。' },
+  announcements: { name: '行政通知', group: '日常办公', icon: Megaphone,
+    description: access.admin ? '按部门或人员发布通知，跟进本人发布的通知并导出回执明细。' : '打开通知后请点击「确认收到」。逾期仍可回执，已回执的通知可在这里查阅。' },
+  pending: { name: '待我审批', group: '审批工作台', icon: ClipboardList, description: '逐笔核对报账信息和附件，填写审批意见。' },
+  processed: { name: '我的已办', group: '审批工作台', icon: CheckCheck, description: '回看已处理的报账单及各版本的审批记录。' },
+  mine: { name: '我的申请', group: '日常办公', icon: ReceiptText, description: '查看本人提交的报账、报修、请假和预约进度。退回的报账可在详情中补件重提。' },
+  leaves: { name: access.teacher ? '请假申请' : '请假审批', group: '日常办公', icon: CalendarClock,
+    description: access.teacher ? '申请请假、跟进审批或返岗后销假。批准的假期会同步到我的日程。' : '核对本部门的请假时段和事由，确认返岗时间。' },
+  repairs: { name: access.admin ? '报修派单' : access.technician ? '维修工单' : '校园报修', group: '日常办公', icon: Wrench,
+    description: access.admin ? '管理校内维修和签约维保人员，跟踪派单、施工与验收进度。'
+      : access.technician ? '接单后请先到场检查。收费维修须待使用部门批准后施工。'
+      : access.teacher ? '提交故障说明和现场照片，跟踪维修进度，完工后验收。' : '核对本部门的维修报价、现场照片与费用依据。' },
+  archive: { name: '归档台账', group: '经费管理', icon: Archive, description: '查看校领导终审通过的报账单、归档编号与完整审批记录。' },
+  budgets: { name: '预算管理', group: '经费管理', icon: Wallet, description: '按年度分配部门和项目经费。提交报账时占用额度，终审通过后扣减，退回即释放。' },
+  users: { name: '用户与权限', group: '组织管理', icon: Users, description: '管理职工账号、所属部门及业务角色。' },
+  roles: { name: '角色权限', group: '组织管理', icon: UserRoundCog, description: '查看各角色的办理范围、人员分配与部门审批配置。' },
+  approvals: { name: '审批配置中心', group: '组织管理', icon: Workflow, description: '导入教职工，为各部门指定审批人，管理临时代理和在途单据交接。' },
+  policies: { name: '材料规则', group: '经费管理', icon: ListChecks, description: '核定五类报账的金额分档、事前申请单、会议纪要和材料份数。新提交及退回重提使用最新版本，历史单据保留原规则。' },
+  units: { name: '部门目录', group: '组织管理', icon: Network, description: access.root ? '管理部门层级及编号，维护审批归属。' : '查看校内组织架构与部门编号。' },
+  expense: { name: '报账预检', group: '经费管理', icon: FilePenLine, description: '填写报账类型与金额，核对材料要求和审批路径。' },
+  drafts: { name: access.teacher ? '报账草稿' : '本地草稿', group: '经费管理', icon: Files,
+    description: access.teacher ? '从微信小程序拍照上传后保存云草稿，回到这里继续填写。正式提交时才占用经费。' : '本地草稿只保存在当前浏览器。' },
+  risk: { name: center ? 'AI 风控中心' : '风险复核', group: center ? '经费管理' : '业务预览', icon: ShieldCheck,
+    description: access.root ? '查看全校匿名统计，调整合同检查规则和财务预警阈值。'
+      : center ? '查阅合同与财务风险，核对原单并记录纠错反馈。' : '按当前口径用示例金额试算签收单预警。' },
+  venues: { name: access.admin ? '场馆管理' : '场馆预约', group: '日常办公', icon: Landmark,
+    description: access.admin ? '审批场馆申请，查看空闲时段并维护可预约场馆。批准后锁定时段。' : '查询空闲时段，申请使用场馆。提交后请等待行政审批。' },
+}
+type Page = keyof typeof sections
+const pages: Page[] = ['home', 'todo']
+if (access.teacher) pages.push('mine')
+if (access.business) pages.push('progress')
+if (access.leaves) pages.push('leaves')
+if (access.repairs) pages.push('repairs')
+if (access.admin || access.business) pages.push('announcements','meetings','venues')
+pages.push('calendar')
+if (access.reviewer) pages.push('pending', 'processed')
+if (access.business) pages.push('archive')
+if (mayReview(props.user)) pages.push('budgets')
+if (access.root) pages.push('users')
+if (access.admin) pages.push('units')
+if (access.root) pages.push('roles', 'approvals', 'policies')
+if (!access.technician) pages.push('expense')
+if (access.business) pages.push('drafts')
+if (access.business || access.root) pages.push('risk')
+const groups = [...new Set(pages.map(key => sections[key].group))]
+
+const page = ref<Page>(pages[0])
+const deskView = ref<InstanceType<typeof WorkbenchView>>()
+const calendar = ref<InstanceType<typeof DeskCalendar>>()
+type CalendarTarget = { date?: string; focusId?: number; create?: boolean }
+const calendarTarget = ref<CalendarTarget>({})
+const calendarKey = ref(0)
+const repairs = ref<InstanceType<typeof RepairsView>>()
+const focusRepair = ref<number>()
+const leaves = ref<InstanceType<typeof LeavesView>>()
+const focusLeave = ref<number>()
+const announcements = ref<InstanceType<typeof AnnouncementsView>>()
+const focusAnnouncement = ref<number>()
+const meetings = ref<InstanceType<typeof MeetingsView>>()
+const focusMeeting = ref<number>()
+const venues = ref<InstanceType<typeof VenuesView>>()
+const focusBooking = ref<number>()
+const application = ref<'claims' | 'repairs' | 'leaves' | 'venues'>('claims')
+const desk = shallowRef<Workbench>()
+const loading = ref(false)
+const failure = ref('')
+const count = computed(() => desk.value && queues(desk.value).todo.length)
+const tones: Partial<Record<Page,string>> = {
+  leaves: 'blue', repairs: 'orange', meetings: 'violet', announcements: 'red', venues: 'aqua', mine: 'blue',
+  pending: 'blue', users: 'blue', budgets: 'orange', units: 'orange', drafts: 'orange', roles: 'violet',
+  approvals: 'aqua', processed: 'violet', policies: 'red', archive: 'aqua', risk: 'violet', todo: 'violet', calendar: 'aqua',
+}
+const apps = [
+  ...(access.teacher ? [
+    { key: 'claim', label: '经费报账', icon: ReceiptText, tone: 'green', group: '经费管理' },
+    { key: 'scan', label: '发票扫描', icon: ScanText, tone: 'aqua', group: '经费管理' },
+  ] : []),
+  ...pages.map(key => ({ key, label: sections[key].name, icon: sections[key].icon, tone: tones[key] ?? 'green', group: sections[key].group })),
+  { key: 'create', label: '添加日程', icon: CalendarPlus, tone: 'green', group: '日常办公' },
+  ...(access.business ? [{ key: 'notices', label: '站内通知', icon: Bell, tone: 'red', group: '日常办公' }] : []),
+  { key: 'messages', label: '微信与消息', icon: MessagesSquare, tone: 'aqua', group: '日常办公' },
+]
+const shortcuts = shortcutsFor(props.user, apps)
+const searchOpen = ref(false)
+const appsOnly = ref(false)
+const queryInput = ref<HTMLInputElement>()
+const query = ref('')
+const matchedApps = computed(() => appGroups(apps.filter(app => !appsOnly.value || app.key !== 'home'), query.value))
+const matchedRows = computed(() => appsOnly.value ? [] : deskSearch(desk.value, query.value))
+const reads = createReadGuard()
+const opens = createReadGuard()
+async function readDesk() {
+  const ticket = reads.begin()
+  loading.value = true
+  try {
+    const data = await request<Workbench>('workbench', undefined, undefined, ticket.signal)
+    if (reads.accepts(ticket)) { desk.value = data; failure.value = '' }
+  } catch (err) {
+    if (reads.accepts(ticket)) { desk.value = undefined; failure.value = errorText(err) }
+  } finally {
+    if (reads.accepts(ticket)) loading.value = false
+  }
+}
+function service(key: string) {
+  if (key === 'apps') return search(true)
+  searchOpen.value = false
+  if (key === 'notices') void notifications.value?.refresh()
+  else if (key === 'messages') wechat.value = 'settings'
+  else if (access.teacher && (key === 'scan' || key === 'claim')) {
+    void beginDraft({ category: 'procurement', amountCents: 0, scan: key === 'scan' })
+  }
+  else if (key === 'create') openCalendar(undefined, undefined, true)
+  else if (pages.includes(key as Page)) void navigate(key as Page)
+}
+function openCalendar(date?: string, focusId?: number, create = false) {
+  void navigate('calendar', undefined, '', undefined, { date, focusId, create })
+}
+function openDeskRow(row: DeskRow) {
+  searchOpen.value = false
+  if (row.kind === 'task') return openCalendar(row.item.date, row.item.id)
+  return openRecord(row)
+}
+async function openRecord(row: RecordTarget) {
+  if (row.kind === 'leave') return openLeave(row.id)
+  if (row.kind === 'announcement') return openAnnouncement(row.id)
+  if (row.kind === 'booking') return openBooking(row.id)
+  if (row.kind === 'meeting') return navigate('meetings', undefined, '', undefined, undefined, row.id)
+  if (row.kind === 'repair') return navigate('repairs', undefined, '', undefined, undefined, row.id)
+  const ticket = opens.begin()
+  try {
+    const claim = await request<Claim>('claims/' + row.id, undefined, undefined, ticket.signal)
+    if (!opens.accepts(ticket)) return
+    const scope = row.kind === 'approval' ? notificationScope(props.user, claim) : 'mine'
+    if (!scope || claim.id !== row.id || !pages.includes(scope)) throw new Error('单据已变更，请刷新后重试。')
+    await navigate(scope, undefined, '', claim)
+  } catch (err) {
+    if (opens.accepts(ticket)) { ElMessage.warning(errorText(err)); void readDesk() }
+  }
+}
+function search(onlyApps = false) {
+  if (document.querySelector('.el-overlay:not([style*="display: none"])')) return
+  appsOnly.value = onlyApps
+  query.value = ''
+  searchOpen.value = true
+  if (!onlyApps) void readDesk()
+}
+function shortcut(event: KeyboardEvent) {
+  if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey || searchOpen.value) return
+  if ((event.target as HTMLElement)?.closest?.('input, textarea, select, [contenteditable]')) return
+  event.preventDefault()
+  search()
+}
+const noticeClaim = ref<Claim>()
+const notifications = ref<InstanceType<typeof Notifications>>()
+const policies = ref<InstanceType<typeof PoliciesView>>()
+const budgets = ref<InstanceType<typeof BudgetsView>>()
+const risk = ref<InstanceType<typeof RiskCenter>>()
+const claims = ref<InstanceType<typeof Claims>>()
+const userFilter = ref<Role | ''>('')
+const section = computed(() => sections[page.value])
+const collapsed = ref(false)
+const mobileNav = ref(false)
+const help = ref(false)
+const drafts = ref<Draft[]>([])
+const draft = ref<Draft | null>(null)
+const connection = ref<'loading' | 'offline' | 'online'>('loading')
+const rulesReady = ref(false)
+const statusText = computed(() => ({
+  loading: '正在连接', offline: '本地服务离线', online: '本地服务在线',
+}[connection.value]))
+
+async function refresh() {
+  connection.value = 'loading'
+  try {
+    rulesReady.value = (await getStatus()).rulesReady
+    connection.value = 'online'
+  } catch {
+    connection.value = 'offline'
+    rulesReady.value = false
+  }
+}
+
+function readLocal() {
+  try {
+    drafts.value = readDrafts(props.user.id)
+    return true
+  } catch {
+    ElMessage.error('无法读取草稿，请检查当前浏览器的网站存储设置。')
+    return false
+  }
+}
+
+function updateLocal(list: Draft[]) {
+  try {
+    saveDrafts(props.user.id, list)
+    drafts.value = list
+    return true
+  } catch {
+    ElMessage.error('无法保存更改，请检查浏览器可用空间和存储权限。')
+    return false
+  }
+}
+
+function save(value: Expense) {
+  if (!readLocal()) return
+  const item = { ...value, id: draft.value?.id ?? crypto.randomUUID(), updatedAt: Date.now() }
+  if (!updateLocal([item, ...drafts.value.filter(d => d.id !== item.id)])) return
+  draft.value = item
+  ElMessage.success('已保存到本地草稿')
+}
+
+async function remove(item: Draft) {
+  const choice = await ElMessageBox.confirm('删除这条本地草稿后无法恢复。', '删除草稿', {
+    confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning',
+  }).catch(() => false)
+  if (!choice || !readLocal()) return
+  if (!updateLocal(drafts.value.filter(d => d.id !== item.id))) return
+  if (draft.value?.id === item.id) draft.value = null
+  ElMessage.success('已删除草稿')
+}
+
+function openBooking(id: number) { return navigate('venues', undefined, '', undefined, undefined, id) }
+function openLeave(id: number) { return navigate('leaves', undefined, '', undefined, undefined, id) }
+function openAnnouncement(id?: number) { return navigate('announcements', undefined, '', undefined, undefined, id) }
+
+function beginDraft(start: StartDraft) {
+  return navigate('drafts', undefined, '', undefined, undefined, undefined, start)
+}
+function submitted(claim: Claim) {
+  void readDesk()
+  openNotice('mine', claim)
+}
+
+async function navigate(target: Page, item?: Draft, filter: Role | '' = '', claim?: Claim, date?: CalendarTarget, focusId?: number, start?: StartDraft) {
+  if (!pages.includes(target)) return
+  opens.cancel()
+  if (cloud.value && target !== page.value && !await cloud.value.canLeave()) return
+  if (deskView.value && target !== page.value && !await deskView.value.canLeave()) return
+  if (calendar.value && (target !== page.value || date) && !await calendar.value.canLeave()) return
+  if (claims.value && (target !== page.value || claim) && !await claims.value.canLeave()) return
+  if (repairs.value && (target !== page.value || focusId || claim) && !await repairs.value.canLeave()) return
+  if (leaves.value && (target !== page.value || focusId || claim) && !await leaves.value.canLeave()) return
+  if (announcements.value && (target !== page.value || focusId || claim) && !await announcements.value.canLeave()) return
+  if (venues.value && (target !== page.value || focusId || claim) && !await venues.value.canLeave()) return
+  if (meetings.value && (target !== page.value || focusId || claim) && !await meetings.value.canLeave()) return
+  if (page.value === 'policies' && target !== page.value && policies.value && !await policies.value.canLeave()) return
+  if (page.value === 'budgets' && target !== page.value && budgets.value && !await budgets.value.canLeave()) return
+  if (page.value === 'risk' && target !== page.value && risk.value && !await risk.value.canLeave()) return
+  if (approvals.value && target !== page.value && !await approvals.value.canLeave()) return
+  if (target !== 'approvals') importStaff.value = false
+  userFilter.value = filter
+  if (target === 'repairs') focusRepair.value = focusId
+  if (target === 'leaves') focusLeave.value = focusId
+  if (target === 'announcements') focusAnnouncement.value = focusId
+  if (target === 'venues') focusBooking.value = focusId
+  if (target === 'meetings') focusMeeting.value = focusId
+  if (target === 'mine' && (target !== page.value || claim)) application.value = 'claims'
+  if (target === 'calendar' && (page.value !== target || date)) {
+    calendarTarget.value = date ?? {}
+    calendarKey.value++
+  }
+  if (target === 'home' || target === 'todo' || target === 'progress') void readDesk()
+  if (target === 'drafts') {
+    readLocal()
+    startDraft.value = start
+    if (start && page.value === 'drafts') cloud.value?.create(start)
+    else cloud.value?.sync()
+  }
+  if (target === 'expense' && (target !== page.value || item)) draft.value = item ?? null
+  // Only hand off the selected revision after every unsaved-change guard has agreed.
+  noticeClaim.value = claim
+  page.value = target
+  mobileNav.value = false
+  window.scrollTo({ top: 0 })
+}
+
+function openNotice(scope: Scope, claim: Claim) {
+  void navigate(scope, undefined, '', claim)
+}
+
+async function switchApplications(next: typeof application.value) {
+  if (next === application.value || (venues.value && !await venues.value.canLeave()) || (repairs.value && !await repairs.value.canLeave())
+      || (claims.value && !await claims.value.canLeave()) || (leaves.value && !await leaves.value.canLeave())) return
+  application.value = next
+}
+
+watch(page, () => { document.title = section.value.name + ' · 校园智慧办公' }, { immediate: true })
+function syncDesk() {
+  if (document.hidden) return
+  void readDesk()
+  deskView.value?.refreshCalendar()
+  void calendar.value?.refresh()
+  leaves.value?.sync()
+  announcements.value?.sync()
+  meetings.value?.sync()
+  venues.value?.sync()
+  cloud.value?.sync()
+}
+let polling: number
+onMounted(() => {
+  if (access.business) readLocal()
+  refresh()
+  void readDesk()
+  window.addEventListener('keydown', shortcut)
+  document.addEventListener('visibilitychange', syncDesk)
+  polling = window.setInterval(syncDesk, 60_000)
+})
+onBeforeUnmount(() => {
+  reads.cancel()
+  opens.cancel()
+  window.removeEventListener('keydown', shortcut)
+  document.removeEventListener('visibilitychange', syncDesk)
+  window.clearInterval(polling)
+})
+</script>
+
+<template>
+  <div class="shell" :class="{ collapsed, 'mobile-nav': mobileNav }" @keydown.esc="mobileNav = false">
+    <button v-if="mobileNav" class="scrim" aria-label="关闭导航" @click="mobileNav = false"></button>
+    <aside class="sidebar" aria-label="业务导航">
+      <div class="brand">
+        <img src="/emblem.svg" alt="" width="36" height="36" />
+        <strong>校园智慧办公</strong>
+        <button class="icon-link mobile-only" aria-label="关闭导航" @click="mobileNav = false"><X /></button>
+      </div>
+      <nav class="office-nav">
+        <template v-for="group in groups" :key="group">
+          <h2 v-if="group !== '日常办公'">{{ group }}</h2>
+          <button v-for="key in pages.filter(i => sections[i].group === group)" :key="key"
+            :class="{ active: page === key }" :aria-current="page === key ? 'page' : undefined"
+            :id="'nav-' + key" :title="sections[key].name" @click="navigate(key)">
+            <component :is="sections[key].icon" :size="19" />
+            <span>{{ sections[key].name }}</span>
+            <small v-if="key === 'todo' && count" class="nav-count">{{ count }}</small>
+            <small v-if="key === 'drafts' && !access.teacher">{{ drafts.length }}</small>
+          </button>
+        </template>
+      </nav>
+      <footer class="account">
+        <div class="profile"><b>{{ user.name.slice(0, 1) }}</b><span><strong>{{ user.name }}</strong>{{ user.unitName }}</span></div>
+        <p>{{ user.roles.map(r => roles[r]).join(' · ') }}</p>
+        <div>
+          <button id="wechat-account" title="微信与消息" @click="mobileNav = false; wechat = 'settings'"><MessagesSquare :size="16" /><span>微信与消息</span></button>
+        </div>
+        <div>
+          <button id="change-password" title="修改密码" @click="mobileNav = false; emit('password')"><KeyRound :size="16" /><span>修改密码</span></button>
+          <button id="logout" title="退出登录" @click="emit('logout')"><LogOut :size="16" /><span>退出</span></button>
+        </div>
+      </footer>
+    </aside>
+    <div class="workspace">
+      <header class="topbar">
+        <button class="icon-link desktop-only" :aria-label="collapsed ? '展开导航' : '收起导航'" @click="collapsed = !collapsed">
+          <PanelLeftOpen v-if="collapsed" /><PanelLeftClose v-else />
+        </button>
+        <button class="icon-link mobile-only" aria-label="打开导航" @click="mobileNav = true"><Menu /></button>
+        <div class="crumbs">
+          <template v-if="section.group !== '日常办公'"><span>{{ section.group }}</span><ChevronRight :size="15" /></template>
+          <strong>{{ section.name }}</strong>
+        </div>
+        <button id="desk-search" class="desk-search" aria-label="搜索服务、申请或待办" @click="search()">
+          <Search :size="16" /><span>搜索服务、申请或待办</span><kbd>/</kbd>
+        </button>
+        <button class="status" :class="connection" title="重新检查本地服务" :disabled="connection === 'loading'" @click="refresh(); syncDesk()">
+          <i></i>{{ statusText }}<RefreshCw :size="14" :class="{ spin: connection === 'loading' }" />
+        </button>
+        <Notifications v-if="access.business" ref="notifications" :user="user" :pending="desk?.announcements"
+          @open="openNotice" @inbox="openAnnouncement" @refresh="readDesk" @messages="wechat = 'messages'" />
+        <button v-else id="wechat-inbox" class="help" aria-label="业务消息" @click="wechat = 'messages'">
+          <Bell :size="18" /><span>业务消息</span>
+        </button>
+        <button class="help" aria-label="使用说明" @click="help = true"><BadgeHelp :size="18" /><span>使用说明</span></button>
+      </header>
+      <main>
+        <section v-if="page !== 'home'" class="hero">
+          <h1>{{ section.name }}</h1>
+          <p>{{ section.description }}</p>
+        </section>
+        <div v-if="page === 'mine'" class="applications">
+          <button id="mine-claims" :aria-pressed="application === 'claims'" @click="switchApplications('claims')">报账申请</button>
+          <button id="mine-repairs" :aria-pressed="application === 'repairs'" @click="switchApplications('repairs')">报修申请</button>
+          <button id="mine-leaves" :aria-pressed="application === 'leaves'" @click="switchApplications('leaves')">请假申请</button>
+          <button id="mine-venues" :aria-pressed="application === 'venues'" @click="switchApplications('venues')">场馆预约</button>
+        </div>
+        <WorkbenchView v-if="page === 'home' || page === 'todo' || page === 'progress'" :key="page" ref="deskView" :mode="page"
+          :data="desk" :user="user" :services="shortcuts" :loading="loading" :failure="failure"
+          @open="openDeskRow" @service="service" @day="openCalendar" @leave="openLeave" @refresh="readDesk" />
+        <DeskCalendar v-else-if="page === 'calendar'" :key="calendarKey" ref="calendar" :initial-date="calendarTarget.date"
+          :focus-id="calendarTarget.focusId" :create-on-mount="calendarTarget.create" @changed="readDesk" @leave="openLeave" />
+        <AnnouncementsView v-else-if="page === 'announcements'" ref="announcements" :admin="access.admin"
+          :focus-id="focusAnnouncement" @opened="focusAnnouncement = undefined" @changed="readDesk" />
+        <MeetingsView v-else-if="page === 'meetings'" ref="meetings" :admin="access.admin"
+          @booking="openBooking" :focus-id="focusMeeting" @opened="focusMeeting = undefined" @changed="readDesk" />
+        <VenuesView v-else-if="page === 'venues' || (page === 'mine' && application === 'venues')" ref="venues"
+          :key="page" :admin="access.admin" :focus-id="page === 'venues' ? focusBooking : undefined"
+          @opened="focusBooking = undefined" @changed="readDesk" />
+        <LeavesView v-else-if="page === 'leaves' || (page === 'mine' && application === 'leaves')" ref="leaves"
+          :key="page" :user="user" :mine="page === 'mine'" :focus-id="page === 'leaves' ? focusLeave : undefined"
+          @opened="focusLeave = undefined" @changed="readDesk" @day="openCalendar" />
+        <RepairsView v-else-if="page === 'repairs' || (page === 'mine' && application === 'repairs')" ref="repairs"
+          :key="page" :user="user" :mine="page === 'mine'" :focus-id="page === 'repairs' ? focusRepair : undefined"
+          @opened="focusRepair = undefined" @changed="readDesk" @claim="openNotice" @draft="beginDraft({ repairId: $event })" />
+        <Claims v-else-if="page === 'pending' || page === 'processed' || page === 'mine' || page === 'archive'"
+          ref="claims" :key="page" :scope="page" :user="user" :notice-claim="noticeClaim"
+          @opened="noticeClaim = undefined" @decided="notifications?.count(); readDesk()" @resume="beginDraft({ previousId: $event })" />
+        <PoliciesView v-else-if="page === 'policies'" ref="policies" />
+        <BudgetsView v-else-if="page === 'budgets' && mayReview(user)" ref="budgets" />
+        <DirectoryView v-else-if="page === 'users' || page === 'units'" :key="page + userFilter" :page="page" :user="user" :initial-role="userFilter"
+          @configure="importStaff = $event; navigate('approvals')" />
+        <RolesView v-else-if="page === 'roles'" :user="user" @manage="navigate('users', undefined, $event)" @configure="navigate('approvals')" />
+        <ApprovalCenter v-else-if="page === 'approvals' && access.root" ref="approvals" :start-import="importStaff" />
+        <ExpenseForm v-else-if="page === 'expense'" :draft="draft" :allow-drafts="access.business" :teacher="access.teacher"
+          :offline="connection === 'offline'" :rules-ready="rulesReady" @save="save" @reset="draft = null"
+          @offline="connection = 'offline'" @online="connection = 'online'" @retry="refresh" @continue="beginDraft" />
+        <template v-else-if="page === 'drafts'">
+        <ClaimDrafts v-if="access.teacher" ref="cloud" :initial="startDraft" :user="user" @submitted="submitted" />
+        <section v-if="!access.teacher || drafts.length" class="panel">
+          <div class="panel-title"><h2>本地预检草稿 <small>{{ drafts.length }} 条</small></h2>
+            <ElButton v-if="!access.teacher" type="primary" @click="navigate('expense')">新建预检</ElButton>
+          </div>
+          <div v-if="drafts.length === 0" class="empty">
+            <FolderOpen :size="46" :stroke-width="1.4" />
+            <h3>暂无本地草稿</h3>
+            <p>填写报账信息后可保存草稿，方便下次继续预检。</p>
+          </div>
+          <div v-for="item in drafts" :key="item.id" class="list-row">
+            <div><h3>{{ categories[item.category] }}报账　¥ {{ formatAmount(item.amountCents) }}</h3>
+              <p>保存于 {{ new Date(item.updatedAt).toLocaleString('zh-CN', { hour12: false }) }}</p></div>
+            <div class="row-actions">
+              <ElButton @click="navigate('expense', item)">继续编辑</ElButton>
+              <ElButton v-if="access.teacher" @click="cloud?.create({ category: item.category, amountCents: item.amountCents })">转为云草稿</ElButton>
+              <button class="icon-link" title="删除草稿" aria-label="删除草稿" @click="remove(item)"><Trash2 /></button>
+            </div>
+          </div>
+        </section>
+        </template>
+        <RiskCenter v-else-if="page === 'risk' && center" ref="risk" :user="user" :offline="connection === 'offline'"
+          @open="openNotice" @offline="connection = 'offline'" @online="connection = 'online'" @retry="refresh" />
+        <ReceiptPreview v-else-if="page === 'risk'" :offline="connection === 'offline'"
+          @offline="connection = 'offline'" @online="connection = 'online'" @retry="refresh" />
+      </main>
+    </div>
+    <ElDrawer v-model="searchOpen" :title="appsOnly ? '全部应用' : '搜索服务、申请或待办'" size="min(530px, 100%)" destroy-on-close @opened="queryInput?.focus()">
+      <div class="desk-results">
+        <label><Search :size="18" /><input v-model="query" type="search" ref="queryInput" id="desk-query" maxlength="100"
+          :placeholder="appsOnly ? '搜索应用名称或分类' : '输入服务名、单号、标题或待办地点'" /></label>
+        <template v-for="group in matchedApps" :key="group.title">
+          <h3>{{ group.title }}</h3>
+          <div class="app-grid">
+            <button v-for="entry in group.entries" :key="entry.key" :id="'app-' + entry.key" @click="service(entry.key)">
+              <span class="app-tile" :class="entry.tone"><component :is="entry.icon" :size="18" /></span>{{ entry.label }}
+            </button>
+          </div>
+        </template>
+        <template v-if="matchedRows.length">
+          <h3>申请与待办</h3>
+          <button v-for="row in matchedRows" :key="row.key" @click="openDeskRow(row)">
+            <span>{{ row.title }}<small>{{ row.subtitle }}</small></span><ArrowRight :size="15" />
+          </button>
+        </template>
+        <p v-if="!appsOnly && failure" class="error">{{ failure }}</p>
+        <p v-else-if="!matchedApps.length && !matchedRows.length">{{ appsOnly ? '没有匹配的应用' : loading ? '正在搜索…' : '没有匹配的服务、申请或待办' }}</p>
+      </div>
+    </ElDrawer>
+    <WechatDrawer v-if="wechat" :initial="wechat" :root="access.root" @closed="wechat = undefined"
+      @open="openRecord" @unbound="emit('unbound')" />
+    <ElDrawer v-model="help" title="使用说明" size="min(420px, 100%)">
+      <div class="manual">
+        <h3>待办和日程如何同步？</h3>
+        <p>在「我的日程」中添加安排，勾选「加入待办」后可在两端待办中心查看。完成后会从待办移除，日历仍保留记录。个人日程仅本人可见，不占用场馆。</p>
+        <p v-if="access.business">待办中心同步显示报账审批、退回补件、待签到会议和待回执通知。铃铛合计报账未读和行政新提醒。</p>
+        <h3>怎样接收微信提醒？</h3>
+        <p>在微信小程序「我的」中绑定校园账号，再订阅待办或进度提醒。点左侧「微信与消息」可查看授权、关闭推送或解除绑定。未订阅也能查阅业务消息。</p>
+        <template v-if="access.admin || access.business">
+          <h3>怎样办理场馆预约？</h3>
+          <p v-if="access.admin">在「场馆管理」维护地点、容量和每周开放时段。审批通过后即占用，会议可直接占用场馆或关联已批准的预约。取消已关联的预约时，请填写会议替代地点。</p>
+          <p v-else>从「场馆预约」选择场馆和日期，查看空闲时段，填写人数与用途后提交。待审批不锁定场馆，收到退回后可修改重提。</p>
+          <h3>如何办理会议签到？</h3>
+          <p v-if="access.admin">在「会议管理」创建会议，核对参会人和签到时段。签到期间打开会议详情，点击「出示签到码」。可随时导出出勤表。</p>
+          <p v-else>请在签到时段进入微信小程序，打开「会议签到」，扫描现场二维码。签到后可以在会议详情查看签到时间。</p>
+          <h3>如何办理行政通知？</h3>
+          <p v-if="access.admin">在「行政通知」发起通知，核对去重后的收件名单再发布。打开本人发布的通知，可查看阅读和回执时间、催办未回执人员或导出 Excel。</p>
+          <p v-else>打开通知后会记录已读，点击「确认收到」才会回执并移出待办。收到催办时铃铛会再次提示，首次阅读时间保持不变。</p>
+        </template>
+        <template v-if="access.leaves">
+          <h3>请假和销假怎样办理？</h3>
+          <p>教师选择假别和起止时间，提交前检查时间冲突。部门负责人批准后，假期同步到申请人的日程。返岗后从原单申请销假，负责人确认后释放提前返岗的时段。</p>
+        </template>
+        <template v-if="access.repairs">
+          <h3>报修工单怎样办理？</h3>
+          <p>教师上传故障照片和说明，行政派单，维修人员接单检查。收费维修须在使用部门负责人批准报价后施工，增项或调价须重新报批。完工后由报修人验收。</p>
+          <p v-if="access.teacher">收费维修验收后生成报账草稿，从报修详情补交发票等材料。正式提交报账时才占用预算。</p>
+        </template>
+        <template v-if="!access.technician">
+        <h3>怎样预检材料？</h3>
+        <p>选择报账类型，输入不超过两位小数的人民币金额，点击「材料预检」。系统只发送类型和金额给本地服务。</p>
+        <h3>如何办理报账？</h3>
+        <p>经办教师在「报账草稿」或小程序按当前材料清单提交，审批人通过「待我审批」查阅原件并办理。退回时请填写原因，重提时说明补正内容。校领导终审通过后自动归档。</p>
+        <p v-if="access.teacher">在「全部应用」打开「经费报账」可用一句话填单。从「发票扫描」进入，上传后对照原件勾选需填入的字段。请先保存云草稿再换设备。</p>
+        <p v-if="access.teacher">启用预算后，在「报账预检」可以试算项目余额。正式提交时占用额度，退回释放，终审通过转为实际支出。</p>
+        </template>
+        <template v-if="access.business">
+        <h3>如何查看站内通知？</h3>
+        <p>点击顶部铃铛查看行政通知、审批提醒及报账进度。「报账全部已读」仅处理报账消息。打开报账消息会重新核对权限，仍需您审批时可以直接办理。</p>
+        <h3>签收单可以自动识别吗？</h3>
+        <p>财务人员可在报账详情的「智能财务复核」中查看识别结果，逐项对照原件。预警按提交时的单价或行合计口径计算，低于预警阈值也需人工确认。试算只使用示例金额。</p>
+        <template v-if="mayReview(user)">
+          <h3>如何分配和核对经费？</h3>
+          <p>打开「预算管理」，选择年度，填写全校、部门和项目额度以及预警线。确认各部门已分配所需项目后发布。点击「查流水」可按报账单号追溯占用、扣减和释放。</p>
+          <h3>如何纠错？</h3>
+          <p>在「AI 风控中心」筛选并打开风险记录，选择确认、纠正或排除并提交依据。反馈不代替审批，提交后可撤回并保留历史。</p>
+          <h3>如何复核合同？</h3>
+          <p>在待审单据的「合同风险复核」中，点击原文摘录对照合同页面，逐项记录结论。完成全部合同复核后再单独审批。材料不清楚时可说明原因并退回。</p>
+        </template>
+        <h3>草稿保存在何处？</h3>
+        <p v-if="access.teacher">「保存云草稿」会将表单和附件同步到本人账号，其他设备刷新草稿箱后即可续填。同一份草稿请勿两端同时编辑。</p>
+        <p>「保存本地草稿」只保存预检类型和金额。请勿在共用设备上留存真实信息。</p>
+        </template>
+        <template v-if="access.root">
+          <h3>如何批量新增教职工并指定审批人？</h3>
+          <p>在「审批配置中心」下载 Excel 模板，按部门编码填写人员信息，预检通过后确认导入。按部门配置审批人，用临时代理安排短期代办，用在途交接更换原单负责人。</p>
+          <h3>如何恢复风控规则？</h3>
+          <p>在「AI 风控中心」选择历史版本，核对并载入参数，填写变更原因后发布。新版本适用于新提交与退回重提的单据。</p>
+        </template>
+        <h3>服务离线怎么办？</h3>
+        <p>启动本地 Java 服务后，点击顶部服务状态重新连接，再刷新业务列表。</p>
+      </div>
+    </ElDrawer>
+  </div>
+</template>

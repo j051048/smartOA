@@ -1,0 +1,5 @@
+-r requirements.txt
+pytest>=9,<10
+httpx>=0.27.2,<0.29
+# Only used by the separate Paddle adapter's tests with a fake engine.
+Pillow>=12.1.1,<13

@@ -1,0 +1,112 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { scanConflict, scanPatch, scanPlan } from '../../shared/scan-fill.ts'
+import { checkSubmission, draftPayload } from '../src/claim-drafts.ts'
+import { toCents } from '../src/reimbursement.ts'
+
+const form = { amount: '500', title: '手写标题', description: '手写事由' }
+const invoice = {
+  id: 2, taskId: 20, version: 1, code: '', state: 'ready', name: '发票.pdf', pages: 2,
+  voucher: { kind: 'invoice', totalCents: 9999 }, contract: null,
+  scan: [
+    { field: 'amountCents', value: '9999', page: 2, text: '价税合计 99.99' },
+    { field: 'title', value: '白板费用报账', page: 1, text: '白板' },
+    { field: 'description', value: '报销白板费用', page: 1, text: '白板' },
+  ],
+}
+const contract = {
+  id: 3, taskId: 30, version: 0, code: 'contract', state: 'ready', name: '合同.jpg', pages: 1,
+  contract: { partyA: '示范学校', partyB: '教学公司', amountCents: 999999 }, voucher: null,
+  scan: [
+    { field: 'project', value: '教室改造', page: 1, text: '项目：教室改造' },
+    { field: 'partyA', value: '示范学校', page: 1, text: '甲方：示范学校' },
+    { field: 'partyB', value: '教学公司', page: 1, text: '乙方：教学公司' },
+  ],
+}
+const report = { ruleVersion: 1, riskVersion: 3, items: [invoice, contract] }
+const plan = scanPlan(report, form)
+const apply = (...ids) => scanPatch(plan, ids, true)
+
+test('只有采购角色的合同沿用原角色，不推定甲乙方', () => {
+  const roles = { ...contract, contract: { partyA: null, partyB: null }, scan: [
+    { field: 'buyer', value: '示范学校', page: 1, text: '采购人：示范学校' },
+    { field: 'seller', value: '教学公司', page: 1, text: '供应商：教学公司' },
+  ] }
+  const candidates = scanPlan({ ...report, items: [roles] }, form)
+  assert.deepEqual(scanPatch(candidates, ['3-buyer', '3-seller'], true),
+    { description: '手写事由\n采购方：示范学校\n供应方：教学公司' })
+})
+
+test('逐字段显示原值、元金额、材料和页码，未确认、空选、陌生字段都不写表单', () => {
+  const amount = plan.rows[0]
+  assert.equal(amount.current, '500')
+  assert.equal(amount.value, '99.99')
+  assert.deepEqual(amount.sources, [{ attachmentId: 2, taskId: 20, name: '发票.pdf', page: 2, text: '价税合计 99.99' }])
+  assert.deepEqual(scanPatch(plan, [amount.id], false), {})
+  assert.deepEqual(apply(), {})
+  assert.deepEqual(apply('2-amountCents', '3-projectCode'), {})
+  assert.deepEqual(apply('2-amountCents', '2-description'), { amount: '99.99', description: '报销白板费用' })
+  assert.deepEqual(apply('2-title'), { title: '白板费用报账' })
+  assert.deepEqual(apply('3-project'), { title: '教室改造' })
+  assert.match(scanConflict(plan, ['3-project', '2-title']), /只能选一项/)
+})
+
+test('甲乙方独立追加到手填或已采纳事由，保留原文和换行，不重复、不截断', () => {
+  assert.deepEqual(apply('3-partyB'), { description: '手写事由\n乙方：教学公司' })
+  assert.deepEqual(apply('3-partyB', '3-partyA', '2-description'), { description: '报销白板费用\n甲方：示范学校\n乙方：教学公司' })
+  const next = scanPlan(report, { ...form, description: '原事由\n甲方：示范学校' })
+  assert.deepEqual(scanPatch(next, ['3-partyA', '3-partyB'], true), { description: '原事由\n甲方：示范学校\n乙方：教学公司' })
+  assert.deepEqual(scanPatch(next, ['2-description', '3-partyA'], true), { description: '报销白板费用\n甲方：示范学校' })
+  const long = scanPlan(report, { ...form, description: '字'.repeat(999) })
+  assert.match(scanConflict(long, ['3-partyB']), /1000/)
+  assert.deepEqual(scanPatch(long, ['3-partyB'], true), {})
+})
+
+test('报修批复金额锁定，金额按分精确校验，错类、异常来源和合同金额禁止写入', () => {
+  const repair = scanPlan(report, { ...form, repairId: 5 })
+  assert.match(repair.rows[0].disabled, /锁定/)
+  assert.deepEqual(scanPatch(repair, ['2-amountCents'], true), {})
+  assert.deepEqual(scanPatch(repair, ['2-title'], true), { title: '白板费用报账' })
+  const single = (changes, scan = invoice.scan) => scanPlan({ ...report, items: [{ ...invoice, ...changes, scan }] }, form)
+  for (const bad of ['0', '009', '-100', '10.1', '1e4', '100000000000', '9998']) {
+    assert.equal(single({}, [{ ...invoice.scan[0], value: bad }]).rows.length, 0)
+  }
+  for (const change of [{ state: 'failed' }, { code: 'receipt' }, { code: 'contract' }, { taskId: 0 },
+    { voucher: { kind: 'receipt', totalCents: 9999 } }, contract]) assert.equal(single(change).rows.length, 0)
+  for (const change of [{ page: 3 }, { field: 'projectCode' }, { text: '' }])
+    assert.equal(single({}, [{ ...invoice.scan[0], ...change }]).rows.length, 0)
+  const corrected = single({}, [{ ...invoice.scan[0], page: null, text: '经办人修正' }])
+  assert.deepEqual(scanPatch(corrected, ['2-amountCents'], true), { amount: '99.99' })
+})
+
+test('多发票和多合同不混选，凭证切换、换件、修正、手改及规则变更均作废旧确认', () => {
+  const multiple = scanPlan({ ...report, items: [...report.items, { ...invoice, id: 4 }, { ...contract, id: 5 }] }, form)
+  assert.equal(multiple.notices.length, 2)
+  assert.deepEqual(scanPatch(multiple, ['4-amountCents', '5-project'], true), { amount: '99.99', title: '教室改造' })
+  assert.match(scanConflict(multiple, ['2-title', '4-amountCents']), /同一张/)
+  assert.match(scanConflict(multiple, ['3-partyA', '5-partyB']), /同一份/)
+  assert.deepEqual(scanPatch(multiple, ['2-amountCents', '4-amountCents'], true), {})
+  assert.equal(scanPlan({ ...report, items: [invoice, { ...contract, state: 'running' }] }, form).rows.length, 0)
+  for (const change of [{ code: 'voucher' }, { id: 42 }, { taskId: 45 }, { version: 2 }, { scan: invoice.scan.slice(1) }])
+    assert.notEqual(scanPlan({ ...report, items: [{ ...invoice, ...change }, contract] }, form).key, plan.key)
+  assert.notEqual(scanPlan({ ...report, ruleVersion: 2 }, form).key, plan.key)
+  assert.notEqual(scanPlan({ ...report, riskVersion: 4 }, form).key, plan.key)
+  for (const change of [{ title: '' }, { amount: '500.00' }, { description: '修改' }, { repairId: 2 }])
+    assert.notEqual(scanPlan(report, { ...form, ...change }).key, plan.key)
+  assert.equal(scanPlan(structuredClone(report), { ...form }).key, plan.key)
+})
+
+test('采纳内容沿用原草稿和提交前的正式材料清单，不将建议或临时分类直接提交', () => {
+  const patch = apply('2-amountCents', '3-project', '3-partyB')
+  const draft = { ...form, ...patch, category: 'procurement', amountCents: toCents(patch.amount), ruleVersion: 9,
+    attachments: [{ ...invoice, code: 'invoice' }, contract] }
+  const rule = { category: draft.category, ruleVersion: 9, amountCents: draft.amountCents, requirements: [
+    { code: 'voucher', min: 1, max: 1 }, { code: 'contract', min: 1, max: 1 },
+  ] }
+  assert.match(checkSubmission(draft, rule, { required: false }), /选择类型/)
+  draft.attachments[0].code = 'voucher'
+  assert.equal(checkSubmission(draft, rule, { required: false }), '')
+  const payload = JSON.parse(JSON.stringify(draftPayload(draft)))
+  assert.deepEqual(payload, { title: '教室改造', description: '手写事由\n乙方：教学公司', category: 'procurement',
+    amountCents: 9999, materialCodes: ['voucher', 'contract'], attachmentIds: [2, 3], ruleVersion: 9 })
+})

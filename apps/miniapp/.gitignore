@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.env*
+*.local
+*.tsbuildinfo
+*.log
+project.private.config.json

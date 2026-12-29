@@ -1,0 +1,82 @@
+[
+  {
+    "name": "ruoyi-vue-pro",
+    "source": "https://github.com/YunaiV/ruoyi-vue-pro",
+    "revision": "c74c888a255c08a0ba0a38ae0901ea58ea216a92",
+    "license": "MIT",
+    "sourceDirs": [
+      "LICENSE",
+      "README.md",
+      "lombok.config",
+      "pom.xml",
+      "yudao-server/pom.xml",
+      "yudao-server/src/main/java",
+      "yudao-dependencies",
+      "yudao-framework",
+      "yudao-module-infra",
+      "yudao-module-system",
+      "sql/mysql/ruoyi-vue-pro.sql",
+      "sql/mysql/quartz.sql",
+      "yudao-module-oa/src/main/java",
+      "yudao-module-oa/src/main/resources/bpm",
+      "yudao-module-oa/pom.xml"
+    ],
+    "cache": "backend",
+    "count": 2748,
+    "digest": "ed88efec06bd7564e4622b9832258cd0d6fa8ec4eb5f8ba4688e0a155d7b7d5e"
+  },
+  {
+    "name": "yudao-ui-admin-vue3",
+    "source": "https://github.com/yudaocode/yudao-ui-admin-vue3",
+    "revision": "a243115bd9aecf0154d7ef3cd6263b99e9f00d33",
+    "license": "MIT",
+    "sourceDirs": [
+      "LICENSE",
+      "README.md",
+      "package.json",
+      "src/api/oa",
+      "src/api/system",
+      "src/api/infra",
+      "src/api/bpm",
+      "src/views/oa",
+      "src/views/bpm/task",
+      "src/views/system",
+      "src/views/infra",
+      "src/components",
+      "src/store",
+      "src/directives",
+      "src/utils",
+      "src/layout",
+      "src/router"
+    ],
+    "cache": "web",
+    "count": 711,
+    "digest": "0d18b845c69f26339ccd7a4bbe59e7e833a57c51e45c4d9dbbe751abbc846520"
+  },
+  {
+    "name": "yudao-ui-admin-uniapp",
+    "source": "https://github.com/yudaocode/yudao-ui-admin-uniapp",
+    "revision": "8ba82b3615d7f0cc05ba04d527c9b4bc613d4418",
+    "license": "MIT",
+    "sourceDirs": [
+      "LICENSE",
+      "README.md",
+      "package.json",
+      "src/api/oa",
+      "src/api/system",
+      "src/api/infra",
+      "src/api/bpm",
+      "src/pages-oa",
+      "src/pages-bpm",
+      "src/pages-system",
+      "src/pages-infra",
+      "src/components",
+      "src/http",
+      "src/store",
+      "src/utils"
+    ],
+    "cache": "miniapp",
+    "count": 647,
+    "digest": "9612d94354e28341c3cbe3eb073e0fff291868708cfac39b1c01b2c44dfaf7ae"
+  }
+]

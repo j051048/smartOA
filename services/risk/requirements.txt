@@ -1,0 +1,4 @@
+# Python >= 3.11. Keep this environment independent from Paddle.
+fastapi>=0.109.0,<1
+pydantic>=2.12.5,<3
+uvicorn>=0.40,<1

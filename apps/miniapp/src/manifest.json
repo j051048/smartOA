@@ -1,0 +1,15 @@
+{
+  "name": "校园智慧办公",
+  "appid": "",
+  "description": "教职工移动工作台",
+  "versionName": "0.1.0",
+  "versionCode": "10",
+  "transformPx": false,
+  "vueVersion": "3",
+  "mp-weixin": {
+    "appid": "",
+    "usingComponents": true,
+    "setting": { "es6": true, "minified": true }
+  },
+  "uniStatistics": { "enable": false }
+}

@@ -1,0 +1,72 @@
+-- Recurring hours and booking intervals are Beijing local time. Metadata timestamps use UTC.
+CREATE TABLE IF NOT EXISTS campus_venue (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    school_id BIGINT UNSIGNED NOT NULL,
+    creator_id BIGINT UNSIGNED NOT NULL,
+    request_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    request_hash BINARY(32) NOT NULL,
+    version_no INT UNSIGNED NOT NULL DEFAULT 1,
+    name VARCHAR(60) NOT NULL,
+    location VARCHAR(100) NOT NULL,
+    capacity INT UNSIGNED NOT NULL,
+    note VARCHAR(500) NOT NULL,
+    enabled BOOLEAN NOT NULL,
+    hours_json JSON NOT NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    UNIQUE KEY uq_venue (school_id,id),
+    UNIQUE KEY uq_venue_name (school_id,name),
+    UNIQUE KEY uq_venue_request (school_id,creator_id,request_id),
+    FOREIGN KEY (school_id,creator_id) REFERENCES campus_user(school_id,id),
+    CHECK (capacity BETWEEN 1 AND 10000)
+) ENGINE=InnoDB;
+
+-- Approved rows are the single source of occupancy for both applications and hosted meetings.
+CREATE TABLE IF NOT EXISTS campus_booking (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    school_id BIGINT UNSIGNED NOT NULL,
+    booking_no VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    owner_id BIGINT UNSIGNED NOT NULL,
+    applicant VARCHAR(60) NOT NULL,
+    unit_name VARCHAR(80) NOT NULL,
+    request_id VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    request_hash BINARY(32) NOT NULL,
+    version_no INT UNSIGNED NOT NULL DEFAULT 1,
+    venue_id BIGINT UNSIGNED NOT NULL,
+    venue_name VARCHAR(60) NOT NULL,
+    location VARCHAR(100) NOT NULL,
+    start_at DATETIME NOT NULL,
+    end_at DATETIME NOT NULL,
+    people INT UNSIGNED NOT NULL,
+    purpose VARCHAR(300) NOT NULL,
+    state ENUM('pending','returned','approved','cancelled') NOT NULL,
+    meeting_id BIGINT UNSIGNED,
+    direct BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    UNIQUE KEY uq_booking (school_id,id),
+    UNIQUE KEY uq_booking_no (school_id,booking_no),
+    UNIQUE KEY uq_booking_request (school_id,owner_id,request_id),
+    UNIQUE KEY uq_booking_meeting (school_id,meeting_id),
+    KEY ix_booking_overlap (school_id,venue_id,state,start_at,end_at),
+    KEY ix_booking_owner (school_id,owner_id,id),
+    FOREIGN KEY (school_id,owner_id) REFERENCES campus_user(school_id,id),
+    FOREIGN KEY (school_id,venue_id) REFERENCES campus_venue(school_id,id),
+    FOREIGN KEY (school_id,meeting_id) REFERENCES campus_meeting(school_id,id),
+    CHECK (start_at < end_at AND people BETWEEN 1 AND 10000),
+    CHECK (direct=0 OR meeting_id IS NOT NULL)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS campus_booking_event (
+    school_id BIGINT UNSIGNED NOT NULL,
+    booking_id BIGINT UNSIGNED NOT NULL,
+    version_no INT UNSIGNED NOT NULL,
+    event_action ENUM('create','approve','return','resubmit','cancel','link') NOT NULL,
+    actor_id BIGINT UNSIGNED NOT NULL,
+    actor_name VARCHAR(60) NOT NULL,
+    note VARCHAR(300) NOT NULL,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (school_id,booking_id,version_no),
+    FOREIGN KEY (school_id,booking_id) REFERENCES campus_booking(school_id,id),
+    FOREIGN KEY (school_id,actor_id) REFERENCES campus_user(school_id,id)
+) ENGINE=InnoDB;

@@ -1,0 +1,92 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import { formatCents } from '@/domain'
+import { statusText } from '@/office'
+import { openDetail, openRepair, openSchedule, openLeave, viewAnnouncement, viewMeeting, openBooking } from '@/routing'
+import { bookingStates } from '@/venues'
+import { attendanceLabel } from '@/meetings'
+import { receiptStatus } from '@/announcements'
+import { leaveLabel, rangeLabel } from '@/leaves'
+import { repairStates } from '@/repairs'
+import type { Entry } from '@/workbench'
+
+const props = defineProps<{ row: Entry }>()
+const content = computed(() => {
+  const row = props.row
+  if (row.kind === 'booking') return {
+    icon: 'calendar', label: bookingStates[row.item.state], caption: rangeLabel(row.item),
+  }
+  if (row.kind === 'meeting') return {
+    icon: 'meet', label: attendanceLabel(row.item),
+    caption: row.item.start.slice(5).replace('T', ' ') + ' · ' + row.item.place,
+  }
+  if (row.kind === 'announcement') return {
+    icon: 'notice', label: receiptStatus(row.item),
+    caption: (row.item.remindCount ? '催办 ' + row.item.remindCount + ' 次' : row.item.readAt ? '已读' : '未读') + ' · ' + row.item.due + ' 截止',
+  }
+  if (row.kind === 'leave') return { icon: 'clock', label: leaveLabel(row.item), caption: rangeLabel(row.item) }
+  if (row.kind === 'repair') return {
+    icon: 'repair', label: (row.item.overdue ? '超时 · ' : '') + repairStates[row.item.state],
+    caption: row.item.no + ' · ' + row.item.place,
+  }
+  if (row.kind === 'schedule') return {
+    icon: 'calendar', label: '个人日程', caption: row.item.date.slice(5) + ' ' + row.item.start + '–' + row.item.end + (row.item.place ? ' · ' + row.item.place : ''),
+  }
+  return {
+    icon: row.kind === 'rejected' ? 'reset' : row.kind === 'pending' ? 'todo' : 'bill',
+    label: row.kind === 'pending' ? '待审批' : statusText(row.item),
+    caption: (row.kind === 'pending' ? row.item.submitterName : row.item.claimNo) + ' · ¥' + formatCents(row.item.amountCents),
+  }
+})
+function open() {
+  const row = props.row
+  if (row.kind === 'schedule') openSchedule(row.item.date, row.item.id)
+  else if (row.kind === 'booking') openBooking(row.item.id)
+  else if (row.kind === 'announcement') viewAnnouncement(row.item.id)
+  else if (row.kind === 'meeting') viewMeeting(row.item.id)
+  else if (row.kind === 'leave') openLeave(row.item.id)
+  else if (row.kind === 'repair') openRepair(row.item.id)
+  else openDetail(row.item.id)
+}
+</script>
+
+<template>
+  <button class="desk-entry row" :class="[row.kind, row.kind === 'meeting' ? row.item.phase : row.kind === 'announcement' ? (row.item.overdue ? 'overdue' : '') : row.item.state]"
+    :data-meeting-id="row.kind === 'meeting' ? row.item.id : undefined"
+    :data-booking-id="row.kind === 'booking' ? row.item.id : undefined"
+    :data-announcement-id="row.kind === 'announcement' ? row.item.id : undefined"
+    :data-claim-id="row.kind === 'pending' || row.kind === 'rejected' || row.kind === 'mine' ? row.item.id : undefined"
+    :data-leave-id="row.kind === 'leave' ? row.item.id : undefined"
+    :data-repair-id="row.kind === 'repair' ? row.item.id : undefined"
+    :data-schedule-id="row.kind === 'schedule' ? row.item.id : undefined" hover-class="pressed" @tap="open">
+    <view class="symbol"><image :src="row.kind === 'repair' ? '/static/repair.png' : '/static/desk-' + content.icon + '.png'" /></view>
+    <view class="info">
+      <view v-if="row.kind === 'booking'" class="name">{{ row.item.mine ? '场馆预约' : row.item.applicant }} · {{ row.item.venueName }}</view>
+      <view v-else class="name">{{ row.kind === 'leave' ? (row.item.mine ? '我的请假' : row.item.applicant) + ' · ' + row.item.kind : row.item.title }}</view>
+      <view class="caption">{{ content.caption }}</view>
+    </view>
+    <text class="badge">{{ content.label }}</text>
+    <view class="chevron" />
+  </button>
+</template>
+<style scoped>
+.desk-entry { text-align: left; width: 100%; padding: 21rpx 0; border-top: 1px solid var(--line); border-radius: 0; }
+.symbol { display: flex; align-items: center; justify-content: center; width: 70rpx; height: 70rpx; border-radius: 22rpx; background: var(--mist); flex-shrink: 0; }
+.symbol image { width: 39rpx; height: 39rpx; }
+.info { margin: 0 14rpx; flex: 1; min-width: 0; }
+.name, .caption { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.name { font-size: 27rpx; font-weight: 600; }
+.caption { margin-top: 3rpx; font-size: 23rpx; color: var(--muted); }
+.badge { font-size: 22rpx; font-weight: 500; background: #e8f1ff; color: #265cb5; padding: 4rpx 10rpx; border-radius: 10rpx; }
+.rejected .badge, .rejected .symbol { background: #fff0df; color: #a44619; }
+.announcement .symbol, .announcement.overdue .badge { background: #fff0ea; color: #ad412a; }
+.meeting .symbol, .meeting .badge { background: #f0ecff; color: #6548b1; }
+.booking .symbol, .booking .badge { background: #ddf5f4; color: #16616b; }
+.booking.returned .badge { background: #fff0df; color: #98490d; }
+.repair .symbol, .repair .badge { color: #16616b; background: #ddf5f4; }
+.leave .symbol { background: #f0ecff; }
+.leave.returned .badge { background: #fff0df; color: #98490d; }
+.leave.approved .badge, .leave.closed .badge { background: var(--mist); color: var(--brand); }
+.schedule .symbol, .schedule .badge, .archived .badge { background: var(--mist); color: var(--brand); }
+.chevron { width: 12rpx; height: 12rpx; margin-left: 13rpx; margin-right: 4rpx; border-width: 2rpx 2rpx 0 0; color: #91a29f; }
+</style>
