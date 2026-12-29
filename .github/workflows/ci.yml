@@ -114,14 +114,14 @@ jobs:
       matrix:
         domain:
           - functional
-          - boundary
-          - contract
+          - api-integration
+          - performance-reliability
           - security
-          - performance
-          - compatibility
-          - resilience
-          - accessibility
-          - integration
+          - test-automation
+          - compatibility-specialized
+          - data-database
+          - continuous-testing
+          - ai-testing
     steps:
       - uses: actions/checkout@v4
       - name: Set up Node 24
@@ -129,7 +129,7 @@ jobs:
         with:
           node-version: "24"
       - name: Run ${{ matrix.domain }} QA domain
-        run: node --experimental-strip-types --test qa/tests/${{ matrix.domain }}.test.mjs
+        run: node --experimental-strip-types qa/run-all.mjs --domain ${{ matrix.domain }}
 
   sources:
     name: Dependency source snapshot
@@ -143,3 +143,26 @@ jobs:
           python-version: "3.13"
       - name: Verify vendor digests and license files
         run: python scripts/check-sources.py
+
+  quality-gate:
+    name: QA - Quality gate
+    if: always()
+    needs: [backend, web, miniapp, services, qa, sources]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every upstream quality job to pass
+        env:
+          BACKEND: ${{ needs.backend.result }}
+          WEB: ${{ needs.web.result }}
+          MINIAPP: ${{ needs.miniapp.result }}
+          SERVICES: ${{ needs.services.result }}
+          QA: ${{ needs.qa.result }}
+          SOURCES: ${{ needs.sources.result }}
+        run: |
+          for result in "$BACKEND" "$WEB" "$MINIAPP" "$SERVICES" "$QA" "$SOURCES"; do
+            if [ "$result" != "success" ]; then
+              echo "Quality gate failed: upstream job result was $result"
+              exit 1
+            fi
+          done

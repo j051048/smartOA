@@ -1,0 +1,510 @@
+{
+  "schema": "qa-ai-golden-v1",
+  "fixture_version": 1,
+  "component": "services.paddle_ocr.engine.normalize_result",
+  "mode": "local-deterministic",
+  "safety_boundary": "非法置信度、坐标、长度或结构一律拒绝；空白文本跳过但保留原始索引，用于可追溯证据。",
+  "cases": [
+    {
+      "id": "ocr-valid-invoice-with-blank",
+      "description": "合法发票双行识别，空白文本被跳过但原始块索引保留，几何坐标转为数值证据",
+      "input": {
+        "page": 1,
+        "width": 1200,
+        "height": 1600,
+        "result": {
+          "rec_texts": [
+            "增值税普通发票",
+            "   ",
+            "税额 69.88"
+          ],
+          "rec_scores": [
+            0.99,
+            0.5,
+            0.98
+          ],
+          "rec_polys": [
+            [
+              [
+                10.0,
+                10.0
+              ],
+              [
+                400.0,
+                10.0
+              ],
+              [
+                400.0,
+                60.0
+              ],
+              [
+                10.0,
+                60.0
+              ]
+            ],
+            [
+              [
+                0.0,
+                0.0
+              ],
+              [
+                1.0,
+                0.0
+              ],
+              [
+                1.0,
+                1.0
+              ],
+              [
+                0.0,
+                1.0
+              ]
+            ],
+            [
+              [
+                20.0,
+                100.0
+              ],
+              [
+                300.0,
+                100.0
+              ],
+              [
+                300.0,
+                150.0
+              ],
+              [
+                20.0,
+                150.0
+              ]
+            ]
+          ]
+        }
+      },
+      "expected": {
+        "result": {
+          "page": 1,
+          "width": 1200,
+          "height": 1600,
+          "blocks": [
+            {
+              "id": "p1-b1",
+              "text": "增值税普通发票",
+              "score": 0.99,
+              "polygon": [
+                [
+                  10.0,
+                  10.0
+                ],
+                [
+                  400.0,
+                  10.0
+                ],
+                [
+                  400.0,
+                  60.0
+                ],
+                [
+                  10.0,
+                  60.0
+                ]
+              ]
+            },
+            {
+              "id": "p1-b3",
+              "text": "税额 69.88",
+              "score": 0.98,
+              "polygon": [
+                [
+                  20.0,
+                  100.0
+                ],
+                [
+                  300.0,
+                  100.0
+                ],
+                [
+                  300.0,
+                  150.0
+                ],
+                [
+                  20.0,
+                  150.0
+                ]
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "ocr-valid-confidence-endpoints",
+      "description": "置信度 0 与 1 为合法闭区间边界，多页页码透传",
+      "input": {
+        "page": 2,
+        "width": 320,
+        "height": 200,
+        "result": {
+          "rec_texts": [
+            "金额 0.01",
+            "合计 100.00"
+          ],
+          "rec_scores": [
+            0,
+            1
+          ],
+          "rec_polys": [
+            [
+              [
+                2.0,
+                3.0
+              ],
+              [
+                90.0,
+                3.0
+              ],
+              [
+                90.0,
+                20.0
+              ],
+              [
+                2.0,
+                20.0
+              ]
+            ],
+            [
+              [
+                2.0,
+                30.0
+              ],
+              [
+                120.0,
+                30.0
+              ],
+              [
+                120.0,
+                50.0
+              ],
+              [
+                2.0,
+                50.0
+              ]
+            ]
+          ]
+        }
+      },
+      "expected": {
+        "result": {
+          "page": 2,
+          "width": 320,
+          "height": 200,
+          "blocks": [
+            {
+              "id": "p2-b1",
+              "text": "金额 0.01",
+              "score": 0.0,
+              "polygon": [
+                [
+                  2.0,
+                  3.0
+                ],
+                [
+                  90.0,
+                  3.0
+                ],
+                [
+                  90.0,
+                  20.0
+                ],
+                [
+                  2.0,
+                  20.0
+                ]
+              ]
+            },
+            {
+              "id": "p2-b2",
+              "text": "合计 100.00",
+              "score": 1.0,
+              "polygon": [
+                [
+                  2.0,
+                  30.0
+                ],
+                [
+                  120.0,
+                  30.0
+                ],
+                [
+                  120.0,
+                  50.0
+                ],
+                [
+                  2.0,
+                  50.0
+                ]
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "ocr-reject-count-mismatch",
+      "description": "文本、分数、多边形数量不一致必须整体拒绝",
+      "input": {
+        "page": 1,
+        "width": 100,
+        "height": 100,
+        "result": {
+          "rec_texts": [
+            "合计",
+            "税额"
+          ],
+          "rec_scores": [
+            0.9,
+            0.9
+          ],
+          "rec_polys": [
+            [
+              [
+                2.0,
+                3.0
+              ],
+              [
+                90.0,
+                3.0
+              ],
+              [
+                90.0,
+                20.0
+              ],
+              [
+                2.0,
+                20.0
+              ]
+            ]
+          ]
+        }
+      },
+      "expected": {
+        "error": "inconsistent OCR output"
+      }
+    },
+    {
+      "id": "ocr-reject-boolean-score",
+      "description": "布尔值不能伪装成 OCR 置信度数值",
+      "input": {
+        "page": 1,
+        "width": 100,
+        "height": 100,
+        "result": {
+          "rec_texts": [
+            "合计"
+          ],
+          "rec_scores": [
+            true
+          ],
+          "rec_polys": [
+            [
+              [
+                2.0,
+                3.0
+              ],
+              [
+                90.0,
+                3.0
+              ],
+              [
+                90.0,
+                20.0
+              ],
+              [
+                2.0,
+                20.0
+              ]
+            ]
+          ]
+        }
+      },
+      "expected": {
+        "error": "invalid OCR numeric evidence"
+      }
+    },
+    {
+      "id": "ocr-reject-score-out-of-range",
+      "description": "置信度超过 1 必须拒绝，不能进入风控证据链",
+      "input": {
+        "page": 1,
+        "width": 100,
+        "height": 100,
+        "result": {
+          "rec_texts": [
+            "合计"
+          ],
+          "rec_scores": [
+            1.01
+          ],
+          "rec_polys": [
+            [
+              [
+                2.0,
+                3.0
+              ],
+              [
+                90.0,
+                3.0
+              ],
+              [
+                90.0,
+                20.0
+              ],
+              [
+                2.0,
+                20.0
+              ]
+            ]
+          ]
+        }
+      },
+      "expected": {
+        "error": "invalid OCR score"
+      }
+    },
+    {
+      "id": "ocr-reject-coordinate-outside-image",
+      "description": "多边形坐标越出输入图像边界必须拒绝",
+      "input": {
+        "page": 1,
+        "width": 100,
+        "height": 100,
+        "result": {
+          "rec_texts": [
+            "合计"
+          ],
+          "rec_scores": [
+            0.9
+          ],
+          "rec_polys": [
+            [
+              [
+                0.0,
+                0.0
+              ],
+              [
+                101.0,
+                0.0
+              ],
+              [
+                101.0,
+                10.0
+              ],
+              [
+                0.0,
+                10.0
+              ]
+            ]
+          ]
+        }
+      },
+      "expected": {
+        "error": "OCR coordinates outside input image"
+      }
+    },
+    {
+      "id": "ocr-reject-degenerate-polygon",
+      "description": "零面积多边形不能作为可定位证据",
+      "input": {
+        "page": 1,
+        "width": 100,
+        "height": 100,
+        "result": {
+          "rec_texts": [
+            "合计"
+          ],
+          "rec_scores": [
+            0.9
+          ],
+          "rec_polys": [
+            [
+              [
+                0.0,
+                0.0
+              ],
+              [
+                0.0,
+                0.0
+              ],
+              [
+                0.0,
+                0.0
+              ],
+              [
+                0.0,
+                0.0
+              ]
+            ]
+          ]
+        }
+      },
+      "expected": {
+        "error": "empty OCR geometry"
+      }
+    },
+    {
+      "id": "ocr-reject-oversized-text",
+      "description": "超过 2000 字的单块文本必须拒绝，避免证据膨胀",
+      "input": {
+        "page": 1,
+        "width": 100,
+        "height": 100,
+        "result": {
+          "rec_texts": [
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          ],
+          "rec_scores": [
+            0.9
+          ],
+          "rec_polys": [
+            [
+              [
+                2.0,
+                3.0
+              ],
+              [
+                90.0,
+                3.0
+              ],
+              [
+                90.0,
+                20.0
+              ],
+              [
+                2.0,
+                20.0
+              ]
+            ]
+          ]
+        }
+      },
+      "expected": {
+        "error": "invalid OCR text"
+      }
+    },
+    {
+      "id": "ocr-reject-missing-fields",
+      "description": "缺少必填识别字段的输出按非法引擎结果拒绝",
+      "input": {
+        "page": 1,
+        "width": 100,
+        "height": 100,
+        "result": {
+          "rec_texts": []
+        }
+      },
+      "expected": {
+        "error": "invalid OCR output"
+      }
+    }
+  ]
+}
