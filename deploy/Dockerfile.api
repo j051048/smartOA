@@ -1,0 +1,46 @@
+# syntax=docker/dockerfile:1
+# Campus Office API (Spring Boot 4 / Java 25) + risk FastAPI + local PaddleOCR worker in one image.
+# The Java workers call 127.0.0.1:8010 (risk) and spawn .local/ocr-venv/Scripts/python.exe,
+# so both live in this same container.
+
+FROM maven:3.9-eclipse-temurin-25 AS build
+WORKDIR /src
+COPY apps/api/pom.xml apps/api/pom.xml
+COPY infra/mysql/init infra/mysql/init
+COPY apps/api/src apps/api/src
+RUN cd apps/api && mvn -B -ntp -DskipTests package
+
+FROM python:3.11-slim
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libgl1 libglib2.0-0 libgomp1 libgcc-s1 ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=eclipse-temurin:25-jre /opt/java/openjdk /opt/java/openjdk
+ENV JAVA_HOME=/opt/java/openjdk
+ENV PATH=/opt/java/openjdk/bin:$PATH
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PADDLE_PDX_MODEL_SOURCE=BOS \
+    PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK=True
+
+WORKDIR /app
+COPY services /app/services
+COPY scripts /app/scripts
+COPY deploy/entrypoint-api.sh /app/entrypoint-api.sh
+COPY --from=build /src/apps/api/target/campus-api.jar /app/campus-api.jar
+
+# PaddleOCR + FastAPI + PDFium (linux x86_64 / py3.11, hash-pinned lock).
+RUN pip install --no-cache-dir --require-hashes -r /app/services/paddle_ocr/requirements.lock
+
+# Pinned OCR models -> .local/ocr-runtime/official_models (what recognize.py expects).
+RUN python -B scripts/prepare-ocr.py \
+    && mkdir -p .local/ocr-runtime \
+    && mv .local/ocr-models/official_models .local/ocr-runtime/official_models \
+    && rm -rf .local/ocr-models
+
+# LocalDocumentProcess hardcodes .local/ocr-venv/Scripts/python.exe (Windows layout).
+RUN mkdir -p /app/.local/ocr-venv/Scripts \
+    && printf '#!/bin/sh\nexec /usr/local/bin/python3 "$@"\n' > /app/.local/ocr-venv/Scripts/python.exe \
+    && chmod +x /app/.local/ocr-venv/Scripts/python.exe /app/entrypoint-api.sh
+
+EXPOSE 8080
+ENTRYPOINT ["/app/entrypoint-api.sh"]

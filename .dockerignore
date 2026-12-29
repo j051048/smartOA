@@ -1,0 +1,10 @@
+.git
+.local
+output
+outputs
+qa
+vendor
+node_modules
+apps/web/node_modules
+apps/miniapp/node_modules
+*.log
