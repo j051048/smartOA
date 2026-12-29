@@ -6,12 +6,13 @@ let browser,step='setup'
 async function main(){
  let body=''
  for await (const chunk of process.stdin) body+=chunk
- const {port,token,id,claimNo,reject,readOnly,late}=JSON.parse(body)
+ const {port,token,id,claimNo,reject,readOnly,late,handoverTo}=JSON.parse(body)
  assert.ok(Number.isInteger(port)&&port>1024&&port<=65535&&![8080,5173,5174].includes(port))
  assert.ok(Number.isSafeInteger(id)&&id>0)
  const base='http://127.0.0.1:'+port,dist=path.resolve('apps/web/dist')
  const out='.local/verification/formal/'
  const root='/api/v1/claims/'+id
+ const transfer='/api/v1/admin/approval-center/finance-handover'
  browser=await chromium.launch({channel:'msedge',headless:true})
  const p=await browser.newPage({viewport:{width:1540,height:1130},serviceWorkers:'block'})
  p.setDefaultTimeout(14000)
@@ -21,7 +22,8 @@ async function main(){
    const r=route.request(),u=new URL(r.url())
    if(u.origin!==base||u.username||u.password)return route.abort()
    if(u.pathname.startsWith('/api/v1/')){
-     if(r.method()!=='GET' && (readOnly || !(r.method()==='POST' && [root+'/clearance',root+'/decisions'].includes(u.pathname))))return route.abort()
+     const allowed=handoverTo?[transfer]:[root+'/clearance',root+'/decisions']
+     if(r.method()!=='GET' && (readOnly || !(r.method()==='POST' && allowed.includes(u.pathname))))return route.abort()
      const response=await route.fetch({maxRedirects:0})
      if(!response.ok())error='HTTP '+response.status()+' '+u.pathname
      return route.fulfill({response})
@@ -38,6 +40,28 @@ async function main(){
  }
  step='open pending'
  await p.goto(base+'/')
+ if(handoverTo){
+   step='archive finance handover'
+   await p.click('#nav-approvals')
+   await p.click('#approvals-finance')
+   await p.fill('input[aria-label="查询财务风险交接"]',claimNo)
+   await p.locator('.handover [data-revision="'+id+'"]').check()
+   assert.ok((await p.innerText('.handover tr.selected')).includes('已归档'))
+   await p.selectOption('#finance-transfer-to',String(handoverTo))
+   const reason='已归档凭证的补充核查，保留原签名和预算流水。'
+   await p.fill('#finance-transfer-reason',reason)
+   await shot('handover','.handover')
+   await p.click('#finance-transfer-save')
+   const saved=p.waitForResponse(r=>r.url()===base+transfer&&r.request().method()==='POST')
+   await p.click('.el-message-box .el-button--primary')
+   const result=await (await saved).json()
+   assert.ok(result.tasks.some(t=>t.revisionId===id && t.ownerId===handoverTo))
+   await p.click('#approvals-history')
+   await p.locator('.approval-center td').filter({hasText:reason}).first().waitFor()
+   assert.ok(!error,error)
+   console.log('PASS Web archived follow-up transfer and audit entry')
+   return
+ }
  await p.click('#nav-pending')
  await p.fill('#claim-search',claimNo)
  await p.click('tr[data-claim-id="'+id+'"] button.claim-open')
@@ -47,7 +71,7 @@ async function main(){
  assert.equal(await p.inputValue('#opinion'),'情况属实，同意')
  if(late){
    assert.equal(readOnly,true)
-   await p.getByText(/请原财务复核人完成跟进后刷新/).first().waitFor()
+   await p.getByText(/请当前财务负责人完成跟进后刷新/).first().waitFor()
    assert.ok(await p.isDisabled('#approve'))
    assert.ok(await p.isEnabled('#reject'))
    assert.equal(await p.locator('#approve-next,#finance-review,.inspect').count(),0)

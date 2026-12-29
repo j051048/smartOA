@@ -5,7 +5,8 @@ import xiaohe from '../../miniapp/src/static/desk-he.png'
 import MealDuties from './MealDuties.vue'
 import MealShifts from './MealShifts.vue'
 
-const props = defineProps<{ root:boolean; focusId?:number }>()
+import type { Modules } from '../../shared/school-modules'
+const props = defineProps<{ modules: Modules; root:boolean; focusId?:number }>()
 const emit = defineEmits<{ opened:[]; changed:[]; food:[id:number] }>()
 const duties = ref<InstanceType<typeof MealDuties>>()
 const shifts = ref<InstanceType<typeof MealShifts>>()
@@ -24,10 +25,12 @@ defineExpose({ canLeave, sync: () => active.value?.sync() })
     <img :src="xiaohe" alt="众小合" />
     <div>
       <h1>{{ root ? '食安岗位与排班' : '陪餐管理' }}</h1>
-      <p>{{ root ? '分食堂授权、安排替班和陪餐。管理端仅查看岗位与履职进度。'
+      <p v-if="!modules.food">已暂停新增授权和排班，仍可处理在途事项、交接或撤销岗位。</p>
+      <p v-else-if="!modules.meals">陪餐排班暂停新增。已排班次仍可办理。</p>
+      <p v-else>{{ root ? '分食堂授权、安排替班和陪餐。管理端仅查看岗位与履职进度。'
         : '众小合与你一起记录每餐。发现问题后，可在原记录跟进整改。' }}</p>
     </div>
-    <button v-if="!root" class="text-link" @click="emit('food',0)"><ArrowLeft :size="16"/>食堂安全</button>
+    <button v-if="!root && modules.food" class="text-link" @click="emit('food',0)"><ArrowLeft :size="16"/>食堂安全</button>
   </section>
   <section class="panel data-panel">
     <div class="panel-title">
@@ -37,8 +40,8 @@ defineExpose({ canLeave, sync: () => active.value?.sync() })
       </div>
       <button id="meal-refresh" class="text-link" :disabled="active?.busy" @click="active?.sync()"><RefreshCw :size="15"/>刷新</button>
     </div>
-    <MealDuties v-if="root && !roster" ref="duties" @changed="emit('changed')" />
-    <MealShifts v-else ref="shifts" :root="root" :focus-id="focusId" @changed="emit('changed')" @opened="emit('opened')" @food="id => emit('food',id)" />
+    <MealDuties :enabled="modules.food" v-if="root && !roster" ref="duties" @changed="emit('changed')" />
+    <MealShifts v-else :enabled="modules.meals" ref="shifts" :root="root" :focus-id="focusId" @changed="emit('changed')" @opened="emit('opened')" @food="id => emit('food',id)" />
   </section>
 </template>
 

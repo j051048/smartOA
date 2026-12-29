@@ -1,7 +1,7 @@
 #requires -Version 7.2
 # Offline Windows regression runner. Existing daily DB and service ports are never chosen as targets.
 [CmdletBinding()]
-param([ValidateSet('All','Build','Office','Finance','Accounts','Release')][string]$Phase='All',
+param([ValidateSet('All','Build','Office','Finance','Formal','Accounts','Release')][string]$Phase='All',[switch]$WithSchool,
       [ValidatePattern('\A[A-Za-z0-9][A-Za-z0-9_-]{0,39}\z')][string]$ReleaseId=('pilot-'+(Get-Date -Format yyyyMMdd-HHmmss)))
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
@@ -51,7 +51,7 @@ try{
         Invoke-PilotGate 'ocr-smoke' pwsh.exe @('-NoProfile','-File','scripts/setup-ocr.ps1','-Offline','-Smoke')
         Invoke-PilotGate 'wechat-package' npm.cmd @('--prefix','apps/miniapp','run','check:mp-weixin')
         Invoke-PilotGate 'meeting-qr' node.exe @('apps/miniapp/scripts/qr-regression.mjs')
-        Invoke-PilotGate 'qa' node.exe @('--experimental-strip-types','--test','qa/tests/*.test.mjs','scripts/reconcile-budgets.test.mjs')
+        Invoke-PilotGate 'qa' node.exe @('--experimental-strip-types','--test','qa/tests/*.test.mjs','scripts/*.test.mjs')
         Invoke-PilotGate 'quality-python' '.local/venv/Scripts/python.exe' @('-B','-m','pytest','-q','-p','no:cacheprovider','qa/python')
     }
     if (!(Test-Path '.local/verification/release/target/campus-api.jar')) { throw 'Run -Phase Build first.' }
@@ -59,7 +59,8 @@ try{
         Start-PilotFixture DraftTest
         Invoke-PilotScenario claim-draft-check @('--ui')
         Start-PilotFixture FlowTest
-        Invoke-PilotScenario approval-check
+        if($WithSchool){Invoke-PilotScenario approval-check @('--timer')}
+        else{Invoke-PilotScenario approval-check}
         Start-PilotFixture PreviewTest
         Invoke-PilotScenario material-preview-check @('--sentences')
     }
@@ -69,6 +70,10 @@ try{
         Invoke-PilotScenario material-preview-check @('--scan')
         Invoke-PilotScenario material-preview-check
         Invoke-PilotScenario material-preview-check @('--phone')
+        Invoke-PilotScenario material-preview-check @('--desk')
+        Invoke-PilotScenario material-preview-check @('--advice')
+    }
+    if ($Phase -in 'All','Finance','Formal'){
         Start-PilotFixture FormalTest
         Invoke-PilotScenario material-preview-check @('--formal')
         Invoke-PilotScenario material-preview-check @('--formal','--edges')
@@ -88,6 +93,9 @@ try{
         Invoke-PilotGate 'deploy' node.exe @('scripts/pilot-release.mjs',$ReleaseId,'run')
         Invoke-PilotGate 'restart' node.exe @('scripts/pilot-release.mjs',$ReleaseId,'verify')
         Write-Host "Verified bundle $ReleaseId"
+    }
+    if($WithSchool){
+        Invoke-PilotGate 'school-delivery' pwsh.exe @('-NoProfile','-File','scripts/school-check.ps1','-Build','-Operations','-OnboardingUI')
     }
 } finally {
     foreach ($key in $old.Keys){[Environment]::SetEnvironmentVariable($key,$old[$key])}

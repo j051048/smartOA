@@ -34,6 +34,6 @@ class FinanceClearanceTest {
         assertTrue(FinanceClearance.cleared(prior,log));
         assertFalse(FinanceClearance.cleared(latest,log));
         assertTrue(FinanceClearance.cleared(hint,List.of()));
-        assertTrue(new FinanceFollowups.Watch(1,"first",null).changed(new FinanceFollowups.Status("second",false)));
+        assertTrue(new FinanceFollowups.Watch(1,"first",null,0).changed(new FinanceFollowups.Status("second",false)));
     }
 }

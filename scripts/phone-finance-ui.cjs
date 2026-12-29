@@ -104,7 +104,7 @@ async function main(){
     return
   }
   if(late){
-    await p.getByText(/请原财务复核人完成跟进后刷新/).first().waitFor()
+    await p.getByText(/请当前财务负责人完成跟进后刷新/).first().waitFor()
     // uni-button is a custom element. Check the actual flag and a touch, not HTMLButtonElement semantics.
     const decision=await p.waitForSelector('#approval-opinion .approve .primary[disabled]')
     await p.waitForSelector('#approval-opinion .return:not([disabled])')

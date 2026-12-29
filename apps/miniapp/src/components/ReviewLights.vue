@@ -6,6 +6,8 @@ import { billState, type Clearance, type Finance } from '@/finance-audit'
 import ContractResults from './ContractResults.vue'
 import FinanceChecks from './FinanceChecks.vue'
 import VoucherChecks from './VoucherChecks.vue'
+import AiAdvice from './AiAdvice.vue'
+import { currentUser } from '@/api'
 
 const props = defineProps<{
   claim: Claim; reviewing: boolean; contracts?: ContractReport; report?: Clearance; finance?: Finance
@@ -15,6 +17,10 @@ const emit = defineEmits<{
   submit: [path: string, body: object]; reload: []; editing: [value: boolean]
 }>()
 const choices = ref<Record<string, boolean>>({})
+const other = computed(() => {
+  const user = currentUser()
+  return !!user && user.id !== props.claim.submitterId
+})
 const groups = computed(() => {
   const rows: { key: string; label: string; tone: string; summary: string }[] = []
   if (props.claim.attachments.some(f => f.code === 'contract')) {
@@ -68,18 +74,25 @@ function saveContract(id: number, body: object) { emit('submit','contracts/' + i
       <view v-show="group.expanded" class="body">
         <template v-if="group.key === 'contracts'">
           <ContractResults v-if="contracts" :report="contracts" :claim-id="claim.id" :disabled="disabled || editing"
+            :revision="other && group.expanded ? claim.revision : undefined"
             @submit="saveContract" @retry="emit('submit','contracts',{})" />
           <view v-else-if="contractError" class="error">{{ contractError }}</view>
           <view v-else class="hint">正在读取合同…</view>
           <button v-if="!reviewing" class="link" :disabled="disabled" @tap="emit('reload')">刷新合同结果</button>
         </template>
         <template v-else-if="group.key === 'review'">
+          <AiAdvice v-if="group.expanded && reviewing && !editing && !disabled && finance && !financeError && finance.status !== 'running' && finance.status !== 'not_run'"
+            :input="{ scene: 'voucher', claimId: claim.id, revision: claim.revision }"
+            :stamp="finance.editVersion + '/' + finance.sourceToken" />
           <VoucherChecks v-if="finance" :key="finance.editVersion" :claim="claim" :report="finance" :disabled="disabled"
             @correct="emit('submit','review/corrections',$event)" @retry="emit('submit','review',{})" @editing="emit('editing',$event)" />
           <view v-else-if="financeError" class="error">{{ financeError }} 仍可按附件原件核对。</view>
           <view v-else class="hint">正在读取票据…</view>
         </template>
         <template v-else>
+          <AiAdvice v-if="group.expanded && reviewing && !editing && !disabled && report && !checkError"
+            :input="{ scene: 'supplement', claimId: claim.id, revision: claim.revision }"
+            :stamp="finance?.editVersion + '/' + finance?.sourceToken + '/' + report.outstanding" />
           <FinanceChecks v-if="report" :report="report" :state="claim.state" :disabled="disabled || editing" @submit="emit('submit','clearance',$event)" />
           <view v-else-if="checkError" class="error">{{ checkError }}</view>
           <view v-else class="hint">正在读取核对进度…</view>

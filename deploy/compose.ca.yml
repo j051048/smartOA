@@ -1,0 +1,15 @@
+# Pass as a second -f file to verify MySQL DNS identity with your private CA.
+x-tls: &tls
+  environment:
+    CAMPUS_SCHOOL_DB_CA: /run/secrets/school-db-ca
+    CAMPUS_SCHOOL_DB_TLS: VERIFY_IDENTITY
+  secrets: [school-db-ca]
+services:
+  api: *tls
+  initialize: *tls
+  grants: *tls
+  migrate: *tls
+  backup: *tls
+secrets:
+  school-db-ca:
+    file: ${CAMPUS_DB_CA_FILE:?set absolute public CA certificate file}

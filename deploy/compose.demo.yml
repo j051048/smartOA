@@ -1,0 +1,33 @@
+# Dedicated disposable demo database. Never attach a school database or a WeChat secret.
+services:
+  api:
+    build: {context: .., dockerfile: deploy/Dockerfile.api}
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 35s
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    environment:
+      CAMPUS_ENV: demo
+      CAMPUS_DEMO_DB_HOST: ${CAMPUS_DEMO_DB_HOST:?set demo MySQL host}
+      CAMPUS_DEMO_DB_PORT: ${CAMPUS_DEMO_DB_PORT:-3306}
+      CAMPUS_MYSQL_PASSWORD: ${CAMPUS_MYSQL_PASSWORD:?set campus_app demo password}
+      CAMPUS_OCR_MAX_CONCURRENCY: "1"
+    networks:
+      frontend: {aliases: [smartoa-api]}
+      database: {}
+    volumes: [demo-local:/app/.local]
+  web:
+    build: {context: .., dockerfile: deploy/Dockerfile.web}
+    ports: ["127.0.0.1:${CAMPUS_WEB_PORT:-18081}:80"]
+    networks: [frontend]
+    depends_on:
+      api: {condition: service_healthy}
+    restart: unless-stopped
+networks:
+  frontend: {}
+  database:
+    external: true
+    name: ${CAMPUS_DEMO_NETWORK:?set demo network}
+volumes:
+  demo-local: {}

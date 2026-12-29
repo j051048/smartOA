@@ -22,7 +22,7 @@ class JointWorker {
     private static String version() {
         var key=new ByteArrayOutputStream();
         try {
-            for(String file:List.of("paddle_ocr/model_manifest.json","paddle_ocr/engine.py","risk/requirements-ocr-win.lock",
+            for(String file:List.of("paddle_ocr/model_manifest.json","paddle_ocr/engine.py",LocalDocumentProcess.OCR_LOCK,
                 "risk/recognize.py","risk/contract_pages.py","risk/contract_agent.py","risk/finance_fields.py",
                 "risk/finance_pair.py","risk/joint_worker.py","risk/joint_fields.py"))
                 key.writeBytes(OfficeStore.digest(Files.readAllBytes(Path.of("services",file))));
@@ -95,6 +95,9 @@ class JointWorker {
     private record Job(long id,int attempt,byte[] digest,String name,byte[] bytes) {}
     @Scheduled(fixedDelay=1100,initialDelay=4000)
     public void poll() {
+        LocalDocumentProcess.poll(LocalDocumentProcess.Queue.JOINT,this::process);
+    }
+    private void process() {
         var db=store.db;
         db.update("""
             UPDATE campus_joint_source SET state='failed',error_code='timeout'

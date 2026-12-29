@@ -27,7 +27,7 @@ class ContractWorker {
     private static String version() {
         var key=new ByteArrayOutputStream();
         try {
-            for(String file:List.of("paddle_ocr/model_manifest.json","paddle_ocr/engine.py","risk/requirements-ocr-win.lock",
+            for(String file:List.of("paddle_ocr/model_manifest.json","paddle_ocr/engine.py",LocalDocumentProcess.OCR_LOCK,
                 "risk/recognize.py","risk/contract_worker.py","risk/contract_pages.py","risk/contract_agent.py","risk/contract_runtime.py"))
                 key.writeBytes(OfficeStore.digest(Files.readAllBytes(Path.of("services",file))));
             return HexFormat.of().formatHex(OfficeStore.digest(key.toByteArray()));
@@ -95,6 +95,9 @@ class ContractWorker {
 
     @Scheduled(fixedDelay=1000,initialDelay=3500)
     public void poll() {
+        LocalDocumentProcess.poll(LocalDocumentProcess.Queue.CONTRACT,this::process);
+    }
+    private void process() {
         var db=store.db;
         db.update("""
             UPDATE campus_risk_task SET state='failed' WHERE school_id=1 AND kind='contract'

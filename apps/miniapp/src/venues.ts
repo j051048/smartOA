@@ -15,7 +15,7 @@ export const bookingStates = {
 export const bookingActions = {
   approve: '批准预约', return: '退回修改', resubmit: '修改重提', cancel: '取消预约',
 }
-export const bookingEvents = { ...bookingActions, create: '提交预约', link: '关联会议', resubmit: '修改后重提' }
+export const bookingEvents = { ...bookingActions, create: '提交预约', link: '关联会议', complete: '使用结束', expire: '已过期', resubmit: '修改后重提' }
 export type BookingAction = keyof typeof bookingActions
 export type BookingRow = BookingInput & {
   id: number; no: string; version: number; venueName: string; location: string; applicant: string

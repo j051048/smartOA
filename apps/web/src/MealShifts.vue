@@ -8,7 +8,7 @@ import { errorText, request } from './api'
 import { createReadGuard } from './scoped-read'
 import MealDrawer from './MealDrawer.vue'
 
-const props = defineProps<{ root:boolean; focusId?:number }>()
+const props = defineProps<{ enabled:boolean; root:boolean; focusId?:number }>()
 const emit = defineEmits<{ opened:[]; changed:[]; food:[id:number] }>()
 const drawer = ref<InstanceType<typeof MealDrawer>>()
 const board = shallowRef<MealBoard>()
@@ -95,7 +95,7 @@ defineExpose({ canLeave: () => drawer.value?.canLeave() ?? true, busy:computed((
       <button v-for="b in badges" :key="b.key" :class="{ danger: b.key === 'abnormal' && b.total }" @click="selectToday(b.key)">
         <strong>{{ b.total }}</strong><small>{{ b.label }}</small>
       </button>
-      <ElButton v-if="canPlan" id="meal-plan" type="primary" @click="drawer?.create(hall,date)"><CalendarPlus :size="17"/>新增排班</ElButton>
+      <ElButton v-if="enabled && canPlan" id="meal-plan" type="primary" @click="drawer?.create(hall,date)"><CalendarPlus :size="17"/>新增排班</ElButton>
     </div>
     <div class="filters">
       <label class="search-box"><Search :size="16"/><input id="meal-search" type="search" v-model="query"
@@ -126,7 +126,7 @@ defineExpose({ canLeave: () => drawer.value?.canLeave() ?? true, busy:computed((
     </button>
     <div v-if="!rows.length" class="empty">
       <span class="tool"><Utensils :size="22"/></span><h3>{{ board.shifts.length ? '没有匹配的陪餐安排' : '暂无陪餐安排' }}</h3>
-      <p>{{ board.shifts.length ? '请更换筛选条件' : canPlan ? '选择「新增排班」安排陪餐人员和餐次' : '陪餐当天，个人班次会进入工作台待办' }}</p>
+      <p>{{ board.shifts.length ? '请更换筛选条件' : enabled && canPlan ? '选择「新增排班」安排陪餐人员和餐次' : '陪餐当天，个人班次会进入工作台待办' }}</p>
     </div>
     <div v-else class="table-footer">
       <span>共 {{ matches.length }} 项</span>

@@ -2,6 +2,8 @@
 import { computed, ref } from 'vue'
 import { onPullDownRefresh, onShow } from '@dcloudio/uni-app'
 import { errorText, getFoodBoard, requireUser } from '@/api'
+import { getModules } from '@/school-modules'
+import { preset } from '../../../../shared/school-modules'
 import { localTime } from '@/office'
 import { openFood } from '@/routing'
 import { foodFilter, inspectionHalls, type FoodFilter } from '@/food'
@@ -9,6 +11,7 @@ import { foodRoles } from '../../../../shared/food-forms'
 import { foodKinds, foodStates, type FoodBoard } from '../../../../shared/food'
 
 const board = ref<FoodBoard>()
+const modules = ref(preset(0, false))
 const busy = ref(false)
 const error = ref('')
 const selected = ref(0)
@@ -50,8 +53,9 @@ async function refresh() {
   busy.value = true
   error.value = ''
   try {
-    const result = await getFoodBoard()
+    const [result, config] = await Promise.all([getFoodBoard(), getModules()])
     if (id !== generation) return
+    modules.value = config
     board.value = result
     if (!result.halls.some(h => h.id === selected.value)) selected.value = 0
   } catch (e) {
@@ -81,14 +85,16 @@ onPullDownRefresh(async () => {
         <image src="/static/desk-he.png" mode="aspectFit" />
         <view class="summary">
           <view class="heading">众小合 · {{ roles }}</view>
-          <view class="address">{{ canInspect ? '自查食堂、核实反馈，跟进整改进度。' : '查看食堂公示，反馈问题，跟进处理进度。' }}</view>
+          <view v-if="busy || !modules.food" class="address">可查看食堂公示，继续处理已有事项。</view>
+          <view v-else class="address">{{ canInspect ? '自查食堂、核实反馈，跟进整改进度。' : '查看食堂公示，反馈问题，跟进处理进度。' }}</view>
         </view>
       </view>
-      <view class="row shortcuts">
+      <view v-if="modules.food && !busy" class="row shortcuts">
         <navigator id="food-feedback" class="launch" :url="'/pages/food-create/index?kind=feedback&hall=' + selected" hover-class="pressed">提交反馈</navigator>
         <navigator v-if="canInspect" id="food-inspection" class="launch check" :url="'/pages/food-create/index?kind=inspection&hall=' + selected" hover-class="pressed">食堂自查</navigator>
-        <navigator id="food-meals" class="launch check" :url="'/pages/meals/index?hall=' + selected" hover-class="pressed">陪餐管理</navigator>
+        <navigator v-if="modules.meals" id="food-meals" class="launch check" :url="'/pages/meals/index?hall=' + selected" hover-class="pressed">陪餐管理</navigator>
       </view>
+      <view v-else-if="!busy" class="hint shortcuts">{{ modules.version ? '学校已暂停新增食安事项。' : '未能读取学校设置，暂时无法新增事项，请下拉刷新。' }}</view>
       <view class="card" id="food-stats">
         <view class="between">
           <view class="heading">今日公示</view>
@@ -128,7 +134,7 @@ onPullDownRefresh(async () => {
       <view v-if="!visible.length" class="card empty">
         <view class="heading">{{ board.rows.length ? '没有匹配的记录' : '暂无食安记录' }}</view>
         <button v-if="board.rows.length" class="link actions" @tap="reset">清除筛选</button>
-        <view v-else class="hint">提交反馈后，可以在这里查看进度和回复。</view>
+        <view v-else-if="modules.food && !busy" class="hint">提交反馈后，可以在这里查看进度和回复。</view>
       </view>
       <button v-for="item in visible" :key="item.id" :data-food-id="item.id" class="card ticket" hover-class="pressed" @tap="openFood(item.id)">
         <view class="row">

@@ -4,6 +4,8 @@ import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
 import { onHide, onLoad, onShow } from '@dcloudio/uni-app'
 import Attachments from '@/components/Attachments.vue'
 import SentenceFill from '@/components/SentenceFill.vue'
+import AiAdvice from '@/components/AiAdvice.vue'
+import { guideInput } from '../../../../shared/ai-advice'
 import type { SentenceFields } from '@/sentence-fill'
 import MaterialPreviews from '@/components/MaterialPreviews.vue'
 import BudgetPanel from '@/components/BudgetPanel.vue'
@@ -14,7 +16,7 @@ import { verifyRepairSource, type RepairSource } from '@/repairs'
 import { estimateBudget, selectedProject, type BudgetOptions, type BudgetSelection } from '@/budget'
 import { discardDraft, readDraft, saveDraft, type CloudDraft, type SaveDraft, type SavedDraft } from '@/draft'
 import { bands, categories, formatCents, parseCents, type Category, type PrecheckResult } from '@/domain'
-import { localTime, matchMaterials, materialIssue, materialProgress, requestId, validateApplication, type Application, type Attachment } from '@/office'
+import { localTime, matchMaterials, materialIssue, materialProgress, requestId, validateApplication, type Application, type Attachment, type Claim } from '@/office'
 import { confirmAction, openDetail, openClaims } from '@/routing'
 import type { ScanForm, ScanPatch } from '../../../../shared/scan-fill'
 import { takeAgentFile } from '@/agents'
@@ -33,7 +35,7 @@ const newScan = ref(false)
 const scannedFiles = new Set<number>()
 const previousId = ref<number>()
 const resubmissionNote = ref('')
-const original = ref<Application & { attachments: Attachment[] }>()
+const original = ref<Claim>()
 const supplement = computed(() => previousId.value
   ? { previousId: previousId.value, ...(resubmissionNote.value.trim() ? { resubmissionNote: resubmissionNote.value.trim() } : {}) } : {})
 const repair = ref<RepairSource>()
@@ -97,6 +99,7 @@ const values = computed<Application>(() => ({
   title: title.value.trim(), category: category.value,
   amountCents: parseCents(amount.value) ?? 0, description: description.value.trim(),
 }))
+const guidance = computed(() => guideInput(category.value, values.value.amountCents, files.value))
 const budget = ref<BudgetOptions>()
 const selection = ref<BudgetSelection>()
 const budgetLoading = ref(false)
@@ -352,6 +355,15 @@ const hasInput = computed(() => !!(amount.value.trim() || title.value.trim() || 
 
 function cancelSave() { clearTimeout(saveTimer) }
 
+// #ifdef MP-WEIXIN
+// A back gesture may arrive before the delayed write, or after a failed request.
+watch(() => visible.value && (dirty.value || autoBusy.value || uploading.value) &&
+  (hasInput.value || !!cloud.value || !!pending || uploading.value), warn => {
+  if (warn) uni.enableAlertBeforeUnload?.({ message: '还有内容未同步到云草稿。现在离开可能丢失修改。' })
+  else uni.disableAlertBeforeUnload?.()
+}, { flush: 'sync' })
+// #endif
+
 function changed() {
   if (loading.value || syncing.value || submitting.value) return
   dirty.value = true
@@ -596,6 +608,7 @@ async function submit() {
         ...(repair.value ? { repairId: repair.value.id } : {}),
       })
     submitted = true
+    dirty.value = false
     if (!sameOwner()) return
     const draft = readDraft()
     if (draft && (draft.requestId === id || draft.requestId === savedRequest)) discardDraft()
@@ -649,6 +662,8 @@ async function submit() {
       <view v-if="previousId && step !== 3" class="card">
         <view class="heading">退回意见</view>
         <view id="claim-rejection" class="notice warning wrap">{{ rejection }}</view>
+        <AiAdvice v-if="original && visible && !locked"
+          :input="{ scene: 'supplement', claimId: original.id, revision: original.revision }" />
         <view v-if="previousProject" class="hint">原经费项目为 {{ previousProject }}，已释放占用。{{ selection ? '请核对本次选择。' : '补件时请重新选择项目。' }}</view>
         <view class="hint tip">可保留原凭证，或移除后重新上传。重提会保留上一版审批记录。</view>
         <view v-if="original" class="hint wrap tip">
@@ -726,6 +741,8 @@ async function submit() {
             </view>
           </view>
           <view v-else-if="step === 2" class="hint checklist">{{ checking ? '正在核对材料清单…' : checkError || '金额可稍后再填。上传后自动识别，如有偏差可选择材料类别。填入金额后请按制度核对必交材料。' }}</view>
+          <AiAdvice v-if="step === 2 && result && visible && !locked && !checking && values.amountCents"
+            :input="guidance" :stamp="result.ruleVersion" />
           <Attachments :files="files" editable :invoice-scan="invoiceScan" :heading="invoiceScan ? '扫描发票' : '报账凭证'"
             :rules="fileRules" :disabled="locked" @change="updateFiles" @busy="uploading = $event" />
           <button v-if="invoiceScan" id="scan-manual" class="link manual" :disabled="locked" @tap="continueForm">继续填写报账单 ›</button>

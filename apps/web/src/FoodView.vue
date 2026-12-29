@@ -10,7 +10,8 @@ import { foodKinds, foodStates, type FoodBoard, type FoodRow } from '../../share
 import FoodDrawer from './FoodDrawer.vue'
 import xiaohe from '../../miniapp/src/static/desk-he.png'
 
-const props = defineProps<{ mine: boolean; focusId?: number }>()
+import type { Modules } from '../../shared/school-modules'
+const props = defineProps<{ modules: Modules; mine: boolean; focusId?: number }>()
 const emit = defineEmits<{ opened: []; changed: []; meals: [] }>()
 const editor = ref<InstanceType<typeof FoodDrawer>>()
 const board = shallowRef<FoodBoard>()
@@ -83,13 +84,13 @@ defineExpose({ canLeave: () => editor.value?.canLeave() ?? true, sync: () => { i
       <p>众小合陪你关注用餐环境，跟进每次整改。</p>
     </div>
     <div class="tools">
-      <ElButton id="food-feedback" :disabled="!halls.length" type="primary" @click="editor?.create('feedback', hall)">
+      <ElButton v-if="modules.food" id="food-feedback" :disabled="!halls.length" type="primary" @click="editor?.create('feedback', hall)">
         <MessageSquarePlus :size="17" />提交反馈
       </ElButton>
-      <ElButton v-if="canInspect" id="food-inspection" @click="editor?.create('inspection', hall)">
+      <ElButton v-if="modules.food && canInspect" id="food-inspection" @click="editor?.create('inspection', hall)">
         <ClipboardCheck :size="17" />食堂自查
       </ElButton>
-      <ElButton id="food-meals" @click="emit('meals')">
+      <ElButton v-if="modules.meals" id="food-meals" @click="emit('meals')">
         <Utensils :size="17" />{{ canInspect ? '陪餐排班' : '陪餐管理' }}
       </ElButton>
     </div>
@@ -103,7 +104,7 @@ defineExpose({ canLeave: () => editor.value?.canLeave() ?? true, sync: () => { i
           <div class="top">
             <h3><Soup :size="20" />{{ entry.name }}</h3>
             <span v-for="role in entry.roles" :key="role" class="tag">{{ foodRoles[role] }}</span>
-            <button v-if="entry.roles.includes('inspect')" class="text-link" :id="'food-publish-' + entry.id"
+            <button v-if="modules.food && entry.roles.includes('inspect')" class="text-link" :id="'food-publish-' + entry.id"
               @click="editor?.publish(entry)">{{ entry.bulletin ? '更新公示' : '发布公示' }}</button>
           </div>
           <p class="bulletin" :class="{ muted: !entry.bulletin }">{{ entry.bulletin || '今日暂无公示' }}</p>

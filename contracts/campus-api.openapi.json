@@ -2,13 +2,33 @@
   "openapi": "3.1.0",
   "info": {
     "title": "校园智慧办公 · 本地联调接口",
-    "version": "0.20.0",
+    "version": "0.23.0",
     "description": "本地示范学校的合成数据联调。除服务状态、登录和微信公开配置外均需 Bearer 会话。正式制度需超级管理员按校方依据确认后发布。JSON 金额统一使用人民币分。工作台日期、通知截止日、请假与返岗时段、日程、场馆预约时段及会议注明的本地时间按北京时间。创建与更新时间戳为 UTC。"
   },
   "servers": [{"url": "http://127.0.0.1:8080"}],
   "security": [{"bearerAuth": []}],
   "tags": [{"name": "服务"},{"name": "会话"},{"name": "微信与业务消息"},{"name": "工作台"},{"name": "请假审批"},{"name": "报修维保"},{"name": "食堂安全"},{"name": "陪餐管理"},{"name": "事前采购与批次对账"},{"name": "智能体与积分"},{"name": "组织与人员"},{"name": "材料校验"},{"name": "附件"},{"name": "报账"},{"name": "站内通知"},{"name": "行政通知"},{"name": "会议签到"},{"name": "场馆预约"},{"name": "风控管理"},{"name": "预算管理"}],
   "paths": {
+    "/api/v1/ai/advice": {
+      "post": {
+        "tags": ["智能体与积分","报账"],
+        "operationId": "getAiAdvice",
+        "summary": "按当前权限和证据生成报账引导、合同分析、票据解释或补正建议",
+        "description": "首次请求先返回本地核对项。pending 时可用相同请求体轮询，每次重新核对权限和单据版本。模型停用、超时或结果校验失败时返回本地建议。建议仅供人工复核，不替代审批或修改单据。",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/AiAdviceRequest"}}}},
+        "responses": {
+          "200": {"description":"本地核对项及已通过校验的模型建议","content":{"application/json":{"schema":{"$ref":"#/components/schemas/AiAdviceReport"}}}},
+          "400": {"$ref":"#/components/responses/BadRequest"},
+          "401": {"$ref":"#/components/responses/Unauthorized"},
+          "403": {"$ref":"#/components/responses/Forbidden"},
+          "409": {"$ref":"#/components/responses/Conflict"}
+        }
+      }
+    },
+    "/api/v1/admin/runtime-health": {"get":{"tags":["服务"],"operationId":"getRuntimeHealth","summary":"超级管理员查看服务、审核队列及异常告警","responses":{"200":{"description":"脱敏运行状态","content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["checkedAt","status","database","risk","ocr","alerts","queues"],"properties":{"checkedAt":{"type":"string","format":"date-time"},"status":{"enum":["ok","degraded"]},"database":{"type":"boolean"},"risk":{"type":"boolean"},"ocr":{"type":"boolean"},"alerts":{"type":"array","items":{"type":"string"}},"queues":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["code","queued","running","failed","oldestSeconds"],"properties":{"code":{"enum":["preview","finance","contract","joint"]},"queued":{"type":"integer","minimum":0},"running":{"type":"integer","minimum":0},"failed":{"type":"integer","minimum":0},"oldestSeconds":{"type":"integer","minimum":0}}}}}}}}},"401":{"$ref":"#/components/responses/Unauthorized"},"403":{"$ref":"#/components/responses/Forbidden"}}}},
+    "/api/v1/admin/onboarding": {"get":{"tags":["组织与人员"],"operationId":"inspectSchool","summary":"超级管理员按部门检查新校人员、审批、制度及预算","responses":{"200":{"description":"超级管理员按部门检查新校人员、审批、制度及预算","content":{"application/json":{"schema":{"$ref":"#/components/schemas/SchoolOnboarding"}}}},"400":{"$ref":"#/components/responses/BadRequest"},"401":{"$ref":"#/components/responses/Unauthorized"},"403":{"$ref":"#/components/responses/Forbidden"},"409":{"$ref":"#/components/responses/Conflict"}}}},
+    "/api/v1/admin/maintenance": {"get":{"tags":["组织与人员"],"operationId":"getMaintenance","summary":"超级管理员查看到期预约及临时数据候选数","responses":{"200":{"description":"超级管理员查看到期预约及临时数据候选数","content":{"application/json":{"schema":{"$ref":"#/components/schemas/MaintenanceReport"}}}},"400":{"$ref":"#/components/responses/BadRequest"},"401":{"$ref":"#/components/responses/Unauthorized"},"403":{"$ref":"#/components/responses/Forbidden"},"409":{"$ref":"#/components/responses/Conflict"}}},"post":{"tags":["组织与人员"],"operationId":"runMaintenance","summary":"超级管理员试算、执行已启用的清理或同步到期预约","requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/MaintenanceAction"}}}},"responses":{"200":{"description":"超级管理员试算、执行已启用的清理或同步到期预约","content":{"application/json":{"schema":{"$ref":"#/components/schemas/MaintenanceReport"}}}},"400":{"$ref":"#/components/responses/BadRequest"},"401":{"$ref":"#/components/responses/Unauthorized"},"403":{"$ref":"#/components/responses/Forbidden"},"409":{"$ref":"#/components/responses/Conflict"}}}},
+    "/api/v1/admin/approval-center/finance-handover": {"get":{"tags":["组织与人员"],"operationId":"getFinanceHandover","summary":"超级管理员检查二审后风险跟进责任人","responses":{"200":{"description":"超级管理员检查二审后风险跟进责任人","content":{"application/json":{"schema":{"$ref":"#/components/schemas/FinanceHandover"}}}},"400":{"$ref":"#/components/responses/BadRequest"},"401":{"$ref":"#/components/responses/Unauthorized"},"403":{"$ref":"#/components/responses/Forbidden"},"409":{"$ref":"#/components/responses/Conflict"}}},"post":{"tags":["组织与人员"],"operationId":"transferFinanceHandover","summary":"按当前责任版本移交风险跟进并保留原签字","requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/SubmitFinanceHandover"}}}},"responses":{"200":{"description":"按当前责任版本移交风险跟进并保留原签字","content":{"application/json":{"schema":{"$ref":"#/components/schemas/FinanceHandover"}}}},"400":{"$ref":"#/components/responses/BadRequest"},"401":{"$ref":"#/components/responses/Unauthorized"},"403":{"$ref":"#/components/responses/Forbidden"},"409":{"$ref":"#/components/responses/Conflict"}}}},
     "/api/v1/auth/modules": {"get":{"tags":["工作台"],"operationId":"getSchoolModules","summary":"读取当前学校的应用开关","responses":{"200":{"description":"读取当前学校的应用开关","content":{"application/json":{"schema":{"$ref":"#/components/schemas/SchoolModules"}}}},"400":{"$ref":"#/components/responses/BadRequest"},"401":{"$ref":"#/components/responses/Unauthorized"},"403":{"$ref":"#/components/responses/Forbidden"},"409":{"$ref":"#/components/responses/Conflict"}}}},
     "/api/v1/admin/modules": {"post":{"tags":["工作台"],"operationId":"publishSchoolModules","summary":"超级管理员按当前版本发布学校应用开关","requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/SchoolModules"}}}},"responses":{"200":{"description":"超级管理员按当前版本发布学校应用开关","content":{"application/json":{"schema":{"$ref":"#/components/schemas/SchoolModules"}}}},"400":{"$ref":"#/components/responses/BadRequest"},"401":{"$ref":"#/components/responses/Unauthorized"},"403":{"$ref":"#/components/responses/Forbidden"},"409":{"$ref":"#/components/responses/Conflict"}}}},
     "/api/v1/claims/{id}/archive-document": {"post":{"tags":["报账"],"operationId":"archiveDocument","summary":"核验归档状态、当版四级审批和访问权限，登记打印或财务标注导出请求","parameters":[{"$ref":"#/components/parameters/Id"}],"requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["kind"],"additionalProperties":false,"properties":{"kind":{"type":"string","enum":["print","annotated"]}}}}}},"responses":{"200":{"description":"核验归档状态、当版四级审批和访问权限，登记打印或财务标注导出请求","content":{"application/json":{"schema":{"$ref":"#/components/schemas/ArchiveDocument"}}}},"400":{"$ref":"#/components/responses/BadRequest"},"401":{"$ref":"#/components/responses/Unauthorized"},"403":{"$ref":"#/components/responses/Forbidden"},"409":{"$ref":"#/components/responses/Conflict"}}}},
@@ -736,6 +756,7 @@
                     "status": {"type":"string","enum":["ok"]},
                     "service": {"type":"string","enum":["campus-office"]},
                     "mode": {"type":"string","enum":["local","school"]},
+                    "environment": {"const":"demo","description":"独立演示环境返回 demo，保持旧客户端 mode=local 兼容。"},
                     "rulesReady": {"type":"boolean","description":"正式材料制度全部金额档核定后为 true。"}
                   }
                 }
@@ -2171,6 +2192,88 @@
       }
     },
     "schemas": {
+      "AiAdviceRequest": {
+        "oneOf": [
+          {
+            "type": "object","additionalProperties":false,
+            "description": "教师按报账类别和金额查询已发布的材料要求。材料编码可重复，每份材料计一次。",
+            "required": ["scene","category","amountCents","materials"],
+            "properties": {
+              "scene": {"const":"guide"},
+              "category": {"$ref":"#/components/schemas/Category"},
+              "amountCents": {"$ref":"#/components/schemas/AmountCents"},
+              "materials": {"type":"array","maxItems":8,"items":{"$ref":"#/components/schemas/MaterialCode"}}
+            }
+          },
+          {
+            "type": "object","additionalProperties":false,
+            "description": "具有完整合同查看权限的非经办人分析当前修订内的一份合同。",
+            "required": ["scene","claimId","revision","attachmentId"],
+            "properties": {
+              "scene": {"const":"contract"},
+              "claimId": {"$ref":"#/components/schemas/Id"},
+              "revision": {"$ref":"#/components/schemas/Id"},
+              "attachmentId": {"$ref":"#/components/schemas/Id"}
+            }
+          },
+          {
+            "type": "object","additionalProperties":false,
+            "description": "有权复核该单的财务人员查看票据异常解释。",
+            "required": ["scene","claimId","revision"],
+            "properties": {
+              "scene": {"const":"voucher"},
+              "claimId": {"$ref":"#/components/schemas/Id"},
+              "revision": {"$ref":"#/components/schemas/Id"}
+            }
+          },
+          {
+            "type": "object","additionalProperties":false,
+            "description": "有权复核该单的财务人员查看联审建议，或经办人查看本人可重提单据的补正建议。",
+            "required": ["scene","claimId","revision"],
+            "properties": {
+              "scene": {"const":"supplement"},
+              "claimId": {"$ref":"#/components/schemas/Id"},
+              "revision": {"$ref":"#/components/schemas/Id"}
+            }
+          }
+        ]
+      },
+      "AiAdviceItem": {
+        "type":"object","additionalProperties":false,
+        "required":["title","detail","action","level","page"],
+        "properties": {
+          "title":{"type":"string"},
+          "detail":{"type":"string"},
+          "action":{"type":"string"},
+          "level":{"enum":["warning","info"]},
+          "page":{"type":["integer","null"],"minimum":1,"maximum":30,"description":"原件页码，从 1 开始。无可靠页码时为 null。"}
+        }
+      },
+      "AiAdviceReport": {
+        "type":"object","additionalProperties":false,
+        "required":["scene","source","state","message","items","manualReview"],
+        "properties": {
+          "scene":{"enum":["guide","contract","voucher","supplement"]},
+          "source":{"enum":["rule","llm"]},
+          "state":{"enum":["pending","fallback","ready"]},
+          "message":{"type":"string"},
+          "items":{"type":"array","minItems":1,"items":{"$ref":"#/components/schemas/AiAdviceItem"}},
+          "manualReview":{"const":true}
+        },
+        "oneOf": [
+          {"properties":{"source":{"const":"rule"},"state":{"enum":["pending","fallback"]}}},
+          {"properties":{"source":{"const":"llm"},"state":{"const":"ready"}}}
+        ]
+      },
+      "OnboardingApplicant": {"type":"object","required":["id","name","username","head","path","current","problem"],"additionalProperties":false,"properties":{"id":{"type":"integer","minimum":1},"name":{"type":"string"},"username":{"type":"string"},"head":{"type":"boolean"},"path":{"type":"array","items":{"type":"string"}},"current":{"type":"array","items":{"type":"string"}},"problem":{"type":"string"}}},
+      "OnboardingUnit": {"type":"object","required":["id","name","staff","teachers","routed","projects","fundedProjects","ready","applicants"],"additionalProperties":false,"properties":{"id":{"type":"integer","minimum":1},"name":{"type":"string"},"staff":{"type":"integer","minimum":0},"teachers":{"type":"integer","minimum":0},"routed":{"type":"integer","minimum":0},"projects":{"type":"integer","minimum":0},"fundedProjects":{"type":"integer","minimum":0},"ready":{"type":"boolean"},"applicants":{"type":"array","items":{"$ref":"#/components/schemas/OnboardingApplicant"}}}},
+      "SchoolOnboarding": {"type":"object","required":["school","year","formal","policyVersion","confirmed","bands","ranges","riskVersion","budgetEnabled","budgetRequired","budgetPublished","foodEnabled","halls","units"],"additionalProperties":false,"properties":{"school":{"type":"string"},"year":{"type":"integer","minimum":1},"formal":{"type":"boolean"},"policyVersion":{"type":"integer","minimum":1},"confirmed":{"type":"integer","minimum":0},"bands":{"type":"integer","minimum":0},"ranges":{"type":"array","items":{"type":"object","required":["category","fromCents","toCents","confirmed"],"additionalProperties":false,"properties":{"category":{"type":"string"},"fromCents":{"type":"integer","minimum":1},"toCents":{"type":"integer","minimum":1},"confirmed":{"type":"boolean"}}}},"riskVersion":{"type":"integer","minimum":1},"budgetEnabled":{"type":"boolean"},"budgetRequired":{"type":"boolean"},"budgetPublished":{"type":"boolean"},"foodEnabled":{"type":"boolean"},"halls":{"type":"integer","minimum":0},"units":{"type":"array","items":{"$ref":"#/components/schemas/OnboardingUnit"}}}},
+      "MaintenanceAction": {"type":"object","required":["action"],"additionalProperties":false,"properties":{"action":{"enum":["sync","preview","apply"]}}},
+      "MaintenanceRun": {"type":"object","required":["automatic","dryRun","uploads","bytes","previews","sessions","createdAt"],"additionalProperties":false,"properties":{"automatic":{"type":"boolean"},"dryRun":{"type":"boolean"},"uploads":{"type":"integer","minimum":0},"bytes":{"type":"integer","minimum":0},"previews":{"type":"integer","minimum":0},"sessions":{"type":"integer","minimum":0},"createdAt":{"type":"string","format":"date-time"}}},
+      "MaintenanceReport": {"type":"object","required":["retentionDays","purgeEnabled","uploads","bytes","previews","sessions","bookings","last"],"additionalProperties":false,"properties":{"retentionDays":{"type":"integer","minimum":1},"purgeEnabled":{"type":"boolean"},"uploads":{"type":"integer","minimum":0},"bytes":{"type":"integer","minimum":0},"previews":{"type":"integer","minimum":0},"sessions":{"type":"integer","minimum":0},"bookings":{"type":"integer","minimum":0},"last":{"oneOf":[{"type":"null"},{"$ref":"#/components/schemas/MaintenanceRun"}]}}},
+      "FinanceHandoverTask": {"type":"object","required":["revisionId","claimNo","revision","stage","state","signer","ownerId","owner","available","needsReview","version","excludedIds"],"additionalProperties":false,"properties":{"revisionId":{"type":"integer","minimum":1},"claimNo":{"type":"string"},"revision":{"type":"integer","minimum":1},"stage":{"type":"integer","minimum":0},"state":{"type":"string"},"signer":{"type":"string"},"ownerId":{"type":"integer","minimum":1},"owner":{"type":"string"},"available":{"type":"boolean"},"needsReview":{"type":"boolean"},"version":{"type":"string"},"excludedIds":{"type":"array","items":{"type":"integer","minimum":1}}}},
+      "FinanceHandover": {"type":"object","required":["tasks","candidates"],"additionalProperties":false,"properties":{"tasks":{"type":"array","items":{"$ref":"#/components/schemas/FinanceHandoverTask"}},"candidates":{"type":"array","items":{"type":"object","required":["id","name","username","unitName"],"additionalProperties":false,"properties":{"id":{"type":"integer","minimum":1},"name":{"type":"string"},"username":{"type":"string"},"unitName":{"type":"string"}}}}}},
+      "SubmitFinanceHandover": {"type":"object","required":["revisionId","version","toId","reason"],"additionalProperties":false,"properties":{"revisionId":{"type":"integer","minimum":1},"version":{"type":"string"},"toId":{"type":"integer","minimum":1},"reason":{"type":"string","minLength":1,"maxLength":200}}},
       "SchoolModules": {"type":"object","additionalProperties":false,"required":["version","food","meals","purchases","budgets"],"properties":{"version":{"type":"integer","minimum":1},"food":{"type":"boolean"},"meals":{"type":"boolean"},"purchases":{"type":"boolean"},"budgets":{"type":"boolean"}},"allOf":[{"if":{"properties":{"meals":{"const":true}}},"then":{"properties":{"food":{"const":true}}}},{"if":{"properties":{"purchases":{"const":true}}},"then":{"properties":{"budgets":{"const":true}}}}]},
       "ArchiveDocument": {"type":"object","additionalProperties":false,"required":["school","claim"],"properties":{"school":{"type":"string"},"claim":{"$ref":"#/components/schemas/Claim"}}},
       "ThresholdBasis": {"type":"string","enum":["unit_price","line_amount"]},
@@ -2631,7 +2734,7 @@
         "type": "object", "additionalProperties": false, "required": ["version", "action", "actor", "note", "createdAt"],
         "properties": {
           "version": {"type": "integer", "minimum": 1},
-          "action": {"oneOf": [{"$ref": "#/components/schemas/BookingActionName"}, {"enum": ["create", "link"]}]},
+          "action": {"oneOf": [{"$ref": "#/components/schemas/BookingActionName"}, {"enum": ["create", "link", "complete", "expire"]}]},
           "actor": {"$ref": "#/components/schemas/Announcement/properties/publisher"},
           "note": {"type": "string"},
           "createdAt": {"type": "string", "format": "date-time"}

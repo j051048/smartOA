@@ -1,0 +1,83 @@
+# 学校数据库迁移
+
+迁移命令面向 MySQL 8.4 的单校专库。Windows 与 Linux 容器共用 [同一个入口](../scripts/school-migrate.mjs) 和 [原有 SQL](../infra/mysql/init)。入口仅执行已打包的版本，建库、建校、业务账号创建和恢复由各自的工具完成。开发演示与试点数据库继续使用各自的流程。
+
+## 运行前
+
+1. 核对学校、主机、端口及镜像版本。空库由 DBA 建立，库名为 `campus_` 加校码，使用 `utf8mb4` 与 `utf8mb4_0900_ai_ci`。旧库先停写，核对[备份及隔离恢复](school-operations.md)和原版本记录。033 涉及财务交接视图，034 会修改预约状态、事件与索引，035 新建智能审核建议队列表。请预留维护时间。迁移时暂停定时备份，避免跨 DDL 快照。
+2. 使用独立迁移账号，限定本校库与来源主机。已验证权限为 `CREATE, SELECT, INSERT, UPDATE, REFERENCES, CREATE VIEW, DROP, SHOW VIEW, INDEX, ALTER`。授权时核对数据库名中的每个下划线及服务器的授权通配符设置。业务进程只需读取迁移历史，建议将业务表写权限逐表赋予。备份账号只需读和查看视图权限。部分历史视图使用 DEFINER，保留有权读取相关表的定义者账号。可在维护窗口外锁定其登录。
+3. 使用 Node.js 22 和 MySQL 官方 8.4 客户端。Windows 默认优先使用项目内的 `.local/mysql-8.4.13.1-winx64/bin/mysql.exe`，Linux 默认从 PATH 找到 `mysql`。也可指定 `CAMPUS_MYSQL_BIN` 为客户端所在绝对目录。运行目录需保留 `scripts` 与 `infra/mysql/init` 相对位置。脚本不依赖 npm 包。
+
+| 环境变量 | 约定 |
+| --- | --- |
+| `CAMPUS_SCHOOL_CODE` | 3 至 32 位，以小写字母开头，后续限小写字母、数字、下划线。拒绝 office、pilot、campus_pilot。 |
+| `CAMPUS_SCHOOL_DB_HOST` | 数据库主机名或 IPv4，省略时为 127.0.0.1。容器内显式填写数据库服务地址。 |
+| `CAMPUS_SCHOOL_DB_PORT` | 必填。项目日常、演示与恢复测试端口受保护。13386 仅限回环地址的 schooltest 合成库。 |
+| `CAMPUS_SCHOOL_DB_TLS`、`CAMPUS_SCHOOL_DB_CA` | 默认 REQUIRED，加密但不校验服务器身份。正式跨主机连接使用 VERIFY_IDENTITY，挂载可信 CA 的 PEM 文件并传入客户端可读的绝对路径，主机名与证书须匹配。只传 CA 时自动启用 VERIFY_IDENTITY。 |
+| `CAMPUS_SCHOOL_MIGRATION_USER`、`CAMPUS_SCHOOL_MIGRATION_PASSWORD` | 专用迁移身份，拒绝 root。仅注入授权与迁移任务，不传给 API 与备份容器。凭据通过环境传给子进程，避免写进命令行、镜像与日志。限制宿主机上查看进程环境的权限。 |
+
+## 新校三账号授权
+
+预先创建的专属空库可使用 [school-grants.mjs](../scripts/school-grants.mjs)。已有账号和存量库由 DBA 逐一核查及授权，直接进入下节的迁移步骤。此脚本仅适用于还没有创建任何业务表和三组账号的新校。
+
+授权任务需要四组凭据，分别为 `CAMPUS_SCHOOL_DB_ADMIN_USER/PASSWORD`、`CAMPUS_SCHOOL_DB_USER/PASSWORD`、`CAMPUS_SCHOOL_BACKUP_USER/PASSWORD`、`CAMPUS_SCHOOL_MIGRATION_USER/PASSWORD`。斜线表示两项变量，例如 `CAMPUS_SCHOOL_DB_ADMIN_USER` 与 `CAMPUS_SCHOOL_DB_ADMIN_PASSWORD`。管理员应能创建用户、检查授权、读取本库并转授所需权限。三个新账号的口令长度为 16 至 255 个字符，均需独立随机生成，无控制字符。仅授权任务使用管理员凭据。迁移任务只需迁移身份。
+
+`CAMPUS_SCHOOL_DB_ACCOUNT_HOST` 指定 MySQL 账号允许的连接来源，默认 `127.0.0.1`。容器内应填写覆盖授权、迁移、 API 与备份客户端地址的受控网段。源地址不限的 `%` 仅建议用于完全隔离的合成数据演练。数据库服务地址另由 `CAMPUS_SCHOOL_DB_HOST` 指定。
+
+在独立任务中依次执行以下命令，每步成功再继续。
+
+```sh
+node scripts/school-grants.mjs prepare
+node scripts/school-migrate.mjs apply
+node scripts/school-migrate.mjs check
+node scripts/school-grants.mjs activate
+```
+
+使用 [迁移镜像](../deploy/Dockerfile.migrate) 时，默认入口为 `school-migrate.mjs`，迁移和检查任务传入 `apply` 或 `check` 即可。两个授权任务分别将入口覆盖为 `/usr/local/bin/node`，运行参数为 `/app/scripts/school-grants.mjs prepare` 或 `/app/scripts/school-grants.mjs activate`。
+
+1. `prepare` 检查专库为空，创建三组必须使用 SSL 的账号，仅迁移账号得到建表和视图迁移权限。遇到同名同来源账号会报错。脚本根据 MySQL 的 `partial_revokes` 设置处理库级授权中的所有下划线。
+2. 迁移完成后，`activate` 核对版本和空学校状态、应用与备份账号尚未授权、三个账号的登录身份与来源。应用及备份账号都获得本库读取和查看视图权限，只有应用账号逐表获得业务表的 INSERT、UPDATE、DELETE。两者均不能写入迁移历史。后续版本增加业务表时需为新表补充应用写权限。
+3. 授权成功后执行[首次建校](school-deployment.md)。授权操作已提交的语句不会自动回滚。中断时先核对数据库及各账号的实际授权，禁止在已有账号上直接重放。授权工具不修改已有密码，不删除账号，不支持生产重置。
+
+## 迁移顺序
+
+校方授权后，按对应情况运行。以下命令在项目根目录下执行，Windows PowerShell 和 Linux 相同。每步检查进程退出码，任一步非零则停止后续发布。
+
+**空库与已纳入历史管理的库**按顺序运行以下三步。若自动化只做上线检查，单独使用最后一条。
+
+```sh
+node scripts/school-migrate.mjs plan
+node scripts/school-migrate.mjs apply
+node scripts/school-migrate.mjs check
+```
+
+**从 034 或更早版本升级至 035**。迁移完成后，若原应用账号按表授予写权限，需由 DBA 为本校库的 `campus_ai_advice` 单独补授 `SELECT, INSERT, UPDATE`。核对实际库名、用户名和来源主机，沿用学校既有授权范围。新校由 `school-grants.mjs` 的应用授权阶段覆盖。不要给应用账号开放建表、改表或修改迁移历史的权限。启用前验证[智能审核](ai-gateway.md)的入队、处理和重复读取。
+
+**没有历史表的老学校库**须先从发布记录确认实际版本。支持 032、033、034、035，不能靠尝试不同版本确定基线。以下为已确认的 032 学校。已在 035 的无历史库同样需要首次登记，此时只增加历史记录。
+
+```sh
+node scripts/school-migrate.mjs plan --baseline=032
+node scripts/school-migrate.mjs apply --baseline=032
+node scripts/school-migrate.mjs check
+```
+
+- `plan` 和 `check` 不写表。前者列出待执行的文件，后者要求最新版本、完整历史和结构检查全部通过。成功时最后一行是 JSON，包含起始版本、最新版本、本次已执行数量和待执行文件。
+- `apply` 为无历史的旧库登记已核对的基线，然后仅执行后面的文件。032 会新增 033、034、035，重复执行已完成版本时写入数为零。每次迁移后重新检查结构。完毕后再初始化新校或启动现有学校应用，并核对首个业务请求及健康状态。
+- 每个命令使用同一个禁止自动重连的 MySQL 会话申请本库的 `GET_LOCK`。锁冲突直接退出。锁只约束使用同名锁的迁移工具，仍需保证维护期间没有业务写入和并行 DDL。
+
+## 验证与故障处理
+
+工具比对专库名、现有学校唯一身份、表和视图集合、InnoDB 引擎、视图可查询性及 032 起的列名和基础类型。另查财务交接视图、角色、消息类型、预约枚举、系统操作人约束及附件保护等关键变化。034 对应 94 张业务表、7 个视图和 869 个业务列。035 对应 95 张业务表、7 个视图和 883 个业务列。历史表另计。以上比对无法还原旧库当初执行的 SQL，也不覆盖每项约束、列长度和视图逻辑，因此首次接管需要可信版本记录。
+
+`campus_schema_history` 记录版本号、文件名、SHA-256 小写十六进制摘要、状态和 UTC 起止时间。计算摘要时按 UTF-8 读取文件，仅将 CRLF 转为 LF。首次接管记录为 `baseline`，表示确认的存量版本。新执行的版本先独立提交 `running`，SQL 与结构检查成功才改为 `applied`。后续版本只追加新文件，禁止改名、修改和重排已发布的文件。新增 DDL 时同步维护列、约束与视图检查及测试。
+
+发现 `running`、缺号、摘要不匹配、未知对象、学校不符或数据库版本较新时，停止流水线。MySQL DDL 可能已部分提交。保留原库和出错版本，核对错误编号及数据库日志，使用匹配版本的备份在隔离环境恢复并验证，确认后再安排切换。不要删历史记录、强制标记成功或盲目重跑 DDL。
+
+## 离线验收
+
+```sh
+node --test scripts/school-migrate.test.mjs
+pwsh -NoProfile -File scripts/school-migrate.test.ps1
+```
+
+第一条检查版本、参数、TLS、授权范围与异常历史，不访问数据库。第二条需在 Windows 上运行 PowerShell 7.2+，依赖项目已缓存的 MySQL 8.4.13.1 压缩包，独占 127.0.0.1 的 13386 端口。四个随机目录分别验证空库、032 升级、034 接管及撤去 ALTER 权限导致的中断。还检查锁冲突、重复执行、学校身份、摘要和列漂移。加 `-GrantsOnly` 只跑新校流程，含应用修改历史表、备份写入业务表、迁移账号跨相似库名建表三项拒绝测试。实例在每个场景结束时停止，演练数据保留在 `.local/verification/school`。请与其他学校模式演练串行执行。

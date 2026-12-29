@@ -1,0 +1,26 @@
+# Same -p as the source. Intentionally disconnected, with no database address or credentials.
+services:
+  restore:
+    image: ${COMPOSE_PROJECT_NAME}-backup:${CAMPUS_RELEASE:-local}
+    build: {context: .., dockerfile: deploy/Dockerfile.backup}
+    init: true
+    network_mode: none
+    restart: "no"
+    command: ["explicit-restore-id-required"]
+    healthcheck: {disable: true}
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs: [/tmp]
+    volumes:
+      - snapshots:/backups:ro
+      - recovery:/recovery
+    environment:
+      CAMPUS_SCHOOL_CODE: ${CAMPUS_SCHOOL_CODE:?set source school code}
+      CAMPUS_SCHOOL_BACKUP_KEY: ${CAMPUS_SCHOOL_BACKUP_KEY:?provide source key securely}
+      CAMPUS_SCHOOL_RESTORE_ADMIN_PASSWORD:
+volumes:
+  snapshots:
+    external: true
+    name: ${COMPOSE_PROJECT_NAME}-snapshots
+  recovery:
+    name: ${COMPOSE_PROJECT_NAME}-recovery-${CAMPUS_RESTORE_ID:?set unique rehearsal ID}

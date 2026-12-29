@@ -96,7 +96,10 @@ defineExpose({ canLeave: () => calendar.value?.canLeave() ?? true, refreshCalend
           <button id="desk-count-calendar" @click="emit('day', data.today)">
             <b>{{ data.todayCount }}</b>今日日程<ChevronRight :size="14" />
           </button>
-          <button id="desk-count-agents" v-if="points !== undefined" @click="emit('service', 'agents')">
+          <button v-if="teacher && !reviewer" id="home-scan" @click="emit('service','scan')">
+            <ScanLine :size="22" />发票扫描
+          </button>
+          <button id="desk-count-agents" v-else-if="points !== undefined" @click="emit('service', 'agents')">
             <b>{{ points }}</b>可用积分<ChevronRight :size="14" />
           </button>
         </div>
@@ -199,14 +202,16 @@ defineExpose({ canLeave: () => calendar.value?.canLeave() ?? true, refreshCalend
 .stats b { color:var(--teal); font-size:24px; line-height:1.1; margin-right:9px; font-variant-numeric:tabular-nums; }
 .stats svg { margin-left:4px; color:#608b82; }
 .stats button:hover { color:var(--teal); text-decoration:underline; text-underline-offset:4px; }
-.stats:has(#desk-count-agents) { width:fit-content; max-width:62%; }
-.stats:has(#desk-count-agents) button { padding-right:10px; font-size:13px; }
-.stats:has(#desk-count-agents) button + button { padding-left:10px; }
-.stats:has(#desk-count-agents) svg { display:none; }
+.stats:has(#desk-count-agents,#home-scan) { width:fit-content; max-width:62%; }
+.stats:has(#desk-count-agents,#home-scan) button { padding-right:10px; font-size:13px; }
+.stats:has(#desk-count-agents,#home-scan) button + button { padding-left:10px; }
+.stats:has(#desk-count-agents,#home-scan) svg { display:none; }
 @media (max-width:1170px) {
-  .stats:has(#desk-count-agents) button { flex-direction:column; gap:2px; }
-  .stats:has(#desk-count-agents) b { margin-right:0; }
+  .stats:has(#desk-count-agents,#home-scan) button { flex-direction:column; gap:2px; }
+  .stats:has(#desk-count-agents,#home-scan) b { margin-right:0; }
 }
+#home-scan { color:var(--teal);font-weight:600;gap:6px }
+.stats button#home-scan svg { display:block;color:inherit;margin:0;flex-shrink:0 }
 .shortcuts { padding:16px 23px 12px; }
 .shortcuts h2 { margin-right:auto; }
 #desk-apps { color:var(--teal); font-weight:600; padding-left:12px; }
@@ -284,8 +289,8 @@ defineExpose({ canLeave: () => calendar.value?.canLeave() ?? true, refreshCalend
   .stats button, .stats button:first-child { padding:1px; flex:1; flex-direction:column; justify-content:center; font-size:12px; gap:2px; }
   .stats b { font-size:20px; margin:0; }
   .stats svg { display:none; }
-  .stats:has(#desk-count-agents) { width:auto; max-width:none; }
-  .stats:has(#desk-count-agents) button, .stats:has(#desk-count-agents) button + button { padding:1px; font-size:12px; }
+  .stats:has(#desk-count-agents,#home-scan) { width:auto; max-width:none; }
+  .stats:has(#desk-count-agents,#home-scan) button, .stats:has(#desk-count-agents,#home-scan) button + button { padding:1px; font-size:12px; }
 }
 @media(max-width:600px) {
   .shortcuts { padding:14px 8px 9px; }

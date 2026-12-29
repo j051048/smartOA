@@ -74,10 +74,12 @@ async function start(){
   const risk=launch('release-risk',runtime.python,['-B','-m','uvicorn','services.risk.app:app','--host',address,
     '--port','18110','--no-access-log'],cwd)
   await waitFor(risk,'http://127.0.0.1:18110/health')
-  const api=launch('release-api',runtime.java,['-jar',join(dir,'api.jar'),'--spring.profiles.active=local',
+  // Reopen the isolated pilot under the explicit container demo profile on the second pass.
+  const demo=mode==='verify'
+  const api=launch('release-api',runtime.java,['-jar',join(dir,'api.jar'),'--spring.profiles.active='+(demo?'demo':'local'),
     '--server.address=127.0.0.1','--server.port=18180','--campus.risk.port=18110',
-    '--spring.datasource.url=jdbc:mysql://127.0.0.1:13366/campus_office?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&connectTimeout=5000&sslMode=REQUIRED'],
-    cwd,{...env,CAMPUS_MYSQL_PASSWORD:cfg.password})
+    ...demo?[]:['--spring.datasource.url=jdbc:mysql://127.0.0.1:13366/campus_office?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&connectTimeout=5000&sslMode=REQUIRED']],
+    cwd,{...env,CAMPUS_MYSQL_PASSWORD:cfg.password,...demo?{CAMPUS_ENV:'demo',CAMPUS_CONTAINER:'true',CAMPUS_DEMO_DB_PORT:'13366'}:{}})
   await waitFor(api,'http://127.0.0.1:18180/api/v1/status')
   for(const [prefix,port] of [['web',15173],['mobile',15174]]){
     const assets=files.filter(f=>f.startsWith(prefix+'/')).map(f=>f.slice(prefix.length+1))
@@ -89,7 +91,9 @@ async function start(){
       assert.equal((await fetch(origin+path)).status,200,'Missing asset '+path)
     }
     assert.equal((await fetch(origin+'/api/v1/auth/me')).status,401)
-    assert.equal((await (await fetch(origin+'/api/v1/status')).json()).mode,'local')
+    const status=await (await fetch(origin+'/api/v1/status')).json()
+    assert.equal(status.mode,'local')
+    assert.equal(status.environment,demo?'demo':undefined)
     assert.equal((await fetch(origin+'/api/v1/status',{headers:{origin:'https://example.invalid'}})).status,403)
     assert.equal((await fetch(origin+'/index.html',{method:'POST'})).status,405)
     for(const path of ['/manifest.json','/api.jar','/.local/campus-accounts.txt','/services/risk/app.py'])
@@ -110,7 +114,8 @@ async function check(){
   const specs={access:['access-check.mjs'],workbench:['workbench-check.cjs'],leave:['leave-check.cjs',mode],
     venue:['venue-check.cjs',mode],repair:['repair-check.cjs',mode],announcement:['announcement-ui.cjs',mode],
     risk:['risk-center-check.cjs','inspect'],meeting:['meeting-ui.cjs',mode,'rotation'],budget:['reconcile-budgets.mjs'],
-    'mobile-admin':['mobile-admin-check.mjs',mode],'teacher-delivery':['teacher-delivery.cjs',mode]}
+    'mobile-admin':['mobile-admin-check.mjs',mode],'teacher-delivery':['teacher-delivery.cjs',mode],
+    onboarding:['onboarding-check.cjs',mode]}
   const failures=[]
   for(const key of selected.length?selected:mode==='check'?['workbench','budget']:Object.keys(specs)){
     assert.ok(Object.hasOwn(specs,key),'Unknown scenario')

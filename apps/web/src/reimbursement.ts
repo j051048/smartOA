@@ -114,13 +114,13 @@ export function saveDrafts(userId: number, items: Draft[]) {
   localStorage.setItem(storageKey(userId), JSON.stringify(items))
 }
 
-export async function getStatus(): Promise<{ rulesReady: boolean; mode: 'local' | 'school' }> {
-  const value = await request<{ status: string; service: string; mode: string; rulesReady: boolean }>('status')
+export async function getStatus(): Promise<{ rulesReady: boolean; mode: 'local' | 'school'; environment?: 'demo' }> {
+  const value = await request<{ status: string; service: string; mode: string; rulesReady: boolean; environment?: string }>('status')
   if (value.status !== 'ok' || value.service !== 'campus-office'
     || (value.mode !== 'local' && value.mode !== 'school') || typeof value.rulesReady !== 'boolean') {
     throw new ApiError('服务信息与校园接口不匹配。', true)
   }
-  return { rulesReady: value.rulesReady, mode: value.mode }
+  return { rulesReady: value.rulesReady, mode: value.mode, ...(value.environment==='demo'?{environment:'demo' as const}:{}) }
 }
 
 function isList(value: unknown) {

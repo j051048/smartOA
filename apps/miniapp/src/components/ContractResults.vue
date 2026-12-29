@@ -7,8 +7,9 @@ import { contractBody, newContractDraft, type Choice, type ContractDraft, type T
 import { errorText } from '@/api'
 import { canConfirmLowRisk } from '../../../shared/approval-brief'
 import ContractViewer from './ContractViewer.vue'
+import AiAdvice from './AiAdvice.vue'
 
-const props = defineProps<{ claimId: number; report: ContractReport; previewTaskId?: number; disabled?: boolean }>()
+const props = defineProps<{ claimId: number; revision?: number; report: ContractReport; previewTaskId?: number; disabled?: boolean }>()
 const emit = defineEmits<{ submit: [id: number, body: ReturnType<typeof contractBody>]; retry: [] }>()
 const choices: Choice[] = ['confirmed','corrected','dismissed']
 const canReview = computed(() => !props.previewTaskId && props.report.scope === 'full' && props.report.canReview)
@@ -50,6 +51,9 @@ function open(doc: ContractDocument, code?: string, evidence?: Evidence) {
   if (!visible.value || doc.pages < 1) return
   selection.value = { id: doc.id, page: evidence?.page ?? 1, code, line: evidence?.line }
 }
+function showPage(doc: ContractDocument, page: number) {
+  if (page > 0 && page <= doc.pages && visible.value) selection.value = { id: doc.id, page }
+}
 function title(doc: ContractDocument, code: string) {
   return doc.analysis?.findings.find(item => item.code === code)?.title || code
 }
@@ -77,6 +81,9 @@ function title(doc: ContractDocument, code: string) {
           <button v-if="doc.pages" class="link show-page" @tap="open(doc)">查看标注原文 · 共 {{ doc.pages }} 页</button>
           <view v-for="(notice, n) in doc.analysis.notices" :key="n" class="notice warning">{{ notice }}</view>
         </view>
+        <AiAdvice v-if="!disabled && revision && !previewTaskId && report.scope === 'full' && doc.state === 'ready'"
+          :input="{ scene: 'contract', claimId, revision, attachmentId: doc.id }" :pages="doc.pages"
+          @page="showPage(doc, $event)" />
         <button v-if="untouched(doc).length" class="link show-page" :id="'low-risks-'+doc.id" :disabled="disabled"
           @tap="confirmLow(doc)">已核对，确认其余 {{ untouched(doc).length }} 项低风险</button>
         <view v-for="item in doc.analysis.findings" :key="item.code" class="finding">

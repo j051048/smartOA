@@ -11,6 +11,8 @@ import {
 } from './reimbursement'
 
 import BudgetTrial from './BudgetTrial.vue'
+import AiAdvice from './AiAdvice.vue'
+import { guideInput } from '../../shared/ai-advice'
 import { selection, type StartDraft } from './claim-drafts'
 
 const props = defineProps<{ draft: Draft | null; offline: boolean; rulesReady: boolean; allowDrafts: boolean; teacher: boolean }>()
@@ -147,6 +149,8 @@ async function runCheck() {
           </div>
           <p v-if="!result.formal">金额区间　{{ bands[result.band] }}</p>
           <ul><li v-for="(text, i) in result.notices" :key="i">{{ text }}</li></ul>
+          <AiAdvice v-if="teacher && !offline && result.amountCents === cents && result.category === category"
+            :input="guideInput(category, result.amountCents, [])" :stamp="result.ruleVersion" />
           <p v-if="!result.formal" class="warn">正式制度待确认，试点报账可由经办教师从报账草稿或小程序提交。</p>
         </div>
         <p v-else-if="failure" class="result-placeholder error" role="alert">{{ failure }}</p>

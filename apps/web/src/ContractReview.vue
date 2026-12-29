@@ -4,11 +4,12 @@ import { ElButton, ElMessageBox } from 'element-plus'
 import { Download, FileSearch, ScanLine } from '@lucide/vue'
 import { canConfirmLowRisk } from '../../shared/approval-brief'
 import ContractPage from './ContractPage.vue'
+import AiAdvice from './AiAdvice.vue'
 import { decisions, levels, newDraft, reviewBody, useContractReview, type ReviewDraft } from './contract-review'
 import { localTime, type Attachment, type Claim } from './office'
 import { formatAmount } from './reimbursement'
 
-const props = defineProps<{ claim: Claim; finance: boolean; assigned: boolean; downloading: number; saving: boolean }>()
+const props = defineProps<{ claim: Claim; own: boolean; finance: boolean; assigned: boolean; downloading: number; saving: boolean }>()
 const emit = defineEmits<{ download: [file: Attachment]; changed: [] }>()
 const { report, failure, operation, editable, canRun, load } = useContractReview(props.claim, props.finance, props.assigned)
 watch(report, (next, previous) => {
@@ -136,6 +137,9 @@ onMounted(() => void load())
             class="warn">校方是甲方还是乙方尚不明确，请先核对签约主体。</p>
           <p v-for="(notice, i) in analysis.notices" :key="i" class="warn">{{ notice }}</p>
           <p v-if="!doc.pages" class="warn">没有可预览的页面，请下载原件核对。</p>
+          <AiAdvice v-if="report.scope === 'full' && !own && doc.state === 'ready' && !submitting && !saving"
+            :input="{ scene: 'contract', claimId: claim.id, revision: claim.revision, attachmentId: doc.id }"
+            :pages="doc.pages" :stamp="task" @page="locate('', $event)" />
         </template>
         <template v-if="analysis">
           <div class="bar">

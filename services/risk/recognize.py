@@ -22,6 +22,7 @@ MAX_DOCUMENT_BYTES = 20 * 1_048_576
 MAX_PIXELS = 20_000_000
 MAX_PAGES = 6
 OCR_NAME = "PaddleOCR PP-OCRv6"
+MODEL_NAMES = ("PP-OCRv6_small_det", "PP-OCRv6_small_rec")
 
 
 class RecognitionError(Exception):
@@ -84,14 +85,26 @@ def _lines(pieces: list[_Piece], width: float, height: float, *, native=False):
     return lines
 
 
-@cache
-def _engine():
+def model_cache() -> Path:
     # A verified local cache is required before importing PaddleX. Never let
     # its model resolver try a remote fallback when a directory is missing.
-    root = Path(".local/ocr-runtime")
-    for name in ("PP-OCRv6_small_det", "PP-OCRv6_small_rec"):
+    configured = os.environ.get("CAMPUS_OCR_RUNTIME")
+    root = Path(configured) if configured else Path(".local/ocr-runtime").absolute()
+    if not root.is_absolute():
+        raise RecognitionError("document_unavailable")
+    for name in MODEL_NAMES:
         if not (root / "official_models" / name).is_dir():
             raise RecognitionError("document_unavailable")
+    return root
+
+
+@cache
+def _engine():
+    root = model_cache()
+    # Paddle's Windows native filesystem layer can fail on an absolute path
+    # containing Chinese characters. Preserve a relative path for local caches.
+    if os.name == "nt" and root.is_relative_to(Path.cwd()):
+        root = root.relative_to(Path.cwd())
     os.environ.update(
         PADDLE_PDX_CACHE_HOME=str(root),
         PADDLE_HOME=str(root),

@@ -1,7 +1,7 @@
 #requires -Version 7.2
 # Isolated Windows deployment rehearsal. Never reads a school or daily pilot password.
 [CmdletBinding()]
-param([switch]$Build,[switch]$Operations,[string]$WebRoot)
+param([switch]$Build,[switch]$Operations,[switch]$OnboardingUI,[string]$WebRoot)
 $ErrorActionPreference='Stop'
 $base=Split-Path $PSScriptRoot -Parent
 $testId=[guid]::NewGuid().ToString('N')
@@ -10,6 +10,7 @@ $jar=Join-Path $work 'target/campus-api.jar'
 $homePath=Join-Path $work "$testId/pilot"
 $java=Join-Path $base '.local/jdk-25.0.5.1+2/bin/java.exe'
 $mysqlScript=Join-Path $PSScriptRoot 'mysql.ps1'
+if($OnboardingUI){$Operations=$true}
 if($Operations){
     if(!$WebRoot){$WebRoot=Join-Path $base 'apps/web/dist'}
     $WebRoot=(Resolve-Path -LiteralPath $WebRoot).Path
@@ -40,24 +41,74 @@ function New-SchoolProcess([string]$exe) {
     $start.RedirectStandardOutput=$true
     $start.RedirectStandardError=$true
     foreach($key in @($start.Environment.Keys)){
-        if($key -match '^(CAMPUS_|MYSQL_|SPRING_|JDK_JAVA_OPTIONS|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|LOADER_)'){[void]$start.Environment.Remove($key)}
+        if($key -match '^(CAMPUS_|MYSQL_|SPRING_|JDK_JAVA_OPTIONS|JAVA_TOOL_OPTIONS|_JAVA_OPTIONS|LOADER_|NODE_OPTIONS)'){[void]$start.Environment.Remove($key)}
     }
     return $start
 }
-function Install-SchoolSchema {
-    # Reuse the local helper's process verification before opening a root connection to this new instance.
-    . $mysqlScript -Action status -SchoolTest $testId
-    if($port -ne 13386 -or !$running -or !(Test-CampusMysqlOwner $running)){throw 'School fixture identity failed.'}
+function Invoke-SchoolMigration([string]$Action,[string]$ClientPath) {
+    $start=New-SchoolProcess (Get-Command node.exe).Source
+    $start.Environment['CAMPUS_SCHOOL_CODE']='schooltest'
+    $start.Environment['CAMPUS_SCHOOL_DB_PORT']='13386'
+    $start.Environment['CAMPUS_SCHOOL_MIGRATION_USER']='school_migrate'
+    $start.Environment['CAMPUS_SCHOOL_MIGRATION_PASSWORD']=$migrationSecret
+    $start.Environment['CAMPUS_MYSQL_BIN']=Split-Path $ClientPath -Parent
+    $provision=$Action -in 'prepare','activate'
+    if($provision){
+        $start.Environment['CAMPUS_SCHOOL_DB_ADMIN_USER']='root'
+        $start.Environment['CAMPUS_SCHOOL_DB_ADMIN_PASSWORD']=$cfg.rootPassword
+        $start.Environment['CAMPUS_SCHOOL_DB_USER']='school_service'
+        $start.Environment['CAMPUS_SCHOOL_DB_PASSWORD']=$serviceSecret
+        $start.Environment['CAMPUS_SCHOOL_BACKUP_USER']='school_read'
+        $start.Environment['CAMPUS_SCHOOL_BACKUP_PASSWORD']=$readSecret
+        $start.ArgumentList.Add((Join-Path $PSScriptRoot 'school-grants.mjs'))
+    }else{$start.ArgumentList.Add((Join-Path $PSScriptRoot 'school-migrate.mjs'))}
+    $start.ArgumentList.Add($Action)
+    $proc=[Diagnostics.Process]::Start($start)
+    $out=$proc.StandardOutput.ReadToEndAsync()
+    $err=$proc.StandardError.ReadToEndAsync()
+    try{
+        if(!$proc.WaitForExit(120000) -or $proc.ExitCode -ne 0){throw "School migration $Action failed."}
+        $result=($out.Result.Trim().Split("`n")[-1]|ConvertFrom-Json)
+        if($provision){
+            if($result.action -ne $Action -or $result.accounts -ne 3){throw 'Unexpected provisioning result.'}
+            Write-Host "PASS school accounts $Action"
+            return
+        }
+        if($result.pending.Count -or $result.latest -lt 35 -or ($Action -eq 'apply' -and $result.applied -ne $result.latest)){
+            throw "Unexpected migration result during $Action."
+        }
+        Write-Host "PASS migration $Action, version $($result.latest), applied $($result.applied)"
+    }finally{if(!$proc.HasExited){$proc.Kill()}}
+}
+function Initialize-SchoolDatabase([string]$RecoveryId) {
+    # Recovery has its own server and a restored schema. Only provision the restricted runtime account there.
+    if($RecoveryId){
+        . $mysqlScript -Action status -SchoolRestore $RecoveryId
+    }else{
+        . $mysqlScript -Action status -SchoolTest $testId
+    }
+    $expectedPort=if($RecoveryId){13396}else{13386}
+    if($port -ne $expectedPort -or !$running -or !(Test-CampusMysqlOwner $running)){throw 'School fixture identity failed.'}
+    if($Operations -and !$RecoveryId){
+        Invoke-SchoolMigration prepare $client
+        Invoke-SchoolMigration apply $client
+        Invoke-SchoolMigration check $client
+        Invoke-SchoolMigration activate $client
+        return
+    }
     $start=New-SchoolProcess $client
     $start.Environment['MYSQL_PWD']=$cfg.rootPassword
     $start.RedirectStandardInput=$true
     $start.StandardInputEncoding=[Text.UTF8Encoding]::new($false)
-    foreach($arg in @('--no-defaults','--no-login-paths','--host=127.0.0.1','--protocol=TCP','--port=13386','--user=root',
+    foreach($arg in @('--no-defaults','--no-login-paths','--host=127.0.0.1','--protocol=TCP',"--port=$expectedPort",'--user=root',
         '--batch','--ssl-mode=REQUIRED','--default-character-set=utf8mb4','--local-infile=0','--database=campus_schooltest')){
         $start.ArgumentList.Add($arg)
     }
-    $schema=@(Get-ChildItem -LiteralPath (Join-Path $base 'infra/mysql/init') -Filter '*.sql' -File |Sort-Object Name)
-    if($schema.Count -lt 32){throw 'Incomplete schema.'}
+    $schema=@()
+    if(!$RecoveryId -and !$Operations){
+        $schema=@(Get-ChildItem -LiteralPath (Join-Path $base 'infra/mysql/init') -Filter '*.sql' -File |Sort-Object Name)
+        if($schema.Count -lt 35){throw 'Incomplete schema.'}
+    }
     $proc=[Diagnostics.Process]::Start($start)
     $out=$proc.StandardOutput.ReadToEndAsync()
     $err=$proc.StandardError.ReadToEndAsync()
@@ -65,10 +116,6 @@ function Install-SchoolSchema {
         foreach($f in $schema){$proc.StandardInput.WriteLine([IO.File]::ReadAllText($f.FullName))}
         $proc.StandardInput.WriteLine("CREATE USER 'school_service'@'127.0.0.1' IDENTIFIED BY '$serviceSecret';")
         $proc.StandardInput.WriteLine('GRANT SELECT,INSERT,UPDATE,DELETE,SHOW VIEW ON `campus\_schooltest`.* TO ''school_service''@''127.0.0.1'';')
-        if($Operations){
-            $proc.StandardInput.WriteLine("CREATE USER 'school_read'@'127.0.0.1' IDENTIFIED BY '$readSecret';")
-            $proc.StandardInput.WriteLine('GRANT SELECT,SHOW VIEW ON `campus\_schooltest`.* TO ''school_read''@''127.0.0.1'';')
-        }
         $proc.StandardInput.Close()
         if(!$proc.WaitForExit(60000) -or $proc.ExitCode -ne 0){
             $code=[regex]::Match($err.Result,'ERROR [0-9]+').Value
@@ -76,12 +123,21 @@ function Install-SchoolSchema {
         }
     }finally{ if(!$proc.HasExited){$proc.Kill()} }
 }
-function Start-SchoolJar([string]$operation){
+function Start-SchoolJar([string]$operation,$expectedProof){
     $start=New-SchoolProcess $java
     $start.Environment['CAMPUS_SCHOOL_CODE']='schooltest'
     $start.Environment['CAMPUS_SCHOOL_DB_USER']='school_service'
     $start.Environment['CAMPUS_SCHOOL_DB_PASSWORD']=$serviceSecret
-    $start.Environment['CAMPUS_SCHOOL_DB_PORT']='13386'
+    $start.Environment['CAMPUS_SCHOOL_DB_PORT']=if($operation -eq 'restored'){'13396'}else{'13386'}
+    $start.Environment['CAMPUS_RISK_PORT']='18287'
+    if($Operations){
+        $start.Environment['CAMPUS_ENV']='school'
+        $start.Environment['CAMPUS_CONTAINER']='true'
+    }
+    if($operation -eq 'restored'){
+        $start.Environment['CAMPUS_MAINTENANCE_PURGE']='true'
+        $start.Environment['CAMPUS_MAINTENANCE_BOOKING_SCAN_MS']='1000'
+    }
     $start.ArgumentList.Add('-jar')
     $start.ArgumentList.Add($jar)
     if($operation -in 'setup','duplicate','bad-halls'){
@@ -103,6 +159,7 @@ function Start-SchoolJar([string]$operation){
         if($operation -in 'setup','duplicate','bad-halls','bad-wechat','empty','no-profile'){
             if(!$proc.WaitForExit(35000)){throw 'Unexpected server start.'}
             $expected=@{'bad-halls'='Duplicate school hall name.';'no-profile'='Use the school profile';setup='School initialized.';duplicate='School already initialized.';'bad-wechat'='Incomplete WeChat';empty='Expected one initialized school'}
+            if($Operations){$expected['no-profile']='Deployment environment and active profiles disagree.'}
             if((($proc.ExitCode -eq 0) -ne ($operation -eq 'setup')) -or !($out.Result+$err.Result).Contains($expected[$operation])){
                 throw 'Unexpected setup outcome.'
             }
@@ -114,7 +171,7 @@ function Start-SchoolJar([string]$operation){
             if($proc.HasExited){throw 'API stopped early.'}
             try{
                 $status=Invoke-RestMethod "$origin/status" -MaximumRedirection 0 -NoProxy -TimeoutSec 2
-                if($status.status -eq 'ok' -and $status.mode -eq 'school' -and $status.rulesReady -eq $false){$ready=$true;break}
+                if($status.status -eq 'ok' -and $status.mode -eq 'school' -and $status.rulesReady -eq ($operation -eq 'restored')){$ready=$true;break}
             }catch{}
             Start-Sleep -Milliseconds 400
         }
@@ -122,9 +179,20 @@ function Start-SchoolJar([string]$operation){
         if(!$ready -or $listener.Count -ne 1 -or $listener[0].LocalAddress -ne '127.0.0.1' -or $listener[0].OwningProcess -ne $proc.Id){throw 'Isolated school API not ready.'}
         if(Test-Path -LiteralPath (Join-Path $homePath '.local/campus-accounts.txt')){throw 'Pilot credentials created.'}
         $opts=@{MaximumRedirection=0;NoProxy=$true;TimeoutSec=5}
+        $login=@{username='school_admin';password=$firstSecret}|ConvertTo-Json -Compress
+        if($operation -eq 'restored'){
+            $result=Test-SchoolHttps $expectedProof
+            if($result.digest -cne $expectedProof.digest){throw 'Original and restored business data differ.'}
+            Write-Host 'PASS isolated school restart, fresh role logins, archive, approval history, originals and budget after restore'
+            . "$PSScriptRoot/maintenance-school.ps1"
+            $auth=Invoke-RestMethod "$origin/auth/login" -Method Post -ContentType application/json -Body $login @opts
+            $headers=@{Authorization='Bearer '+$auth.token}
+            try{Test-MaintenanceSchool -AdminHeaders $headers}
+            finally{$null=Invoke-RestMethod "$origin/auth/logout" -Method Post -Headers $headers @opts}
+            return
+        }
         $anonymous=Invoke-WebRequest "$origin/admin/directory" -SkipHttpErrorCheck @opts
         if($anonymous.StatusCode -ne 401){throw 'Unexpected anonymous access.'}
-        $login=@{username='school_admin';password=$firstSecret}|ConvertTo-Json -Compress
         $auth=Invoke-RestMethod "$origin/auth/login" -Method Post -ContentType application/json -Body $login @opts
         $headers=@{Authorization='Bearer '+$auth.token}
         $directory=Invoke-RestMethod "$origin/admin/directory" -Headers $headers @opts
@@ -152,24 +220,31 @@ function Start-SchoolJar([string]$operation){
         $null=Invoke-RestMethod "$origin/auth/logout" -Method Post -Headers $headers @opts
         $signedOut=Invoke-WebRequest "$origin/auth/me" -Headers $headers -SkipHttpErrorCheck @opts
         if($signedOut.StatusCode -ne 401){throw 'Logout failed.'}
-        if($Operations -and $operation -eq 'restart'){$script:sample=Test-SchoolHttps}
         Write-Host "PASS $operation school mode, login, single admin, blocked anonymous access, no demo accounts, pending rules, logout"
+        if($Operations -and $operation -eq 'restart'){$script:sample=Test-SchoolHttps}
     }catch{
         if(!$proc.HasExited){$proc.Kill();$proc.WaitForExit()}
-        $diagnostic=($out.Result+$err.Result).Replace($firstSecret,'***').Replace($serviceSecret,'***')
+        $diagnostic=($out.Result+$err.Result).Replace($firstSecret,'***').Replace($serviceSecret,'***').Replace($staffSecret,'***')
         [IO.File]::WriteAllText((Join-Path $homePath ".local/$operation.log"),$diagnostic)
-        if($_.Exception.Message -match '^HTTPS self-check failed during [a-zA-Z ]+\.$'){throw}
+        if($_.Exception.Message -match '^HTTPS self-check failed during [a-zA-Z0-9 ]+\.$'){throw}
+        if($_.InvocationInfo.ScriptName -like '*maintenance-school.ps1'){
+            $line=$_.InvocationInfo.ScriptLineNumber
+            $code=[regex]::Match($_.Exception.Message,'ERROR [0-9]+ .*?at line [0-9]+').Value
+            throw "School maintenance verification failed on line $line. $code"
+        }
         throw "School $operation failed. Inspect the restricted rehearsal log."
     }finally{
         if(!$proc.HasExited){$proc.Kill();$proc.WaitForExit()}
     }
 }
+$migrationSecret=[Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
 $readSecret=[Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
 $firstSecret=[Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(24))
+$staffSecret=[Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
 $serviceSecret=[Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
 try{
     & $mysqlScript -Action start -SchoolTest $testId
-    Install-SchoolSchema
+    Initialize-SchoolDatabase
     foreach($operation in 'no-profile','empty','bad-halls','setup','duplicate','bad-wechat','start','restart'){Start-SchoolJar $operation}
     if($Operations){Test-SchoolRecovery $sample}
 }finally{

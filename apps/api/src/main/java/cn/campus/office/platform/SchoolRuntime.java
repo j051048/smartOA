@@ -44,25 +44,79 @@ public final class SchoolRuntime implements SmartInitializingSingleton {
         return value;
     }
 
+    private static boolean container(Function<String,String> read) {
+        String flag=Objects.requireNonNullElse(read.apply("CAMPUS_CONTAINER"),"false");
+        require(flag.equals("true") || flag.equals("false"),"Invalid container setting.");
+        return flag.equals("true");
+    }
+
+    private static String host(Function<String,String> read,String key) {
+        String value=Objects.requireNonNullElse(read.apply(key),"127.0.0.1");
+        require(value.length()<=253 && Arrays.stream(value.split("\\.",-1))
+            .allMatch(part->part.matches("[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")),
+            "Use only a DB host, without protocol, port or URL options.");
+        require(container(read) || value.equals("127.0.0.1"),"External DB requires container mode.");
+        return value;
+    }
+
+    private static int port(String value) {
+        require(value.matches("[1-9][0-9]{0,4}") && Integer.parseInt(value)<=65535,"Invalid database port.");
+        return Integer.parseInt(value);
+    }
+
+    private static final String JDBC_OPTIONS="?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&connectTimeout=5000&sslMode=";
+
     static String url(Function<String,String> read) {
         String code=required(read,"CAMPUS_SCHOOL_CODE");
         require(code.matches("[a-z][a-z0-9_]{2,31}") && !Set.of("pilot","office","campus_pilot").contains(code),
             "Choose a dedicated school code.");
-        String port=required(read,"CAMPUS_SCHOOL_DB_PORT");
-        require(port.matches("[1-9][0-9]{0,4}") && Integer.parseInt(port)<=65535,"Invalid database port.");
+        int port=port(required(read,"CAMPUS_SCHOOL_DB_PORT"));
+        String host=host(read,"CAMPUS_SCHOOL_DB_HOST");
+        String tls=Objects.requireNonNullElse(read.apply("CAMPUS_SCHOOL_DB_TLS"),"REQUIRED");
+        require(Set.of("REQUIRED","VERIFY_IDENTITY").contains(tls),"School MySQL requires TLS.");
+        if(read.apply("CAMPUS_SCHOOL_DB_CA")!=null) require(tls.equals("VERIFY_IDENTITY"),"Verify school DB identity when using a CA.");
         String user=required(read,"CAMPUS_SCHOOL_DB_USER");
         require(user.matches("[a-zA-Z][a-zA-Z0-9_]{2,31}") && !user.equalsIgnoreCase("root"),"Use a dedicated database user.");
         required(read,"CAMPUS_SCHOOL_DB_PASSWORD");
-        return "jdbc:mysql://127.0.0.1:"+port+"/campus_"+code+
-            "?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&connectTimeout=5000&sslMode=REQUIRED";
+        return "jdbc:mysql://"+host+":"+port+"/campus_"+code+JDBC_OPTIONS+tls;
     }
 
     // Invoked before Spring creates a datasource, SQL initializer, HTTP listener or background jobs.
     public static void check(Environment env) {
-        if(!env.matchesProfiles("school")) {
-            require(List.of("CODE","NAME","ADMIN","ADMIN_NAME","DB_PORT","DB_USER","DB_PASSWORD","INITIAL_PASSWORD","HALLS")
+        boolean school=env.matchesProfiles("school"), demo=env.matchesProfiles("demo");
+        boolean docker=container(env::getProperty);
+        String expected=school?"school":demo?"demo":"development";
+        require(expected.equals(env.getProperty("CAMPUS_ENV",expected)) && !(demo && school),
+            "Deployment environment and active profiles disagree.");
+        String address=env.getProperty("server.address","127.0.0.1");
+        require(address.equals("127.0.0.1") || docker && (demo || school) && address.equals("0.0.0.0"),
+            "Only explicitly isolated containers may listen outside loopback.");
+        require(List.of("MIGRATION_PASSWORD","DB_ADMIN_PASSWORD","BACKUP_PASSWORD","BACKUP_KEY","RESTORE_ADMIN_PASSWORD")
+            .stream().noneMatch(k->env.containsProperty("CAMPUS_SCHOOL_"+k)),
+            "Operator credentials must not be passed to the API.");
+        if(!school) {
+            require(List.of("CODE","NAME","ADMIN","ADMIN_NAME","DB_PORT","DB_HOST","DB_TLS","DB_CA","DB_USER","DB_PASSWORD","INITIAL_PASSWORD","HALLS")
                 .stream().noneMatch(k->env.containsProperty("CAMPUS_SCHOOL_"+k)),
                 "Use the school profile for school configuration.");
+            if(demo) {
+                require(Set.of(env.getActiveProfiles()).equals(Set.of("local","demo")) && "demo".equals(env.getProperty("spring.profiles.active")),
+                    "Select demo only.");
+                String server=host(env::getProperty,"CAMPUS_DEMO_DB_HOST");
+                int dbPort=port(required(env::getProperty,"CAMPUS_DEMO_DB_PORT"));
+                String jdbc="jdbc:mysql://"+server+":"+dbPort+"/campus_office"+JDBC_OPTIONS+"REQUIRED";
+                require(jdbc.equals(env.getProperty("spring.datasource.url")) && "campus_app".equals(env.getProperty("spring.datasource.username"))
+                    && "always".equals(env.getProperty("spring.sql.init.mode")),"Dedicated demo database required.");
+                require(required(env::getProperty,"CAMPUS_MYSQL_PASSWORD").equals(env.getProperty("spring.datasource.password")),
+                    "Use only the demo application credential.");
+                require(!env.containsProperty("CAMPUS_WECHAT_SECRET") && !env.containsProperty("CAMPUS_OFFICIAL_SECRET"),
+                    "Demo must not receive real messaging credentials.");
+            } else {
+                require(!docker && !env.containsProperty("CAMPUS_DEMO_DB_HOST") && !env.containsProperty("CAMPUS_DEMO_DB_PORT"),
+                    "Select a container profile explicitly.");
+                String jdbc=env.getProperty("spring.datasource.url");
+                if(jdbc!=null) require(jdbc.matches("jdbc:mysql://127[.]0[.]0[.]1:[0-9]{1,5}/campus_office[?].+"),
+                    "Development requires a local pilot database.");
+            }
             return;
         }
         require(Set.of(env.getActiveProfiles()).equals(Set.of("local","school")) &&
@@ -71,24 +125,27 @@ public final class SchoolRuntime implements SmartInitializingSingleton {
             env.getProperty("CAMPUS_SCHOOL_DB_USER").equals(env.getProperty("spring.datasource.username")) &&
             env.getProperty("CAMPUS_SCHOOL_DB_PASSWORD").equals(env.getProperty("spring.datasource.password")) &&
             "never".equals(env.getProperty("spring.sql.init.mode")) &&
-            "127.0.0.1".equals(env.getProperty("server.address")),"Check datasource, SQL mode and loopback binding.");
+            !env.containsProperty("CAMPUS_MYSQL_PASSWORD") && !env.containsProperty("CAMPUS_DEMO_DB_HOST") &&
+            !env.containsProperty("CAMPUS_DEMO_DB_PORT"),"Check datasource and school SQL mode.");
         require(!env.containsProperty("CAMPUS_SCHOOL_INITIAL_PASSWORD"),"Remove the initialization secret from the service.");
     }
 
     static void verifySchema(OfficeStore store,String code) {
         require(store.count("SELECT DATABASE() = ?", "campus_"+code)==1 &&
-            store.count("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_type='BASE TABLE' AND engine='InnoDB'")>=92 &&
-            store.count("SELECT COUNT(*) FROM information_schema.views WHERE table_schema=DATABASE()")>=6,
+            store.count("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_type='BASE TABLE' AND engine='InnoDB'")>=94 &&
+            store.count("SELECT COUNT(*) FROM information_schema.views WHERE table_schema=DATABASE()")>=7,
             "Apply all schema scripts to the dedicated school database first.");
         // Query every area that has gained tables or views during the latest releases.
         for(String name:List.of("campus_flow_assignment","campus_material_preview","campus_material_release",
-            "campus_food_routed","campus_agent_run","campus_purchase_current","campus_budget_journal","campus_school_modules"))
+            "campus_food_routed","campus_agent_run","campus_purchase_current","campus_budget_journal","campus_school_modules",
+            "campus_finance_handover","campus_finance_responsibility","campus_maintenance_run"))
             store.db.queryForList("SELECT 1 FROM "+name+" LIMIT 0");
     }
 
     @Override public void afterSingletonsInstantiated() {
         String code=env.getProperty("CAMPUS_SCHOOL_CODE");
         verifySchema(store,code);
+        SchoolSchema.verifyHistory(store,container(env::getProperty));
         require(store.count("SELECT COUNT(*) FROM campus_school")==1 &&
             store.count("SELECT COUNT(*) FROM campus_school WHERE id=1 AND code=?",code)==1,
             "Expected one initialized school matching this instance.");
@@ -132,6 +189,7 @@ public final class SchoolRuntime implements SmartInitializingSingleton {
 
     /** Run once, with no Spring web context. No listeners, scheduled work or external providers. */
     public static void initialize() {
+        require("school".equals(System.getenv().getOrDefault("CAMPUS_ENV","school")),"Initialization requires a school.");
         String jdbc=url(System::getenv);
         String password=required(System::getenv,"CAMPUS_SCHOOL_INITIAL_PASSWORD");
         String school=required(System::getenv,"CAMPUS_SCHOOL_NAME");
@@ -145,6 +203,7 @@ public final class SchoolRuntime implements SmartInitializingSingleton {
         var mapper=new ObjectMapper();
         new TransactionTemplate(new DataSourceTransactionManager(source)).executeWithoutResult(tx->{
             verifySchema(store,code);
+            SchoolSchema.verifyHistory(store,container(System::getenv));
             require(store.count("SELECT COUNT(*) FROM campus_school")==0,"School already initialized.");
             String name=fields.text("school",80);
             store.db.update("INSERT INTO campus_school(id,code,name) VALUES(1,?,?)",code,name);

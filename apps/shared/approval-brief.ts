@@ -73,7 +73,7 @@ export function signals(b: Brief): Light[] {
   return lights.sort((a,b) => rank[a.tone] - rank[b.tone])
 }
 
-export const lateNotice = '二审后有新的识别结果，请原财务复核人完成跟进后刷新，也可退回补件。'
+export const lateNotice = '二审后有新的识别结果，请当前财务负责人完成跟进后刷新，也可退回补件。'
 export function canConfirmLowRisk(item:{level:string}, entry?:{decision:string;note:string}) {
   return item.level === 'low' && !!entry && !entry.decision && !entry.note.trim()
 }

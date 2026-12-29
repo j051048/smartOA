@@ -11,7 +11,7 @@ export type BookingInput = Slot & { purpose: string }
 export type SlotCheck = { available: boolean; reason: string; now: string; conflicts: Range[]; pending: number }
 export const states = { pending: '待审批', returned: '已退回', approved: '已批准', cancelled: '已取消', expired: '已过期', completed: '已结束' }
 export const actions = { approve: '批准', return: '退回', cancel: '取消预约', resubmit: '修改重提' }
-export const events = { create: '提交预约', ...actions, link: '关联会议' }
+export const events = { create: '提交预约', ...actions, link: '关联会议', complete: '使用结束', expire: '已过期' }
 export type Action = keyof typeof actions
 export type BookingRow = BookingInput & {
   id: number; no: string; version: number; venueName: string; location: string; applicant: string; unitName: string

@@ -91,6 +91,9 @@ class FlowTasks {
                 SELECT COUNT(*) FROM campus_flow_assignment
                 WHERE school_id=1 AND revision_id=? AND stage<>? AND (principal_id=? OR user_id=?)
                 """,id,task.stage(),target.id(),target.id())>0) throw conflict(task.no()+" 接收人已承担其他审批节点");
+            if(task.module().equals("claim") && store.count("""
+                SELECT COUNT(*) FROM campus_finance_handover WHERE school_id=1 AND revision_id=? AND to_id=?
+                """,id,target.id())>0) throw conflict(task.no()+" 接收人已承担财务风险跟进");
             int count=switch(task.module()) {
                 case "claim" -> store.db.update("""
                     UPDATE campus_assignment SET user_id=?,actor_name=?

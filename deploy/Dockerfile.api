@@ -1,46 +1,36 @@
 # syntax=docker/dockerfile:1
-# Campus Office API (Spring Boot 4 / Java 25) + risk FastAPI + local PaddleOCR worker in one image.
-# The Java workers call 127.0.0.1:8010 (risk) and spawn .local/ocr-venv/Scripts/python.exe,
-# so both live in this same container.
-
 FROM maven:3.9-eclipse-temurin-25 AS build
-WORKDIR /src
-COPY apps/api/pom.xml apps/api/pom.xml
-COPY infra/mysql/init infra/mysql/init
-COPY apps/api/src apps/api/src
-RUN cd apps/api && mvn -B -ntp -DskipTests package
+WORKDIR /src/apps/api
+COPY apps/api/pom.xml ./
+RUN --mount=type=cache,target=/root/.m2 mvn -B -ntp dependency:go-offline
+COPY infra/mysql/init /src/infra/mysql/init
+COPY apps/api/src/main src/main
+RUN --mount=type=cache,target=/root/.m2 mvn -B -ntp -DskipTests package
 
+# Linux x86-64 lock. Models and pip layers survive Java or Python source changes.
 FROM python:3.11-slim
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends libgl1 libglib2.0-0 libgomp1 libgcc-s1 ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
-COPY --from=eclipse-temurin:25-jre /opt/java/openjdk /opt/java/openjdk
-ENV JAVA_HOME=/opt/java/openjdk
-ENV PATH=/opt/java/openjdk/bin:$PATH
-ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1 \
-    PADDLE_PDX_MODEL_SOURCE=BOS \
-    PADDLE_PDX_DISABLE_MODEL_SOURCE_CHECK=True
-
 WORKDIR /app
-COPY services /app/services
-COPY scripts /app/scripts
-COPY deploy/entrypoint-api.sh /app/entrypoint-api.sh
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libgl1 libglib2.0-0 libgomp1 libgcc-s1 libfontconfig1 ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+COPY services/paddle_ocr/requirements.lock services/paddle_ocr/
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install --require-hashes -r services/paddle_ocr/requirements.lock
+COPY scripts/prepare-ocr.py scripts/
+COPY services/paddle_ocr/model_manifest.json services/paddle_ocr/
+RUN python -B scripts/prepare-ocr.py && mv .local/ocr-models .local/ocr-runtime
+COPY --from=eclipse-temurin:25-jre /opt/java/openjdk /opt/java/openjdk
+ENV JAVA_HOME=/opt/java/openjdk PATH=/opt/java/openjdk/bin:$PATH \
+    PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HOME=/home/campus \
+    CAMPUS_OCR_PYTHON=/usr/local/bin/python3 CAMPUS_OCR_RUNTIME=/app/.local/ocr-runtime
+COPY services/ services/
+COPY deploy/container_api.py deploy/entrypoint-api.sh ./
 COPY --from=build /src/apps/api/target/campus-api.jar /app/campus-api.jar
-
-# PaddleOCR + FastAPI + PDFium (linux x86_64 / py3.11, hash-pinned lock).
-RUN pip install --no-cache-dir --require-hashes -r /app/services/paddle_ocr/requirements.lock
-
-# Pinned OCR models -> .local/ocr-runtime/official_models (what recognize.py expects).
-RUN python -B scripts/prepare-ocr.py \
-    && mkdir -p .local/ocr-runtime \
-    && mv .local/ocr-models/official_models .local/ocr-runtime/official_models \
-    && rm -rf .local/ocr-models
-
-# LocalDocumentProcess hardcodes .local/ocr-venv/Scripts/python.exe (Windows layout).
-RUN mkdir -p /app/.local/ocr-venv/Scripts \
-    && printf '#!/bin/sh\nexec /usr/local/bin/python3 "$@"\n' > /app/.local/ocr-venv/Scripts/python.exe \
-    && chmod +x /app/.local/ocr-venv/Scripts/python.exe /app/entrypoint-api.sh
-
+RUN useradd --uid 10001 --create-home campus && chmod +x entrypoint-api.sh \
+    && chown campus:campus .local .local/ocr-runtime
+USER campus
+RUN java -version && python3 -B -m services.risk.runtime_probe check
 EXPOSE 8080
+HEALTHCHECK --interval=30s --timeout=8s --start-period=100s --retries=3 \
+  CMD ["python3","-B","/app/container_api.py","health"]
 ENTRYPOINT ["/app/entrypoint-api.sh"]

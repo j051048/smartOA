@@ -1,0 +1,90 @@
+// Optional Edge pass. Use the same ephemeral certificate and pinned HTTPS client as the API checks.
+import assert from 'node:assert/strict'
+import {existsSync} from 'node:fs'
+import {join} from 'node:path'
+import {createRequire} from 'node:module'
+
+const runtime=join(process.env.USERPROFILE,'.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright')
+const {chromium}=createRequire(import.meta.url)(existsSync(runtime)?runtime:'playwright')
+
+export function schoolUI({call,authority,step}){
+  const home='https://'+authority
+  assert.equal(home,'https://school.test:18486')
+  return async (stage,token,data={})=>{
+    step('UI '+stage)
+    const browser=await chromium.launch({channel:'msedge',headless:true,args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND']})
+    try{
+      const page=await browser.newPage({viewport:{width:1480,height:1080},serviceWorkers:'block'})
+      page.setDefaultTimeout(15000)
+      const errors=[]
+      page.on('pageerror',()=>errors.push('page'))
+      await page.route('**/*',async route=>{
+        const req=route.request(),url=new URL(req.url()),method=req.method()
+        if(url.origin!==home || url.username || url.password)return route.abort()
+        const permitted=stage==='import'?['/api/v1/admin/staff-import/preview','/api/v1/admin/staff-import/confirm']:
+          stage==='print'?['/api/v1/claims/'+data.id+'/archive-document']:[]
+        if(method!=='GET' && !(method==='POST' && permitted.includes(url.pathname))){
+          errors.push('write')
+          return route.abort()
+        }
+        const body=req.postDataBuffer()??undefined
+        const headers={Origin:home}
+        for(const key of ['authorization','content-type','accept'])if(req.headers()[key])headers[key]=req.headers()[key]
+        if(body)headers['content-length']=body.length
+        const result=await call(url.pathname+url.search,{method,headers,body})
+        if(url.pathname.startsWith('/api/v1/') && result.status!==200)errors.push(result.status)
+        return route.fulfill({status:result.status,body:result.body,contentType:result.headers['content-type']})
+      })
+      await page.addInitScript(t=>sessionStorage.setItem('campus-office.v1.session',t),token)
+      await page.goto(home+'/')
+      const capture=name=>page.screenshot({path:'.local/'+name+'.png',animations:'disabled',fullPage:true})
+      if(stage==='print'){
+        await page.click('#nav-archive')
+        await page.fill('#claim-search',data.claimNo)
+        await page.click('tr[data-claim-id="'+data.id+'"] button.claim-open')
+        await page.click('#archive-print')
+        await page.waitForSelector('#archive-preview img')
+        await page.locator('#archive-preview img').evaluate(img=>img.decode())
+        assert.equal(await page.locator('.approval-paper .signatures tr').count(),4)
+        assert.ok((await page.innerText('.approval-paper')).includes(data.archiveNo))
+        const pdf=await page.pdf({format:'A4',preferCSSPageSize:true,printBackground:true,path:'.local/first-approval.pdf'})
+        assert.ok(pdf.length>10000)
+        assert.equal((pdf.toString('latin1').match(/\/Type\s*\/Page\b/g)||[]).length,1)
+      }else{
+        await page.click('#nav-onboarding')
+        await page.waitForSelector('#trial-state')
+        if(stage==='empty'){
+          assert.equal(await page.innerText('#trial-state'),'暂未满足试办条件')
+          await page.waitForSelector('#setup-import',{state:'visible'})
+          assert.equal(await page.getAttribute('#setup-step-0','aria-pressed'),'true')
+          await capture('school-empty')
+        }else if(stage==='import'){
+          await page.click('#setup-import')
+          await page.setInputFiles('#staff-file',{name:'staff.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:data.sheet})
+          await page.waitForSelector('#staff-confirm:enabled')
+          assert.equal(await page.locator('tr[data-import-row]').count(),data.count)
+          await page.click('#staff-confirm')
+          await page.click('.el-message-box .el-button--primary')
+          await page.waitForSelector('#staff-result')
+          assert.ok((await page.innerText('#staff-result')).includes(String(data.count)))
+        }else{
+          await page.selectOption('#setup-unit',String(data.unitId))
+          await page.click('#inspect-school')
+          await page.waitForSelector('#inspect-school:not(.is-loading)')
+          assert.equal(await page.innerText('#trial-state'),'可试办首单')
+          assert.equal(await page.getAttribute('#setup-step-3','aria-pressed'),'true')
+          await capture('school-ready')
+          await page.click('#setup-step-1')
+          assert.equal(await page.locator('#onboarding tbody tr').count(),1)
+          await capture('school-route')
+          await page.click('#setup-routes')
+          await page.waitForSelector('#approval-stage-1')
+          assert.equal(await page.inputValue('#approval-unit'),String(data.unitId))
+          for(const [i,id] of data.expectedIds.entries())
+            assert.equal(await page.inputValue('#approval-stage-'+(i+1)),String(id))
+        }
+      }
+      assert.deepEqual(errors,[])
+    }finally{await browser.close()}
+  }
+}

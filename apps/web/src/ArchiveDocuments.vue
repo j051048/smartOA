@@ -13,6 +13,11 @@ const props=defineProps<{claim:Claim; finance:boolean}>()
 const sheet = shallowRef<Sheet>()
 const c = computed(()=>sheet.value?.claim)
 const records = computed(()=>c.value?.records.filter(r=>r.revision===c.value?.revision && r.decision==='approved').sort((a,b)=>a.stage-b.stage))
+const materials = computed(()=>{
+  const labels = new Map<string,number>()
+  for (const f of c.value?.attachments ?? []) labels.set(f.label,(labels.get(f.label)??0)+1)
+  return [...labels].map(([label,n])=>label+' × '+n).join('、')
+})
 const qr = computed(()=>qrImage(location.origin+location.pathname+'#archive/'+c.value!.id+'/'+c.value!.archiveNo))
 const status = ref('')
 const controller = new AbortController()
@@ -69,7 +74,7 @@ async function open(kind:'print'|'annotated') {
             <tr><th>经费项目</th><td colspan="3">{{ c.budget ? c.budget.projectName+'（'+c.budget.projectCode+'）' : '未关联项目' }}</td></tr>
             <tr><th>报销事由</th><td colspan="3"><b>{{ c.title }}</b><div v-if="c.description && c.description!==c.title">{{ c.description }}</div></td></tr>
             <tr><th>报销金额</th><td colspan="3"><strong>¥ {{ formatAmount(c.amountCents) }}</strong>　人民币{{ uppercaseAmount(c.amountCents) }}</td></tr>
-            <tr><th>随附材料</th><td colspan="3">共 {{ c.attachments.length }} 份　{{ c.attachments.map(f=>f.label).join('、') }}</td></tr>
+            <tr><th>随附材料</th><td colspan="3">共 {{ c.attachments.length }} 份　{{ materials }}</td></tr>
           </tbody>
         </table>
         <h2>审批记录</h2>
@@ -104,7 +109,7 @@ async function open(kind:'print'|'annotated') {
 .approval-paper footer{font-size:9pt;line-height:2;margin-top:5mm}
 @media print {
   @page {size:A4;margin:14mm}
-  html:has(#archive-preview),body:has(#archive-preview){overflow:visible!important;height:auto!important;width:auto!important;padding:0!important;margin:0!important}
+  html:has(#archive-preview),body:has(#archive-preview){overflow:visible!important;background:#fff!important;height:auto!important;width:auto!important;padding:0!important;margin:0!important}
   body:has(#archive-preview)>:not(#archive-preview),.paper-actions{display:none!important}
   #archive-preview{position:static;padding:0;overflow:visible;background:white}
   .approval-paper{padding:0;width:100%;min-height:0;print-color-adjust:exact}

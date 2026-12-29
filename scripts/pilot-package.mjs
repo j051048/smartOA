@@ -1,4 +1,4 @@
-import {readFileSync,writeFileSync,mkdirSync,copyFileSync,readdirSync,lstatSync,existsSync} from 'node:fs'
+import {readFileSync,writeFileSync,mkdirSync,copyFileSync,readdirSync,lstatSync} from 'node:fs'
 import {join,resolve,dirname} from 'node:path'
 import {createHash} from 'node:crypto'
 import {fileURLToPath} from 'node:url'
@@ -32,6 +32,21 @@ function walk(dir,prefix=''){
 const sha=file=>createHash('sha256').update(readFileSync(file)).digest('hex')
 const manifest=dir=>Object.fromEntries(walk(dir).filter(n=>n!=='manifest.json').map(n=>[n,sha(join(dir,n))]))
 const runtimeHash=()=>Object.fromEntries(['java','python','ocr'].map(k=>[k,sha(runtime[k])]))
+// The API fingerprints these files before claiming OCR work. A partial release must fail at verification.
+const components=['api.jar','web/index.html','mobile/index.html','openapi.json',
+  'services/paddle_ocr/engine.py','services/paddle_ocr/model_manifest.json','services/risk/requirements-ocr-win.lock',
+  ...['app','contract_agent','contract_pages','contract_runtime','contract_worker','finance_fields','finance_pair',
+    'finance_worker','joint_fields','joint_worker','recognize','runtime_probe'].map(key=>'services/risk/'+key+'.py')]
+function verifyModels(dir) {
+  const models=JSON.parse(readFileSync(join(dir,'services/paddle_ocr/model_manifest.json'),'utf8'))
+  for(const name of ['PP-OCRv6_small_det','PP-OCRv6_small_rec']){
+    for(const file of ['inference.json','inference.pdiparams','inference.yml']){
+      const path=join(runtime.models,name,file)
+      assert.ok(lstatSync(path).isFile(),'OCR model missing: '+name+'/'+file)
+      assert.equal(sha(path),models[name]?.[file],'OCR model checksum mismatch: '+name+'/'+file)
+    }
+  }
+}
 export function pack(name){
   const dir=location(name)
   mkdirSync(dirname(dir),{recursive:true})
@@ -51,7 +66,7 @@ export function pack(name){
   }
   for(const service of ['risk','paddle_ocr']){
     const folder=join(root,'services',service)
-    for(const file of readdirSync(folder))if(file.endsWith('.py')||file==='model_manifest.json')
+    for(const file of readdirSync(folder))if(file.endsWith('.py')||file==='model_manifest.json'||file==='requirements-ocr-win.lock')
       copy(join(folder,file),'services/'+service+'/'+file)
   }
   copy(join(root,'contracts/campus-api.openapi.json'),'openapi.json')
@@ -68,9 +83,8 @@ export function verify(name){
   assert.equal(index.platform,process.platform)
   assert.deepEqual(index.tools,runtimeHash(),'Runtime changed. Rebuild the release.')
   assert.deepEqual(index.files,files,'Release manifest mismatch. Start aborted.')
-  for(const key of ['api.jar','web/index.html','mobile/index.html','services/risk/app.py','services/risk/contract_worker.py',
-    'services/paddle_ocr/engine.py','openapi.json'])assert.ok(files[key],'Missing component '+key)
-  assert.ok(existsSync(runtime.models),'OCR models missing')
+  for(const key of components)assert.ok(files[key],'Missing component '+key)
+  verifyModels(dir)
   console.log('PASS local bundle',name,Object.keys(files).length,'files. Manifest SHA-256',sha(join(dir,'manifest.json')))
   return {dir,files:Object.keys(files)}
 }

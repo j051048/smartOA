@@ -47,6 +47,37 @@ class SchoolRuntimeTest {
             assertThrows(IllegalStateException.class,()->SchoolRuntime.halls(raw));
     }
 
+    @Test void containerRequiresDedicatedTlsDatabaseAndConsistentMode() {
+        var env=school().withProperty("CAMPUS_CONTAINER","true").withProperty("CAMPUS_ENV","school")
+            .withProperty("server.address","0.0.0.0").withProperty("CAMPUS_SCHOOL_DB_HOST","db.school-1.internal");
+        env.setProperty("spring.datasource.url",SchoolRuntime.url(env::getProperty));
+        SchoolRuntime.check(env);
+        for(String host:new String[]{"db:3306","db,db2","db?","db/public","db..internal","-db","db@evil"})
+            assertThrows(IllegalStateException.class,()->SchoolRuntime.url(env.withProperty("CAMPUS_SCHOOL_DB_HOST",host)::getProperty));
+        assertThrows(IllegalStateException.class,()->SchoolRuntime.url(school().withProperty("CAMPUS_SCHOOL_DB_TLS","DISABLED")::getProperty));
+        assertEquals(java.io.File.separatorChar=='\\'?"risk/requirements-ocr-win.lock":"paddle_ocr/requirements.lock",
+            LocalDocumentProcess.OCR_LOCK);
+        assertThrows(IllegalStateException.class,()->SchoolRuntime.check(school().withProperty("CAMPUS_SCHOOL_BACKUP_KEY","test")));
+        assertThrows(IllegalStateException.class,()->SchoolRuntime.check(school().withProperty("CAMPUS_ENV","demo")));
+        assertThrows(IllegalStateException.class,()->SchoolRuntime.check(school().withProperty("CAMPUS_MYSQL_PASSWORD","unused")));
+        assertThrows(IllegalStateException.class,()->SchoolRuntime.check(new MockEnvironment().withProperty("CAMPUS_CONTAINER","true")));
+    }
+
+    @Test void rejectIncompleteInterruptedAndModifiedHistory() {
+        var files=SchoolSchema.manifest();
+        assertTrue(files.size()>=34);
+        SchoolSchema.check(files,files);
+        assertThrows(IllegalStateException.class,()->SchoolSchema.check(files,files.subList(0,32)));
+        var rows=new java.util.ArrayList<>(files);
+        var entry=files.getFirst();
+        rows.set(0,new SchoolSchema.Entry(1,entry.name(),entry.hash(),"baseline"));
+        SchoolSchema.check(files,rows);
+        rows.set(0,new SchoolSchema.Entry(1,entry.name(),entry.hash(),"running"));
+        assertThrows(IllegalStateException.class,()->SchoolSchema.check(files,rows));
+        rows.set(0,new SchoolSchema.Entry(1,entry.name(),"0".repeat(64),"applied"));
+        assertThrows(IllegalStateException.class,()->SchoolSchema.check(files,rows));
+    }
+
     @Test void databaseNamesAndPortsAreRestricted() {
         for(String code:new String[]{"office","pilot","campus_pilot","school?param","UPPER","abc/abc"})
             assertThrows(IllegalStateException.class,()->SchoolRuntime.url(school().withProperty("CAMPUS_SCHOOL_CODE",code)::getProperty));

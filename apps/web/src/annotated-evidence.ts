@@ -75,7 +75,7 @@ export async function annotated(claim: Claim, signal: AbortSignal, progress: (va
         marks:c.analysis.findings.flatMap(finding=>finding.evidence.map(e=>({e,finding})))})
     } else if (v?.state==='ready' && v.kind!=='unknown' && v.pages) {
       files.push({...file,pages:v.pages,voucher:true,marks:layout(v,review).marks})
-    } else if (c || ['invoice','receipt','contract'].includes(file.code)) missing.push(file.name)
+    } else if (c || ['invoice','receipt','contract','voucher','acceptance'].includes(file.code)) missing.push(file.name)
   }
   const pages = files.reduce((n,f)=>n+f.pages,0)
   if (!pages) throw new ApiError('暂无可用的发票、签收单或合同识别页，请下载原件。')

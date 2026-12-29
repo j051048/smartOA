@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { ElButton, ElMessage } from 'element-plus'
 import { Download, FileSpreadsheet, ScanText } from '@lucide/vue'
 import { useFinanceReview, type Result } from './finance-review'
+import AiAdvice from './AiAdvice.vue'
 import { localTime, type Attachment, type Claim } from './office'
 import VoucherDocument from './VoucherDocument.vue'
 import PreviewSnapshots from './PreviewSnapshots.vue'
@@ -117,6 +118,9 @@ onMounted(() => void load())
         </div>
       </dl>
       <p>发票和签收单分别与报账金额核对。{{ basisLabel(result.thresholdBasis) }}达到 <span class="limit">¥ {{ amount(result.thresholdCents) }}</span> 即预警。</p>
+      <AiAdvice v-if="complete && !editing && !submitting && !saving && !busy"
+        :input="{ scene: 'voucher', claimId: claim.id, revision: claim.revision }"
+        :stamp="result.editVersion + '/' + result.sourceToken" />
     </template>
     <ul v-if="issues.length" class="review-issues" :class="{ long: issues.length > 8 }" aria-label="风险及待复核项">
       <li v-for="(issue, index) in issues" :key="index" class="review-issue" :class="issue.level" :data-code="issue.code">

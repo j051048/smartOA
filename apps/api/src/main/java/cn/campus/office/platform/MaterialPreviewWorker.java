@@ -18,9 +18,9 @@ class MaterialPreviewWorker {
     }
     // Each queue has one consumer. Run OCR outside the web request, transactions and JDBC leases.
     @Scheduled(fixedDelay=750,initialDelay=2200)
-    public void vouchers() { process(false); }
+    public void vouchers() { LocalDocumentProcess.poll(LocalDocumentProcess.Queue.VOUCHER,()->process(false)); }
     @Scheduled(fixedDelay=750,initialDelay=2300)
-    public void contracts() { process(true); }
+    public void contracts() { LocalDocumentProcess.poll(LocalDocumentProcess.Queue.PREVIEW_CONTRACT,()->process(true)); }
 
     @Scheduled(fixedDelay=30000,initialDelay=2500)
     public void recover() {

@@ -16,6 +16,8 @@
 *.pem
 *.p12
 *.jks
+*.campus
+.secrets/
 *.db
 .env
 .env.*

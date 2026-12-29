@@ -1,0 +1,258 @@
+// Runs behind the private school.test gateway only. No local pilot, WeChat or external services.
+import assert from 'node:assert/strict'
+import {execFileSync} from 'node:child_process'
+import {createHash,createHmac,randomUUID} from 'node:crypto'
+import {setTimeout as pause} from 'node:timers/promises'
+import {samplePdf} from '../apps/miniapp/scripts/sample-pdf.mjs'
+
+const school='隔离验收学校',reason='请更换模糊的签收单。',note='已更换清晰签收单，保留原发票。'
+const amountCents=12850,limitCents=100000,projectCode='LAB-01'
+const people=[
+  ['teacher','黄老师','实验中心','经办教师'],['head','王主任','实验中心','部门负责人'],
+  ['finance','郑会计','校办','财务人员'],['leader','董副校长','校办','分管领导'],
+  ['principal','曾校长','校办','校领导'],['other','张老师','校办','经办教师'],
+]
+const approvers=people.slice(1,5)
+const hash=data=>createHash('sha256').update(data).digest('hex')
+
+// Fill the actual school template, as in approval-check.mjs. No credential files or CLI arguments.
+function workbook(template,rows){
+  return execFileSync('python',['-B','-c',[
+    'from openpyxl import load_workbook','from io import BytesIO','import sys,json,base64',
+    'data=json.loads(sys.stdin.buffer.read())','book=load_workbook(BytesIO(base64.b64decode(data["template"])))',
+    'for i,row in enumerate(data["rows"],2):','    for j,value in enumerate(row,1): book.worksheets[0].cell(i,j,value)',
+    'out=BytesIO()','book.save(out)','sys.stdout.buffer.write(out.getvalue())'
+  ].join('\n')],{input:JSON.stringify({template:template.toString('base64'),rows}),windowsHide:true,stdio:['pipe','pipe','pipe'],timeout:15000})
+}
+
+function upload(data,name,digest){
+  const form=new FormData()
+  form.append('file',new Blob([data],{type:name.endsWith('.pdf')?'application/pdf':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}),name)
+  if(digest)form.append('digest',digest)
+  return form
+}
+
+// Test-only policy. There is no implicit confirmation in a real school.
+function rules(pending){
+  const req=(code,label)=>({code,label,min:1,max:1})
+  const requirements={
+    procurement:[req('invoice','发票'),req('receipt','签收单')],
+    repair:[req('invoice','发票'),req('repair_detail','维修明细')],
+    rental:[req('invoice','发票'),req('contract','合同')],
+    service:[req('invoice','发票'),req('acceptance','验收单')],
+    travel:[req('itinerary','行程单')]
+  }
+  return pending.rules.map(r=>({...r,requirements:requirements[r.category],confirmed:true}))
+}
+
+export async function verifySchoolJourney({call,authority,admin,staff,expected,step,screen}){
+  assert.equal(authority,'school.test:18486')
+  const tokens={},ids={},names=people.map(([who])=>who)
+  const credentials=who=>who==='root'?{username:'school_admin',password:admin}:
+    {username:'qa_'+who,password:createHmac('sha256',staff).update(who).digest('hex')}
+  async function api(who,path,data,status=200){
+    const headers={Origin:'https://'+authority}
+    if(who)headers.Authorization='Bearer '+tokens[who]
+    let body
+    if(data!==undefined){
+      if(data instanceof FormData){
+        const res=new Response(data)
+        headers['Content-Type']=res.headers.get('content-type')
+        body=Buffer.from(await res.arrayBuffer())
+      }else{
+        headers['Content-Type']='application/json'
+        body=Buffer.from(JSON.stringify(data))
+      }
+      headers['Content-Length']=body.length
+    }
+    const result=await call('/api/v1/'+path,{method:body?'POST':'GET',body,headers})
+    if(result.status!==status)step(path.split('?')[0].replace(/[^a-zA-Z0-9]/g,' ')+' HTTP '+result.status)
+    assert.equal(result.status,status)
+    if(status!==200)return
+    if(path.startsWith('attachments/'))assert.equal(result.headers['cache-control'],'no-store')
+    return result.headers['content-type']?.includes('application/json')?JSON.parse(result.body):result.body
+  }
+  async function login(who){
+    const session=await api(null,'auth/login',credentials(who))
+    tokens[who]=session.token
+    const me=await api(who,'auth/me')
+    assert.equal(me.username,credentials(who).username)
+    ids[who]=me.id
+  }
+  const setup=()=>api('root','admin/onboarding')
+  const unit=report=>report.units.find(u=>u.name==='实验中心')
+  const center=()=>api('root','admin/approval-center')
+  const print=(who,id,status)=>api(who,'claims/'+id+'/archive-document',{kind:'print'},status)
+  step('school login')
+  await login('root')
+  if(!expected){
+    step('initial onboarding')
+    const initial=await setup()
+    assert.equal(initial.school,school)
+    assert.ok(initial.formal && initial.confirmed===0 && initial.units.length===1 && !initial.units[0].ready)
+    assert.ok(!initial.budgetEnabled && !initial.budgetPublished)
+    const maintenance=await api('root','admin/maintenance')
+    assert.ok(!maintenance.purgeEnabled && maintenance.retentionDays===30)
+    await api('root','admin/maintenance',{action:'apply'},409)
+    if(screen)await screen('empty',tokens.root)
+    const modules=await api('root','auth/modules')
+    await api('root','admin/modules',{...modules,budgets:true})
+    step('school departments')
+    const codes={'实验中心':'LAB','校办':'OFFICE'}
+    for(const [name,code] of Object.entries(codes)){
+      await api('root','admin/units',{parentId:initial.units[0].id,code,name})
+    }
+    step('XLSX staff import')
+    const rows=people.map(([who,name,department,role])=>{
+      const {username,password}=credentials(who)
+      return [username,name,codes[department],role,password,'是']
+    })
+    const sheet=workbook(await api('root','admin/staff-import/template'),rows)
+    if(screen)await screen('import',tokens.root,{sheet,count:people.length})
+    else{
+      const preview=await api('root','admin/staff-import/preview',upload(sheet,'staff.xlsx'))
+      assert.equal(preview.valid,people.length)
+      assert.ok(preview.digest && rows.every(row=>!JSON.stringify(preview).includes(row[4])))
+      const result=await api('root','admin/staff-import/confirm',upload(sheet,'staff.xlsx',preview.digest))
+      assert.equal(result.created,people.length)
+    }
+  }
+  step('staff logins and isolation')
+  for(const who of names)await login(who)
+  for(const path of ['admin/directory','admin/onboarding','admin/maintenance','admin/approval-center','admin/staff-import/template','budgets'])
+    await api('teacher',path,undefined,403)
+  await api('root','budgets',undefined,403)
+  const department=unit(await setup()),unitId=department.id
+  const route=c=>c.routes.find(r=>r.unitId===unitId)
+  const expectedIds=approvers.map(([who])=>ids[who])
+  const pdfs=[1,2,3].map(samplePdf)
+  let previous=expected?.previous,id=expected?.id
+  if(!expected){
+    step('four approvers')
+    assert.ok(!department.ready && department.staff===2 && department.teachers===1)
+    const request={unitId,version:route(await center()).version,approvers:expectedIds,reason:'隔离校验四级审批岗位'}
+    await api('root','admin/approval-center/routes',request)
+    await api('root','admin/approval-center/routes',request,409)
+    const routed=unit(await setup())
+    assert.ok(!routed.ready && routed.routed===1 && routed.applicants[0].path.length===4)
+    step('formal policy')
+    const [pending]=await api('root','admin/material-policies')
+    assert.ok(pending.formal && pending.rules.length===5 && pending.rules.every(r=>!r.confirmed))
+    const policy=await api('root','admin/material-policies',{baseVersion:pending.version,formal:true,confirmFormal:true,
+      name:'隔离验收五类材料制度',basis:'合成演练，仅供学校模式验收',rules:rules(pending)})
+    const configured=await setup()
+    assert.ok(configured.confirmed===5 && configured.budgetEnabled && !configured.budgetPublished && !unit(configured).ready)
+    step('budget publication')
+    const options=await api('teacher','budgets/options')
+    assert.equal(options.version,0)
+    const budget=await api('finance','budgets',{year:options.year,baseVersion:0,limitCents,warningPercent:80,reason:'隔离验收项目预算',
+      units:[{unitId,limitCents,projects:[{code:projectCode,name:'实验材料',limitCents}]}]})
+    assert.ok(unit(await setup()).ready)
+    if(screen)await screen('ready',tokens.root,{unitId,expectedIds})
+    step('upload and draft submission')
+    const file=async i=>(await api('teacher','attachments',upload(pdfs[i-1],'proof-'+i+'.pdf'))).id
+    const invoice=await file(1)
+    const submit=async(receipt,change={})=>{
+      const draft=await api('teacher','claim-drafts',{category:'procurement',title:'实验耗材采购',description:'隔离验收合成凭证',
+        requestId:randomUUID(),ruleVersion:policy.version,amountCents,budgetYear:budget.year,budgetVersion:budget.version,projectCode,
+        attachmentIds:[invoice,receipt],materialCodes:['invoice','receipt'],...change})
+      const path='claim-drafts/'+draft.id+'/submit'
+      await api('other',path,{version:draft.version},403)
+      const claim=await api('teacher',path,{version:draft.version})
+      const replay=await api('teacher',path,{version:draft.version})
+      assert.equal(replay.id,claim.id)
+      assert.equal(claim.budget.state,'held')
+      assert.equal((await api('finance','budgets')).balance.heldCents,amountCents)
+      return claim
+    }
+    const decide=(claim,stage,decision='approved',status=200)=>api(approvers[stage-1][0],'claims/'+claim.id+'/decisions',
+      {stage,decision,opinion:decision==='rejected'?reason:'已核对本版凭证，通过。'},status)
+    const first=await submit(await file(2))
+    previous=first.id
+    assert.equal(first.revision,1)
+    await print('teacher',previous,409)
+    step('finance return and budget release')
+    await decide(first,1)
+    const returned=await decide(first,2,'rejected')
+    assert.ok(returned.state==='rejected' && returned.budget.state==='released')
+    assert.equal((await api('finance','budgets')).balance.availableCents,limitCents)
+    step('replacement and resubmission')
+    const replacement=await file(3)
+    const next=await submit(replacement,{previousId:previous,resubmissionNote:note})
+    id=next.id
+    assert.ok(id!==previous && next.claimNo===first.claimNo && next.revision===2)
+    await decide(next,1)
+    step('manual review and finance clearance')
+    const clearance='claims/'+id+'/clearance'
+    let report=await api('finance',clearance)
+    for(let i=0;report.waiting && i<90;i++){await pause(500);report=await api('finance',clearance)}
+    assert.ok(!report.waiting && report.formal && report.canReview && report.outstanding>0)
+    assert.ok(report.items.some(i=>i.key==='receipt-'+replacement))
+    await decide(next,2,'approved',409)
+    for(const item of report.items.filter(i=>i.level!=='info')){
+      await api('finance',clearance,{key:item.key,token:item.token,decision:'manual',note:'已人工核对合成原件及金额。'})
+    }
+    assert.equal((await api('finance',clearance)).outstanding,0)
+    step('finance leader principal approvals')
+    for(const n of [2,3,4])await decide(next,n)
+  }
+  step('verify school setup and approval route')
+  const report=await setup()
+  assert.ok(report.school===school && report.confirmed===report.bands && report.budgetEnabled && report.budgetPublished)
+  assert.ok(unit(report).ready && unit(report).fundedProjects===1)
+  assert.deepEqual(route(await center()).approvers,expectedIds)
+  assert.equal((await api(null,'status')).rulesReady,true)
+  step('verify print and return history')
+  const sheet=await print('teacher',id),claim=sheet.claim
+  assert.equal(sheet.school,school)
+  assert.ok(claim.archiveNo && claim.state==='archived' && claim.amountCents===amountCents && claim.budget.state==='spent')
+  assert.equal(claim.ruleVersion,report.policyVersion)
+  assert.deepEqual(claim.records.filter(r=>r.revision===2).map(r=>[r.stage,r.actorName,r.decision]),
+    approvers.map(([,name],i)=>[i+1,name,'approved']))
+  if(screen)await screen('print',tokens.finance,claim)
+  const old=await api('teacher','claims/'+previous)
+  assert.ok(old.claimNo===claim.claimNo && old.state==='rejected' && old.budget.state==='released')
+  const comparisons=await api('finance','claims/'+id+'/resubmissions')
+  assert.ok(comparisons.items.some(c=>c.reason===reason && c.note===note && c.files.some(f=>f.change==='kept') && c.files.some(f=>f.change==='replaced')))
+  const review=await api('finance','claims/'+id+'/clearance')
+  assert.ok(review.outstanding===0 && review.history.some(h=>h.item.key==='receipt-'+claim.attachments[1].id))
+  step('verify budget journal')
+  const budget=await api('finance','budgets?year='+claim.budget.year)
+  for(const b of [budget.balance,budget.units[0].balance,budget.units[0].projects[0].balance])
+    assert.ok(b.spentCents===amountCents && b.heldCents===0 && b.availableCents===limitCents-amountCents)
+  const ledger=await api('finance','budgets/ledger?year='+claim.budget.year)
+  assert.deepEqual(ledger.rows.map(r=>r.kind),['spend','hold','release','hold'])
+  assert.ok(ledger.rows.every(r=>r.claimNo===claim.claimNo && r.amountCents===amountCents))
+  step('verify originals and role isolation')
+  const originals=[old.attachments[0].id,old.attachments[1].id,claim.attachments[1].id]
+  assert.equal(originals[0],claim.attachments[0].id)
+  for(const [i,file] of originals.entries()){
+    const path='attachments/'+file
+    assert.ok((await api('teacher',path)).equals(pdfs[i]))
+    await api('root',path,undefined,403)
+    await api('other',path,undefined,403)
+  }
+  for(const who of ['root','other']){
+    await api(who,'claims/'+id,undefined,403)
+    await print(who,id,403)
+  }
+  await api('teacher','claims/'+id+'/clearance',undefined,403)
+  step('verify single delivery per revision')
+  const notices=[]
+  for(const who of names){
+    const messages=(await api(who,'messages')).items.filter(m=>m.module==='claim')
+    assert.ok(messages.every(m=>m.delivery==='inbox' && [previous,id].includes(m.objectId)))
+    if(who==='teacher'){
+      assert.equal(messages.filter(m=>m.objectId===id && m.title==='报账已归档').length,1)
+      assert.equal(messages.filter(m=>m.objectId===previous && m.title==='报账已退回').length,1)
+    }
+    if(who==='other')assert.equal(messages.length,0)
+    notices.push(messages.map(m=>[m.id,m.objectId,m.kind,m.title,m.delivery]))
+  }
+  step('logout and compare')
+  for(const who of ['root',...names])await api(who,'auth/logout',{})
+  await api('teacher','attachments/'+originals[0],undefined,401)
+  const digest=hash(JSON.stringify([sheet,old,comparisons,review.history,budget,ledger,ids,pdfs.map(hash),notices]))
+  if(expected)assert.equal(digest,expected.digest)
+  return {id,previous,digest,bytes:pdfs.reduce((n,f)=>n+f.length,0)}
+}

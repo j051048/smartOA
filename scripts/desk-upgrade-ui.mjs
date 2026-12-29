@@ -26,7 +26,13 @@ export async function verifyDesk({raw,port,tokens,files}){
     await p.route('**/*',async route=>{
       const req=route.request(), u=new URL(req.url()), business=u.pathname.startsWith(apiPath)
       if(u.origin!==url || u.username || u.password) return route.abort()
-      if(!business) return route.continue()
+      if(!business) {
+        if(process.env.CAMPUS_QA_BUILD!=='release') return route.continue()
+        const root=path.resolve(mobile?'apps/miniapp/dist/build/h5':'apps/web/dist')
+        const file=path.resolve(root,u.pathname==='/'?'index.html':u.pathname.slice(1))
+        if(!file.startsWith(root+path.sep)||!existsSync(file)) return route.abort()
+        return route.fulfill({path:file})
+      }
       const endpoint=u.pathname.slice(apiPath.length)
       if(endpoint==='auth/login')return route.fulfill({json:{user,token:tokens[role]}})
       if(req.method()!=='GET' && !(role==='teacher' && req.method()==='POST' &&
@@ -112,8 +118,7 @@ export async function verifyDesk({raw,port,tokens,files}){
 
     step='mobile draft selection'
     const mobile=await page(true)
-    await mobile.tap('#desk-apps')
-    await mobile.tap('#app-scan')
+    await mobile.tap('#home-scan')
     await mobile.tap('#scan-choose')
     await mobile.tap('#draft-'+draft.id)
     await mobile.waitForSelector('#attachment-'+draft.attachments[0].id)
@@ -212,9 +217,8 @@ export async function verifyDesk({raw,port,tokens,files}){
     const home=await page()
     assert.equal(await progress(home),count)
     console.log('PASS matching progress list, four approvals, spent budget, active count restored',accepted.archiveNo,count,'->',count+1,'->',count)
-    step='web invoice from application directory'
-    await home.click('#desk-apps')
-    await home.click('#app-scan')
+    step='web invoice from home'
+    await home.click('#home-scan')
     await home.waitForSelector('#draft-file',{state:'attached'})
     await post(home,/\/attachments$/,()=>home.setInputFiles('#draft-file',{name:'invoice.png',mimeType:'image/png',buffer:readFileSync(files['invoice.png'])}))
     await home.waitForSelector('[data-scan-field="amountCents"]',{timeout:85000})

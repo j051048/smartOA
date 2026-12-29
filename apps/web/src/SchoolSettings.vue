@@ -4,7 +4,7 @@ import { ElButton, ElMessage, ElMessageBox } from 'element-plus'
 import { Check, Soup, CalendarDays, ShoppingBasket, Wallet } from '@lucide/vue'
 import { errorText, request } from './api'
 import { change, extensions, preset, validModules, type Modules, type Extension } from '../../shared/school-modules'
-const emit = defineEmits<{saved:[config:Modules]}>()
+const emit = defineEmits<{saved:[config:Modules];handover:[]}>()
 const items = [
   {key:'food', name:'食堂安全', icon:Soup, text:'反馈、自查、公示与整改。关闭时同时停用新增陪餐排班。'},
   {key:'meals', name:'陪餐管理', icon:CalendarDays, text:'陪餐排班、履职记录和督办。开启后同时启用食堂安全。'},
@@ -58,6 +58,7 @@ onMounted(()=>load())
         <component :is="i.icon" :size="22"/><span>{{ i.name }}<small>{{ i.text }}</small></span><b>{{ draft[i.key]?'开启':'关闭' }}</b>
       </button>
       <p>关闭后不再开放新业务。已发起事项仍可从待办和申请记录处理。已发布的预算持续约束报账，需调整额度或新增年度时请重新开启。</p>
+      <ElButton v-if="!saved?.food || !saved?.meals" id="module-handover" :disabled="busy" @click="emit('handover')">食安岗位交接与已有排班</ElButton>
       <footer><span>{{ dirty?'尚未发布':'已与服务器同步' }}</span><ElButton :disabled="!dirty||busy" @click="draft=saved">撤销修改</ElButton>
         <ElButton id="save-modules" type="primary" :loading="busy" :disabled="!dirty" @click="save">发布配置</ElButton></footer>
     </template>

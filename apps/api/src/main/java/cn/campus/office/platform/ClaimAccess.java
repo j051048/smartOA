@@ -55,7 +55,17 @@ class ClaimAccess {
           ((p.stage=1 AND :head=1 AND c.unit_id=:unit) OR (p.stage=2 AND :finance=1) OR
            (p.stage=3 AND :leader=1) OR (p.stage=4 AND :principal=1)))
         """;
-    private static final String VIEW="("+OWN+" OR "+PENDING+" OR "+DONE+" OR (ar.revision_id IS NOT NULL AND :finance=1))";
+    // A handover is scoped to this revision. It never confers approval or correction rights.
+    static final String FOLLOWUP="""
+        (:finance=1 AND EXISTS (SELECT 1 FROM campus_finance_responsibility w WHERE w.school_id=c.school_id
+            AND w.revision_id=c.id AND w.owner_id=:uid AND w.notified_sources IS NOT NULL))
+        """;
+    private static final String TRANSFER="""
+        (:finance=1 AND EXISTS (SELECT 1 FROM campus_finance_responsibility w WHERE w.school_id=c.school_id
+            AND w.revision_id=c.id AND w.owner_id=:uid AND w.change_id<>0))
+        """;
+    private static final String PROCESSED="("+DONE+" OR "+TRANSFER+")";
+    private static final String VIEW="("+OWN+" OR "+PENDING+" OR "+PROCESSED+" OR (ar.revision_id IS NOT NULL AND :finance=1))";
     // Messages inherit the same visibility as the revision they reference.
     static final String VISIBLE_IDS="SELECT c.id "+BASE+VIEW;
     // Keep the dashboard on the same permission predicates as the claim lists.
@@ -152,6 +162,8 @@ class ClaimAccess {
         if(actor.has("finance") && claim.archiveNo()!=null) return "full";
         if(actor.has("teacher") && claim.submitterId()==actor.id()) return "preview";
         var args=args(actor); args.put("revision",claim.id());
+        if(actor.has("finance") && !jdbc.queryForList("SELECT c.id "+BASE+"c.id=:revision AND "+TRANSFER,args,Long.class).isEmpty())
+            return "full";
         var stages=jdbc.queryForList("""
             SELECT stage FROM campus_flow_assignment WHERE school_id=1 AND revision_id=:revision AND user_id=:uid
             """,args,Integer.class);
@@ -168,6 +180,7 @@ class ClaimAccess {
             AND EXISTS (SELECT 1 FROM campus_attachment t WHERE t.school_id=c.school_id
              AND t.revision_id=c.id AND t.object_key=:file
              AND (t.material_code<>'contract' OR (ar.revision_id IS NOT NULL AND :finance=1)
+            """+" OR "+TRANSFER+"""
                  OR EXISTS (SELECT 1 FROM campus_flow_assignment viewable WHERE viewable.school_id=1
                     AND viewable.revision_id=c.id AND viewable.user_id=:uid AND viewable.stage IN (1,2,4)))) LIMIT 1
             """,params,Long.class).isEmpty()) return true;
@@ -190,7 +203,7 @@ class ClaimAccess {
         String filter=switch(scope) {
             case "mine" -> OWN+" AND newer.revision_id IS NULL";
             case "pending" -> PENDING;
-            case "processed" -> DONE;
+            case "processed" -> PROCESSED;
             case "archive" -> "ar.revision_id IS NOT NULL AND "+VIEW;
             case "detail" -> "c.id=:id AND "+VIEW;
             default -> throw invalid("请选择有效的单据范围");

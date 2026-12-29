@@ -21,7 +21,10 @@ class MealApi {
     @PostMapping("/food/roles") @Transactional(isolation=Isolation.READ_COMMITTED)
     public MealDuties.Roles configure(@AuthenticationPrincipal Ticket t,@RequestBody Map<String,Object> body) {
         var actor=store.writing(t.token(),true);
-        SchoolModules.current(store).require("food");
+        // Keep existing duty handovers, revocation and proxy cancellation available after closing intake.
+        Object action=body.get("action");
+        if(!"restore".equals(action) && !"revoke".equals(action) && !"replace".equals(action))
+            SchoolModules.current(store).require("food");
         return duties.configure(actor,body);
     }
 

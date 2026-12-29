@@ -1,0 +1,83 @@
+package cn.campus.office.platform;
+
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.*;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.Test;
+import static cn.campus.office.platform.LocalDocumentProcess.Queue.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+class RuntimeHealthTest {
+    private static OfficeSecurity.Ticket account(String role,boolean enabled) {
+        return new OfficeSecurity.Ticket("unused",new OfficeStore.Account(1,"name","name",1,"unit",List.of(role),enabled));
+    }
+
+    @Test void doesNotProbeOrLeakWhenUnauthorized() {
+        var checks=new AtomicInteger();
+        var health=new RuntimeHealth(()->{ checks.incrementAndGet();return List.of(); },()->true,()->true,600,3);
+        assertEquals(403,assertThrows(OfficeError.class,()->health.report(null)).status);
+        for(var ticket:List.of(account("administrator",true),account("super_admin",false),account("finance",true))) {
+            assertEquals(403,assertThrows(OfficeError.class,()->health.report(ticket)).status);
+        }
+        assertEquals(0,checks.get());
+        var first=health.report(account("super_admin",true));
+        assertEquals("ok",first.status());
+        assertSame(first,health.report(account("super_admin",true)));
+        assertEquals(1,checks.get());
+    }
+
+    @Test void aggregatesLimitsAndRecoversWithoutExposingExceptions() {
+        var calls=new AtomicInteger();
+        var health=new RuntimeHealth(()->switch(calls.incrementAndGet()) {
+            case 1->throw new IllegalStateException("sensitive");
+            case 2->List.of(new RuntimeHealth.Queue("preview",1,1,2,599),
+                new RuntimeHealth.Queue("joint",1,0,3,600));
+            default->List.of();
+        },()->calls.get()>1,()->{
+            if(calls.get()==1) throw new IllegalArgumentException("sensitive");
+            return true;
+        },600,3);
+        var first=health.sample(Instant.EPOCH);
+        assertEquals("degraded",first.status());
+        assertFalse(first.database() || first.ocr() || first.risk());
+        assertEquals(List.of("database","risk","ocr"),first.alerts());
+        assertTrue(first.queues().isEmpty());
+        assertFalse(first.toString().contains("sensitive"));
+        var second=health.sample(Instant.EPOCH.plusSeconds(60));
+        assertTrue(second.database() && second.ocr() && second.risk());
+        assertEquals(List.of("joint_slow","joint_failures"),second.alerts());
+        assertEquals("ok",health.sample(Instant.EPOCH.plusSeconds(120)).status());
+        assertThrows(IllegalArgumentException.class,()->new RuntimeHealth(List::of,()->true,()->true,0,1));
+        assertThrows(IllegalArgumentException.class,()->new RuntimeHealth(List::of,()->true,()->true,1,0));
+    }
+
+    @Test void nonBlockingFifoAdmissionsReleaseOnError() {
+        assertThrows(IllegalArgumentException.class,()->new LocalDocumentProcess.Slots(0));
+        assertThrows(IllegalArgumentException.class,()->new LocalDocumentProcess.Slots(6));
+        var slots=new LocalDocumentProcess.Slots(1);
+        var accepted=new ArrayList<String>();
+        slots.poll(FINANCE,()->{
+            accepted.add("finance");
+            slots.poll(CONTRACT,()->fail("must leave the next task in its DB queue"));
+            slots.poll(JOINT,()->fail("must not wait for a running process"));
+        });
+        slots.poll(FINANCE,()->fail("must respect waiting queues"));
+        slots.poll(JOINT,()->fail("cannot jump ahead"));
+        assertThrows(IllegalStateException.class,()->slots.poll(CONTRACT,()->{
+            accepted.add("contract");
+            throw new IllegalStateException();
+        }));
+        slots.poll(JOINT,()->accepted.add("joint"));
+        slots.poll(FINANCE,()->accepted.add("finance"));
+        assertEquals(List.of("finance","contract","joint","finance"),accepted);
+    }
+
+    @Test void executableSupportsWindowsAndLinuxWithoutShellExpansion() {
+        assertTrue(LocalDocumentProcess.pythonPath(null,true).endsWith(Path.of("Scripts","python.exe")));
+        assertTrue(LocalDocumentProcess.pythonPath("",false).endsWith(Path.of("bin","python3")));
+        var configured=Path.of("校园 OA","python").toAbsolutePath();
+        assertEquals(configured,LocalDocumentProcess.pythonPath(configured.toString(),false));
+        assertThrows(IllegalArgumentException.class,()->LocalDocumentProcess.pythonPath("python -c",false));
+    }
+}

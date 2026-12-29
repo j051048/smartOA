@@ -75,6 +75,7 @@ async function teacher(config,mobile,label){
   const expected=[...common,...(config.food?['food']:[]),mobile?'applications':'mine']
   if(!config.food)expected.push(mobile?'schedule':'calendar')
   await p.waitForSelector('#'+prefix+expected.at(-1))
+  assert.equal(await p.locator('#home-scan').count(),1)
   const shortcuts=await p.locator(mobile?'.shortcuts .tile':'.shortcuts .services button').evaluateAll(rows=>rows.map(row=>row.id))
   assert.deepEqual(shortcuts,expected.map(key=>prefix+key))
   assert.equal(await p.locator('#desk-agents,#desk-count-agents,#nav-modules,#nav-risk,#nav-agents,#nav-expense').count(),0)
@@ -163,7 +164,28 @@ async function main(){
       for(const enabled of [first,!first]){
         current=await publish(p,current,enabled)
         assert.deepEqual(await checkDelivery(current,enabled?'extended':'core'),budget)
+        if(!enabled) {
+          await p.click('#module-handover')
+          await p.waitForSelector('#duty-history')
+          assert.equal(await p.locator('#meal-grant').count(),0)
+          await p.click('#meal-tab-shifts')
+          await p.waitForSelector('#meal-refresh:not([disabled])')
+          assert.equal(await p.locator('#meal-plan').count(),0)
+          await p.click('#nav-modules')
+          await p.waitForSelector('#choose-core')
+        }
       }
+      step='independent food roles'
+      const standalone=await post({...current,food:true,meals:false})
+      assert.equal(standalone.food,true)
+      assert.equal(standalone.meals,false)
+      await p.reload()
+      await p.click('#nav-meals')
+      await p.waitForSelector('#meal-grant')
+      await p.click('#meal-tab-shifts')
+      await p.waitForSelector('#meal-refresh:not([disabled])')
+      assert.equal(await p.locator('#meal-plan').count(),0)
+      console.log('PASS disabled extensions preserve staffing handover and standalone food roles')
     }else await checkDelivery(original,'restored')
     assert.deepEqual(errors,[])
   }finally{

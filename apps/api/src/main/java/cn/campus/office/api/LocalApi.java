@@ -19,6 +19,7 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/api/v1")
 class LocalApi {
     private final String mode;
+    private final boolean demo;
     private final ReceiptPreview preview;
     private final RiskPolicies risk;
     private final MaterialCatalog materials;
@@ -26,6 +27,7 @@ class LocalApi {
 
     LocalApi(ReceiptPreview preview, MaterialCatalog materials, ApplicationAvailability availability,RiskPolicies risk,
              org.springframework.core.env.Environment env) {
+        this.demo = env.matchesProfiles("demo");
         this.mode = env.matchesProfiles("school") ? "school" : "local";
         this.risk = risk;
         this.preview = preview;
@@ -37,7 +39,13 @@ class LocalApi {
     ResponseEntity<?> status() {
         if (availability.getReadinessState() != ReadinessState.ACCEPTING_TRAFFIC)
             return ResponseEntity.status(503).body(Map.of("message","正在准备校园服务"));
-        return ResponseEntity.ok(Map.of("status", "ok", "service", "campus-office", "mode", mode, "rulesReady", materials.ready()));
+        var status=new java.util.LinkedHashMap<String,Object>();
+        status.put("status","ok");
+        status.put("service","campus-office");
+        status.put("mode",mode);
+        if(demo) status.put("environment","demo"); // Older clients still accept mode=local.
+        status.put("rulesReady",materials.ready());
+        return ResponseEntity.ok(status);
     }
 
     @PostMapping(path="/reimbursements/precheck", consumes=MediaType.APPLICATION_JSON_VALUE)

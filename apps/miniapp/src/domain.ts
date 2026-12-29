@@ -56,6 +56,7 @@ export interface ServiceStatus {
   status: 'ok'
   service: 'campus-office'
   mode: string
+  environment?: 'demo'
   rulesReady: boolean
 }
 

@@ -96,8 +96,8 @@ class NoticeService {
         return jdbc.query("""
             SELECT n.id,n.revision_id,c.claim_no,n.kind,n.stage,n.created_at,n.read_at,c.state,c.current_stage,c.revision_no,b.warning,
                 (n.stage=2 AND n.kind='pending' AND EXISTS(
-                    SELECT 1 FROM campus_finance_watch w WHERE w.school_id=n.school_id AND w.revision_id=n.revision_id
-                      AND w.reviewer_id=n.recipient_id AND w.notified_sources IS NOT NULL)) AS followup
+                    SELECT 1 FROM campus_finance_responsibility w WHERE w.school_id=n.school_id AND w.revision_id=n.revision_id
+                      AND w.owner_id=n.recipient_id AND w.notified_sources IS NOT NULL)) AS followup
             FROM campus_notification n JOIN campus_claim_revision c ON c.school_id=n.school_id AND c.id=n.revision_id
             LEFT JOIN campus_budget_entry b ON b.school_id=n.school_id AND b.revision_id=n.revision_id AND b.phase=1
             """+FILTER+" ORDER BY n.created_at DESC,n.id DESC",scope(actor),(rs,i)->rs.getBoolean(12)

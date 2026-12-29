@@ -2,6 +2,8 @@
 import { computed, ref, shallowRef } from 'vue'
 import { onLoad, onShow, onPullDownRefresh } from '@dcloudio/uni-app'
 import { errorText, getMeals, requireUser } from '@/api'
+import { getModules } from '@/school-modules'
+import { preset } from '../../../../shared/school-modules'
 import { openMeal } from '@/routing'
 import { dayLabel } from '@/workbench'
 import { matchShift, selectShifts, type MealRange, type MealFilter } from '@/meals'
@@ -9,6 +11,7 @@ import { mealNames, mealPeriods, shiftStates, type MealBoard } from '../../../..
 import { foodStates } from '../../../../shared/food'
 
 const board = shallowRef<MealBoard>()
+const modules = ref(preset(0, false))
 const busy = ref(false)
 const error = ref('')
 const hallId = ref(0)
@@ -42,8 +45,9 @@ async function refresh() {
   busy.value = true
   error.value = ''
   try {
-    const data = await getMeals()
+    const [data, config] = await Promise.all([getMeals(), getModules()])
     if (sequence !== id) return
+    modules.value = config
     board.value = data
     if (!data.halls.some(h => h.id === hallId.value)) hallId.value = 0
   } catch (e) {
@@ -72,7 +76,8 @@ onPullDownRefresh(async () => {
         <image src="/static/desk-he.png" mode="aspectFit" />
         <view class="summary">
           <view class="heading">众小合 · {{ canSeeOthers ? '陪餐督办' : '我的陪餐' }}</view>
-          <view class="address">{{ canSeeOthers ? '按食堂查看履职情况，提醒当日未填报的老师。' : '请在陪餐当天记录现场情况，发现问题可转交食品安全员核实。' }}</view>
+          <view v-if="!modules.meals" class="address">{{ modules.version ? '学校已暂停新增陪餐排班。' : '暂时无法读取学校设置，请下拉刷新。' }}已有排班仍可查看和办理。</view>
+          <view v-else class="address">{{ canSeeOthers ? '按食堂查看履职情况，提醒当日未填报的老师。' : '请在陪餐当天记录现场情况，发现问题可转交食品安全员核实。' }}</view>
         </view>
       </view>
       <view class="modes">
@@ -97,7 +102,7 @@ onPullDownRefresh(async () => {
       <view v-if="!visible.length" class="empty card">
         <view class="heading">{{ rows.length ? '暂无匹配的排班' : range === 'today' ? '今日暂无陪餐安排' : '暂无陪餐记录' }}</view>
         <button v-if="rows.length" class="link actions" @tap="status = 'all'">查看全部状态</button>
-        <view v-else class="hint">如需调整排班，请联系食品安全员。</view>
+        <view v-else-if="modules.meals" class="hint">如需调整排班，请联系食品安全员。</view>
       </view>
       <button v-for="r in visible" :key="r.id" :data-meal-id="r.id" class="card ticket" hover-class="pressed" @tap="openMeal(r.id)">
         <view class="row">

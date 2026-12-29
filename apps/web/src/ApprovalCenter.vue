@@ -7,16 +7,18 @@ import { createReadGuard } from './scoped-read'
 import { approvers, roles, unitTree, type Directory, type User } from './office'
 import { checkUnit } from './routing'
 import { candidates, identity, stages, time, type Center, type Commit } from './approval-center'
+import FinanceHandover from './FinanceHandover.vue'
 import StaffImport from './StaffImport.vue'
 import ApprovalProxies from './ApprovalProxies.vue'
 import ApprovalTransfer from './ApprovalTransfer.vue'
 
-const props = defineProps<{ startImport: boolean }>()
-const tabs = { import: '教职工导入', routes: '审批人配置', proxies: '临时代理', transfer: '在途交接', history: '操作记录' }
+const props = defineProps<{ startImport: boolean; startUnit?: number }>()
+const tabs = { import: '教职工导入', routes: '审批人配置', proxies: '临时代理', transfer: '在途交接', finance: '财务风险交接', history: '操作记录' }
 type Tab = keyof typeof tabs
 const tab = ref<Tab>(props.startImport ? 'import' : 'routes')
 const importer = ref<InstanceType<typeof StaffImport>>()
 const proxies = ref<InstanceType<typeof ApprovalProxies>>()
+const handover = ref<InstanceType<typeof FinanceHandover>>()
 const transfer = ref<InstanceType<typeof ApprovalTransfer>>()
 const path = 'admin/approval-center'
 const reads = createReadGuard()
@@ -24,10 +26,10 @@ const center = shallowRef<Center>()
 const directory = shallowRef<Directory>({ users: [], units: [] })
 const loading = ref(false)
 const saving = ref(false)
-const busy = computed(() => loading.value || saving.value || importer.value?.busy)
+const busy = computed(() => loading.value || saving.value || importer.value?.busy || handover.value?.busy)
 const error = ref('')
 const needsRefresh = ref(false)
-const unitId = ref(0)
+const unitId = ref(props.startUnit ?? 0)
 const units = computed(() => unitTree(directory.value.units))
 const unit = computed(() => units.value.find(row => row.id === unitId.value))
 const users = computed(() => directory.value.users)
@@ -57,13 +59,13 @@ const invalid = computed(() => {
 })
 const preview = computed(() => tab.value === 'routes' ? checkUnit(unitId.value, users.value, chosen.value) : [])
 const issues = computed(() => preview.value.filter(row => row.issue))
-const dirty = computed(() => changed.value || reason.value.trim() || proxies.value?.dirty || transfer.value?.dirty)
+const dirty = computed(() => changed.value || reason.value.trim() || proxies.value?.dirty || transfer.value?.dirty || handover.value?.dirty)
 function reset() {
   chosen.value = [...(route.value?.approvers ?? [])]
   reason.value = ''
 }
 async function canLeave() {
-  if (saving.value || importer.value?.busy) return false
+  if (saving.value || importer.value?.busy || handover.value?.busy) return false
   if (!dirty.value) return true
   return !!await ElMessageBox.confirm('当前配置尚未保存，离开会丢失本次修改。', '放弃修改？',
     { confirmButtonText: '放弃修改', cancelButtonText: '继续编辑' }).catch(() => false)
@@ -157,12 +159,12 @@ async function saveRoute() {
         <button v-for="(name, key) in tabs" :id="'approvals-' + key" :key="key" :aria-pressed="tab === key"
           :disabled="busy" @click="switchTab(key)">{{ name }}</button>
       </div>
-      <button class="text-link" :disabled="busy" @click="refresh"><RefreshCw :size="15" :class="{ spin: loading }" />刷新</button>
+      <button class="text-link" :disabled="busy" @click="refresh(); handover?.refresh()"><RefreshCw :size="15" :class="{ spin: loading }" />刷新</button>
     </div>
     <p v-if="error" class="error form-body" role="alert">{{ error }}</p>
     <p v-if="loading && !center" class="result-placeholder">正在读取组织和审批配置…</p>
     <template v-if="center">
-      <div v-if="tab !== 'history' && tab !== 'import'" class="filters unit-bar">
+      <div v-if="tab !== 'history' && tab !== 'import' && tab !== 'finance'" class="filters unit-bar">
         <label for="approval-unit">适用部门</label>
         <select id="approval-unit" :value="unitId" :disabled="busy" @change="switchUnit">
           <option v-for="row in units" :key="row.id" :value="row.id">{{ '　'.repeat(row.depth) + row.name }}（{{ row.code }}）</option>
@@ -173,6 +175,7 @@ async function saveRoute() {
       <fieldset v-if="tab === 'import'" :disabled="loading || needsRefresh">
         <StaffImport ref="importer" :units="units" @imported="refresh" @configure="switchTab('routes')" />
       </fieldset>
+      <FinanceHandover v-else-if="tab === 'finance'" ref="handover" @changed="refresh" />
       <div v-else-if="tab === 'history'">
         <p class="form-body">最近 100 条全校操作记录，时间均为北京时间。</p>
         <div v-if="center.history.length" class="grid-scroll">

@@ -11,6 +11,8 @@ import { checkAmount, checkSource, checkSubmission, checkUpload, fromClaim, sele
   type CloudDraft, type DraftFields, type Material, type RepairDraft, type StartDraft } from './claim-drafts'
 import { canStart, createDraftWriter, defaultProject, inferredType } from './draft-sync'
 import BudgetTrial from './BudgetTrial.vue'
+import AiAdvice from './AiAdvice.vue'
+import { guideInput } from '../../shared/ai-advice'
 import DraftConfirmation from './DraftConfirmation.vue'
 import RepairFiles from './RepairFiles.vue'
 import MaterialPreviews from './MaterialPreviews.vue'
@@ -509,6 +511,7 @@ onBeforeUnmount(() => {
       <div v-if="previous" class="prior">
         <strong>{{ previous.claimNo }} · 第 {{ previous.revision }} 版退回意见</strong>
         <p id="draft-reason">{{ reason || '请核对原单材料。' }}</p>
+        <AiAdvice v-if="open && !locked" :input="{ scene: 'supplement', claimId: previous.id, revision: previous.revision }" />
         <p v-if="previous.budget">原经费项目为 {{ previous.budget.year }} 年度 · {{ previous.budget.projectName }}，已释放占用。{{ project ? '请核对本次选择。' : '补件时请重新选择项目。' }}</p>
       </div>
       <div v-if="repair" class="source">
@@ -565,6 +568,8 @@ onBeforeUnmount(() => {
           </div>
           <p v-else-if="checkFailure" class="hint error">{{ checkFailure }}</p>
           <p v-else-if="!invoiceScan" class="hint">{{ cents ? '正在核对材料清单…' : '填写金额后，将自动列出所需材料。' }}</p>
+          <AiAdvice v-if="open && !locked && !checking && !invoiceScan && cents && result"
+            :input="guideInput(form.category, cents, form.attachments)" :stamp="result.ruleVersion" />
           <div v-for="(file,i) in form.attachments" :key="file.id" class="file">
             <RepairFiles v-if="/\.(jpe?g|png)$/i.test(file.name)" :files="[file]" photo-title="报账材料" />
             <button v-else class="document" :title="'下载 ' + file.name" @click="download(file)">

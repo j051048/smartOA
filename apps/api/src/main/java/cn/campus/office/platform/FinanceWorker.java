@@ -22,7 +22,7 @@ class FinanceWorker {
         var key=new ByteArrayOutputStream();
         try {
             for(String path:List.of("services/paddle_ocr/model_manifest.json","services/paddle_ocr/engine.py",
-                "services/risk/requirements-ocr-win.lock","services/risk/recognize.py",
+                "services/"+LocalDocumentProcess.OCR_LOCK,"services/risk/recognize.py",
                 "services/risk/finance_fields.py","services/risk/finance_worker.py"))
                 key.writeBytes(OfficeStore.digest(Files.readAllBytes(Path.of(path))));
             return HexFormat.of().formatHex(OfficeStore.digest(key.toByteArray()));
@@ -72,6 +72,9 @@ class FinanceWorker {
     }
     @Scheduled(fixedDelay=1100,initialDelay=3500)
     public void poll() {
+        LocalDocumentProcess.poll(LocalDocumentProcess.Queue.FINANCE,this::process);
+    }
+    private void process() {
         var db=store.db;
         // Interrupted workers lose their lease. Only the matching attempt may write a result.
         db.update("""

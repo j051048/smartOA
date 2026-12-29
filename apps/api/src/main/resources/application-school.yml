@@ -6,7 +6,7 @@ spring:
       - org.springframework.boot.data.redis.autoconfigure.DataRedisRepositoriesAutoConfiguration
       - org.springframework.boot.security.autoconfigure.UserDetailsServiceAutoConfiguration
   datasource:
-    url: jdbc:mysql://127.0.0.1:${CAMPUS_SCHOOL_DB_PORT}/campus_${CAMPUS_SCHOOL_CODE}?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&connectTimeout=5000&sslMode=REQUIRED
+    url: jdbc:mysql://${CAMPUS_SCHOOL_DB_HOST:127.0.0.1}:${CAMPUS_SCHOOL_DB_PORT}/campus_${CAMPUS_SCHOOL_CODE}?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&connectTimeout=5000&sslMode=${CAMPUS_SCHOOL_DB_TLS:REQUIRED}
     username: ${CAMPUS_SCHOOL_DB_USER}
     password: ${CAMPUS_SCHOOL_DB_PASSWORD}
     hikari:

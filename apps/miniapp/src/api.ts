@@ -64,11 +64,12 @@ function responseError(status: number, data: unknown, token: string | undefined,
   return Object.assign(new Error(message), { status })
 }
 
-export function request<T>(path: string, data?: object, authenticated = true, landing?: Landing) {
+export function request<T>(path: string, data?: object, authenticated = true, landing?: Landing,
+                           registerAbort?: (cancel: () => void) => void) {
   const token = authenticated ? session?.token : undefined
   return new Promise<T>((resolve, reject) => {
     if (authenticated && !token) return reject(new Error('请先登录校园账号。'))
-    uni.request({
+    const task = uni.request({
       url: root + path,
       timeout: 12000,
       method: data ? 'POST' : 'GET',
@@ -82,6 +83,7 @@ export function request<T>(path: string, data?: object, authenticated = true, la
       },
       fail: () => reject(new Error(offline)),
     })
+    registerAbort?.(() => task.abort())
   })
 }
 

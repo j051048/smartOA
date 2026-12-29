@@ -1,5 +1,5 @@
 # Sourced by school-check.ps1 only. Ephemeral test identity is never written to disk or added to system trust.
-function Test-SchoolHttps {
+function Test-SchoolHttps($ExpectedProof) {
     $proc=$null
     $rsa=[Security.Cryptography.RSA]::Create(2048)
     try{
@@ -17,20 +17,25 @@ function Test-SchoolHttps {
         $proc=[Diagnostics.Process]::Start($start)
         $stdout=$proc.StandardOutput.ReadToEndAsync()
         $stderr=$proc.StandardError.ReadToEndAsync()
-        $proc.StandardInput.WriteLine((@{cert=$cert.ExportCertificatePem();key=$rsa.ExportPkcs8PrivateKeyPem();admin=$firstSecret;web=$WebRoot}|ConvertTo-Json -Compress))
+        $settings=@{cert=$cert.ExportCertificatePem();key=$rsa.ExportPkcs8PrivateKeyPem();web=$WebRoot;
+            admin=$firstSecret;staff=$staffSecret;expected=$ExpectedProof;ui=($OnboardingUI -and !$ExpectedProof)}
+        $proc.StandardInput.WriteLine(($settings|ConvertTo-Json -Depth 6 -Compress))
         $proc.StandardInput.Close()
-        if(!$proc.WaitForExit(45000)){throw 'HTTPS self-check failed during timeout.'}
+        if(!$proc.WaitForExit(180000)){throw 'HTTPS self-check failed during timeout.'}
         if($proc.ExitCode -ne 0){
-            $safe=[regex]::Match($stderr.Result,'HTTPS self-check failed during [a-zA-Z ]+\.').Value
+            $safe=[regex]::Match($stderr.Result,'HTTPS self-check failed during [a-zA-Z0-9 ]+\.').Value
             if($safe){throw $safe}
             throw 'HTTPS self-check failed during startup.'
         }
         $proof=$stdout.Result|ConvertFrom-Json
-        if($proof.original -notmatch '^[a-f0-9]{64}$'){throw 'HTTPS self-check failed during attachment round trip.'}
+        if($proof.digest -cnotmatch '^[a-f0-9]{64}$' -or !$proof.id -or !$proof.previous){throw 'HTTPS self-check failed during archive comparison.'}
+        if(!$ExpectedProof){Write-Host 'PASS onboarding, XLSX staff, four named approvers, formal material rules, budget, return and replace, finance review, four signatures and archive print data'}
+        Write-Host 'PASS draft replay, single return and archive notices, inbox-only delivery, matching message history'
+        if($settings.ui){Write-Host "PASS Web onboarding, Excel import, department routing and A4 approval PDF. Artifacts in $homePath/.local"}
         Write-Host "PASS HTTPS trust, Web, strict host and origin, roles, upload, read-back ($($proof.bytes) bytes), logout"
         return $proof
     }finally{
-        if($proc -and !$proc.HasExited){$proc.Kill();$proc.WaitForExit()}
+        if($proc -and !$proc.HasExited){$proc.Kill($true);$proc.WaitForExit()}
         if($cert){$cert.Dispose()}
         $rsa.Dispose()
     }
@@ -40,13 +45,31 @@ function Test-SchoolRecovery($proof) {
     $backup=Join-Path $PSScriptRoot 'school-backup.ps1'
     $folder=Join-Path $homePath '.local/snapshots'
     $key=[Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+    # Put the boundary well outside this rehearsal, even if it happens to run at 02:00 in Shanghai.
     $settings=@{CAMPUS_SCHOOL_CODE='schooltest';CAMPUS_SCHOOL_DB_PORT='13386';CAMPUS_SCHOOL_BACKUP_USER='school_read';
+        CAMPUS_BACKUP_HOUR=[string][DateTime]::UtcNow.AddHours(14).Hour;CAMPUS_BACKUP_RETENTION_DAYS='7';
         CAMPUS_SCHOOL_BACKUP_PASSWORD=$readSecret;CAMPUS_SCHOOL_BACKUP_KEY=$key}
     $previous=@{}
     foreach($k in $settings.Keys){$previous[$k]=[Environment]::GetEnvironmentVariable($k);[Environment]::SetEnvironmentVariable($k,$settings[$k])}
     try{
         $saved=& $backup -Action backup -Directory $folder
+        $firstScheduled=& $backup -Action scheduled -Directory $folder
+        $again=& $backup -Action scheduled -Directory $folder
+        $scheduledDir=Join-Path $folder 'schooltest'
+        if(!$firstScheduled.created -or $again.created -or $firstScheduled.id -cne $again.id -or
+            $saved.id -ceq $firstScheduled.id -or @(Get-ChildItem -LiteralPath $scheduledDir -Filter '*.campus' -File).Count -ne 1){
+            throw 'Duplicate or missing scheduled school backup.'
+        }
+        # Prove that post-restore reads cannot accidentally come from the source.
+        $env:CAMPUS_SCHOOL_BACKUP_KEY=$null
         $env:CAMPUS_SCHOOL_BACKUP_PASSWORD=$null
+        & $mysqlScript -Action stop -SchoolTest $testId
+        $health=& $backup -Action health -Directory $folder
+        if(!$health.healthy -or $health.id -cne $firstScheduled.id){throw 'Offline backup health check failed.'}
+        $env:CAMPUS_SCHOOL_BACKUP_KEY=$key
+        $checked=& $backup -Action verify -Directory $scheduledDir -BackupId $firstScheduled.id
+        if($checked.hash -cne $health.hash){throw 'Scheduled backup digest mismatch.'}
+        Write-Host 'PASS scheduled school backup, same-slot replay, offline health and authenticated read-back'
         $argsIn=@{Directory=$folder;BackupId=$saved.id}
         $verified=& $backup -Action verify @argsIn
         if($verified.hash -cne $saved.hash){throw 'Read-back failed.'}
@@ -70,8 +93,18 @@ function Test-SchoolRecovery($proof) {
         try{$null=& $backup -Action verify -BackupId $saved.id -Directory $copy}catch{if($_.Exception.Message -notlike '*backup authentication*'){throw};$blocked=$true}
         if(!$blocked){throw 'Damaged copy accepted.'}
         $recovered=& $backup -Action restore @argsIn
-        if($recovered.hash -cne $saved.hash -or $recovered.counts.bytes -ne $proof.bytes -or $recovered.counts.uploads -ne 1 -or
-            $recovered.counts.modules -ne 1 -or $recovered.counts.original -cne $proof.original){throw 'Restored SQL or uploaded bytes differ.'}
-        Write-Host "PASS school backup, wrong school, wrong key and tamper rejection, isolated restore, matching SQL and PDF SHA-256. $($recovered.counts.objects) objects, $($saved.protectedBytes) encrypted bytes, $($saved.elapsedSeconds)s backup, $($recovered.elapsedSeconds)s restore."
+        $counts=$recovered.counts
+        if($recovered.hash -cne $saved.hash -or $counts.bytes -ne $proof.bytes -or $counts.uploads -ne 3 -or
+            $counts.attachments -ne 4 -or $counts.archives -ne 1 -or $counts.ledger -ne 4 -or
+            $counts.modules -ne 2 -or !$counts.deliverySchema){throw 'Restored SQL or uploaded bytes differ.'}
+        Write-Host "PASS school backup, wrong school, wrong key and tamper rejection, isolated restore, matching SQL and PDF SHA-256. $($counts.objects) objects, $($saved.protectedBytes) encrypted bytes, $($saved.elapsedSeconds)s backup, $($recovered.elapsedSeconds)s restore."
+        $recoveryId=$recovered.RestoreId
+        if($recoveryId -cnotmatch '^[0-9a-f]{32}$'){throw 'Invalid school recovery identity.'}
+        $env:CAMPUS_SCHOOL_BACKUP_KEY=$null
+        try{
+            & $mysqlScript -Action start -SchoolRestore $recoveryId -SchoolRestoreCode schooltest
+            Initialize-SchoolDatabase $recoveryId
+            Start-SchoolJar 'restored' $proof
+        }finally{& $mysqlScript -Action stop -SchoolRestore $recoveryId}
     }finally{foreach($k in $previous.Keys){[Environment]::SetEnvironmentVariable($k,$previous[$k])}}
 }

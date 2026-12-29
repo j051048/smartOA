@@ -338,6 +338,7 @@ async function decide(decision: Decision, next = false) {
         </button>
         <div v-show="!folded('contract')">
       <ContractReview ref="contracts" :key="'contract/' + user.id + '/' + detail.id + '/' + detail.revision"
+        :own="detail.submitterId === user.id"
         :claim="detail" :finance="mayReview(user)" :assigned="financialStage" :saving="saving || !!joint?.submitting" @changed="refreshReviews"
         :downloading="downloading" @download="download" />
         </div>

@@ -178,7 +178,7 @@ class BookingService {
     }
 
     Long meetingBooking(long id) {
-        return db.queryForList("SELECT id FROM campus_booking WHERE school_id=1 AND meeting_id=? AND state='approved'",
+        return db.queryForList("SELECT id FROM campus_booking WHERE school_id=1 AND meeting_id=? AND state IN ('approved','completed')",
             Long.class,id).stream().findFirst().orElse(null);
     }
     record MeetingRequest(MeetingWindow.Create form,Long venueId,Long bookingId) {

@@ -1,0 +1,25 @@
+-- Opt-in assistant. Stores only projected fact codes during processing and verified actions afterwards.
+CREATE TABLE IF NOT EXISTS campus_ai_advice (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    school_id BIGINT UNSIGNED NOT NULL,
+    actor_id BIGINT UNSIGNED NOT NULL,
+    scene ENUM('guide','contract','voucher','supplement') NOT NULL,
+    input_hash BINARY(32) NOT NULL,
+    state ENUM('queued','running','ready','fallback') NOT NULL DEFAULT 'queued',
+    attempt TINYINT UNSIGNED NOT NULL DEFAULT 0,
+    request_json JSON NULL,
+    actions_json JSON NULL,
+    error_code VARCHAR(24) NULL,
+    input_tokens INT UNSIGNED NOT NULL DEFAULT 0,
+    output_tokens INT UNSIGNED NOT NULL DEFAULT 0,
+    created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+    FOREIGN KEY (school_id,actor_id) REFERENCES campus_user(school_id,id),
+    KEY ix_advice_lookup (school_id,actor_id,input_hash,id),
+    KEY ix_advice_rate (school_id,actor_id,created_at),
+    KEY ix_advice_worker (school_id,state,updated_at,id),
+    CHECK (attempt<=2),
+    CHECK ((state IN ('queued','running')) = (request_json IS NOT NULL)),
+    CHECK ((state='ready') = (actions_json IS NOT NULL)),
+    CHECK ((state='fallback') = (error_code IS NOT NULL))
+) ENGINE=InnoDB;

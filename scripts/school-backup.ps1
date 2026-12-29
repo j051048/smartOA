@@ -1,23 +1,32 @@
 #requires -Version 7.2
 # Backup is strictly read-only on the configured school. Restore has no source DSN or target argument.
 [CmdletBinding()]
-param([Parameter(Mandatory)][ValidateSet('backup','verify','restore')][string]$Action,
+param([Parameter(Mandatory)][ValidateSet('backup','verify','restore','scheduled','health')][string]$Action,
       [ValidatePattern('\A\d{8}T\d{6}Z-[a-f0-9]{32}\z',Options='None')][string]$BackupId,
       [string]$Directory)
 . "$PSScriptRoot/backup-common.ps1"
 $watch=[Diagnostics.Stopwatch]::StartNew()
 $code=$env:CAMPUS_SCHOOL_CODE
 if($code -cnotmatch '\A[a-z][a-z0-9_]{2,31}\z' -or $code -in 'pilot','office','campus_pilot'){throw 'Dedicated school code required.'}
-$backupKey=$env:CAMPUS_SCHOOL_BACKUP_KEY
-if(!$backupKey){throw 'School backup key not configured.'}
+$Action=$Action.ToLowerInvariant()
+$scheduled=$Action -in 'scheduled','health'
+if($Action -ne 'health'){
+    $backupKey=$env:CAMPUS_SCHOOL_BACKUP_KEY
+    if(!$backupKey){throw 'School backup key not configured.'}
+}
 if(!$Directory){$Directory=Join-Path $pilotLocal 'school-backups'}
 if(![IO.Path]::IsPathFullyQualified($Directory) -or $Directory -notmatch '^[A-Z]:[\\/]'){throw 'Use an absolute local backup directory.'}
-if($Action -eq 'backup'){
+if($Action -eq 'backup' -or $scheduled){
     if($BackupId){throw 'Backup IDs are generated automatically.'}
-    $BackupId=[datetime]::UtcNow.ToString("yyyyMMdd'T'HHmmss'Z'")+'-'+[guid]::NewGuid().ToString('N')
-    if(!(Test-Path -LiteralPath $Directory)){New-CampusProtectedDirectory $Directory}
+    if($Action -eq 'backup'){$BackupId=[datetime]::UtcNow.ToString("yyyyMMdd'T'HHmmss'Z'")+'-'+[guid]::NewGuid().ToString('N')}
+    if($Action -ne 'health' -and !(Test-Path -LiteralPath $Directory)){New-CampusProtectedDirectory $Directory}
 }elseif(!$BackupId){throw 'Backup ID required.'}
 Assert-CampusDirectory $Directory
+if($scheduled){
+    $schoolDir=Join-Path $Directory $code
+    if($Action -eq 'scheduled' -and !(Test-Path -LiteralPath $schoolDir)){New-CampusProtectedDirectory $schoolDir}
+    Assert-CampusDirectory $schoolDir
+}
 $target=Join-Path $Directory "$BackupId.campus"
 $mysqlScript=Join-Path $PSScriptRoot 'mysql.ps1'
 $restoreId=[guid]::NewGuid().ToString('N')
@@ -39,19 +48,32 @@ function Invoke-SchoolSnapshot([string]$Operation,[string]$RecoveryPassword){
     $start.RedirectStandardError=$true
     $start.Environment.Clear()
     $start.Environment['CAMPUS_SCHOOL_CODE']=$code
-    $start.Environment['CAMPUS_SCHOOL_BACKUP_KEY']=$backupKey
+    if($Operation -ne 'health'){$start.Environment['CAMPUS_SCHOOL_BACKUP_KEY']=$backupKey}
     foreach($k in 'SystemRoot','WINDIR','TEMP','TMP'){
         $start.Environment[$k]=[Environment]::GetEnvironmentVariable($k)
     }
-    if($Operation -eq 'backup'){
+    if($Operation -in 'backup','scheduled'){
         foreach($k in 'CAMPUS_SCHOOL_DB_PORT','CAMPUS_SCHOOL_BACKUP_USER','CAMPUS_SCHOOL_BACKUP_PASSWORD'){
             $start.Environment[$k]=[Environment]::GetEnvironmentVariable($k)
         }
+        if($env:CAMPUS_SCHOOL_DB_CA){$start.Environment['CAMPUS_SCHOOL_DB_CA']=$env:CAMPUS_SCHOOL_DB_CA}
+        if($env:CAMPUS_SCHOOL_DB_TLS){$start.Environment['CAMPUS_SCHOOL_DB_TLS']=$env:CAMPUS_SCHOOL_DB_TLS}
     }elseif($Operation -eq 'recover'){
         if(!$RecoveryPassword){throw 'Recovery password missing.'}
         $start.Environment['CAMPUS_RECOVERY_PASSWORD']=$RecoveryPassword
     }
-    foreach($arg in @((Join-Path $PSScriptRoot 'school-snapshot.mjs'),$Operation,$Directory,$BackupId,$tools)){
+    $arguments=if($scheduled){
+        if($Operation -eq 'scheduled'){
+            foreach($k in 'CAMPUS_BACKUP_HOUR','CAMPUS_BACKUP_RETENTION_DAYS'){
+                $value=[Environment]::GetEnvironmentVariable($k)
+                if($null -ne $value){$start.Environment[$k]=$value}
+            }
+        }
+        @((Join-Path $PSScriptRoot 'school-backup.mjs'),$Operation,$Directory,$tools)
+    }else{
+        @((Join-Path $PSScriptRoot 'school-snapshot.mjs'),$Operation,$Directory,$BackupId,$tools)
+    }
+    foreach($arg in $arguments){
         $start.ArgumentList.Add($arg)
     }
     $proc=[Diagnostics.Process]::Start($start)
@@ -61,10 +83,13 @@ function Invoke-SchoolSnapshot([string]$Operation,[string]$RecoveryPassword){
         if(!$proc.WaitForExit(3600000)){throw 'School snapshot timed out.'}
         if($proc.ExitCode -ne 0){
             $reason=[regex]::Match($errors.Result,'School snapshot failed during [a-zA-Z -]+\.').Value
+            if($scheduled){$reason=[regex]::Match($errors.Result,'"phase":"[a-zA-Z -]+"').Value}
             throw "School $Operation failed. $reason"
         }
         $verified=$result.Result|ConvertFrom-Json
-        if($verified.code -cne $code -or $verified.id -cne $BackupId -or $verified.hash -cnotmatch '^[a-f0-9]{64}$'){throw 'Invalid snapshot response.'}
+        if($verified.code -cne $code -or $verified.hash -cnotmatch '^[a-f0-9]{64}$' -or
+            $verified.id -cnotmatch '^\d{8}T\d{6}Z-[a-f0-9]{32}$' -or
+            ($scheduled -and !$verified.healthy) -or (!$scheduled -and $verified.id -cne $BackupId)){throw 'Invalid snapshot response.'}
         return $verified
     }finally{if(!$proc.HasExited){$proc.Kill($true)};$proc.Dispose()}
 }
@@ -75,8 +100,14 @@ function Invoke-SchoolRecovery {
     }
     Invoke-SchoolSnapshot 'recover' $cfg.password
 }
-$tools=if($Action -eq 'verify'){'unused'}else{Get-SchoolTools}
-if($Action -eq 'backup'){
+$tools=if($Action -in 'verify','health'){'unused'}else{Get-SchoolTools}
+if($Action -eq 'scheduled'){
+    # FileShare.None prevents concurrent task instances. The OS releases the lock on process exit.
+    $lock=[IO.File]::Open((Join-Path $schoolDir '.scheduled.lock'),'OpenOrCreate','ReadWrite','None')
+    try{$result=Invoke-SchoolSnapshot $Action}finally{$lock.Dispose()}
+}elseif($Action -eq 'health'){
+    $result=Invoke-SchoolSnapshot $Action
+}elseif($Action -eq 'backup'){
     if(Test-Path -LiteralPath $target){throw 'Backup already exists.'}
     $result=Invoke-SchoolSnapshot 'backup'
 }else{

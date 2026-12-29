@@ -1,0 +1,96 @@
+package cn.campus.office.platform;
+
+import java.util.*;
+import java.util.stream.Collectors;
+import org.springframework.context.annotation.Profile;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.transaction.annotation.*;
+import org.springframework.web.bind.annotation.*;
+import cn.campus.office.platform.OfficeSecurity.Ticket;
+import cn.campus.office.platform.OfficeStore.Account;
+
+/** A consistent, read-only rehearsal. Never grant a role, consume budget or create a test claim here. */
+@RestController
+@Profile("local")
+class SchoolOnboarding {
+    private final OfficeStore store;
+    private final ApprovalRouting routing;
+    private final MaterialCatalog materials;
+    private final BudgetService budgets;
+    private final RiskPolicies risks;
+
+    SchoolOnboarding(OfficeStore store,ApprovalRouting routing,MaterialCatalog materials,BudgetService budgets,RiskPolicies risks) {
+        this.store=store; this.routing=routing; this.materials=materials; this.budgets=budgets; this.risks=risks;
+    }
+
+    record Band(String category,long fromCents,long toCents,boolean confirmed) {}
+    record Applicant(long id,String name,String username,boolean head,List<String> path,List<String> current,String problem) {}
+    record Unit(long id,String name,int staff,int teachers,int routed,int projects,int fundedProjects,
+                boolean ready,List<Applicant> applicants) {}
+    record Report(String school,int year,boolean formal,int policyVersion,int confirmed,int bands,List<Band> ranges,
+                  int riskVersion,boolean budgetEnabled,boolean budgetRequired,boolean budgetPublished,
+                  boolean foodEnabled,long halls,List<Unit> units) {}
+    private record Assignment(long unitId,int stage,long principal) {}
+
+    @GetMapping("/api/v1/admin/onboarding")
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public Report inspect(@AuthenticationPrincipal Ticket ticket) {
+        if(!ticket.user().has("super_admin")) throw OfficeError.forbidden();
+        String school=store.db.queryForObject("SELECT name FROM campus_school WHERE id=1",String.class);
+        var config=SchoolModules.current(store);
+        var policy=materials.current().policy();
+        var bands=policy.rules().stream().map(r->new Band(r.category(),r.fromCents(),r.toCents(),
+            policy.formal() && r.confirmed())).toList();
+        int confirmed=(int)bands.stream().filter(Band::confirmed).count();
+        long minimum=bands.stream().filter(Band::confirmed).mapToLong(Band::fromCents).min().orElse(1);
+        var plan=budgets.overview(Budgets.currentYear(),null);
+        var funding=plan.units().stream().collect(Collectors.toMap(Budgets.Unit::unitId,u->u));
+        var staff=store.accounts(null).stream().filter(Account::enabled).toList();
+        var people=staff.stream().collect(Collectors.groupingBy(Account::unitId));
+        var names=staff.stream().collect(Collectors.toMap(Account::id,SchoolOnboarding::label));
+        var routes=routing.routes().stream().collect(Collectors.toMap(ApprovalRouting.Route::unitId,r->r));
+        var proxies=new HashMap<Assignment,Long>();
+        store.db.query("SELECT unit_id,stage,user_id,agent_id FROM campus_flow_active WHERE school_id=1",
+            r->{proxies.put(new Assignment(r.getLong(1),r.getInt(2),r.getLong(3)),r.getLong(4));});
+        var units=new ArrayList<Unit>();
+        for(var d:plan.directory()) {
+            var group=people.getOrDefault(d.unitId(),List.of());
+            var route=routes.get(d.unitId());
+            var applicants=group.stream().filter(u->u.has("teacher") && !u.repairWorker()
+                    && !u.has("administrator") && !u.has("super_admin"))
+                .map(u->simulate(u,staff,route.approvers(),proxies,names)).toList();
+            int routed=(int)applicants.stream().filter(a->a.problem().isEmpty()).count();
+            var fund=funding.get(d.unitId());
+            int projects=fund==null ? 0 : fund.projects().size();
+            int usable=fund==null || plan.balance().availableCents()<minimum || fund.balance().availableCents()<minimum
+                ? 0 : (int)fund.projects().stream().filter(p->p.balance().availableCents()>=minimum).count();
+            boolean ready=routed>0 && confirmed>0 && (!(config.budgets() || plan.required()) || usable>0);
+            units.add(new Unit(d.unitId(),d.unitName(),group.size(),applicants.size(),routed,projects,usable,ready,applicants));
+        }
+        return new Report(school,plan.year(),policy.formal(),policy.version(),confirmed,bands.size(),bands,
+            risks.current().version(),config.budgets(),plan.required(),plan.version()>0,config.food(),
+            store.count("SELECT COUNT(*) FROM campus_food_hall WHERE school_id=1"),units);
+    }
+
+    private static String label(Account a) { return a.name()+"（"+a.username()+"）"; }
+
+    // Principal order is the fallback after all active delegations expire. New submissions have no handovers.
+    private static Applicant simulate(Account owner,List<Account> staff,List<Long> chosen,
+                                      Map<Assignment,Long> proxies,Map<Long,String> names) {
+        boolean head=owner.has("department_head");
+        try {
+            var selected=Routing.assign(owner,staff,chosen);
+            var path=selected.stream().map(SchoolOnboarding::label).toList();
+            var current=new ArrayList<>(path);
+            for(int i=0;i<selected.size();i++) {
+                Long proxy=proxies.get(new Assignment(owner.unitId(),i+1,selected.get(i).id()));
+                if(proxy!=null && proxy!=owner.id() && names.containsKey(proxy) &&
+                    selected.stream().noneMatch(a->a.id()==proxy)) current.set(i,names.get(proxy)+" · 代理");
+            }
+            return new Applicant(owner.id(),owner.name(),owner.username(),head,path,current,"");
+        } catch(OfficeError e) {
+            if(e.status!=409) throw e;
+            return new Applicant(owner.id(),owner.name(),owner.username(),head,List.of(),List.of(),e.getMessage());
+        }
+    }
+}

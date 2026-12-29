@@ -352,7 +352,7 @@ onPullDownRefresh(async () => {
       <view id="financial-checks" v-if="hasContracts || reviewing">
       <ReviewLights :claim="claim" :reviewing="reviewing" :contracts="contracts"
         :finance="finance" :report="clearanceReport" :finance-error="financeError" :contract-error="contractsError"
-        :check-error="clearanceError" :disabled="locked" :editing="editing"
+        :check-error="clearanceError" :disabled="locked || suspended" :editing="editing"
         @editing="editing = $event" @submit="submitReview" @reload="reloadAudit" />
       </view>
       <view class="card">

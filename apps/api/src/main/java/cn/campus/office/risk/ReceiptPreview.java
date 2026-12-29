@@ -19,10 +19,41 @@ public class ReceiptPreview {
         .connectTimeout(Duration.ofSeconds(1)).followRedirects(HttpClient.Redirect.NEVER).build();
     private final ObjectMapper mapper;
 
-    public ReceiptPreview(ObjectMapper mapper, @Value("${campus.risk.port}") int port) {
-        if (port < 1 || port > 65535) throw new IllegalArgumentException("风控服务端口无效");
-        this.endpoint = URI.create("http://127.0.0.1:" + port + "/v1/receipt-preview");
+    public ReceiptPreview(ObjectMapper mapper, @Value("${campus.risk.port}") int port,
+                          @Value("${CAMPUS_RISK_HOST:127.0.0.1}") String host) {
+        this.endpoint = endpoint(host, port);
         this.mapper = mapper;
+    }
+
+    static URI endpoint(String host, int port) {
+        if (port < 1 || port > 65535) throw new IllegalArgumentException("风控服务端口无效");
+        // Loopback or a single trusted Docker network alias. Never accept a URL or arbitrary IP.
+        if (!"127.0.0.1".equals(host) && !host.matches("[a-zA-Z]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?"))
+            throw new IllegalArgumentException("风控服务地址须为回环地址或容器服务名");
+        return URI.create("http://" + host + ":" + port + "/v1/receipt-preview");
+    }
+
+    public boolean healthy() {
+        var request = HttpRequest.newBuilder(endpoint.resolve("/health")).timeout(Duration.ofSeconds(2)).GET().build();
+        try {
+            var response = client.send(request, HttpResponse.BodyHandlers.ofByteArray());
+            return response.statusCode() == 200 && validHealth(mapper, response.body());
+        } catch (InterruptedException stopped) {
+            Thread.currentThread().interrupt();
+        } catch (IOException unavailable) {
+            // Never expose a runtime address or an invalid response in diagnostics.
+        }
+        return false;
+    }
+
+    static boolean validHealth(ObjectMapper mapper, byte[] body) {
+        try {
+            var data = mapper.readTree(body);
+            return data != null && "ok".equals(data.path("status").asString(""))
+                && "manual_review".equals(data.path("mode").asString(""));
+        } catch (tools.jackson.core.JacksonException invalid) {
+            return false;
+        }
     }
 
     public record Result(String status, boolean requiresManualReview, Long thresholdCents, String message) {}

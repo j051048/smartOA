@@ -16,6 +16,7 @@ const port=reservation.address().port
 await new Promise(ok=>reservation.close(ok))
 process.env.CAMPUS_PORT=String(port)
 const {compiledClient,sampleBudget,compiledClaimPhoto}=await import('../apps/miniapp/scripts/compiled-client.mjs')
+const advice=process.argv.includes('--advice')
 const scan=process.argv.includes('--scan')
 const formal=process.argv.includes('--formal')
 const dir='.local/verification/'+(formal?'formal':'previews'), pilot=dir+'/pilot'
@@ -247,6 +248,11 @@ async function verify(){
   const contracts=await raw('finance',claim+'/contracts')
   const doc=contracts.documents[0]
   assert.ok(doc.cached && !contracts.complete && doc.state==='ready' && !doc.review)
+  if(advice) await (await import('./ai-advice-check.mjs')).verifyAdvice({raw,claimId,contractId,port,tokens,schemaCases})
+  else {
+    const local=await raw('finance','ai/advice',{scene:'contract',claimId,revision:1,attachmentId:contractId})
+    assert.ok(local.source==='rule' && local.state==='fallback' && local.manualReview && local.items.length>=6)
+  }
   const decision=(user,stage,status)=>raw(user,claim+'/decisions',{stage,decision:'approved',opinion:'已对照原件核实'},status)
   await decision('finance',2,409)
   const brief=await api.request('/'+claim+'/brief')
@@ -268,6 +274,11 @@ async function verify(){
     changes:[{field:'buyer',lineIndex:null,value:'示范学校教学部'}],reason:'财务核对原件后独立记录修正'}
   const reviewed=await raw('finance',claim+'/review/corrections',changes)
   assert.equal(reviewed.editVersion,1)
+  if(advice) {
+    const rerun=await raw('finance','ai/advice',{scene:'voucher',claimId,revision:1})
+    assert.equal(rerun.state,'pending','corrections must invalidate the original inference')
+    await (await import('./ai-advice-check.mjs')).verifyRecovery({raw,claimId,dir})
+  }
   const reviewedContracts=await raw('finance',claim+'/contracts/'+contractId+'/review',{
     taskId:doc.taskId,attempt:doc.attempt,manual:false,summary:'联调人工核对六类条款与原件，已登记风险。',
     decisions:doc.analysis.findings.map(f=>({code:f.code,decision:'confirmed',note:'按合同原文记录'}))})
@@ -304,8 +315,18 @@ async function main(){
   const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>!/^CAMPUS_|^SPRING_|^JAVA_TOOL_OPTIONS|^JDK_JAVA_OPTIONS/i.test(k)))
   const log=openSync(dir+'/api.log','w')
   env.CAMPUS_MYSQL_PASSWORD=cfg.password
+  const jar=resolve(apiBuild,'campus-api.jar')
+  const launcher=['-jar',jar]
+  if(advice){
+    assert.equal(formal,false)
+    const testClasses=resolve(apiBuild,'test-classes')
+    assert.ok(existsSync(testClasses))
+    launcher.splice(0,2,'-Dcampus.qa-advice=true','-Dloader.path='+testClasses,'-cp',jar,
+      'org.springframework.boot.loader.launch.PropertiesLauncher')
+    Object.assign(env,{CAMPUS_AI_ENABLED:'1',CAMPUS_AI_TIMEOUT_SECONDS:'2',CAMPUS_AI_CHAT_MODEL:'advice-fixture-'+key()})
+  }
   const child=spawn(resolve('.local/jdk-25.0.5.1+2/bin/java.exe'),[
-    formal?'-Dcampus.isolated-formal=true':'-Dcampus.isolated-previews=true','-jar',resolve(apiBuild,'campus-api.jar'),'--spring.profiles.active=local','--server.address=127.0.0.1',
+    formal?'-Dcampus.isolated-formal=true':'-Dcampus.isolated-previews=true',...launcher,'--spring.profiles.active=local','--server.address=127.0.0.1',
     '--server.port='+port,'--campus.risk.port=18010',
     '--spring.datasource.url=jdbc:mysql://127.0.0.1:'+cfg.port+'/campus_office?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&sslMode=REQUIRED'
   ],{windowsHide:true,env,stdio:['ignore',log,log]})

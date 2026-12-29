@@ -5,6 +5,7 @@ import Attachments from '@/components/Attachments.vue'
 import { createFood, errorText, getFoodBoard, requireUser } from '@/api'
 import { requestId, type Attachment } from '@/office'
 import { confirmAction } from '@/routing'
+import { getModules } from '@/school-modules'
 import { inspectionHalls } from '@/food'
 import { foodCategories, foodKinds, type FoodHall, type FoodKind } from '../../../../shared/food'
 
@@ -30,6 +31,9 @@ async function load() {
   busy.value = true
   loadError.value = ''
   try {
+    const config = await getModules()
+    if(!config.version) throw new Error('未能读取学校服务，请重试。')
+    if(!config.food) throw new Error('学校已关闭新增食安事项，已有记录可继续处理。')
     const board = await getFoodBoard()
     halls.value = inspecting.value ? inspectionHalls(board.halls) : board.halls
     if (!halls.value.length) throw new Error(inspecting.value ? '当前账号没有负责自查的食堂。' : '暂无开放反馈的食堂。')

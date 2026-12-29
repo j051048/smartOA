@@ -4,7 +4,7 @@ import { mayReview, permissions, type User } from './office.ts'
 export function shortcutOrder(user: User, _hasAgents = true) {
   const { root, admin, technician, teacher, reviewer } = permissions(user)
   if (technician) return ['repairs', 'todo', 'messages', 'calendar', 'create']
-  if (root) return ['users','approvals','agents','policies','meals','risk','announcements','meetings','venues','repairs']
+  if (root) return ['onboarding','users','approvals','agents','policies','meals','risk','announcements','meetings','venues','repairs']
   if (admin) return ['announcements','meetings','venues','repairs','food','units','todo','calendar','create']
   if (teacher) return ['claim','leaves','repairs','venues',reviewer?'pending':'announcements','meetings','food','mine','calendar','todo']
   if (mayReview(user)) return ['pending','processed','budgets','risk','archive','announcements','meetings','venues']

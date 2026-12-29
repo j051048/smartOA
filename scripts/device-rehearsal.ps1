@@ -145,3 +145,5 @@ try {
     $report | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $run 'result.json') -Encoding utf8
     Write-Host "Summary: .local/verification/$job/result.json"
 }
+# Robocopy uses 1 for successfully copied files. Report the outcome of the whole rehearsal.
+exit 0

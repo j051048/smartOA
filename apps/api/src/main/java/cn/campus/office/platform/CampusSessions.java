@@ -41,7 +41,7 @@ class CampusSessions {
 
     Object issue(OfficeStore.Account user,String action) {
         var db=store.db;
-        db.update("DELETE FROM campus_session WHERE school_id=1 AND expires_at<=UTC_TIMESTAMP(3)");
+        // Expiry is enforced on every request. Retention and purge belong to the audited maintenance job.
         var token=store.randomString(32);
         db.update("INSERT INTO campus_session VALUES(?,1,?,DATE_ADD(UTC_TIMESTAMP(3),INTERVAL 8 HOUR))",
             store.tokenHash(token),user.id());

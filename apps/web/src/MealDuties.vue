@@ -9,6 +9,7 @@ import { createReadGuard } from './scoped-read'
 import { localTime } from './office'
 import MealPersonSelect from './MealPersonSelect.vue'
 
+defineProps<{ enabled: boolean }>()
 const emit = defineEmits<{ changed:[] }>()
 const guard = createReadGuard()
 const data = shallowRef<MealRoles>()
@@ -114,7 +115,7 @@ defineExpose({ busy, canLeave, sync: () => refresh(true) })
         <option v-for="h in data.halls" :key="h.id" :value="h.id">{{ h.name }}</option>
       </select>
       <button id="duty-history" class="text-link" @click="history = true"><History :size="16"/>变更记录</button>
-      <ElButton id="meal-grant" type="primary" :disabled="busy" @click="edit('grant')"><UserRoundPlus :size="16"/>新增授权</ElButton>
+      <ElButton v-if="enabled" id="meal-grant" type="primary" :disabled="busy" @click="edit('grant')"><UserRoundPlus :size="16"/>新增授权</ElButton>
     </div>
     <section v-for="group in groups" :key="group.id" class="group">
       <header>
@@ -130,7 +131,7 @@ defineExpose({ busy, canLeave, sync: () => refresh(true) })
         </div>
         <div class="actions">
           <button v-if="activeAgent(d,data.today)" class="text-link" :id="'duty-restore-'+d.hallId+'-'+d.userId" @click="edit('restore',d)">撤销代理</button>
-          <button v-else class="text-link" :id="'duty-delegate-'+d.hallId+'-'+d.userId" :disabled="!d.active" @click="edit('delegate',d)">临时代理</button>
+          <button v-else-if="enabled" class="text-link" :id="'duty-delegate-'+d.hallId+'-'+d.userId" :disabled="!d.active" @click="edit('delegate',d)">临时代理</button>
           <template v-if="!activeAgent(d,data.today)">
             <button class="text-link" :id="'duty-replace-'+d.hallId+'-'+d.userId" @click="edit('replace',d)">正式换人</button>
             <button class="text-link red" :id="'duty-revoke-'+d.hallId+'-'+d.userId" @click="edit('revoke',d)">撤销授权</button>

@@ -1,10 +1,11 @@
-// Internal stream helper. Invoke via school-backup.ps1, which verifies the local MySQL binaries,
-// protects backup paths and holds a deny-write file handle through verification and recovery.
+// Internal stream helper. Use school-backup.ps1 (Windows) or school-backup.mjs (Linux).
+// The wrappers exclusively control the destination and protect the recovery input.
 import {createCipheriv, createDecipheriv, createHash, randomBytes} from 'node:crypto'
 import {spawn} from 'node:child_process'
 import {once} from 'node:events'
 import {createReadStream, createWriteStream, openSync, readSync, closeSync, statSync, renameSync, appendFileSync} from 'node:fs'
 import {join} from 'node:path'
+import {mysqlConnection,school} from './school-backup-plan.mjs'
 import {pipeline} from 'node:stream/promises'
 import {Transform, Writable} from 'node:stream'
 import {createGzip,createGunzip} from 'node:zlib'
@@ -20,20 +21,15 @@ const name='campus_'+code
 const file=join(folder,id+'.campus')
 const restoring=action==='recover'
 const port=restoring?'13396':env.CAMPUS_SCHOOL_DB_PORT
-const user=restoring?'campus_app':env.CAMPUS_SCHOOL_BACKUP_USER
+const linux=process.platform==='linux'
 const secret=restoring?env.CAMPUS_RECOVERY_PASSWORD:env.CAMPUS_SCHOOL_BACKUP_PASSWORD
 const key=Buffer.from(env.CAMPUS_SCHOOL_BACKUP_KEY??'','base64')
 const aad=Buffer.from('CAMPUS01/mysql8.4/'+code+'/'+id)
 let phase='configuration'
 
 function client(mode,sql){
-  assert.match(user,/^[a-zA-Z][a-zA-Z0-9_]{2,31}$/)
-  assert.ok(secret && user.toLowerCase()!=='root')
-  assert.match(port,/^[1-9][0-9]{0,4}$/)
-  assert.ok(+port<=65535 && (restoring || !['13306','13316','13326','13336','13346','13356','13366','13376','13396'].includes(port)))
-  if(port==='13386')assert.equal(code,'schooltest')
-  const args=['--no-defaults','--no-login-paths','--host=127.0.0.1','--protocol=TCP','--port='+port,
-    '--user='+user,'--ssl-mode=REQUIRED','--default-character-set=utf8mb4','--max-allowed-packet=64M']
+  assert.ok(secret)
+  const args=mysqlConnection(env,linux,restoring)
   if(mode==='dump') args.push('--single-transaction','--quick','--no-tablespaces','--skip-lock-tables','--skip-add-locks',
     '--hex-blob','--skip-comments','--skip-column-statistics','--order-by-primary','--set-gtid-purged=OFF',name)
   else {
@@ -41,11 +37,12 @@ function client(mode,sql){
     if(mode==='read'){assert.match(sql,/^SELECT /); args.push('--execute',sql)}
     else assert.ok(mode==='import' && restoring && port==='13396')
   }
-  const child=spawn(join(bin,mode==='dump'?'mysqldump.exe':'mysql.exe'),args,{
+  const tool=(mode==='dump'?'mysqldump':'mysql')+(linux?'':'.exe')
+  const child=spawn(join(linux?'/usr/bin':bin,tool),args,{
     windowsHide:true,stdio:[mode==='import'?'pipe':'ignore','pipe','ignore'],timeout:900000,
     env:{SystemRoot:env.SystemRoot,WINDIR:env.WINDIR,MYSQL_PWD:secret,MYSQL_TEST_LOGIN_FILE:join(folder,'no-login-file')}
   })
-  return {child,done:once(child,'close')}
+  return {child,done:once(child,'close').catch(()=>[-1])}
 }
 async function read(sql){
   const {child,done}=client('read',sql)
@@ -53,6 +50,21 @@ async function read(sql){
   for await(const part of child.stdout)output+=part
   assert.equal((await done)[0],0)
   return output.trim()
+}
+// Compare both sides of the dump with the migrator's advisory lock and monotone journal.
+// Windows installations created without the migrator legitimately have no journal.
+async function migrationVersion(){
+  const info=await read("SELECT IS_FREE_LOCK('school-migrate:"+name+"'),"+
+    "(SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='campus_schema_history')")
+  const [idle,tracked]=info.split('\t')
+  assert.equal(idle,'1')
+  if(tracked==='0')return null
+  assert.equal(tracked,'1')
+  const history=await read("SELECT COUNT(*),MIN(version_no),MAX(version_no),"+
+    "SUM(state IN ('baseline','applied') AND finished_at IS NOT NULL) FROM campus_schema_history")
+  const [count,first,last,complete]=history.split('\t').map(Number)
+  assert.ok(count>=32 && first===1 && last===count && complete===count)
+  return last
 }
 async function check(empty=false){
   const info=await read('SELECT DATABASE(),@@port,@@version,(SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE())')
@@ -70,9 +82,15 @@ async function check(empty=false){
     "(SELECT COUNT(*) FROM campus_school_modules)")
   const [schools,match,nonTransactional,broken,missing,uploads,bytes,attachments,archives,ledger,purchases,agents,modules]=counts.split('\t').map(Number)
   assert.ok(+objects>=98 && schools===1 && match===1 && nonTransactional===0 && broken===0 && missing===0)
+  // Preserve the ability to recover a pre-upgrade snapshot. A current school rehearsal also
+  // requires both new tables and the responsibility view before starting the recovered API.
+  const deliverySchema=await read("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND "+
+    "((table_type='BASE TABLE' AND table_name IN ('campus_finance_handover','campus_maintenance_run')) "+
+    "OR (table_type='VIEW' AND table_name='campus_finance_responsibility'))")==='3'
   const original=restoring && code==='schooltest' && uploads===1
     ? await read('SELECT LOWER(HEX(content_sha256)) FROM campus_upload LIMIT 1'):undefined
-  return {objects:+objects,uploads,bytes,attachments,archives,ledger,purchases,agents,modules,original}
+  return {objects:+objects,uploads,bytes,attachments,archives,ledger,purchases,agents,modules,original,deliverySchema,
+    migrationVersion:await migrationVersion()}
 }
 
 // Preserve the original view SQL and security mode, while allowing a fresh server to own views.
@@ -98,7 +116,7 @@ async function dump(save){
   const cipher=createCipheriv('aes-256-gcm',key,header.subarray(magic.length)).setAAD(aad)
   const partial=file+'.partial'
   const {child,done}=client('dump')
-  const dest=save?createWriteStream(partial,{flags:'wx',flush:true}):sink()
+  const dest=save?createWriteStream(partial,{flags:'wx',flush:true,mode:0o600}):sink()
   if(save)dest.write(header)
   try{
     const steps=save?[createGzip(),cipher]:[]
@@ -130,8 +148,7 @@ async function openBackup(path,load=false){
   }finally{if(db && db.child.exitCode===null)db.child.kill()}
 }
 async function main(){
-  assert.match(code,/^[a-z][a-z0-9_]{2,31}$/)
-  assert.ok(!['office','pilot','campus_pilot'].includes(code))
+  school(code)
   assert.match(id,/^\d{8}T\d{6}Z-[a-f0-9]{32}$/)
   assert.ok(key.length===32 && key.toString('base64')===env.CAMPUS_SCHOOL_BACKUP_KEY)
   if(action==='backup'){
@@ -139,6 +156,8 @@ async function main(){
     const counts=await check()
     phase='database export'
     const hash=await dump(true)
+    phase='migration consistency'
+    assert.equal(await migrationVersion(),counts.migrationVersion)
     phase='encrypted read-back'
     assert.equal(await openBackup(file+'.partial'),hash)
     renameSync(file+'.partial',file)

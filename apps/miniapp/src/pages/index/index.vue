@@ -44,6 +44,9 @@ const busy = ref(true)
 const error = ref('')
 const schedules = ref<InstanceType<typeof SchedulePanel>>()
 let sequence = 0
+function openScan() {
+  uni.navigateTo({ url: '/pages/precheck/index?scan=invoice' })
+}
 function openAgents() {
   uni.navigateTo({ url: '/pages/agents/index' })
 }
@@ -127,7 +130,10 @@ onPullDownRefresh(async () => {
           <button id="desk-stat-day" hover-class="pressed" @tap="openCalendar(day)">
             <view class="number">{{ desk.todayCount }}</view>今日日程
           </button>
-          <button v-if="agentAccess(user) && (!teacher || reviewer)" id="desk-agents" hover-class="pressed" @tap="openAgents">
+          <button v-if="teacher && !reviewer" id="home-scan" hover-class="pressed" @tap="openScan">
+            <image src="/static/desk-scan.png" mode="aspectFit" />发票扫描
+          </button>
+          <button v-else-if="agentAccess(user)" id="desk-agents" hover-class="pressed" @tap="openAgents">
             <view v-if="desk.agentWallet" class="number">{{ desk.agentWallet.balance }}</view>
             <image v-else src="/static/desk-ke.png" mode="aspectFit" />
             {{ desk.agentWallet ? '可用积分' : '智能体中心' }}
@@ -214,6 +220,7 @@ onPullDownRefresh(async () => {
 .identity { display: inline-block; vertical-align: middle; font-size: 23rpx; color: #135950; font-weight: 600; padding: 4rpx 15rpx; border-radius: 18rpx; background: #ffffffc9; max-width: 100%; }
 .stats { height: 122rpx; }
 #desk-agents .number { color: #276ba5; font-size: 36rpx; line-height: 53rpx; overflow-wrap: anywhere; }
+#home-scan image { display:block; box-sizing:border-box; width:46rpx; height:46rpx; padding:6rpx; margin:4rpx auto; background:var(--brand); border-radius:12rpx; }
 #desk-agents image { display: block; margin: auto; width: 64rpx; height: 54rpx; }
 .stats button { position: relative; flex: 1; text-align: center; color: var(--muted); font-size: 24rpx; }
 .stats button + button::before { content: ''; position: absolute; height: 48rpx; left: 0; top: 50%; transform: translateY(-50%); border-left: 1px solid var(--line); }

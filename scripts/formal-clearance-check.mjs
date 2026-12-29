@@ -39,18 +39,18 @@ export async function verifyFormal({api,raw,ready,key,sampleBudget,port,tokens,d
  const check=(id,user='finance')=>raw(user,'claims/'+id+'/clearance')
  const end=(id,stage,decision='approved',code=200)=>raw(['','head','finance','leader','principal'][stage],
   'claims/'+id+'/decisions',{stage,decision,opinion:decision==='rejected'?'签收单与发票金额不一致，请补交更正原件。':'核对本次报账材料及处理记录。'},code)
- const post=(id,item,expected=200,decision='manual',note='已逐行核对原件及账单金额，记录预警原因。')=>raw('finance',
+ const post=(id,item,expected=200,decision='manual',note='已逐行核对原件及账单金额，记录预警原因。',actor='finance')=>raw(actor,
   'claims/'+id+'/clearance',{key:item.key,token:item.token,decision,note},expected)
  const settled=async id=>{
   for(let i=0;i<130;i++){ let a=await check(id);if(!a.waiting)return a;await pause(500) }
   throw Error('OCR did not finish')
  }
- const review=async (id,allowLate=false)=>{
-  const report=await check(id)
+ const review=async (id,allowLate=false,actor='finance')=>{
+  const report=await check(id,actor)
   for(const item of report.items) if(item.level!=='info' && !report.history.some(x=>x.item.token===item.token)){
     if(item.key==='followup')assert.ok(allowLate)
     assert.notEqual(item.level,'block')
-    await post(id,item,200,item.key==='followup'?'followed':'manual')
+    await post(id,item,200,item.key==='followup'?'followed':'manual',undefined,actor)
   }
  }
  const rules=template()
@@ -114,6 +114,10 @@ export async function verifyFormal({api,raw,ready,key,sampleBudget,port,tokens,d
     stdio:['pipe','inherit','inherit'],windowsHide:true})
  }else await end(id,2,'rejected')
  assert.equal((await api.getClaim(id)).budget.state,'released')
+ const returned={scene:'supplement',claimId:id,revision:1}
+ const suggestions=await raw('teacher','ai/advice',returned)
+ assert.ok(suggestions.source==='rule' && suggestions.manualReview && suggestions.items[0].title.includes('退回'))
+ await raw('other','ai/advice',returned,403)
  console.log('PASS compiled WeChat submission, pinned line threshold, receipt decisions, role isolation, stale and duplicate writes, returned budget')
  const newId=await upload('receipt')
  const change={...await make(policy.version,[invoice,newId],codes),previousId:id}
@@ -127,6 +131,7 @@ export async function verifyFormal({api,raw,ready,key,sampleBudget,port,tokens,d
  assert.ok(renewed.items.every(t=>t.state==='ready' && t.history.length===0))
  const next=await api.submitClaimDraft(d.id,{version:d.version})
  assert.equal(next.revision,2)
+ await raw('teacher','ai/advice',returned,403)
  assert.equal(next.claimNo,firstClaim.claimNo)
  const briefRoute='claims/'+next.id+'/brief'
  const receiptPage=briefRoute+'/receipts/'+newId+'/pages/1'
@@ -226,14 +231,26 @@ export async function verifyFormal({api,raw,ready,key,sampleBudget,port,tokens,d
   assert.equal((await check(multi.id)).history.length,2)
   await end(multi.id,2,'rejected')
   console.log('PASS two separate receipt records, unreadable evidence routed to manual review, return allowed')
-  const late=await fresh([])
-  await end(late.id,1)
-  const pending=await check(late.id)
-  assert.ok(pending.waiting,'expected independent queued recognition')
-  await review(late.id)
-  await end(late.id,2)
-  const more=await settled(late.id)
-  assert.ok(more.late && more.items.some(i=>i.key==='followup'))
+  // Wait for a deterministic failed receipt, record a manual inspection, and retry it only
+  // after stage 2 (or archive). The test should never have to outrun an OCR worker.
+  const signedWithFailure=async()=>{
+    const receiptId=(await raw('teacher','attachments',badForm)).id
+    const claim=await api.submitClaim(await make(policy.version,[await upload('invoice'),receiptId],codes))
+    await end(claim.id,1)
+    const report=await settled(claim.id)
+    assert.ok(report.items.some(item=>item.attachmentId===receiptId && item.messages.some(m=>m.includes('人工核对'))))
+    await review(claim.id)
+    await end(claim.id,2)
+    return claim
+  }
+  const retried=async id=>{
+    await raw('finance','claims/'+id+'/review',{})
+    const more=await settled(id)
+    assert.ok(more.late && more.items.some(i=>i.key==='followup'))
+    return more
+  }
+  const late=await signedWithFailure()
+  const more=await retried(late.id)
   await end(late.id,3,'approved',409)
   assert.ok((await raw('leader','claims/'+late.id+'/brief')).late)
   for(const file of ['formal-clearance-ui.cjs','phone-finance-ui.cjs'])
@@ -246,13 +263,91 @@ export async function verifyFormal({api,raw,ready,key,sampleBudget,port,tokens,d
     await pause(550)
   }
   assert.ok(found,'missing finance follow-up notice')
-  await review(late.id,true)
+  const center='admin/approval-center',handover=center+'/finance-handover'
+  const find=(board,id=late.id)=>board.tasks.find(row=>row.revisionId===id)
+  const task=async(id=late.id)=>find(await raw('root',handover),id)
+  const {users}=await raw('root','admin/directory')
+  const person=u=>users.find(p=>p.username===u)
+  const unitId=person('finance').unitId
+  const create=async (login,name)=>{
+   const username='qa'+key().slice(0,10),password=key()
+   const user=await raw('root','admin/users',{username,password,name,unitId,roles:['finance','school_leader'],enabled:true})
+   tokens[login]=(await raw(null,'auth/login',{username,password})).token
+   return user
+  }
+  const disable=user=>raw('root','admin/users/'+user.id,{name:user.name,roles:user.roles,unitId,enabled:false},200,'PUT')
+  const request=(row,toId)=>({revisionId:row.revisionId,version:row.version,toId,reason:'财务轮岗，交接本版迟到识别结果'})
+  const temp=await create('tempFinance','临时复核人'),target=await create('newFinance','接手复核人')
+  const pendingMessage=async(user,id=late.id)=>(await raw(user,'messages')).items
+   .find(m=>m.module==='claim' && m.objectId===id && m.title==='财务复核跟进' && m.openable)
+  await raw('finance',handover,undefined,403)
+  await raw('admin',handover,undefined,403)
+  const original=await task()
+  assert.ok(original.available && original.needsReview && original.ownerId===person('finance').id)
+  assert.ok(!/amount|token|note|opinion|attachment|description/i.test(Object.keys(original).join(',')))
+  await raw('teacher',handover,request(original,target.id),403)
+  await raw('root',handover,{...request(original,target.id),reason:' '},400)
+  for(const u of ['teacher','head','finance','leader','principal'])await raw('root',handover,request(original,person(u).id),409)
+  await raw('root',handover,request(original,person('other').id),400)
+  await raw('newFinance','claims/'+late.id+'/clearance',undefined,403)
+  const moved=find(await raw('root',handover,request(original,temp.id)))
+  assert.ok(moved.ownerId===temp.id && moved.signer===original.signer && moved.version!==original.version)
+  assert.ok(await pendingMessage('tempFinance'))
+  assert.ok(!await pendingMessage('finance'))
+  assert.ok(!(await check(late.id)).canReview)
+  await post(late.id,more.items.find(i=>i.key==='followup'),403,'followed')
+  await raw('root',handover,request(original,target.id),409)
+  await disable(temp)
+  await raw('tempFinance','claims/'+late.id+'/clearance',undefined,401)
+  const departed=await task()
+  assert.equal(departed.available,false)
+  await raw('root',handover,request(moved,target.id),409)
+  const submit=request(departed,target.id)
+  const reassigned=await raw('root',handover,submit)
+  cases.push(['SubmitFinanceHandover',submit],['FinanceHandover',reassigned])
+  const active=find(reassigned)
+  assert.ok(active.available && active.ownerId===target.id && active.signer===original.signer)
+  await raw('root',handover,request(active,temp.id),400)
+  const history=await raw('root',center)
+  assert.ok(history.history.some(h=>h.action==='财务风险交接' && h.detail.includes(target.username)))
+  const fourth=history.tasks.find(t=>t.module==='claim' && t.objectId===late.id && t.stage===4)
+  await raw('root',center+'/handover',{keys:[fourth.key],toId:target.id,reason:'禁止财务跟进人同时承担终审'},409)
+  assert.ok((await raw('newFinance','notifications')).items.some(n=>n.claimId===late.id && n.title==='财务复核跟进' && !n.read))
+  assert.ok(await pendingMessage('newFinance'))
+  assert.equal((await raw('newFinance','claims/'+late.id)).canDecide,false)
+  await raw('newFinance','claims/'+late.id+'/decisions',{stage:3,decision:'approved'},403)
+  await end(late.id,3,'approved',409)
+  await review(late.id,true,'newFinance')
   const final=await check(late.id)
-  assert.ok(!final.late && final.history.some(e=>e.decision==='followed'))
+  assert.ok(!final.late && final.history.some(e=>e.decision==='followed' && e.actor===target.name))
+  assert.ok(!await pendingMessage('newFinance'))
+  assert.ok(!await task())
+  await raw('root',handover,request(active,original.ownerId),409)
   assert.equal((await raw('leader','claims/'+late.id+'/brief')).late,false)
   await end(late.id,3)
-  await end(late.id,4)
-  console.log('PASS late recognition, original approval retained, finance reminder, follow-up and release')
+  const frozen=await end(late.id,4)
+  assert.equal(frozen.records.find(r=>r.stage===2).actorName,original.signer)
+  assert.equal(frozen.budget.state,'spent')
+  console.log('PASS late result, disabled finance handover, stale/role/self/dual-stage denials, reminder redirect, original signatures and settlement')
+  const retry=await signedWithFailure()
+  await end(retry.id,3)
+  const before=await end(retry.id,4)
+  await retried(retry.id)
+  for(let i=0;i<20 && !(await task(retry.id))?.needsReview;i++)await pause(500)
+  assert.equal((await task(retry.id))?.state,'archived')
+  execFileSync(process.execPath,['scripts/formal-clearance-ui.cjs'],{input:JSON.stringify({
+    port,token:tokens.root,id:retry.id,claimNo:retry.claimNo,handoverTo:target.id
+  }),stdio:['pipe','inherit','inherit'],windowsHide:true})
+  assert.equal((await check(retry.id)).canReview,false)
+  assert.equal((await check(retry.id,'newFinance')).canReview,true)
+  await review(retry.id,true,'newFinance')
+  assert.ok(!await task(retry.id))
+  const after=await api.getClaim(retry.id)
+  assert.equal(after.archiveNo,before.archiveNo)
+  assert.deepEqual(after.records,before.records)
+  assert.deepEqual(after.budget,before.budget)
+  await disable(target)
+  console.log('PASS archive follow-up after failed receipt retry, immutable archive, approvals and budget')
  }
  if(process.env.CAMPUS_SCHEMA_CHECK==='1'){
    const schema=`import json,sys,jsonschema

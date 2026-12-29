@@ -48,6 +48,11 @@ const focusFood = ref<number>()
 const MeetingsView = defineAsyncComponent(() => import('./MeetingsView.vue'))
 const WechatDrawer = defineAsyncComponent(() => import('./WechatDrawer.vue'))
 const ClaimDrafts = defineAsyncComponent(() => import('./ClaimDrafts.vue'))
+const SchoolOnboarding = defineAsyncComponent(() => import('./SchoolOnboarding.vue'))
+const SchoolMaintenance = defineAsyncComponent(() => import('./SchoolMaintenance.vue'))
+const setupUnit = ref(0)
+const routeUnit = ref<number>()
+const maintenance = ref<InstanceType<typeof SchoolMaintenance>>()
 const ApprovalCenter = defineAsyncComponent(() => import('./ApprovalCenter.vue'))
 const approvals = ref<InstanceType<typeof ApprovalCenter>>()
 const importStaff = ref(false)
@@ -86,6 +91,8 @@ const sections = {
       : access.teacher ? '提交故障说明和现场照片，跟踪维修进度，完工后验收。' : '核对本部门的维修报价、现场照片与费用依据。' },
   archive: { name: '归档台账', group: '经费管理', icon: Archive, description: '查看校领导终审通过的报账单、归档编号与完整审批记录。' },
   budgets: { name: '预算管理', group: '经费管理', icon: Wallet, description: '按年度分配部门和项目经费。采购申请先预占额度，转报账不重复占用，终审通过后扣减。' },
+  onboarding: { name:'新校开通',group:'组织管理',icon:ListChecks,description:'选择试办部门，检查首笔报账所需的人员、制度和预算。更新配置后回到这里复检。' },
+  maintenance: { name:'后台维护',group:'组织管理',icon:RefreshCw,description:'查看场馆预约的到期情况，核对临时数据的清理范围与最近一次运行结果。' },
   modules: { name:'学校模块',group:'组织管理',icon:LayoutDashboard,description:'选择核心版、扩展版，或按学校实际需要调整服务。' },
   users: { name: '用户与权限', group: '组织管理', icon: Users, description: '管理职工账号、所属部门及业务角色。' },
   roles: { name: '角色权限', group: '组织管理', icon: UserRoundCog, description: '查看各角色的办理范围、人员分配与部门审批配置。' },
@@ -115,7 +122,7 @@ if (access.reviewer) pages.push('pending', 'processed')
 if (hasFood) pages.push('purchases')
 if (access.business) pages.push('archive')
 if (mayReview(props.user)) pages.push('budgets')
-if (access.root) pages.push('users','modules')
+if (access.root) pages.push('onboarding','users','modules','maintenance')
 if (access.admin) pages.push('units')
 if (access.root) pages.push('roles', 'approvals', 'meals', 'policies')
 if (!access.technician) pages.push('expense')
@@ -124,7 +131,10 @@ if (access.business || access.root) pages.push('risk')
 const modules=ref<Modules>(preset(0,false))
 const settings=ref<InstanceType<typeof SchoolSettings>>()
 const simple=access.teacher && !access.reviewer
-const visiblePages=computed(()=>pages.filter(k=>enabled(modules.value,k) && !(access.teacher && k==='expense') &&
+function available(key:string){
+  return enabled(modules.value,access.root && key==='meals' ? 'food' : key)
+}
+const visiblePages=computed(()=>pages.filter(k=>available(k) && !(access.teacher && k==='expense') &&
   !(simple && ['risk','agents','food','meals','purchases','archive','progress'].includes(k))))
 const groups=computed(()=>[...new Set(visiblePages.value.map(k=>sections[k].group))])
 async function readModules(){
@@ -171,7 +181,7 @@ const apps = [
   ...(access.business ? [{ key: 'notices', label: '站内通知', icon: Bell, tone: 'red', group: '日常办公' }] : []),
   { key: 'messages', label: '微信与消息', icon: MessagesSquare, tone: 'aqua', group: '日常办公' },
 ]
-const availableApps=computed(()=>apps.filter(app=>enabled(modules.value,app.key) && !(access.teacher && ['drafts','expense'].includes(app.key))))
+const availableApps=computed(()=>apps.filter(app=>available(app.key) && !(access.teacher && ['drafts','expense'].includes(app.key))))
 const shortcuts = computed(()=>shortcutsFor(props.user, availableApps.value))
 const searchOpen = ref(false)
 const appsOnly = ref(false)
@@ -267,8 +277,9 @@ const draft = ref<Draft | null>(null)
 const connection = ref<'loading' | 'offline' | 'online'>('loading')
 const rulesReady = ref(false)
 const schoolService = ref(false)
+const demoService = ref(false)
 const statusText = computed(() => ({
-  loading: '正在连接', offline: '服务离线', online: schoolService.value ? '校园服务在线' : '本地服务在线',
+  loading: '正在连接', offline: '服务离线', online: demoService.value ? '演示环境' : schoolService.value ? '校园服务在线' : '本地服务在线',
 }[connection.value]))
 
 async function refresh() {
@@ -276,6 +287,7 @@ async function refresh() {
   try {
     const status = await getStatus()
     rulesReady.value = status.rulesReady
+    demoService.value = status.environment === 'demo'
     schoolService.value = status.mode === 'school'
     connection.value = 'online'
   } catch {
@@ -335,6 +347,11 @@ function submitted(claim: Claim) {
   openNotice('mine', claim)
 }
 
+function openSetup(target: Page | 'import') {
+  if (target === 'import') importStaff.value = true
+  void navigate(target === 'import' ? 'approvals' : target)
+}
+
 async function navigate(target: Page, item?: Draft, filter: Role | '' = '', claim?: Claim, date?: CalendarTarget, focusId?: number, start?: StartDraft) {
   if (!pages.includes(target)) return
   opens.cancel()
@@ -356,6 +373,8 @@ async function navigate(target: Page, item?: Draft, filter: Role | '' = '', clai
   if (approvals.value && target !== page.value && !await approvals.value.canLeave()) return
   if (agents.value && target !== page.value && !await agents.value.canLeave()) return
   if (settings.value && target !== page.value && !await settings.value.canLeave()) return
+  if (maintenance.value?.busy && target !== page.value) return
+  routeUnit.value = page.value === 'onboarding' && target === 'approvals' ? setupUnit.value : undefined
   if (target !== 'approvals') importStaff.value = false
   userFilter.value = filter
   if (target === 'repairs') focusRepair.value = focusId
@@ -495,6 +514,7 @@ onBeforeUnmount(() => {
         <button class="help" aria-label="使用说明" @click="help = true"><BadgeHelp :size="18" /><span>使用说明</span></button>
       </header>
       <main>
+        <p v-if="demoService" class="offline-notice">演示环境 · 仅供体验，请勿上传真实合同、票据或个人资料。</p>
         <section v-if="page !== 'home' && page !== 'food' && page !== 'meals' && page !== 'agents' && page !== 'purchases'" class="hero">
           <h1>{{ section.name }}</h1>
           <p>{{ section.description }}</p>
@@ -510,7 +530,9 @@ onBeforeUnmount(() => {
         <WorkbenchView v-if="page === 'home' || page === 'todo' || page === 'progress'" :key="page" ref="deskView" :mode="page"
           :data="desk" :user="user" :services="shortcuts" :loading="loading" :failure="failure" :points="simple ? undefined : desk?.agentWallet?.balance"
           @open="openDeskRow" @service="service" @day="openCalendar" @leave="openLeave" @refresh="readDesk" />
-        <SchoolSettings v-else-if="page==='modules' && access.root" ref="settings" @saved="modules=$event" />
+        <SchoolOnboarding v-else-if="page==='onboarding' && access.root" v-model:unit-id="setupUnit" @open="openSetup" />
+        <SchoolMaintenance v-else-if="page==='maintenance' && access.root" ref="maintenance" />
+        <SchoolSettings v-else-if="page==='modules' && access.root" ref="settings" @saved="modules=$event" @handover="navigate('meals')" />
         <AgentCenter v-else-if="page === 'agents'" ref="agents" :user="user" @service="service" @changed="readDesk" />
         <PurchasesView v-else-if="page === 'purchases' || (page === 'mine' && application === 'purchases')" :key="page" ref="purchases"
           :user="user" :mine="page === 'mine'" :focus-id="page === 'purchases' ? focusPurchase : undefined"
@@ -518,9 +540,9 @@ onBeforeUnmount(() => {
         <DeskCalendar v-else-if="page === 'calendar'" :key="calendarKey" ref="calendar" :initial-date="calendarTarget.date"
           :focus-id="calendarTarget.focusId" :create-on-mount="calendarTarget.create" @changed="readDesk" @leave="openLeave" />
         <FoodView v-else-if="page === 'food' || (page === 'mine' && application === 'food')" :key="page"
-          ref="food" :mine="page === 'mine'" :focus-id="page === 'food' ? focusFood : undefined"
+          ref="food" :modules="modules" :mine="page === 'mine'" :focus-id="page === 'food' ? focusFood : undefined"
           @opened="focusFood = undefined" @changed="readDesk" @meals="navigate('meals')" />
-        <MealsView v-else-if="page === 'meals'" ref="meals" :root="access.root" :focus-id="focusMeal"
+        <MealsView v-else-if="page === 'meals'" ref="meals" :modules="modules" :root="access.root" :focus-id="focusMeal"
           @opened="focusMeal = undefined" @changed="readDesk" @food="id => id ? openRecord({ kind: 'food', id }) : navigate('food')" />
         <AnnouncementsView v-else-if="page === 'announcements'" ref="announcements" :admin="access.admin"
           :focus-id="focusAnnouncement" @opened="focusAnnouncement = undefined" @changed="readDesk" />
@@ -543,7 +565,7 @@ onBeforeUnmount(() => {
         <DirectoryView v-else-if="page === 'users' || page === 'units'" :key="page + userFilter" :page="page" :user="user" :initial-role="userFilter"
           @configure="importStaff = $event; navigate('approvals')" />
         <RolesView v-else-if="page === 'roles'" :user="user" @manage="navigate('users', undefined, $event)" @configure="navigate('approvals')" />
-        <ApprovalCenter v-else-if="page === 'approvals' && access.root" ref="approvals" :start-import="importStaff" />
+        <ApprovalCenter v-else-if="page === 'approvals' && access.root" ref="approvals" :start-import="importStaff" :start-unit="routeUnit" />
         <ExpenseForm v-else-if="page === 'expense'" :draft="draft" :allow-drafts="access.business" :teacher="access.teacher"
           :offline="connection === 'offline'" :rules-ready="rulesReady" @save="save" @reset="draft = null"
           @offline="connection = 'offline'" @online="connection = 'online'" @retry="refresh" @continue="beginDraft" />

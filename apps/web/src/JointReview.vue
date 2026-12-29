@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AiAdvice from './AiAdvice.vue'
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { ElButton, ElMessage, ElMessageBox } from 'element-plus'
 import { ChevronDown, ClipboardCheck, RefreshCw, ScanLine, X } from '@lucide/vue'
@@ -127,6 +128,8 @@ onMounted(() => void load())
         {{ result.status === 'running' ? '正在核验各份材料，完成后会自动更新。' : '点击「开始核验」检查内容、份数和跨材料差异。' }}
       </p>
       <template v-else>
+        <AiAdvice v-if="!saving && !editing && !operation && !stale"
+          :input="{ scene: 'supplement', claimId: claim.id, revision: claim.revision }" :stamp="result.token" />
         <div class="groups" aria-label="按核验项筛选">
           <button class="joint-group" data-group="" :aria-pressed="!group" @click="group = ''">全部提示 {{ risks.length }}</button>
           <button v-for="item in counts" :key="item.id" class="joint-group" :data-group="item.id" :aria-pressed="group === item.id"

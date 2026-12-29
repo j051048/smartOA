@@ -4,9 +4,11 @@ import java.io.*;
 import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.*;
+import org.slf4j.LoggerFactory;
 
 /** Fixed local modules and isolated bounded pipes. Never copy app credentials or log source bytes. */
 final class LocalDocumentProcess {
+    private static final org.slf4j.Logger LOG=LoggerFactory.getLogger(LocalDocumentProcess.class);
     private static final Semaphore RENDERERS=new Semaphore(3,true);
     private static final Semaphore PREVIEWS=new Semaphore(9);
     static byte[] page(byte[] original,int page) {
@@ -31,18 +33,75 @@ final class LocalDocumentProcess {
             PREVIEWS.release();
         }
     }
-    private static final Path PYTHON=Path.of(".local","ocr-venv","Scripts","python.exe").toAbsolutePath();
-    enum Mode { FINANCE, CONTRACT, PAGE, JOINT }
+    // Cache validity follows the packages actually used by the current interpreter.
+    static final String OCR_LOCK=File.separatorChar=='\\'?"risk/requirements-ocr-win.lock":"paddle_ocr/requirements.lock";
+    private static final Path PYTHON=pythonPath(System.getenv("CAMPUS_OCR_PYTHON"),File.separatorChar=='\\');
+    private static final Path RUNTIME=absolute(System.getenv("CAMPUS_OCR_RUNTIME"),".local/ocr-runtime");
+    static final int MAX_CONCURRENCY=Integer.parseInt(System.getenv().getOrDefault("CAMPUS_OCR_MAX_CONCURRENCY","5"));
+    private static final Slots SLOTS=new Slots(MAX_CONCURRENCY);
+    static Path pythonPath(String configured,boolean windows) {
+        return absolute(configured,windows?".local/ocr-venv/Scripts/python.exe":".local/ocr-venv/bin/python3");
+    }
+    private static Path absolute(String configured,String fallback) {
+        if(configured==null || configured.isBlank()) return Path.of(fallback).toAbsolutePath();
+        var path=Path.of(configured);
+        if(!path.isAbsolute()) throw new IllegalArgumentException("OCR 路径必须为绝对路径");
+        return path;
+    }
+    // Admission precedes DB claims. Never block a scheduler thread waiting for a long OCR job.
+    // Keep a queue's place across polls so short, frequently polled jobs cannot starve other work.
+    enum Queue { VOUCHER, PREVIEW_CONTRACT, FINANCE, CONTRACT, JOINT }
+    static final class Slots {
+        private final Map<Queue,Long> waiting=new LinkedHashMap<>();
+        private int available;
+        Slots(int count) {
+            if(count<1 || count>5) throw new IllegalArgumentException("CAMPUS_OCR_MAX_CONCURRENCY 必须为 1 到 5");
+            available=count;
+        }
+        synchronized boolean enter(Queue queue) {
+            long now=System.nanoTime();
+            waiting.values().removeIf(last->now-last>TimeUnit.SECONDS.toNanos(5));
+            waiting.put(queue,now);
+            if(available==0 || waiting.keySet().iterator().next()!=queue) return false;
+            waiting.remove(queue);
+            available--;
+            return true;
+        }
+        void poll(Queue queue,Runnable job) {
+            if(!enter(queue)) return;
+            try { job.run(); } finally { synchronized(this) { available++; } }
+        }
+    }
+    static void poll(Queue queue,Runnable job) { SLOTS.poll(queue,job); }
+
+    enum Mode { FINANCE, CONTRACT, PAGE, JOINT, PROBE }
+    static boolean healthy() {
+        try {
+            return !"unavailable".equals(PreflightEngine.version())
+                && Arrays.equals(run(Mode.PROBE,"check",new byte[0]).bytes(),new byte[]{'o','k'});
+        } catch(InterruptedException stopped) {
+            Thread.currentThread().interrupt();
+        } catch(IOException unavailable) {
+            // The health reporter emits the alert, without paths or subprocess output.
+        }
+        return false;
+    }
     record Response(byte[] bytes,String error) {
         static Response failed(String error) { return new Response(null,error); }
     }
+    private static Response failed(Mode mode,String code,String reason) {
+        if(mode!=Mode.PROBE) LOG.warn("event=document_worker_failure mode={} code={} reason={}",mode,code,reason);
+        return Response.failed(code);
+    }
     static Response run(Mode mode,String argument,byte[] payload) throws IOException,InterruptedException {
-        if(!Files.isRegularFile(PYTHON)) return Response.failed("unavailable");
-        int limit=mode==Mode.PAGE?5*1024*1024:2*1024*1024;
-        int timeout=switch(mode) { case FINANCE->105; case CONTRACT,JOINT->300; case PAGE->15; };
+        if(!Files.isRegularFile(PYTHON) || !Files.isExecutable(PYTHON))
+            return failed(mode,"unavailable","python_missing_or_not_executable");
+        int limit=switch(mode) { case PROBE->64; case PAGE->5*1024*1024; default->2*1024*1024; };
+        int timeout=switch(mode) { case FINANCE->105; case CONTRACT,JOINT->300; case PAGE->15; case PROBE->6; };
         var module=switch(mode) {
             case FINANCE -> "services.risk.finance_pair";
             case JOINT -> "services.risk.joint_worker";
+            case PROBE -> "services.risk.runtime_probe";
             default -> "services.risk.contract_worker";
         };
         var builder=new ProcessBuilder(PYTHON.toString(),"-B","-m",module,argument);
@@ -50,10 +109,13 @@ final class LocalDocumentProcess {
         var env=builder.environment();
         env.keySet().removeIf(k->!Set.of("SYSTEMROOT","WINDIR","USERPROFILE","TEMP","TMP","LOCALAPPDATA","APPDATA",
             "PROGRAMDATA","PATH","PATHEXT","SYSTEMDRIVE","PROCESSOR_ARCHITECTURE","NUMBER_OF_PROCESSORS","COMSPEC",
-            "PROGRAMFILES","PROGRAMFILES(X86)","HOMEDRIVE","HOMEPATH").contains(k.toUpperCase(Locale.ROOT)));
+            "PROGRAMFILES","PROGRAMFILES(X86)","HOMEDRIVE","HOMEPATH","HOME","LANG","LC_ALL","TMPDIR").contains(k.toUpperCase(Locale.ROOT)));
         env.put("PYTHONUTF8","1");
         env.put("PYTHONNOUSERSITE","1");
-        var process=builder.start();
+        env.put("CAMPUS_OCR_RUNTIME",RUNTIME.toString());
+        Process process;
+        try { process=builder.start(); }
+        catch(IOException launch) { return failed(mode,"unavailable","launch_failed"); }
         try(var io=Executors.newVirtualThreadPerTaskExecutor()) {
             var input=io.submit(()->{
                 try(var destination=process.getOutputStream()) { destination.write(payload); }
@@ -63,14 +125,14 @@ final class LocalDocumentProcess {
                 try(var source=process.getInputStream()) { return source.readNBytes(limit+1); }
             });
             try {
-                if(!process.waitFor(timeout,TimeUnit.SECONDS)) return Response.failed("timeout");
-                if(process.exitValue()!=0) return Response.failed("unavailable");
+                if(!process.waitFor(timeout,TimeUnit.SECONDS)) return failed(mode,"timeout","deadline");
+                if(process.exitValue()!=0) return failed(mode,"unavailable","exit_"+process.exitValue());
                 input.get(2,TimeUnit.SECONDS);
                 var bytes=output.get(2,TimeUnit.SECONDS);
-                if(bytes.length>limit) return Response.failed("document_too_large");
+                if(bytes.length>limit) return failed(mode,"document_too_large","output_limit");
                 return new Response(bytes,null);
             } catch(TimeoutException | ExecutionException invalid) {
-                return Response.failed("recognition_failed");
+                return failed(mode,"recognition_failed","pipe_io");
             } finally {
                 if(process.isAlive()) {
                     process.descendants().forEach(ProcessHandle::destroyForcibly);

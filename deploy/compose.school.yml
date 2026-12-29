@@ -1,0 +1,133 @@
+# One project per school. Existing MySQL 8.4 on a dedicated private Docker network.
+x-database: &database
+  CAMPUS_SCHOOL_CODE: ${CAMPUS_SCHOOL_CODE:?set school code}
+  CAMPUS_SCHOOL_DB_HOST: ${CAMPUS_SCHOOL_DB_HOST:?set private MySQL name}
+  CAMPUS_SCHOOL_DB_PORT: ${CAMPUS_SCHOOL_DB_PORT:-3306}
+  CAMPUS_SCHOOL_DB_TLS: ${CAMPUS_SCHOOL_DB_TLS:-REQUIRED}
+x-business: &business
+  <<: *database
+  CAMPUS_ENV: school
+  CAMPUS_SCHOOL_DB_USER: ${CAMPUS_SCHOOL_DB_USER:?set school user}
+  CAMPUS_SCHOOL_DB_PASSWORD: ${CAMPUS_SCHOOL_DB_PASSWORD:?set runtime password}
+x-api: &api
+  image: ${COMPOSE_PROJECT_NAME}-api:${CAMPUS_RELEASE:-local}
+  build: {context: .., dockerfile: deploy/Dockerfile.api}
+  init: true
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: [ALL]
+  networks: [database]
+x-operator: &operator
+  image: ${COMPOSE_PROJECT_NAME}-migrate:${CAMPUS_RELEASE:-local}
+  build: {context: .., dockerfile: deploy/Dockerfile.migrate}
+  profiles: [jobs]
+  restart: "no"
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  networks: [database]
+
+services:
+  api:
+    <<: *api
+    environment:
+      <<: *business
+      CAMPUS_OCR_MAX_CONCURRENCY: ${CAMPUS_OCR_MAX_CONCURRENCY:-2}
+      CAMPUS_ALERT_QUEUE_AGE_SECONDS: ${CAMPUS_ALERT_QUEUE_AGE_SECONDS:-600}
+      CAMPUS_ALERT_FAILURES: ${CAMPUS_ALERT_FAILURES:-3}
+      CAMPUS_AI_ENABLED: ${CAMPUS_AI_ENABLED:-0}
+      CAMPUS_AI_BASE_URL:
+      CAMPUS_AI_API_KEY:
+      CAMPUS_AI_CHAT_MODEL:
+      CAMPUS_AI_TIMEOUT_SECONDS: ${CAMPUS_AI_TIMEOUT_SECONDS:-60}
+      CAMPUS_AI_MAX_CONCURRENCY: ${CAMPUS_AI_MAX_CONCURRENCY:-2}
+      CAMPUS_AI_REQUESTS_PER_MINUTE: ${CAMPUS_AI_REQUESTS_PER_MINUTE:-30}
+      CAMPUS_AI_SCENES: ${CAMPUS_AI_SCENES:-guide,contract,voucher,supplement}
+      CAMPUS_MAINTENANCE_PURGE: ${CAMPUS_MAINTENANCE_PURGE:-false}
+      CAMPUS_WECHAT_APP_ID:
+      CAMPUS_WECHAT_SECRET:
+      CAMPUS_WECHAT_TODO_TEMPLATE:
+      CAMPUS_WECHAT_PROGRESS_TEMPLATE:
+      CAMPUS_OFFICIAL_APP_ID:
+      CAMPUS_OFFICIAL_SECRET:
+      CAMPUS_OFFICIAL_CALLBACK:
+      CAMPUS_OFFICIAL_TEMPLATE:
+    networks:
+      frontend: {aliases: [smartoa-api]}
+      database: {}
+    stop_grace_period: 35s
+    restart: unless-stopped
+
+  web:
+    image: ${COMPOSE_PROJECT_NAME}-web:${CAMPUS_RELEASE:-local}
+    build: {context: .., dockerfile: deploy/Dockerfile.web}
+    ports: ["127.0.0.1:${CAMPUS_WEB_PORT:-18080}:80"]
+    networks: [frontend]
+    depends_on:
+      api: {condition: service_healthy}
+    restart: unless-stopped
+
+  # Job profiles are never scheduled on a normal "up". Mutating jobs require a command.
+  grants:
+    <<: *operator
+    entrypoint: ["/usr/local/bin/node", "/app/scripts/school-grants.mjs"]
+    command: []
+    environment:
+      <<: *business
+      CAMPUS_SCHOOL_DB_ACCOUNT_HOST: ${CAMPUS_SCHOOL_DB_ACCOUNT_HOST:-127.0.0.1}
+      CAMPUS_SCHOOL_DB_ADMIN_USER:
+      CAMPUS_SCHOOL_DB_ADMIN_PASSWORD:
+      CAMPUS_SCHOOL_MIGRATION_USER:
+      CAMPUS_SCHOOL_MIGRATION_PASSWORD:
+      CAMPUS_SCHOOL_BACKUP_USER:
+      CAMPUS_SCHOOL_BACKUP_PASSWORD:
+
+  migrate:
+    <<: *operator
+    environment:
+      <<: *database
+      CAMPUS_SCHOOL_MIGRATION_USER:
+      CAMPUS_SCHOOL_MIGRATION_PASSWORD:
+      CAMPUS_SCHOOL_DB_USER: ${CAMPUS_SCHOOL_DB_USER}
+      CAMPUS_SCHOOL_BACKUP_USER:
+
+  initialize:
+    <<: *api
+    profiles: [jobs]
+    restart: "no"
+    command: ["explicit-initialization-required"]
+    healthcheck: {disable: true}
+    environment:
+      <<: *business
+      CAMPUS_SCHOOL_NAME:
+      CAMPUS_SCHOOL_ADMIN:
+      CAMPUS_SCHOOL_ADMIN_NAME:
+      CAMPUS_SCHOOL_INITIAL_PASSWORD:
+      CAMPUS_SCHOOL_HALLS:
+
+  backup:
+    profiles: [ops]
+    image: ${COMPOSE_PROJECT_NAME}-backup:${CAMPUS_RELEASE:-local}
+    build: {context: .., dockerfile: deploy/Dockerfile.backup}
+    init: true
+    cap_drop: [ALL]
+    restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    networks: [database]
+    volumes: [snapshots:/backups]
+    environment:
+      <<: *database
+      CAMPUS_SCHOOL_BACKUP_USER:
+      CAMPUS_SCHOOL_BACKUP_PASSWORD:
+      CAMPUS_SCHOOL_BACKUP_KEY:
+      CAMPUS_BACKUP_HOUR: ${CAMPUS_BACKUP_HOUR:-2}
+      CAMPUS_BACKUP_RETENTION_DAYS: ${CAMPUS_BACKUP_RETENTION_DAYS:-7}
+
+networks:
+  frontend: {}
+  database:
+    external: true
+    name: ${CAMPUS_DB_NETWORK:?set isolated school DB network}
+volumes:
+  snapshots:
+    name: ${COMPOSE_PROJECT_NAME}-snapshots

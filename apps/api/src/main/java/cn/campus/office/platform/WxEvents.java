@@ -48,7 +48,10 @@ class WxEvents {
         var params=ClaimAccess.args(actor);
         params.put("id",id); params.put("key",key);
         String match;
-        if(todo && key.startsWith("pending-")) {
+        if(todo && key.startsWith("finance-")) {
+            if(!actor.has("finance") || !latest(actor,"claim",id,key)) return false;
+            match=ClaimAccess.FOLLOWUP;
+        } else if(todo && key.startsWith("pending-")) {
             // Approval routes assign distinct people and exclude the submitter.
             if(!latest(actor,"claim",id,key)) return false;
             match="c.state='in_review' AND a.user_id=:uid AND CONCAT('pending-',a.stage)=SUBSTRING_INDEX(:key,'-',2)";

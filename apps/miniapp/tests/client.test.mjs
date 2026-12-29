@@ -17,7 +17,7 @@ function client() {
     showModal: ({ success }) => success({ confirm: true }),
     showToast() {},
     reLaunch({ url }) { transport.redirect = url },
-    request(options) { transport.handle(options) },
+    request(options) { return transport.handle(options) },
     uploadFile(options) { transport.handle(options) },
     downloadFile(options) { transport.handle(options) },
   }
@@ -41,6 +41,29 @@ function client() {
   }
   return { api, drafts: modules['./draft'], storage, transport, login }
 }
+
+test('智能审核建议复用登录令牌，关闭时可取消微信请求，换号后拒绝旧响应', async () => {
+  const { login, api, transport } = client()
+  const body = { scene: 'supplement', claimId: 3, revision: 2 }
+  await assert.rejects(api.request('/ai/advice', body), /登录/)
+  await login(1)
+  let cancel, late
+  transport.handle = opts => {
+    assert.equal(opts.header.Authorization, 'Bearer test-1')
+    assert.ok(opts.url.endsWith('/api/v1/ai/advice'))
+    assert.equal(opts.method, 'POST')
+    assert.equal(opts.data, body)
+    late = opts
+    return { abort: () => opts.fail() }
+  }
+  const first = api.request('/ai/advice', body, true, undefined, abort => { cancel = abort })
+  cancel()
+  await assert.rejects(first)
+  const next = api.request('/ai/advice', body)
+  await login(2)
+  late.success({ statusCode: 200, data: { scene: 'supplement' } })
+  await assert.rejects(next, /切换/)
+})
 
 test('食安公示、工单、反馈和办理沿用会话，不在切换账号后回显旧详情', async () => {
   const { login, api, transport } = client()

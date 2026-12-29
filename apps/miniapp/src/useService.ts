@@ -10,6 +10,7 @@ export function useService() {
   const summary = computed(() => {
     if (busy.value) return '正在连接'
     if (!status.value) return '服务未连接'
+    if (status.value.environment === 'demo') return '演示环境 · 请勿使用真实资料'
     return status.value.mode === 'local' ? '已连接本地服务' : '已连接校园服务'
   })
 
