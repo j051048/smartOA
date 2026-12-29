@@ -4,6 +4,7 @@ import type { LeaveRow } from './leaves'
 import type { InboxRow } from './announcements'
 import type { MeetingRow } from './meetings'
 import type { BookingRow } from './venues'
+import type { FoodRow } from '../../shared/food'
 
 export type DeskClaim = Omit<Claim, 'repair' | 'budget' | 'ruleVersion' | 'policyName' | 'submitterId' | 'description' | 'attachments' | 'records' | 'archivedAt' | 'archiveNo'>
 export interface ScheduleInput {
@@ -23,6 +24,7 @@ export interface Schedule extends ScheduleInput {
   updatedAt: string
 }
 export interface Workbench {
+  food?: FoodRow[]
   bookings?: BookingRow[]
   meetings?: MeetingRow[]
   announcements?: InboxRow[]
@@ -35,6 +37,7 @@ export interface Workbench {
   todayCount: number
 }
 export type Entry = { kind: 'schedule'; item: Schedule } | { kind: 'repair'; item: RepairRow }
+  | { kind: 'food'; item: FoodRow }
   | { kind: 'announcement'; item: InboxRow }
   | { kind: 'meeting'; item: MeetingRow }
   | { kind: 'booking'; item: BookingRow }
@@ -47,6 +50,7 @@ export function tasks(desk?: Workbench): Entry[] {
     .map(item => ({ kind: 'schedule' as const, item }))
   return [
     ...personal.filter(row => row.item.date <= desk.today),
+    ...(desk.food ?? []).filter(item => item.todo).map(item => ({ kind: 'food' as const, item })),
     ...(desk.meetings ?? []).filter(item => item.status === 'pending' && item.phase !== 'closed').map(item => ({ kind: 'meeting' as const, item })),
     ...(desk.announcements ?? []).filter(item => !item.ackAt).map(item => ({ kind: 'announcement' as const, item })),
     ...(desk.bookings ?? []).filter(item => item.todo).map(item => ({ kind: 'booking' as const, item })),
@@ -61,6 +65,7 @@ export function mine(desk?: Workbench): Entry[] {
   if (!desk) return []
   return [
     ...desk.mine.map(item => ({ kind: 'mine' as const, item })),
+    ...(desk.food ?? []).filter(item => item.mine).map(item => ({ kind: 'food' as const, item })),
     ...(desk.bookings ?? []).filter(item => item.mine).map(item => ({ kind: 'booking' as const, item })),
     ...(desk.leaves ?? []).filter(item => item.mine).map(item => ({ kind: 'leave' as const, item })),
     ...(desk.repairs ?? []).filter(item => item.mine).map(item => ({ kind: 'repair' as const, item })),
@@ -70,7 +75,7 @@ export function mine(desk?: Workbench): Entry[] {
 export function minePreview(desk?: Workbench): Entry[] {
   const all = mine(desk)
   const first = new Set<Entry>()
-  for (const kind of ['leave', 'repair', 'mine', 'booking']) {
+  for (const kind of ['leave', 'repair', 'mine', 'booking', 'food']) {
     const item = all.find(row => row.kind === kind)
     if (item) first.add(item)
   }
@@ -79,6 +84,8 @@ export function minePreview(desk?: Workbench): Entry[] {
 }
 export function matches(row: Entry, query: string) {
   const fields = row.kind === 'schedule' ? [row.item.title, row.item.place, row.item.date, row.item.note]
+    : row.kind === 'food' ? [row.item.title, row.item.hall, row.item.no, row.item.category, row.item.worker, '食堂安全', '食安',
+      row.item.kind === 'inspection' ? '自查' : '反馈', row.item.overdue ? '超时' : '']
     : row.kind === 'booking' ? [row.item.venueName, row.item.location, row.item.no, row.item.unitName, row.item.applicant,
       row.item.purpose, row.item.meetingTitle, row.item.meetingNo, row.item.start, row.item.end, '场馆预约']
     : row.kind === 'meeting' ? [row.item.title, row.item.no, row.item.place, row.item.start, row.item.publisher, row.item.unitName, '会议签到', '待签到']

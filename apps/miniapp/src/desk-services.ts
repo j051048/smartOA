@@ -50,7 +50,7 @@ export function serviceCatalog(user: User, reviewer: boolean, repair: ReturnType
     office.push(service('repairs', name, 'repair', 'mint', { url: '/pages/repairs/index' },
       '维修 报修 ' + (user.roles.includes('vendor') ? '服务号 绑定' : '')))
   }
-  if (food) office.push(service('food', '食堂安全', 'he', 'food', { url: '/pages/food/index' }, '食安 反馈 就餐 自查 整改 公示 催办 验收'))
+  if (food) office.push(service('food', '食堂安全', 'he', 'food', { url: '/pages/food/index' }, '食安 食品安全 餐厅 就餐 食堂自查 问题反馈 整改派单 验收 复核 超时催办 统计公示 众小合'))
   if (business || repair === 'dispatcher') {
     office.push(service('venues', repair === 'dispatcher' ? '场馆审批' : '场馆预约', 'calendar', 'cyan',
       { url: '/pages/venues/index' }, '会议室 场地'))
@@ -84,7 +84,7 @@ export function serviceCatalog(user: User, reviewer: boolean, repair: ReturnType
     { name: '我的工作', entries: work }, { name: '账号与消息', entries: account },
   ].filter(group => group.entries.length)
   const order = teacher
-    ? ['submit', 'scan', 'leaves', 'repairs', 'venues', 'announcements', 'meetings', 'food', 'drafts']
+    ? ['submit', 'scan', 'leaves', 'repairs', 'venues', 'announcements', 'meetings', 'food']
     : reviewer
       ? ['pending', 'processed', 'leaves', 'repairs', 'food', 'venues', 'announcements', 'meetings', 'archive', 'applications']
       : ['repairs', 'venues', 'food', 'schedule', 'create', 'messages', 'wechat', 'account']

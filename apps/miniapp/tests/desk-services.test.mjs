@@ -16,7 +16,9 @@ const results = (sections, query = '') => keys(searchServices(sections, query).f
 
 test('教师快捷服务两行八项，扫描直达发票，兼岗仍能从全部应用找到审批', () => {
   const { favorites, sections } = catalog('teacher')
-  assert.deepEqual(keys(favorites), ['submit', 'scan', 'leaves', 'repairs', 'venues', 'announcements', 'meetings', 'drafts'])
+  assert.deepEqual(keys(favorites), ['submit', 'scan', 'leaves', 'repairs', 'venues', 'announcements', 'meetings', 'food'])
+  assert.deepEqual(results(sections, '草稿箱'), ['drafts'])
+  assert.deepEqual(results(sections, '食安'), ['food'])
   assert.equal(favorites[1].target.url, '/pages/precheck/index?scan=invoice')
   assert.deepEqual(results(sections, ' oCr '), ['scan'])
   assert.deepEqual(results(sections, '补正'), ['returns'])
@@ -31,7 +33,9 @@ test('全部应用按真实岗位授权，维修名册及行政账号不能借�
     const { sections } = catalog(role)
     assert.deepEqual(results(sections, '扫描'), [])
     assert.deepEqual(results(sections, '经费'), [])
-    assert.deepEqual(results(sections, '我的申请'), [])
+    assert.deepEqual(results(sections, '我的申请'), role === 'administrator' ? ['applications'] : [])
+    assert.deepEqual(results(sections, '食堂'), role === 'administrator' ? ['food'] : [])
+    assert.deepEqual(results(sections, '归档查询'), [])
     assert.deepEqual(results(sections, '报修'), ['repairs'])
   }
   assert.deepEqual(results(catalog('vendor').sections, '服务号'), ['repairs'])

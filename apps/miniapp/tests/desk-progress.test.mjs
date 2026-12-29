@@ -10,6 +10,7 @@ test('Web 和小程序按办理节点计算进行中，不重复计算转报账�
   for (const [kind, yes, no] of [
     ['leave','pending approved closing','returned withdrawn closed'],
     ['booking','pending approved','returned expired completed cancelled'],
+    ['food','triage rectify verify','recorded done'],
     ['repair','new assigned checking pricing returned working paused accepting','closed rejected draft submitted'],
   ]) {
     for (const state of yes.split(' ')) assert.ok(isInProgress(kind, {state}))

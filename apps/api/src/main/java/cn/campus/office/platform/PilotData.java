@@ -33,6 +33,7 @@ class PilotData implements ApplicationRunner {
             risk.seed();
             var additional=new StringBuilder();
             seedRepairStaff(additional);
+            seedFood();
             if(!additional.isEmpty()) {
                 Files.createDirectories(ACCOUNTS.getParent());
                 if(Files.exists(ACCOUNTS) && Files.size(ACCOUNTS)>0 && !Files.readString(ACCOUNTS).endsWith("\n"))
@@ -83,8 +84,26 @@ class PilotData implements ApplicationRunner {
         risk.seed();
         store.audit(root,"pilot_initialized",1);
         seedRepairStaff(access);
+        seedFood();
         Files.createDirectories(ACCOUNTS.getParent());
         Files.writeString(ACCOUNTS,access,StandardOpenOption.CREATE_NEW);
+    }
+
+    // One-time assignments for the dedicated local school. Changes to duties persist across restarts.
+    private void seedFood() {
+        if(store.count("SELECT COUNT(*) FROM campus_food_hall WHERE school_id=1")>0) return;
+        store.db.update("INSERT INTO campus_food_hall(school_id,id,name) VALUES(1,1,'第一食堂'),(1,2,'第二食堂')");
+        store.db.update("""
+            INSERT INTO campus_food_duty(school_id,hall_id,user_id,duty)
+            SELECT h.school_id,h.id,u.id,CASE
+              WHEN u.staff_code='admin' THEN 'inspect'
+              WHEN u.staff_code='principal' THEN 'lead'
+              WHEN u.staff_code IN ('leader','otherleader') THEN 'review'
+              ELSE 'fix' END
+            FROM campus_food_hall h JOIN campus_user u ON u.school_id=h.school_id
+            WHERE h.school_id=1 AND (u.staff_code IN ('admin','principal','leader','otherleader')
+              OR (h.id=1 AND u.staff_code='head') OR (h.id=2 AND u.staff_code='otherhead'))
+            """);
     }
 
     private void seedRepairStaff(StringBuilder access) {

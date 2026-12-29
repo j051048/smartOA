@@ -4,6 +4,8 @@ import { ArrowLeft, ArrowRight, CalendarCheck, CalendarClock, CalendarDays, Chec
 import { findRows, ongoing, preview, queues, type DeskRow, type Workbench } from './desk'
 import DeskCalendar from './DeskCalendar.vue'
 import { permissions, roles, type User } from './office'
+import { Soup } from '@lucide/vue'
+import { foodAccess } from './food'
 import partners from '../../miniapp/src/static/desk-partners.png'
 
 const props = defineProps<{
@@ -19,10 +21,19 @@ const kind = ref('')
 const query = ref('')
 const page = ref(1)
 const { teacher, reviewer, repairs, leaves, business, admin } = permissions(props.user)
+const hasFood = foodAccess(props.user)
+const foodFilter = hasFood ? [{ key: 'food', name: '食堂安全' }] : []
+const expanded = ref(false)
+const personal = computed(() => !teacher && hasFood && view.value === 'mine')
+function seeAll() {
+  if (personal.value) expanded.value = !expanded.value
+  else emit('service', view.value)
+}
 const kinds = progress.value ? [
   { key: '', name: '全部' },
   ...(teacher ? [{ key: 'application', name: '报账' }, { key: 'leave', name: '请假' }, { key: 'repair', name: '报修' }] : []),
-  { key: 'booking', name: '场馆预约' },
+  ...(business ? [{ key: 'booking', name: '场馆预约' }] : []),
+  ...foodFilter,
 ] : [
   { key: '', name: '全部' },
   ...(business ? [{ key: 'meeting', name: '会议签到' }] : []),
@@ -30,11 +41,12 @@ const kinds = progress.value ? [
   ...(admin || business ? [{ key: 'booking', name: '场馆预约' }] : []),
   ...(leaves ? [{ key: 'leave', name: '请假与销假' }] : []),
   ...(repairs ? [{ key: 'repair', name: '报修工单' }] : []),
+  ...foodFilter,
   ...(reviewer ? [{ key: 'approval', name: '待我审批' }] : []),
   ...(teacher ? [{ key: 'return', name: '退回补件' }] : []),
   { key: 'task', name: '个人日程' },
 ]
-const icon = { task: CalendarCheck, return: Undo2, approval: ClipboardCheck, application: FilePenLine, repair: Wrench, leave: CalendarClock, announcement: Megaphone, meeting: ScanLine, booking: Landmark }
+const icon = { task: CalendarCheck, return: Undo2, approval: ClipboardCheck, application: FilePenLine, repair: Wrench, leave: CalendarClock, announcement: Megaphone, meeting: ScanLine, booking: Landmark, food: Soup }
 const lists = computed(() => queues(props.data))
 const todo = computed(() => lists.value.todo.length)
 const active = computed(() => ongoing(lists.value.mine))
@@ -42,7 +54,8 @@ const source = computed(() => progress.value ? active.value : lists.value[view.v
 const filtered = computed(() => findRows(source.value, query.value, kind.value))
 const limit = computed(() => full.value ? 12 : 4)
 const pages = computed(() => Math.max(1, Math.ceil(filtered.value.length / limit.value)))
-const rows = computed(() => !full.value ? view.value === 'mine' ? preview(filtered.value) : filtered.value.slice(0,4)
+const rows = computed(() => !full.value ? personal.value && expanded.value ? filtered.value
+  : view.value === 'mine' ? preview(filtered.value) : filtered.value.slice(0,4)
   : filtered.value.slice((page.value - 1) * limit.value, page.value * limit.value))
 watch([kind, query, view], () => { page.value = 1 })
 watch(pages, value => { page.value = Math.min(page.value, value) })
@@ -74,7 +87,7 @@ defineExpose({ canLeave: () => calendar.value?.canLeave() ?? true, refreshCalend
           <button id="desk-count-todo" @click="emit('service', 'todo')">
             <b>{{ todo }}</b>待我处理<ChevronRight :size="14" />
           </button>
-          <button id="desk-count-progress" v-if="business" @click="emit('service', 'progress')">
+          <button id="desk-count-progress" v-if="business || hasFood" @click="emit('service', 'progress')">
             <b>{{ active.length }}</b>申请进行中<ChevronRight :size="14" />
           </button>
           <button id="desk-count-calendar" @click="emit('day', data.today)">
@@ -106,9 +119,9 @@ defineExpose({ canLeave: () => calendar.value?.canLeave() ?? true, refreshCalend
             <button id="desk-todo" :aria-pressed="view === 'todo'" @click="view = 'todo'">
               我的待办 <span v-if="data">{{ todo }}</span>
             </button>
-            <button v-if="business" id="desk-mine" :aria-pressed="view === 'mine'" @click="view = 'mine'">我的申请</button>
+            <button v-if="business || hasFood" id="desk-mine" :aria-pressed="view === 'mine'" @click="view = 'mine'">我的申请</button>
           </div>
-          <button id="desk-all" @click="emit('service', view === 'mine' && !teacher ? 'venues' : view)">查看全部 <ChevronRight :size="15" /></button>
+          <button v-if="!personal || filtered.length > 4" id="desk-all" @click="seeAll">{{ personal && expanded ? '收起' : '查看全部' }} <ChevronRight :size="15" /></button>
         </div>
         <div v-else class="bar tools">
           <div class="switch">
@@ -125,10 +138,10 @@ defineExpose({ canLeave: () => calendar.value?.canLeave() ?? true, refreshCalend
           <span class="empty-icon"><CheckCheck v-if="!progress && view === 'todo' && !query" :size="27" /><Inbox v-else :size="27" /></span>
           <h3>{{ query ? '没有匹配的事项' : progress ? '暂无进行中的申请' : view === 'mine' ? '还没有提交过申请' : kind ? '暂无此类待办' : '暂无待办' }}</h3>
           <p v-if="query">试试其他关键词或切换分类。</p>
-          <button v-else-if="progress" class="text-link" @click="emit('service', teacher ? 'mine' : 'venues')">
-            {{ teacher ? '查看我的申请' : '查看场馆预约' }} <ArrowRight :size="14" />
+          <button v-else-if="progress" class="text-link" @click="emit('service', teacher ? 'mine' : admin ? 'food' : 'venues')">
+            {{ teacher ? '查看我的申请' : admin ? '查看食安事项' : '查看场馆预约' }} <ArrowRight :size="14" />
           </button>
-          <p v-else-if="view === 'mine'">提交场馆预约、请假、报修或报账后，可在这里查看进度。</p>
+          <p v-else-if="view === 'mine'">提交申请或食堂反馈后，可在这里查看进度。</p>
           <p v-else-if="!kind">勾选「加入待办」的个人日程会显示在这里。</p>
           <button v-if="!progress && !query && !kind && view === 'todo'" class="text-link" @click="emit('service','create')">添加日程 <ArrowRight :size="14" /></button>
         </div>
@@ -136,6 +149,7 @@ defineExpose({ canLeave: () => calendar.value?.canLeave() ?? true, refreshCalend
           <span class="tile" :class="row.kind"><component :is="icon[row.kind]" :size="19" /></span>
           <span class="row-info"><strong>{{ row.title }}</strong><small>{{ row.subtitle }}</small></span>
           <span class="desk-tag" :class="row.kind === 'repair' ? row.item.overdue ? 'return' : 'repair'
+            : row.kind === 'food' ? row.item.overdue ? 'return' : 'food'
             : row.kind === 'announcement' ? row.item.overdue ? 'return' : 'announcement'
             : row.kind === 'meeting' ? 'meeting'
             : row.kind === 'booking' ? row.item.state === 'returned' ? 'return' : 'booking'
@@ -195,6 +209,9 @@ defineExpose({ canLeave: () => calendar.value?.canLeave() ?? true, refreshCalend
 .return { color:#d85143; background:#ffede8; }
 .task,.meeting { color:#7359cc; background:#f0ecff; }
 .booking { color:#008a96; background:#ddf5f4; }
+.food { color:#137353; background:#def6e7; }
+.tools .switch { max-width:100%; overflow:auto; }
+.tools .switch button { flex-shrink:0; }
 .feed { min-width:0; padding:0 23px 8px; }
 .feed .bar { min-height:63px; border-bottom:1px solid var(--line); }
 .switch { gap:22px; }

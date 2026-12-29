@@ -50,6 +50,7 @@ class ClaimSubmissions {
                 """,(r,n)->new Proof(r.getLong(1),r.getString(2),r.getBytes(3)),file,actor.id())
                 .stream().findFirst().orElseThrow(OfficeError::forbidden);
             if(!hashes.add(HexFormat.of().formatHex(proof.hash))) throw invalid("请勿重复上传内容相同的材料");
+            SitePhotos.ensureNotFood(store,file);
             if(store.count("SELECT COUNT(*) FROM campus_repair_file WHERE school_id=1 AND upload_id=?",file)>0)
                 throw conflict("工单照片已随来源单附上，请另行提供报账材料");
             var bound=store.db.queryForList("SELECT revision_id FROM campus_attachment WHERE school_id=1 AND object_key=?",

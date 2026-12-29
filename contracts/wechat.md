@@ -8,7 +8,7 @@
 type Kind = 'todo'|'progress'
 type WxConfig = {enabled:boolean,templates:{kind:Kind,templateId:string}[]}
 type WxStatus = WxConfig & {bound:boolean,boundAt:string|null,subscriptions:{kind:Kind,remaining:number,decision:'accept'|'reject'|'ban'|'filter'|'off'|'none',updatedAt:string|null}[]}
-type Module = 'claim'|'leave'|'repair'|'booking'|'announcement'|'meeting'
+type Module = 'claim'|'leave'|'repair'|'booking'|'announcement'|'meeting'|'food'
 type Delivery = 'inbox'|'queued'|'sending'|'retry'|'sent'|'failed'|'skipped'|'unknown'
 type WxMessage = {id:number,module:Module,objectId:number,kind:Kind,title:string,summary:string,createdAt:string,readAt:string|null,delivery:Delivery,openable:boolean}
 type Messages = {unread:number,items:WxMessage[]}
@@ -18,7 +18,8 @@ type WxOverview = {enabled:boolean,bound:number,counts:Record<Delivery,number>,m
 - 公开 GET /auth/wechat/config 返回 WxConfig，enabled 表示已配置微信登录；无对应模板则不提供授权按钮。公开 POST /auth/wechat/login 传 {code}，微信已绑定时返回现有 {token,user}，未绑定返回 409 引导先用校园账号登录、在「我的」中绑定。无配置 503。
 - 已登录 GET /auth/wechat 返回 WxStatus。POST /auth/wechat/bind 传 {code,password} 复核本人当前校园密码，返回 WxStatus。POST /auth/wechat/unbind 传 {password}，成功返回 {ok:true}，所有会话退出。密码错误 400，连续失败可 429。绑定冲突 409。绑定不等于授权。
 - 已登录 POST /auth/wechat/subscribe 传 {requestId,code,decisions:{todo?:string,progress?:string}}，每项值 accept、reject、ban 或 filter，至少一项。requestId 12–64 英数字或下划线短横线。用户点击后先调 wx.requestSubscribeMessage，再取新 wx.login code 复核同一微信身份；按模板映射结果。一次性订阅每次接受记 1 次本地可用数，拒绝或停用清空对应剩余。POST /auth/wechat/disable 传 {kind} 停用本系统对应类别。两者返回 WxStatus。偏好与可用数是本地记录，最终发送以微信为准。
-- 已登录 GET /messages 返回 Messages（本人最近 100 条，含站内兜底）；POST /messages/{id}/read 传 {} 返回 WxMessage 并标已读。打开前重验 openable，false 仅查看历史，true 按 module 和 objectId 进入本人可读原单。原报账、通知铃铛计数保持原样，业务消息独立展示。微信推送落地路径 pages/messages/index?id=消息id，未登录时引导登录后继续，必须再次校验本人权限。管理员 GET /admin/wechat/overview 返回 WxOverview（仅 super_admin）。
+- 已登录 GET /messages 返回 Messages（本人最近 100 条，含站内兜底）。POST /messages/{id}/read 传 {} 返回 WxMessage 并标已读。打开前重验 openable，false 仅查看历史，true 按 module 和 objectId 进入本人可读原单。原报账、通知铃铛计数保持原样，业务消息独立展示。微信推送落地路径 pages/messages/index?id=消息id，未登录时引导登录后继续，必须再次校验本人权限。管理员 GET /admin/wechat/overview 返回 WxOverview（仅 super_admin）。
+- [食堂安全](food.md)按在岗职责发送待办和超时提醒，提交人收到进度消息。消息正文只用固定短语。退回、办结或调岗后进入旧消息会重新核验权限。
 - delivery 中 inbox 表示仅站内，queued 排队，sending 投递中，retry 待重试，sent 微信接口已受理，failed 失败，skipped 停止投递，unknown 回执不确定。只对授权后新产生的消息排队。
 
 ## 账号和授权

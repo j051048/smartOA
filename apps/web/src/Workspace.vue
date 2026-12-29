@@ -2,7 +2,7 @@
 import { computed, defineAsyncComponent, onMounted, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { ElButton, ElDrawer, ElMessage, ElMessageBox } from 'element-plus'
 import {
-  BadgeHelp, Landmark, ChevronRight, FilePenLine, Files, FolderOpen, MessagesSquare,
+  BadgeHelp, Landmark, ChevronRight, FilePenLine, Files, FolderOpen, MessagesSquare, Soup,
   ListChecks, Menu, PanelLeftClose, PanelLeftOpen, RefreshCw, ShieldCheck, Trash2, X,
   ClipboardList, CheckCheck, Archive, ReceiptText, Users, Network, LogOut, KeyRound, UserRoundCog, Wallet,
   LayoutDashboard, CalendarDays, CalendarPlus, CalendarClock, ListTodo, Bell, Search, ArrowRight, Wrench, Megaphone, ScanLine, ScanText, Workflow, Clock3,
@@ -22,6 +22,7 @@ import { errorText, request } from './api'
 import { createReadGuard } from './scoped-read'
 import { deskSearch, queues, type DeskRow, type Workbench } from './desk'
 import { appGroups, shortcutsFor } from './desk-apps'
+import { foodAccess } from './food'
 import type { RecordTarget } from './wechat'
 import type { StartDraft } from './claim-drafts'
 import DeskCalendar from './DeskCalendar.vue'
@@ -31,6 +32,9 @@ import LeavesView from './LeavesView.vue'
 import AnnouncementsView from './AnnouncementsView.vue'
 
 const VenuesView = defineAsyncComponent(() => import('./VenuesView.vue'))
+const FoodView = defineAsyncComponent(() => import('./FoodView.vue'))
+const food = ref<InstanceType<typeof FoodView>>()
+const focusFood = ref<number>()
 const MeetingsView = defineAsyncComponent(() => import('./MeetingsView.vue'))
 const WechatDrawer = defineAsyncComponent(() => import('./WechatDrawer.vue'))
 const ClaimDrafts = defineAsyncComponent(() => import('./ClaimDrafts.vue'))
@@ -44,13 +48,15 @@ const wechat = ref<'settings' | 'messages'>()
 const props = defineProps<{ user: User }>()
 const emit = defineEmits<{ logout: []; password: []; unbound: [] }>()
 const access = permissions(props.user)
+const hasFood = foodAccess(props.user)
 const center = access.root || mayReview(props.user)
 
 const sections = {
   home: { name: '工作台', group: '日常办公', icon: LayoutDashboard, description: '' },
   todo: { name: '待办中心', group: '日常办公', icon: ListTodo, description: '集中办理需要你处理的事项，点击对应记录查看详情。' },
   progress: { name: '申请进行中', group: '日常办公', icon: Clock3,
-    description: access.teacher ? '只显示本人尚在办理的申请。已退回待补正的单据请到待办中心查看。' : '查看本人待审批及已获批、尚未结束的场馆预约。' },
+    description: '只显示本人尚在办理的申请和食安事项。退回待补正的单据请到待办中心查看。' },
+  food: { name: '食堂安全', group: '日常办公', icon: Soup, description: '' },
   calendar: { name: '我的日程', group: '日常办公', icon: CalendarDays, description: '按月或按周查看个人安排。加入待办的日程会同步显示在工作台。' },
   meetings: { name: access.admin ? '会议管理' : '会议签到', group: '日常办公', icon: ScanLine,
     description: access.admin ? '创建会议，在签到时段出示二维码，查看出勤情况并导出名单。' : '查看参会安排和个人出勤记录。请在签到时段使用微信小程序扫描现场二维码。' },
@@ -58,7 +64,7 @@ const sections = {
     description: access.admin ? '按部门或人员发布通知，跟进本人发布的通知并导出回执明细。' : '打开通知后请点击「确认收到」。逾期仍可回执，已回执的通知可在这里查阅。' },
   pending: { name: '待我审批', group: '审批工作台', icon: ClipboardList, description: '逐笔核对报账信息和附件，填写审批意见。' },
   processed: { name: '我的已办', group: '审批工作台', icon: CheckCheck, description: '回看已处理的报账单及各版本的审批记录。' },
-  mine: { name: '我的申请', group: '日常办公', icon: ReceiptText, description: '查看本人提交的报账、报修、请假和预约进度。退回的报账可在详情中补件重提。' },
+  mine: { name: '我的申请', group: '日常办公', icon: ReceiptText, description: '查看本人提交的报账、报修、请假、预约和食安事项。退回的报账可在详情中补件重提。' },
   leaves: { name: access.teacher ? '请假申请' : '请假审批', group: '日常办公', icon: CalendarClock,
     description: access.teacher ? '申请请假、跟进审批或返岗后销假。批准的假期会同步到我的日程。' : '核对本部门的请假时段和事由，确认返岗时间。' },
   repairs: { name: access.admin ? '报修派单' : access.technician ? '维修工单' : '校园报修', group: '日常办公', icon: Wrench,
@@ -84,9 +90,10 @@ const sections = {
 type Page = keyof typeof sections
 const pages: Page[] = ['home', 'todo']
 if (access.teacher) pages.push('mine')
-if (access.business) pages.push('progress')
+if (access.business || hasFood) pages.push('progress')
 if (access.leaves) pages.push('leaves')
 if (access.repairs) pages.push('repairs')
+if (hasFood) pages.push('food')
 if (access.admin || access.business) pages.push('announcements','meetings','venues')
 pages.push('calendar')
 if (access.reviewer) pages.push('pending', 'processed')
@@ -116,7 +123,7 @@ const meetings = ref<InstanceType<typeof MeetingsView>>()
 const focusMeeting = ref<number>()
 const venues = ref<InstanceType<typeof VenuesView>>()
 const focusBooking = ref<number>()
-const application = ref<'claims' | 'repairs' | 'leaves' | 'venues'>('claims')
+const application = ref<'claims' | 'repairs' | 'leaves' | 'venues' | 'food'>('claims')
 const desk = shallowRef<Workbench>()
 const loading = ref(false)
 const failure = ref('')
@@ -177,6 +184,7 @@ function openDeskRow(row: DeskRow) {
   return openRecord(row)
 }
 async function openRecord(row: RecordTarget) {
+  if (row.kind === 'food') return navigate('food', undefined, '', undefined, undefined, row.id)
   if (row.kind === 'leave') return openLeave(row.id)
   if (row.kind === 'announcement') return openAnnouncement(row.id)
   if (row.kind === 'booking') return openBooking(row.id)
@@ -295,6 +303,7 @@ async function navigate(target: Page, item?: Draft, filter: Role | '' = '', clai
   if (calendar.value && (target !== page.value || date) && !await calendar.value.canLeave()) return
   if (claims.value && (target !== page.value || claim) && !await claims.value.canLeave()) return
   if (repairs.value && (target !== page.value || focusId || claim) && !await repairs.value.canLeave()) return
+  if (food.value && (target !== page.value || focusId || claim) && !await food.value.canLeave()) return
   if (leaves.value && (target !== page.value || focusId || claim) && !await leaves.value.canLeave()) return
   if (announcements.value && (target !== page.value || focusId || claim) && !await announcements.value.canLeave()) return
   if (venues.value && (target !== page.value || focusId || claim) && !await venues.value.canLeave()) return
@@ -306,6 +315,7 @@ async function navigate(target: Page, item?: Draft, filter: Role | '' = '', clai
   if (target !== 'approvals') importStaff.value = false
   userFilter.value = filter
   if (target === 'repairs') focusRepair.value = focusId
+  if (target === 'food') focusFood.value = focusId
   if (target === 'leaves') focusLeave.value = focusId
   if (target === 'announcements') focusAnnouncement.value = focusId
   if (target === 'venues') focusBooking.value = focusId
@@ -335,6 +345,7 @@ function openNotice(scope: Scope, claim: Claim) {
 }
 
 async function switchApplications(next: typeof application.value) {
+  if (food.value && !await food.value.canLeave()) return
   if (next === application.value || (venues.value && !await venues.value.canLeave()) || (repairs.value && !await repairs.value.canLeave())
       || (claims.value && !await claims.value.canLeave()) || (leaves.value && !await leaves.value.canLeave())) return
   application.value = next
@@ -350,6 +361,7 @@ function syncDesk() {
   announcements.value?.sync()
   meetings.value?.sync()
   venues.value?.sync()
+  food.value?.sync()
   cloud.value?.sync()
 }
 let polling: number
@@ -428,7 +440,7 @@ onBeforeUnmount(() => {
         <button class="help" aria-label="使用说明" @click="help = true"><BadgeHelp :size="18" /><span>使用说明</span></button>
       </header>
       <main>
-        <section v-if="page !== 'home'" class="hero">
+        <section v-if="page !== 'home' && page !== 'food'" class="hero">
           <h1>{{ section.name }}</h1>
           <p>{{ section.description }}</p>
         </section>
@@ -437,12 +449,16 @@ onBeforeUnmount(() => {
           <button id="mine-repairs" :aria-pressed="application === 'repairs'" @click="switchApplications('repairs')">报修申请</button>
           <button id="mine-leaves" :aria-pressed="application === 'leaves'" @click="switchApplications('leaves')">请假申请</button>
           <button id="mine-venues" :aria-pressed="application === 'venues'" @click="switchApplications('venues')">场馆预约</button>
+          <button v-if="hasFood" id="mine-food" :aria-pressed="application === 'food'" @click="switchApplications('food')">食安事项</button>
         </div>
         <WorkbenchView v-if="page === 'home' || page === 'todo' || page === 'progress'" :key="page" ref="deskView" :mode="page"
           :data="desk" :user="user" :services="shortcuts" :loading="loading" :failure="failure"
           @open="openDeskRow" @service="service" @day="openCalendar" @leave="openLeave" @refresh="readDesk" />
         <DeskCalendar v-else-if="page === 'calendar'" :key="calendarKey" ref="calendar" :initial-date="calendarTarget.date"
           :focus-id="calendarTarget.focusId" :create-on-mount="calendarTarget.create" @changed="readDesk" @leave="openLeave" />
+        <FoodView v-else-if="page === 'food' || (page === 'mine' && application === 'food')" :key="page"
+          ref="food" :mine="page === 'mine'" :focus-id="page === 'food' ? focusFood : undefined"
+          @opened="focusFood = undefined" @changed="readDesk" />
         <AnnouncementsView v-else-if="page === 'announcements'" ref="announcements" :admin="access.admin"
           :focus-id="focusAnnouncement" @opened="focusAnnouncement = undefined" @changed="readDesk" />
         <MeetingsView v-else-if="page === 'meetings'" ref="meetings" :admin="access.admin"
@@ -537,6 +553,10 @@ onBeforeUnmount(() => {
           <h3>如何办理行政通知？</h3>
           <p v-if="access.admin">在「行政通知」发起通知，核对去重后的收件名单再发布。打开本人发布的通知，可查看阅读和回执时间、催办未回执人员或导出 Excel。</p>
           <p v-else>打开通知后会记录已读，点击「确认收到」才会回执并移出待办。收到催办时铃铛会再次提示，首次阅读时间保持不变。</p>
+        </template>
+        <template v-if="hasFood">
+          <h3>如何反馈食堂问题？</h3>
+          <p>在「食堂安全」选择「提交反馈」，写明食堂、位置和情况。可在「申请进行中」跟进，办结回复保留在原单。食品安全员负责自查和派单，负责人上传整改佐证后交食安总监复核。</p>
         </template>
         <template v-if="access.leaves">
           <h3>请假和销假怎样办理？</h3>

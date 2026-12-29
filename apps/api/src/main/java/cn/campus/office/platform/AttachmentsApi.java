@@ -19,7 +19,9 @@ class AttachmentsApi {
     private final OfficeStore store;
     private final ClaimAccess access;
     private final RepairOrders repairs;
-    AttachmentsApi(OfficeStore store,ClaimAccess access,RepairOrders repairs) {
+    private final FoodService food;
+    AttachmentsApi(OfficeStore store,ClaimAccess access,RepairOrders repairs,FoodService food) {
+        this.food=food;
         this.store=store; this.access=access; this.repairs=repairs;
     }
 
@@ -41,13 +43,14 @@ class AttachmentsApi {
     @PostMapping(consumes=MediaType.MULTIPART_FORM_DATA_VALUE) @Transactional
     public Object upload(@AuthenticationPrincipal Ticket ticket,@RequestParam("file") MultipartFile file) {
         var actor=store.writing(ticket.token(),false);
-        if(!actor.has("teacher") && !(actor.repairWorker() && repairs.canUpload(actor))) throw forbidden();
+        if(!actor.has("teacher") && !FoodFlow.member(actor) && !(actor.repairWorker() && repairs.canUpload(actor))) throw forbidden();
         byte[] data;
         try { data=file.getBytes(); }
         catch(IOException error) { throw invalid("附件读取失败，请重新选择"); }
         var name=file.getOriginalFilename();
         var type=mediaType(name,data);
         if(actor.repairWorker() && !type.startsWith("image/")) throw invalid("维修现场材料仅支持 JPG 或 PNG");
+        if(!actor.has("teacher") && !type.startsWith("image/")) throw invalid("现场照片仅支持 JPG 或 PNG");
         var db=store.db;
         db.update("""
             INSERT INTO campus_upload(school_id,owner_id,object_key,file_name,media_type,file_size,content_sha256,payload)
@@ -57,20 +60,25 @@ class AttachmentsApi {
         store.audit(actor.id(),"upload",id);
         return Map.of("id",id,"name",name,"size",data.length);
     }
-    private record FileInfo(String key,String name,String type,long owner,byte[] hash,boolean repair) {}
+    private record FileInfo(String key,String name,String type,long owner,byte[] hash,boolean repair,boolean food) {}
     @GetMapping("/{id}") @Transactional
     public ResponseEntity<byte[]> download(@AuthenticationPrincipal Ticket ticket,@PathVariable long id) {
         var actor=store.writing(ticket.token(),false);
         var info=store.db.query("""
-            SELECT u.object_key,u.file_name,u.media_type,u.owner_id,u.content_sha256,f.repair_id IS NOT NULL
+            SELECT u.object_key,u.file_name,u.media_type,u.owner_id,u.content_sha256,f.repair_id IS NOT NULL,s.event_id IS NOT NULL
             FROM campus_upload u LEFT JOIN campus_repair_file f ON f.school_id=u.school_id AND f.upload_id=u.id
+            LEFT JOIN campus_food_file s ON s.school_id=u.school_id AND s.upload_id=u.id
             WHERE u.school_id=1 AND u.id=?
-            """,(rs,n)->new FileInfo(rs.getString(1),rs.getString(2),rs.getString(3),rs.getLong(4),rs.getBytes(5),rs.getBoolean(6)),id)
+            """,(rs,n)->new FileInfo(rs.getString(1),rs.getString(2),rs.getString(3),rs.getLong(4),rs.getBytes(5),rs.getBoolean(6),rs.getBoolean(7)),id)
             .stream().findFirst().orElseThrow(OfficeError::forbidden);
         // Grant access to a bound photo through its current work order or the linked claim.
         // A former provider who later becomes a teacher must not regain it by upload ownership.
-        boolean allowed=info.repair?repairs.mayDownload(actor,id):actor.has("teacher") && info.owner==actor.id();
-        if(!allowed && (actor.repairWorker() || !access.mayDownload(actor,info.key))) throw forbidden();
+        if(info.food) {
+            if(!food.mayDownload(actor,id)) throw forbidden();
+        } else {
+            boolean allowed=info.repair?repairs.mayDownload(actor,id):actor.has("teacher") && info.owner==actor.id();
+            if(!allowed && (actor.repairWorker() || !access.mayDownload(actor,info.key))) throw forbidden();
+        }
         byte[] data=store.db.queryForObject("SELECT payload FROM campus_upload WHERE school_id=1 AND id=?",byte[].class,id);
         if(!Arrays.equals(info.hash,OfficeStore.digest(data))) throw conflict("文件校验未通过");
         store.audit(actor.id(),"download",id);

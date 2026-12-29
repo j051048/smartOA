@@ -158,7 +158,10 @@ onPullDownRefresh(async () => {
       </view>
       <SchedulePanel ref="schedules" :day="day" compact />
       <view v-if="teacher" class="card">
-        <view class="heading">按类别填报</view>
+        <view class="between">
+          <view class="heading">按类别填报</view>
+          <navigator id="desk-drafts" class="link" url="/pages/drafts/index" hover-class="pressed">报账草稿 ›</navigator>
+        </view>
         <view class="row categories">
           <navigator v-for="item in categories" :key="item.code" class="category" :url="'/pages/precheck/index?category=' + item.code" hover-class="pressed">
             <image :src="'/static/' + item.code + '.png'" /><view>{{ item.label }}</view>

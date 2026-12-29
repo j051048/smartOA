@@ -25,6 +25,11 @@ function Test-CampusRequest([string]$Route, [string]$Body, [int]$Expected = 200)
 if ((Test-CampusRequest 'status').service -ne 'campus-office') { throw 'Unexpected API' }
 Test-CampusRequest 'auth/me' '' 401
 Test-CampusRequest 'workbench' '' 401
+Test-CampusRequest 'food' '' 401
+Test-CampusRequest 'food' '{}' 401
+Test-CampusRequest 'food/1' '' 401
+Test-CampusRequest 'food/1/actions' '{}' 401
+Test-CampusRequest 'food/publish' '{}' 401
 Test-CampusRequest 'material-previews' '{}' 401
 Test-CampusRequest 'material-previews/1/corrections' '{}' 401
 Test-CampusRequest 'material-previews/1/pages/1' '' 401
@@ -112,6 +117,9 @@ Test-CampusRequest 'budgets/ledger?year=2026' '' 403
 $options = Test-CampusRequest 'budgets/options' '' 200
 if ($options.unitId -lt 1) { throw 'Missing budget unit' }
 $desk = Test-CampusRequest 'workbench'
+$food = Test-CampusRequest 'food'
+if (!$food.halls.Count -or $food.today -ne $desk.today) { throw 'Missing food halls or unexpected service day' }
+if (@($desk.food | Where-Object { !$_.mine -and !$_.todo }).Count) { throw 'Unexpected food workbench scope' }
 $catalog = Test-CampusRequest 'venues'
 Test-CampusRequest 'venues' '{}' 403
 Test-CampusRequest 'venues/1' '{}' 403

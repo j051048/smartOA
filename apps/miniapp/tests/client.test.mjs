@@ -42,6 +42,33 @@ function client() {
   return { api, drafts: modules['./draft'], storage, transport, login }
 }
 
+test('食安公示、工单、反馈和办理沿用会话，不在切换账号后回显旧详情', async () => {
+  const { login, api, transport } = client()
+  await assert.rejects(api.getFoodBoard(), /登录/)
+  await assert.rejects(api.createFood({}), /登录/)
+  await assert.rejects(api.foodAction(4, {}), /登录/)
+  await login(1)
+  const calls = []
+  transport.handle = opts => {
+    assert.equal(opts.header.Authorization, 'Bearer test-1')
+    calls.push([opts.method, opts.url.split('/api/v1/')[1], opts.data])
+    opts.success({ statusCode: 200, data: { id: 4 } })
+  }
+  const input = { kind: 'feedback', hallId: 2, description: '取餐区照明故障', category: '设备设施', attachmentIds: [] }
+  const action = { version: 3, action: 'fix', note: '已更换灯管', attachmentIds: [123] }
+  await api.getFoodBoard()
+  await api.createFood(input)
+  await api.getFood(4)
+  await api.foodAction(4, action)
+  assert.deepEqual(calls, [['GET', 'food', undefined], ['POST', 'food', input], ['GET', 'food/4', undefined], ['POST', 'food/4/actions', action]])
+  let late
+  transport.handle = opts => { late = opts }
+  const waiting = api.getFood(4)
+  await login(2)
+  late.success({ statusCode: 200, data: { id: 4 } })
+  await assert.rejects(waiting, /切换/)
+})
+
 test('预审、标注原文、修正均需本人登录，旧会话迟到的响应不可回显', async () => {
   const { login, api, transport } = client()
   const data = { attachmentIds: [11], materialCodes: ['invoice'], amountCents: 1200 }

@@ -201,14 +201,7 @@ class RepairOrders {
                amount_cents,quote_version,basis) VALUES(1,?,?,?,?,?,?,?,?,?)
             """,id,version,action,a.id(),a.name(),note,flow.amount(),flow.quote(),basis);
         for(long file:uploads.stream().sorted().toList()) {
-            var key=db.queryForList("""
-                SELECT object_key FROM campus_upload WHERE school_id=1 AND id=? AND owner_id=?
-                AND media_type IN ('image/jpeg','image/png') FOR UPDATE
-                """,String.class,file,a.id()).stream().findFirst().orElseThrow(()->invalid("请选用本人新上传的现场照片"));
-            if(store.count("SELECT COUNT(*) FROM campus_attachment WHERE school_id=1 AND object_key=?",key)>0)
-                throw conflict("照片已用于报账");
-            if(store.count("SELECT COUNT(*) FROM campus_claim_draft_file WHERE upload_id=?",file)>0)
-                throw conflict("照片已保存在报账草稿，请另选现场照片");
+            SitePhotos.lock(store,a.id(),file);
             db.update("INSERT INTO campus_repair_file(school_id,repair_id,version_no,upload_id) VALUES(1,?,?,?)",id,version,file);
         }
         store.audit(a.id(),"repair_"+action,id);

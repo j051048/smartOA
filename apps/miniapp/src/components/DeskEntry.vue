@@ -2,7 +2,8 @@
 import { computed } from 'vue'
 import { formatCents } from '@/domain'
 import { statusText } from '@/office'
-import { openDetail, openRepair, openSchedule, openLeave, viewAnnouncement, viewMeeting, openBooking } from '@/routing'
+import { openDetail, openRepair, openSchedule, openLeave, viewAnnouncement, viewMeeting, openBooking, openFood } from '@/routing'
+import { foodStates } from '../../../shared/food'
 import { bookingStates } from '@/venues'
 import { attendanceLabel } from '@/meetings'
 import { receiptStatus } from '@/announcements'
@@ -13,6 +14,10 @@ import type { Entry } from '@/workbench'
 const props = defineProps<{ row: Entry }>()
 const content = computed(() => {
   const row = props.row
+  if (row.kind === 'food') return {
+    icon: 'he', label: (row.item.overdue ? '超时 · ' : '') + foodStates[row.item.state],
+    caption: row.item.hall + ' · ' + row.item.no,
+  }
   if (row.kind === 'booking') return {
     icon: 'calendar', label: bookingStates[row.item.state], caption: rangeLabel(row.item),
   }
@@ -41,6 +46,7 @@ const content = computed(() => {
 function open() {
   const row = props.row
   if (row.kind === 'schedule') openSchedule(row.item.date, row.item.id)
+  else if (row.kind === 'food') openFood(row.item.id)
   else if (row.kind === 'booking') openBooking(row.item.id)
   else if (row.kind === 'announcement') viewAnnouncement(row.item.id)
   else if (row.kind === 'meeting') viewMeeting(row.item.id)
@@ -58,8 +64,9 @@ function open() {
     :data-claim-id="row.kind === 'pending' || row.kind === 'rejected' || row.kind === 'mine' ? row.item.id : undefined"
     :data-leave-id="row.kind === 'leave' ? row.item.id : undefined"
     :data-repair-id="row.kind === 'repair' ? row.item.id : undefined"
+    :data-food-id="row.kind === 'food' ? row.item.id : undefined"
     :data-schedule-id="row.kind === 'schedule' ? row.item.id : undefined" hover-class="pressed" @tap="open">
-    <view class="symbol"><image :src="row.kind === 'repair' ? '/static/repair.png' : '/static/desk-' + content.icon + '.png'" /></view>
+    <view class="symbol"><image mode="aspectFit" :src="row.kind === 'repair' ? '/static/repair.png' : '/static/desk-' + content.icon + '.png'" /></view>
     <view class="info">
       <view v-if="row.kind === 'booking'" class="name">{{ row.item.mine ? '场馆预约' : row.item.applicant }} · {{ row.item.venueName }}</view>
       <view v-else class="name">{{ row.kind === 'leave' ? (row.item.mine ? '我的请假' : row.item.applicant) + ' · ' + row.item.kind : row.item.title }}</view>
@@ -84,6 +91,8 @@ function open() {
 .booking .symbol, .booking .badge { background: #ddf5f4; color: #16616b; }
 .booking.returned .badge { background: #fff0df; color: #98490d; }
 .repair .symbol, .repair .badge { color: #16616b; background: #ddf5f4; }
+.food .symbol, .food .badge { color: #2e6b42; background: #e8f7e2; }
+.food .symbol image { width: 60rpx; height: 60rpx; }
 .leave .symbol { background: #f0ecff; }
 .leave.returned .badge { background: #fff0df; color: #98490d; }
 .leave.approved .badge, .leave.closed .badge { background: var(--mist); color: var(--brand); }

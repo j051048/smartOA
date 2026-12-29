@@ -23,6 +23,7 @@ const error = ref('')
 const busy = ref(false)
 const teacher = ref(false)
 const food = ref(false)
+const canBook = ref(false)
 let sequence = 0
 
 const unified = computed(() => scope.value === 'todo' || scope.value === 'mine')
@@ -75,9 +76,10 @@ onShow(() => {
   if (!user) return
   teacher.value = user.roles.includes('teacher')
   food.value = foodAccess(user)
+  canBook.value = teacher.value || canReview(user)
   tabs.value = [{ scope: 'todo', label: '待办' }, ...availableScopes(user).map(t =>
     t.scope === 'mine' ? { ...t, label: '我的申请' } : t)]
-  if (!teacher.value && (canReview(user) || food.value)) tabs.value.splice(1, 0, { scope: 'mine', label: '我的申请' })
+  if (!teacher.value && (canBook.value || food.value)) tabs.value.splice(1, 0, { scope: 'mine', label: '我的申请' })
   const requested = consumeFilter()
   focus.value = requested === 'search'
   if (requested) {
@@ -128,7 +130,7 @@ onPullDownRefresh(async () => {
           <navigator v-if="teacher" class="link add" url="/pages/precheck/index">＋ 发起报账</navigator>
           <navigator v-if="teacher" class="link add" url="/pages/repair/index?new=1">＋ 发起报修</navigator>
           <navigator v-if="teacher" class="link add" url="/pages/leave/index?new=1">＋ 发起请假</navigator>
-          <navigator v-if="teacher || tabs.some(t => t.scope === 'pending')" class="link add" url="/pages/venues/index">＋ 场馆预约</navigator>
+          <navigator v-if="canBook" class="link add" url="/pages/venues/index">＋ 场馆预约</navigator>
           <navigator v-if="food" class="link add" url="/pages/food-create/index?kind=feedback">＋ 食安反馈</navigator>
         </view>
       </template>

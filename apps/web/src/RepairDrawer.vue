@@ -7,7 +7,8 @@ import { createReadGuard } from './scoped-read'
 import { localTime, notificationScope, permissions, type Claim, type Scope, type User } from './office'
 import { formatAmount, toCents } from './reimbursement'
 import { actionInput, actionLabel, actionNames, invalidPhotos, newFields, reasonRequired, repairLabel, stateNames,
-  type Action, type Provider, type Repair, type RepairFile } from './repairs'
+  type Action, type Provider, type Repair } from './repairs'
+import { useCasePhotos } from './case-photos'
 import RepairFiles from './RepairFiles.vue'
 import SentenceFill from './SentenceFill.vue'
 import { deliveryIssue, deliveryLabels } from '../../shared/repair-service'
@@ -21,8 +22,7 @@ const detail = shallowRef<Repair>()
 const selected = ref<Action | 'create'>()
 const fields = reactive(newFields())
 const providers = ref<Provider[]>([])
-const photos = shallowRef<File[]>([])
-const fileIds = new WeakMap<File, RepairFile>()
+const { photos, addPhotos, uploadPhotos } = useCasePhotos()
 const error = ref('')
 const loading = ref(false)
 const saving = ref(false)
@@ -109,27 +109,7 @@ async function start(action: Action) {
 }
 async function abandon() { if (await canLeave()) reset() }
 function choose(e: Event) {
-  const input = e.target as HTMLInputElement
-  const files = [...photos.value, ...Array.from(input.files ?? [])]
-  input.value = ''
-  error.value = invalidPhotos(files)
-  if (!error.value) photos.value = files
-}
-async function upload() {
-  const out: RepairFile[] = []
-  if (!needsPhotos.value) return out
-  for (const file of photos.value) {
-    progress.value = '正在上传 ' + (out.length + 1) + '/' + photos.value.length
-    let uploaded = fileIds.get(file)
-    if (!uploaded) {
-      const form = new FormData()
-      form.append('file', file)
-      uploaded = await request<RepairFile>('attachments', form)
-      fileIds.set(file, uploaded)
-    }
-    out.push(uploaded)
-  }
-  return out
+  error.value = addPhotos(e)
 }
 function issue() {
   if (selected.value === 'create' && (!fields.title.trim() || !fields.place.trim() || !fields.description.trim())) return '请填写报修事项、地点和故障描述。'
@@ -164,7 +144,7 @@ async function save() {
   if (error.value) return
   saving.value = true
   try {
-    const files = await upload()
+    const files = needsPhotos.value ? await uploadPhotos(text => { progress.value = text }) : []
     progress.value = '正在提交'
     const item = detail.value
     const payload = action === 'create' ? {

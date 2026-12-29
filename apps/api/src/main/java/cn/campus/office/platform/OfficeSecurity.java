@@ -47,7 +47,7 @@ class OfficeSecurity {
             .addFilterBefore(bearer,AnonymousAuthenticationFilter.class)
             .exceptionHandling(e->e
                 .authenticationEntryPoint((req,resp,ex)->{
-                    boolean business=req.getRequestURI().matches("/api/v1/(auth|admin|attachments|material-previews|claim-drafts|claims|notifications|messages|risk|budgets|reimbursements|workbench|schedules|repairs|leaves|announcements|meetings|venues|bookings)(/.*)?");
+                    boolean business=req.getRequestURI().matches("/api/v1/(auth|admin|attachments|material-previews|claim-drafts|claims|notifications|messages|risk|budgets|reimbursements|workbench|schedules|repairs|food|leaves|announcements|meetings|venues|bookings)(/.*)?");
                     error(resp,business?401:403,business?"请登录或重新登录":"无权访问");
                 })
                 .accessDeniedHandler((req,resp,ex)->error(resp,403,"无权访问")))
@@ -77,7 +77,7 @@ class OfficeSecurity {
                     "/api/v1/budgets","/api/v1/budgets/options","/api/v1/budgets/ledger",
                     "/api/v1/notifications","/api/v1/notifications/**","/api/v1/announcements","/api/v1/announcements/**",
                     "/api/v1/meetings","/api/v1/meetings/**","/api/v1/venues","/api/v1/venues/**",
-                    "/api/v1/bookings","/api/v1/bookings/**")
+                    "/api/v1/food","/api/v1/food/**","/api/v1/bookings","/api/v1/bookings/**")
                     .access((identity,ctx)->new AuthorizationDecision(officeUser(identity.get().getPrincipal())))
                 .anyRequest().denyAll())
             .build();
