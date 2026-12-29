@@ -18,6 +18,7 @@ input, select, textarea { font: inherit; color: inherit; }
 .login-intro p { color: #366761; font-size: 16px; }
 .login-form { display: flex; flex-direction: column; padding: 65px 13% 48px; justify-content: center; }
 .login-form h2 { font-size: 25px; margin-bottom: 9px; }
+.login-pwa-note { color: var(--muted); font-size: 13px; line-height: 1.65; margin: 0 0 2px; }
 .login-form label { font-weight: 600; margin: 22px 0 9px; }
 .login-form .el-input__wrapper, .login-form .el-button { min-height: 46px; }
 .login-form .el-input__inner { font: inherit; }
@@ -26,6 +27,13 @@ input, select, textarea { font: inherit; color: inherit; }
 .login-note { margin-top: 22px; display: flex; gap: 9px; color: var(--muted); font-size: 13px; }
 .login-note svg { margin-top: 3px; }
 .login-note code { color: #416972; }
+.install-app {
+  position: fixed; right: 20px; bottom: calc(20px + env(safe-area-inset-bottom, 0px)); z-index: 30;
+  display: inline-flex; align-items: center; gap: 7px; padding: 11px 16px; border-radius: 999px;
+  background: #104b58; color: #fff; box-shadow: 0 8px 24px #104b5833; font-size: 14px;
+}
+.install-app:hover { background: #0a3b46; }
+.install-app:focus-visible { outline: 3px solid #84ebd1; outline-offset: 3px; }
 .sidebar .account { display: block; margin: 16px 20px 20px; overflow-wrap: anywhere; }
 .account > div, .account button { display: flex; align-items: center; gap: 6px; }
 .account > div { justify-content: space-between; }

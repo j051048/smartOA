@@ -1,5 +1,7 @@
 import { defineConfig } from 'vite'
+import type { Plugin } from 'vite'
 import vue from '@vitejs/plugin-vue'
+import { createServiceWorker, PWA_PUBLIC_ASSETS, PWA_STATIC_REVISION } from './pwa/service-worker'
 
 const backend = {
   target: 'http://127.0.0.1:8080',
@@ -11,8 +13,50 @@ const proxy = {
   '/api': backend,
 }
 
+// FNV-1a，仅用于根据构建产物计算可复现的缓存版本，不作为安全摘要。
+function fnv1a(hash: number, value: string): number {
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index)
+    hash = Math.imul(hash, 16777619)
+  }
+  return hash >>> 0
+}
+
+function pwaServiceWorker(): Plugin {
+  return {
+    name: 'campus-pwa-service-worker',
+    apply: 'build',
+    generateBundle(_options, bundle) {
+      const files = Object.values(bundle)
+        .filter((item) => !item.fileName.endsWith('.map') && item.fileName !== 'sw.js')
+        .map((item) => ({
+          name: item.fileName,
+          content: item.type === 'chunk' ? item.code : (typeof item.source === 'string' ? item.source : Array.from(item.source).join(',')),
+        }))
+        .sort((left, right) => left.name.localeCompare(right.name))
+      let hash = fnv1a(2166136261, PWA_STATIC_REVISION)
+      for (const file of files) {
+        hash = fnv1a(hash, file.name)
+        hash = fnv1a(hash, file.content)
+      }
+      const version = `${PWA_STATIC_REVISION}-${hash.toString(36)}`
+      const precache = [
+        '/',
+        '/index.html',
+        ...files.map((file) => `/${file.name}`),
+        ...PWA_PUBLIC_ASSETS,
+      ]
+      this.emitFile({
+        type: 'asset',
+        fileName: 'sw.js',
+        source: createServiceWorker({ version, precache }),
+      })
+    },
+  }
+}
+
 export default defineConfig({
-  plugins: [vue()],
+  plugins: [vue(), pwaServiceWorker()],
   // Keep the entry and lazy chunks on the same drive when the desktop is a Windows junction.
   resolve: { preserveSymlinks: true },
   optimizeDeps: { include: ['qrcode-generator'] },

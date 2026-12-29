@@ -8,5 +8,7 @@ import 'element-plus/es/components/message-box/style/css'
 import './style.css'
 import './office.css'
 import App from './App.vue'
+import { registerPwa } from './pwa'
 
 createApp(App).mount('#app')
+void registerPwa({ enabled: import.meta.env.PROD })

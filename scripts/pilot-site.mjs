@@ -6,7 +6,8 @@ import {once} from 'node:events'
 
 const types={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8',
   '.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.svg':'image/svg+xml','.ico':'image/x-icon',
-  '.webp':'image/webp','.woff':'font/woff','.woff2':'font/woff2','.ttf':'font/ttf','.json':'application/json'}
+  '.webp':'image/webp','.woff':'font/woff','.woff2':'font/woff2','.ttf':'font/ttf','.json':'application/json',
+  '.webmanifest':'application/manifest+json; charset=utf-8'}
 const ip='127.0.0.1'
 const fail=(res,status)=>{if(!res.headersSent)res.writeHead(status);res.end()}
 function api(req,res) {

@@ -3,6 +3,7 @@ import { onMounted, onUnmounted, ref } from 'vue'
 import { ElButton, ElDrawer, ElInput, ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowRight, KeyRound, LockKeyhole, UserRound } from '@lucide/vue'
 import Workspace from './Workspace.vue'
+import InstallApp from './InstallApp.vue'
 import { errorText, hasSession, request, setToken } from './api'
 import { passwordHint, validPassword, type User } from './office'
 
@@ -111,6 +112,7 @@ async function changePassword() {
       </section>
       <form class="login-form" @submit.prevent="login">
         <h2>账号登录</h2>
+        <p class="login-pwa-note">无需安装微信，浏览器可直接用校园账号（职工账号）和密码登录，也可安装到桌面使用。</p>
         <label for="username">职工账号</label>
         <ElInput id="username" v-model="username" name="username" autocomplete="username" maxlength="32"
           placeholder="请输入账号" size="large" :prefix-icon="UserRound" />
@@ -138,4 +140,5 @@ async function changePassword() {
       </form>
     </ElDrawer>
   </template>
+  <InstallApp />
 </template>
