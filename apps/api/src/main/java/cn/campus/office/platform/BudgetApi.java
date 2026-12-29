@@ -30,6 +30,7 @@ class BudgetApi {
     public Overview publish(@AuthenticationPrincipal Ticket ticket,@RequestBody Map<String,Object> body) {
         var user=store.writing(ticket.token(),true);
         require(user,"finance");
+        SchoolModules.current(store).require("budgets");
         return budgets.publish(user,Plan.parse(body,currentYear()));
     }
     @GetMapping("/options")

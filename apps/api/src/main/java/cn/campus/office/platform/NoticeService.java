@@ -101,7 +101,7 @@ class NoticeService {
             FROM campus_notification n JOIN campus_claim_revision c ON c.school_id=n.school_id AND c.id=n.revision_id
             LEFT JOIN campus_budget_entry b ON b.school_id=n.school_id AND b.revision_id=n.revision_id AND b.phase=1
             """+FILTER+" ORDER BY n.created_at DESC,n.id DESC",scope(actor),(rs,i)->rs.getBoolean(12)
-            ? new Notice(rs.getLong(1),rs.getLong(2),rs.getString(3),"财务复核跟进","二审后有新的识别结果，请在 Web 端核对并记录处理措施。",
+            ? new Notice(rs.getLong(1),rs.getLong(2),rs.getString(3),"财务复核跟进","二审后有新的识别结果，请在报账详情核对并记录处理措施。",
                 "pending",rs.getTimestamp(6).toInstant().toString(),rs.getObject(7)!=null)
             :message(rs.getLong(1),rs.getLong(2),rs.getString(3),rs.getInt(10),
             rs.getString(4),rs.getInt(5),rs.getTimestamp(6).toInstant().toString(),rs.getObject(7)!=null,

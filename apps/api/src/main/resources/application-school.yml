@@ -1,0 +1,29 @@
+# One school per database. DDL and first-school initialization are separate, explicit operations.
+spring:
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.data.redis.autoconfigure.DataRedisAutoConfiguration
+      - org.springframework.boot.data.redis.autoconfigure.DataRedisRepositoriesAutoConfiguration
+      - org.springframework.boot.security.autoconfigure.UserDetailsServiceAutoConfiguration
+  datasource:
+    url: jdbc:mysql://127.0.0.1:${CAMPUS_SCHOOL_DB_PORT}/campus_${CAMPUS_SCHOOL_CODE}?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&connectTimeout=5000&sslMode=REQUIRED
+    username: ${CAMPUS_SCHOOL_DB_USER}
+    password: ${CAMPUS_SCHOOL_DB_PASSWORD}
+    hikari:
+      connection-timeout: 6000
+      maximum-pool-size: 8
+      transaction-isolation: TRANSACTION_READ_COMMITTED
+  sql:
+    init:
+      mode: never
+  task:
+    scheduling:
+      pool:
+        size: 7
+  servlet:
+    multipart:
+      max-file-size: 5MB
+      max-request-size: 6MB
+  jackson:
+    deserialization:
+      fail-on-unknown-properties: true

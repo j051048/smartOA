@@ -16,10 +16,10 @@ const results = (sections, query = '') => keys(searchServices(sections, query).f
 
 test('教师快捷服务两行八项，扫描直达发票，兼岗仍能从全部应用找到审批', () => {
   const { favorites, sections } = catalog('teacher')
-  assert.deepEqual(keys(favorites), ['submit', 'scan', 'leaves', 'repairs', 'venues', 'announcements', 'meetings', 'food'])
+  assert.deepEqual(keys(favorites), ['submit', 'leaves', 'repairs', 'venues', 'announcements', 'meetings', 'food', 'applications'])
   assert.deepEqual(results(sections, '草稿箱'), ['drafts'])
   assert.deepEqual(results(sections, '食安'), ['food'])
-  assert.equal(favorites[1].target.url, '/pages/precheck/index?scan=invoice')
+  assert.equal(sections.flatMap(g=>g.entries).find(e=>e.key==='scan').target.url, '/pages/precheck/index?scan=invoice')
   assert.deepEqual(results(sections, ' oCr '), ['scan'])
   assert.deepEqual(results(sections, '补正'), ['returns'])
   assert.deepEqual(results(sections, '填单'), ['submit'])

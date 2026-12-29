@@ -1,10 +1,13 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { ElButton, ElDrawer, ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowLeft, ArrowRight, Check, CheckCheck, Download, FileSpreadsheet, Inbox, Paperclip, RefreshCw, Search, Undo2 } from '@lucide/vue'
 import { ApiError, downloadArchive, downloadAttachment, errorText, exportLimit, request } from './api'
 import { approvalPath, categories, formatAmount } from './reimbursement'
 import { fundingStates } from './budgets'
+import ArchiveDocuments from './ArchiveDocuments.vue'
+import ApprovalBrief from './ApprovalBrief.vue'
+import { phrases, lateNotice, type Light } from '../../shared/approval-brief'
 import FinanceReview from './FinanceReview.vue'
 import FinanceClearance from './FinanceClearance.vue'
 import RepairFiles from './RepairFiles.vue'
@@ -47,7 +50,52 @@ const contracts = ref<InstanceType<typeof ContractReview>>()
 const finance = ref<InstanceType<typeof FinanceReview>>()
 const joint = ref<InstanceType<typeof JointReview>>()
 const clearance = ref<InstanceType<typeof FinanceClearance>>()
-function refreshReviews() { joint.value?.reload(); void clearance.value?.reload() }
+const brief = ref<InstanceType<typeof ApprovalBrief>>()
+const lights = ref<Light[]>([])
+const allowNext = ref(false)
+const lateBlock = ref(false)
+const expanded = reactive<Record<string,boolean>>({})
+const stack = ref<HTMLElement>()
+function refreshReviews() { joint.value?.reload(); void clearance.value?.reload(); void brief.value?.reload() }
+function panel(key:string) { return lights.value.find(row => row.key === key) }
+function panelOrder(key:string) {
+  const pos = lights.value.findIndex(row => row.key === key)
+  return pos < 0 ? 5 : pos
+}
+function folded(key:string) {
+  return mayReview(props.user) && panel(key)?.tone === 'green' && !expanded[key]
+}
+function updateLights(next: Light[], quick: boolean, late?:boolean) {
+  if (late !== undefined) lateBlock.value = late && (detail.value?.stage ?? 0) >= 3
+  // Do not hide a just-saved note, an open editor or the current evidence while the reviewer reads it.
+  for (const row of next) {
+    const prior = panel(row.key)
+    if (prior && prior.tone !== 'green' && row.tone === 'green') expanded[row.key] = true
+  }
+  allowNext.value = quick
+  lights.value = next
+  if (next.some(l => l.key === 'joint' && l.tone === 'red')) joint.value?.expand()
+}
+async function jump(key:Light['key']) {
+  expanded[key] = true
+  await nextTick()
+  if (key === 'joint') joint.value?.expand()
+  if (key === 'clearance') clearance.value?.jump()
+  stack.value?.querySelector('[data-panel="' + key + '"]')?.scrollIntoView({ block:'start',behavior:'smooth' })
+}
+watch(() => detail.value?.id, () => {
+  lights.value = []
+  lateBlock.value = allowNext.value = false
+  for (const key of Object.keys(expanded)) delete expanded[key]
+})
+function usePhrase(text:string) {
+  if (saving.value) return
+  if (opinion.value.trim().split('\n').includes(text)) return
+  const next = opinion.value.trim() ? opinion.value.trim() + '\n' + text : text
+  if (next.length > 500) { opinionError.value = '审批意见最多 500 字。'; return }
+  opinion.value = next
+  opinionError.value = ''
+}
 const hasContracts = computed(() => permissions(props.user).business
   && detail.value?.attachments.some(file => file.code === 'contract'))
 const financialStage = computed(() => !!detail.value && detail.value.stage === 2
@@ -123,9 +171,12 @@ function mayDecide(item: Claim) {
   return props.scope === 'pending' && item.state === 'in_review' && item.canDecide
     && item.submitterId !== props.user.id
 }
-async function decide(decision: Decision) {
+const canNext = computed(() => !!detail.value && mayDecide(detail.value) && detail.value.stage >= 3
+  && allowNext.value && !lateBlock.value
+  && !detail.value.budget?.warning && matches.value.some(c => c.id !== detail.value?.id))
+async function decide(decision: Decision, next = false) {
   const current = detail.value
-  if (!current || !mayDecide(current) || busy.value || (decision === 'approved' && needsReview.value)) return
+  if (!current || !mayDecide(current) || busy.value || (decision === 'approved' && (lateBlock.value || needsReview.value || clearance.value?.blocked))) return
   const body = decisionBody(current.stage, decision, opinion.value)
   if (!body) {
     opinionError.value = '退回时请填写原因，审批意见最多 500 字。'
@@ -143,7 +194,7 @@ async function decide(decision: Decision) {
     '确认' + action + '此单？',
     { confirmButtonText: '确认' + action, cancelButtonText: '取消', type: agree ? 'info' : 'warning' },
   ).catch(() => false)
-  if (!ok || current !== detail.value || !open.value || busy.value || (agree && needsReview.value)) return
+  if (!ok || current !== detail.value || !open.value || busy.value || (agree && (lateBlock.value || needsReview.value || clearance.value?.blocked || (next && !canNext.value)))) return
   saving.value = true
   opinionError.value = ''
   try {
@@ -153,6 +204,8 @@ async function decide(decision: Decision) {
     open.value = false
     emit('decided')
     await refresh()
+    const following = next && matches.value.find(c => c.id !== current.id && mayDecide(c))
+    if (following && !open.value) await show(following)
   } catch (err) {
     // 网络中断时不重复提交。重新读取服务端状态供用户核对。
     if (err instanceof ApiError && (err.status === 409 || err.status === 403 || err.disconnected)) {
@@ -244,6 +297,9 @@ async function decide(decision: Decision) {
         <p>{{ detail.claimNo }} · 第 {{ detail.revision }} 版 · {{ categories[detail.category] }}</p>
         <strong>¥ {{ formatAmount(detail.amountCents) }}</strong>
       </div>
+      <ArchiveDocuments v-if="open && detail.state==='archived' && detail.archiveNo" :key="'doc-'+detail.id" :claim="detail" :finance="mayReview(user)" />
+      <ApprovalBrief v-if="open" :key="'brief-'+user.id+'-'+detail.id" ref="brief" :claim="detail"
+        :finance="mayReview(user)" :contract="!!hasContracts" @jump="jump" @update="updateLights" />
       <p>{{ detail.unitName }}　{{ detail.submitterName }}　{{ localTime(detail.createdAt) }} 提交</p>
       <p v-if="detail.archivedAt">归档编号　{{ detail.archiveNo }}　{{ localTime(detail.archivedAt) }}</p>
       <Resubmissions v-if="open && detail.revision > 1" :key="'changes-' + user.id + '-' + detail.id" :claim-id="detail.id" />
@@ -266,16 +322,46 @@ async function decide(decision: Decision) {
           {{ fundingStates[detail.budget.state] }}后项目可用余额 ¥ {{ formatAmount(detail.budget.availableAfterCents) }}</p>
         <p v-if="detail.budget.warning" class="warn">提交时预算使用率已达预警线。</p>
       </section>
-      <JointReview v-if="open && mayReview(user)" ref="joint" :key="'joint/' + user.id + '/' + detail.id + '/' + detail.revision"
+      <div ref="stack" class="review-stack">
+      <div v-if="open && mayReview(user)" class="review-panel" data-panel="joint" :style="{order:panelOrder('joint')}">
+        <button v-if="mayReview(user) && panel('joint')?.tone === 'green'" class="checked-panel" :aria-expanded="!folded('joint')" @click="expanded.joint = folded('joint')">
+          联合审核 · {{ panel('joint')?.text }} <span>{{ folded('joint') ? '展开' : '收起' }}</span>
+        </button>
+        <div v-show="!folded('joint')">
+      <JointReview ref="joint" :key="'joint/' + user.id + '/' + detail.id + '/' + detail.revision"
         :claim="detail" :assigned="financialStage" :saving="saving || !!contracts?.submitting || !!finance?.submitting" :editing="!!finance?.editing" />
-      <ContractReview v-if="open && hasContracts" ref="contracts" :key="'contract/' + user.id + '/' + detail.id + '/' + detail.revision"
+        </div>
+      </div>
+      <div v-if="open && hasContracts" class="review-panel" data-panel="contract" :style="{order:panelOrder('contract')}">
+        <button v-if="mayReview(user) && panel('contract')?.tone === 'green'" class="checked-panel" :aria-expanded="!folded('contract')" @click="expanded.contract = folded('contract')">
+          合同复核 · {{ panel('contract')?.text }} <span>{{ folded('contract') ? '展开' : '收起' }}</span>
+        </button>
+        <div v-show="!folded('contract')">
+      <ContractReview ref="contracts" :key="'contract/' + user.id + '/' + detail.id + '/' + detail.revision"
         :claim="detail" :finance="mayReview(user)" :assigned="financialStage" :saving="saving || !!joint?.submitting" @changed="refreshReviews"
         :downloading="downloading" @download="download" />
-      <FinanceReview v-if="open && mayReview(user)" ref="finance" :assigned="financialStage" :saving="saving || !!joint?.submitting" @changed="refreshReviews"
+        </div>
+      </div>
+      <div v-if="open && mayReview(user)" class="review-panel" data-panel="voucher" :style="{order:panelOrder('voucher')}">
+        <button v-if="mayReview(user) && panel('voucher')?.tone === 'green'" class="checked-panel" :aria-expanded="!folded('voucher')" @click="expanded.voucher = folded('voucher')">
+          票据与签收核验 · {{ panel('voucher')?.text }} <span>{{ folded('voucher') ? '展开' : '收起' }}</span>
+        </button>
+        <div v-show="!folded('voucher')">
+      <FinanceReview ref="finance" :assigned="financialStage" :saving="saving || !!joint?.submitting" @changed="refreshReviews"
         :key="user.id + '/' + detail.id + '/' + detail.revision"
         :claim="detail" :downloading="downloading" :contract-download="contracts?.canOpen" @download="download" />
-      <FinanceClearance v-if="open && mayReview(user)" ref="clearance" :key="'checks/' + user.id + '/' + detail.id"
-        :claim="detail" :saving="!!busy || !!finance?.editing" @download="download" />
+        </div>
+      </div>
+      <div v-if="open && mayReview(user)" class="review-panel" data-panel="clearance" :style="{order:panelOrder('clearance')}">
+        <button v-if="mayReview(user) && panel('clearance')?.tone === 'green'" class="checked-panel" :aria-expanded="!folded('clearance')" @click="expanded.clearance = folded('clearance')">
+          财务处置 · {{ panel('clearance')?.text }} <span>{{ folded('clearance') ? '展开' : '收起' }}</span>
+        </button>
+        <div v-show="!folded('clearance')">
+      <FinanceClearance ref="clearance" :key="'checks/' + user.id + '/' + detail.id"
+        :claim="detail" :saving="!!busy || !!finance?.editing" @download="download" @changed="expanded.clearance = true; brief?.reload()" />
+        </div>
+      </div>
+      </div>
       <h3>费用说明</h3>
       <p class="multiline">{{ detail.description }}</p>
       <h3>报账凭证（{{ detail.attachments.length }}）</h3>
@@ -300,10 +386,12 @@ async function decide(decision: Decision) {
       </ol>
       <div v-if="mayDecide(detail)" class="decision">
         <label for="opinion">审批意见</label>
+        <div class="approval-phrases"><button v-for="text in phrases" :key="text" :disabled="busy" @click="usePhrase(text)">{{ text }}</button></div>
         <textarea id="opinion" v-model="opinion" rows="3" maxlength="500" :disabled="saving"
           placeholder="退回时请说明原因，最多 500 字" @input="opinionError = ''"></textarea>
         <p v-if="opinionError" class="error" role="alert">{{ opinionError }}</p>
         <p v-if="detail.stage === 4" class="warn">校领导终审同意后将自动归档。</p>
+        <p v-if="lateBlock" class="warn">{{ lateNotice }}</p>
         <p v-if="needsReview" class="warn" id="contract-required">
           请完成本版所有合同复核后再同意。材料不足时可填写原因退回。
           <button class="action-link" @click="contracts?.jump()">前往合同复核</button>
@@ -313,12 +401,23 @@ async function decide(decision: Decision) {
           <button class="action-link" @click="clearance?.jump()">前往财务处置</button>
         </p>
         <div class="actions">
-          <ElButton id="approve" type="primary" :disabled="busy || needsReview || clearance?.blocked" @click="decide('approved')">
+          <ElButton id="approve" type="primary" :disabled="busy || lateBlock || needsReview || clearance?.blocked" @click="decide('approved')">
             <CheckCheck v-if="detail.stage === 4" :size="17" /><Check v-else :size="17" />同意
           </ElButton>
+          <ElButton v-if="canNext" id="approve-next" :disabled="busy" @click="decide('approved',true)">同意并打开下一笔</ElButton>
           <ElButton id="reject" :disabled="busy" @click="decide('rejected')"><Undo2 :size="17" />退回</ElButton>
         </div>
       </div>
     </div>
   </ElDrawer>
 </template>
+
+<style scoped>
+.review-stack { display:flex; flex-direction:column; }
+.review-panel { min-width:0; scroll-margin-top:15px; }
+.checked-panel { margin:12px 0 0; padding:12px 16px; width:100%; background:#eaf6f1; color:#086b59; border-radius:7px; text-align:left; }
+.checked-panel span { float:right; }
+.approval-phrases { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; }
+.approval-phrases button { background:#eef6f5; color:#006357; border-radius:6px; padding:8px 12px; font-size:13px; }
+.approval-phrases button:hover { background:#d6efea; }
+</style>

@@ -44,7 +44,7 @@ export function kind(item: PreviewItem) {
 }
 
 // 票据与合同共用标注组件。仅使用原始证据坐标，修正后的字段不能被当作 OCR 原文。
-export function original(item: PreviewItem, policy?: Pick<PreviewReport, 'thresholdBasis' | 'thresholdCents'>): ContractDocument {
+export function original(item: Pick<PreviewItem, 'id' | 'name' | 'pages' | 'contract' | 'voucher'>, policy?: Pick<PreviewReport, 'thresholdBasis' | 'thresholdCents'>): ContractDocument {
   const findings: Finding[] = []
   function mark(title: string, evidence: Evidence, warning = false) {
     findings.push({

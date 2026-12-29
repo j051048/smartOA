@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, onScopeDispose, ref } from 'vue'
 import { ElButton, ElDrawer, ElMessage, ElMessageBox } from 'element-plus'
 import { ScanLine } from '@lucide/vue'
 import { ApiError, errorText, request } from './api'
+import { contractBanner, voucherBanner, lineAlert } from '../../shared/approval-brief'
 import AnnotatedPage, { type Mark } from './AnnotatedPage.vue'
 import PreviewHistory from './PreviewHistory.vue'
 import { levels } from './contract-review'
@@ -16,6 +17,9 @@ const emit = defineEmits<{ dismiss: [reload: boolean] }>()
 const { item, report } = props
 const model = previewLayout(item, report, props.amount)
 const contract = item.contract
+const banner = contract ? contractBanner(contract.findings) : item.voucher ? {
+  text:voucherBanner(item.voucher.lines,report), tone:item.voucher.lines.some(l => lineAlert(l,report)) ? 'high' : 'manual',
+} : undefined
 const groups = model ? [model.header, ...model.lines] : []
 const values = ref(Object.fromEntries((model?.items ?? []).map(f => [f.key, f.value])))
 const reason = ref('')
@@ -96,7 +100,7 @@ async function save() {
       </div>
       <div class="pair">
         <AnnotatedPage ref="viewer" :preview-task="item.taskId" :file-id="item.id" :pages="item.pages"
-          :items="marks" :active="active" :voucher="!contract" @select="select" />
+          :banner="banner" :items="marks" :active="active" :voucher="!contract" @select="select" />
         <section ref="list" class="values">
           <p v-if="source" class="note">扫描填单依据 · {{ source.page ? '第 ' + source.page + ' 页' : '请核对原件' }}
             <br />{{ source.text }}</p>

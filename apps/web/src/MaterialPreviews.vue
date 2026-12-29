@@ -45,7 +45,7 @@ function dismiss(reload: boolean) {
   }
 }
 watch(() => JSON.stringify(input.value), () => { opened.value = undefined }, { flush: 'sync' })
-defineExpose({ canLeave: () => detail.value?.canLeave() ?? true, alertCount, running })
+defineExpose({ canLeave: () => detail.value?.canLeave() ?? true, alertCount, running, report, opened })
 </script>
 
 <template>
@@ -59,9 +59,9 @@ defineExpose({ canLeave: () => detail.value?.canLeave() ?? true, alertCount, run
         <RefreshCw :size="14" />刷新预审</button>
     </div>
     <p v-if="error" role="alert" class="error">{{ error }} 可刷新预审或继续填写，提交后仍由财务核对。</p>
-    <p v-else-if="!report || running" role="status">正在核对材料，完成后自动更新。可继续填写或保存草稿。</p>
+    <p v-else-if="!report || running" role="status">正在核对材料，完成后自动更新。可继续填写。</p>
     <template v-if="report">
-      <p class="muted">材料规则 V{{ report.ruleVersion }} · 风控 V{{ report.riskVersion }} · {{ basisLabel(report.thresholdBasis) }}达到 {{ amountText(report.thresholdCents) }} 提醒</p>
+      <p class="muted">{{ basisLabel(report.thresholdBasis) }}达到 {{ amountText(report.thresholdCents) }} 提醒</p>
       <div v-if="totals.slice(1).some(t => t.value != null)" class="totals">
         <div v-for="{label, value} in totals" :key="label">
           <small>{{ label }}</small>

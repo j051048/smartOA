@@ -3,8 +3,11 @@ import { ref } from 'vue'
 import { onHide, onShow } from '@dcloudio/uni-app'
 import { errorText, getMe, requireUser } from '@/api'
 import { roleNames, type User } from '@/office'
+import { getModules } from '@/school-modules'
+import { preset } from '../../../../shared/school-modules'
 import DeskServices from '@/components/DeskServices.vue'
 
+const modules=ref(preset(0,false))
 const user = ref<User>()
 const search = ref('')
 const error = ref('')
@@ -16,7 +19,8 @@ async function refresh() {
   user.value = undefined
   error.value = ''
   try {
-    const me = await getMe()
+    const [me,config] = await Promise.all([getMe(),getModules()])
+    if(id===sequence) modules.value=config
     if (id === sequence) user.value = me
   } catch (e) {
     if (id === sequence) error.value = errorText(e)
@@ -37,7 +41,7 @@ onHide(() => { sequence++ })
       <view class="identity">
         {{ user.unitName }}<text v-for="role in user.roles" :key="role"> · {{ roleNames[role] || role }}</text>
       </view>
-      <DeskServices :user="user" :query="search" all />
+      <DeskServices :user="user" :modules="modules" :query="search" all />
     </template>
     <view v-else-if="error" class="card error">{{ error }}<button class="link" @tap="refresh">重新加载</button></view>
     <view v-else class="empty hint">正在加载应用…</view>

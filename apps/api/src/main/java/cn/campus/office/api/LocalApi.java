@@ -18,12 +18,15 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @RequestMapping("/api/v1")
 class LocalApi {
+    private final String mode;
     private final ReceiptPreview preview;
     private final RiskPolicies risk;
     private final MaterialCatalog materials;
     private final ApplicationAvailability availability;
 
-    LocalApi(ReceiptPreview preview, MaterialCatalog materials, ApplicationAvailability availability,RiskPolicies risk) {
+    LocalApi(ReceiptPreview preview, MaterialCatalog materials, ApplicationAvailability availability,RiskPolicies risk,
+             org.springframework.core.env.Environment env) {
+        this.mode = env.matchesProfiles("school") ? "school" : "local";
         this.risk = risk;
         this.preview = preview;
         this.materials = materials;
@@ -33,8 +36,8 @@ class LocalApi {
     @GetMapping("/status")
     ResponseEntity<?> status() {
         if (availability.getReadinessState() != ReadinessState.ACCEPTING_TRAFFIC)
-            return ResponseEntity.status(503).body(Map.of("message","正在准备本地试点库"));
-        return ResponseEntity.ok(Map.of("status", "ok", "service", "campus-office", "mode", "local", "rulesReady", materials.ready()));
+            return ResponseEntity.status(503).body(Map.of("message","正在准备校园服务"));
+        return ResponseEntity.ok(Map.of("status", "ok", "service", "campus-office", "mode", mode, "rulesReady", materials.ready()));
     }
 
     @PostMapping(path="/reimbursements/precheck", consumes=MediaType.APPLICATION_JSON_VALUE)

@@ -128,6 +128,27 @@ export async function verifyFormal({api,raw,ready,key,sampleBudget,port,tokens,d
  const next=await api.submitClaimDraft(d.id,{version:d.version})
  assert.equal(next.revision,2)
  assert.equal(next.claimNo,firstClaim.claimNo)
+ const briefRoute='claims/'+next.id+'/brief'
+ const receiptPage=briefRoute+'/receipts/'+newId+'/pages/1'
+ const head=await raw('head',briefRoute)
+ cases.push(['ApprovalBrief',head])
+ assert.ok(head.receiptPages.length===1 && head.receiptPages[0].id===newId && head.receiptPages[0].lines.length)
+ assert.ok(head.thresholdBasis==='unit_price' && head.pendingChecks>0 && head.pendingReceipts===1 && head.formal)
+ assert.ok(!/(token|history|opinion|seller|sourceToken|buyer|evidence|reviewer)"/i.test(JSON.stringify(head)))
+ assert.ok((await raw('head',receiptPage)).length>100)
+ if(process.argv.includes('--ui')){
+  execFileSync(process.execPath,['scripts/formal-clearance-ui.cjs'],{input:JSON.stringify({port,id:next.id,claimNo:next.claimNo,
+   token:tokens.head,readOnly:true}),stdio:['pipe','inherit','inherit'],windowsHide:true})
+ }
+ if(process.argv.includes('--phone')){
+  execFileSync(process.execPath,['scripts/phone-finance-ui.cjs'],{input:JSON.stringify({port,id:next.id,
+   receiptId:newId,token:tokens.head,head:true}),stdio:['pipe','inherit','inherit'],windowsHide:true})
+ }
+ await raw('head',briefRoute+'/receipts/'+invoice+'/pages/1',undefined,403)
+ await raw('teacher',receiptPage,undefined,403)
+ await raw('other',briefRoute,undefined,403)
+ await raw('principal',briefRoute,undefined,403)
+ assert.equal((await raw('teacher',briefRoute)).receiptPages.length,0)
  await end(next.id,1)
  const snapshot=await raw('finance','claims/'+next.id+'/material-previews')
  assert.ok(snapshot.items.length===2 && snapshot.items.every(t=>t.reused && t.id!==old))
@@ -142,7 +163,10 @@ export async function verifyFormal({api,raw,ready,key,sampleBudget,port,tokens,d
  assert.ok(again.items.some(d=>d.key==='receipt-'+newId))
  cases.push(['ClearanceReport',again])
  await end(next.id,2,'approved',409)
- if(process.argv.includes('--ui')){
+ if(process.argv.includes('--phone')){
+  execFileSync(process.execPath,['scripts/phone-finance-ui.cjs'],{input:JSON.stringify({port,id:next.id,token:tokens.finance,
+   receiptId:newId,approve:true}),stdio:['pipe','inherit','inherit'],windowsHide:true})
+ }else if(process.argv.includes('--ui')){
   execFileSync(process.execPath,['scripts/formal-clearance-ui.cjs'],{input:JSON.stringify({port,dir,id:next.id,claimNo:next.claimNo,token:tokens.finance}),
     stdio:['pipe','inherit','inherit'],windowsHide:true})
  }else{
@@ -154,7 +178,16 @@ export async function verifyFormal({api,raw,ready,key,sampleBudget,port,tokens,d
  assert.ok(after.history.some(h=>h.item.key==='receipt-'+newId))
  cases.push(['ClearanceReport',after])
  await post(next.id,again.items[0],403)
+ const third=await raw('leader',briefRoute)
+ assert.equal(third.receiptPages.length,0)
+ assert.equal(third.pendingChecks,0)
+ assert.equal(third.pendingReceipts,0)
+ await raw('leader',receiptPage,undefined,403)
  await end(next.id,3)
+ const fourth=await raw('principal',briefRoute)
+ assert.equal(fourth.receiptPages.length,1)
+ assert.ok((await raw('principal',receiptPage)).length>100)
+ console.log('PASS scoped brief, threshold basis, protected receipt pages, reviewer-only details withheld')
  const archived=await end(next.id,4)
  assert.ok(archived.state==='archived' && archived.budget.state==='spent')
  await end(next.id,4,'approved',409)
@@ -185,6 +218,9 @@ export async function verifyFormal({api,raw,ready,key,sampleBudget,port,tokens,d
   const damaged=separate.find(i=>i.attachmentId===unreadable)
   assert.ok(damaged.messages.some(m=>m.includes('人工核对')))
   await post(multi.id,separate.find(i=>i!==damaged))
+  const partial=await raw('finance','claims/'+multi.id+'/brief')
+  assert.equal(partial.pendingReceipts,1)
+  assert.equal(partial.incompleteReceipts,1)
   await end(multi.id,2,'approved',409)
   await post(multi.id,damaged,200,'manual','无法识读，须向经办人索取完整清晰原件。')
   assert.equal((await check(multi.id)).history.length,2)
@@ -199,6 +235,10 @@ export async function verifyFormal({api,raw,ready,key,sampleBudget,port,tokens,d
   const more=await settled(late.id)
   assert.ok(more.late && more.items.some(i=>i.key==='followup'))
   await end(late.id,3,'approved',409)
+  assert.ok((await raw('leader','claims/'+late.id+'/brief')).late)
+  for(const file of ['formal-clearance-ui.cjs','phone-finance-ui.cjs'])
+    execFileSync(process.execPath,['scripts/'+file],{input:JSON.stringify({port,id:late.id,claimNo:late.claimNo,
+      token:tokens.leader,late:true,readOnly:true}),stdio:['pipe','inherit','inherit'],windowsHide:true})
   let found=false
   for(let i=0;i<14;i++){
     const notices=await raw('finance','notifications')
@@ -209,6 +249,7 @@ export async function verifyFormal({api,raw,ready,key,sampleBudget,port,tokens,d
   await review(late.id,true)
   const final=await check(late.id)
   assert.ok(!final.late && final.history.some(e=>e.decision==='followed'))
+  assert.equal((await raw('leader','claims/'+late.id+'/brief')).late,false)
   await end(late.id,3)
   await end(late.id,4)
   console.log('PASS late recognition, original approval retained, finance reminder, follow-up and release')

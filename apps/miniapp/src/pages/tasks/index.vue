@@ -5,6 +5,7 @@ import { errorText, getWorkbench, listClaims, requireUser } from '@/api'
 import { categoryLabels, formatCents } from '@/domain'
 import { availableScopes, canReview, localTime, statusText, type Claim, type Scope } from '@/office'
 import { consumeFilter, openDetail, openSchedule } from '@/routing'
+import { getModules } from '@/school-modules'
 import { foodAccess } from '@/desk-services'
 import { chinaDay, matches, mine, tasks, type Entry } from '@/workbench'
 import { isInProgress } from '../../../../shared/desk-progress'
@@ -23,6 +24,7 @@ const error = ref('')
 const busy = ref(false)
 const teacher = ref(false)
 const food = ref(false)
+const allowFeedback = ref(false)
 const canBook = ref(false)
 let sequence = 0
 
@@ -55,7 +57,8 @@ async function refresh() {
   entries.value = []
   try {
     if (scope.value === 'todo' || scope.value === 'mine') {
-      const desk = await getWorkbench()
+      const [desk,config] = await Promise.all([getWorkbench(),getModules()])
+      if(id===sequence) allowFeedback.value=config.food
       if (id !== sequence) return
       entries.value = scope.value === 'mine' ? mine(desk) : tasks(desk)
       updateBadge(desk)
@@ -130,7 +133,7 @@ onPullDownRefresh(async () => {
           <navigator v-if="teacher" class="link add" url="/pages/repair/index?new=1">＋ 发起报修</navigator>
           <navigator v-if="teacher" class="link add" url="/pages/leave/index?new=1">＋ 发起请假</navigator>
           <navigator v-if="canBook" class="link add" url="/pages/venues/index">＋ 场馆预约</navigator>
-          <navigator v-if="food" class="link add" url="/pages/food-create/index?kind=feedback">＋ 食安反馈</navigator>
+          <navigator v-if="food && allowFeedback" class="link add" url="/pages/food-create/index?kind=feedback">＋ 食安反馈</navigator>
         </view>
       </template>
       <template v-else>

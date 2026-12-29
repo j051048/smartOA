@@ -64,7 +64,7 @@ function responseError(status: number, data: unknown, token: string | undefined,
   return Object.assign(new Error(message), { status })
 }
 
-function request<T>(path: string, data?: object, authenticated = true, landing?: Landing) {
+export function request<T>(path: string, data?: object, authenticated = true, landing?: Landing) {
   const token = authenticated ? session?.token : undefined
   return new Promise<T>((resolve, reject) => {
     if (authenticated && !token) return reject(new Error('请先登录校园账号。'))
@@ -353,7 +353,7 @@ export function uploadAttachment(filePath: string, file?: File) {
   })
 }
 
-function download(path: string) {
+export function download(path: string) {
   const token = session?.token
   return new Promise<string>((resolve, reject) => {
     if (!token) return reject(new Error('请先登录校园账号。'))

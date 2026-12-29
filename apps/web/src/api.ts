@@ -9,11 +9,14 @@ export class ApiError extends Error {
 }
 
 const key = 'campus-office.v1.session'
+let generation = 0
+export function sessionGeneration(){ return generation }
 let token = ''
 try { token = globalThis.sessionStorage?.getItem(key) ?? '' } catch { /* memory-only */ }
 export function hasSession() { return !!token }
 
 export function setToken(value = '') {
+  generation++
   token = value
   try {
     if (value) globalThis.sessionStorage?.setItem(key, value)
@@ -75,13 +78,13 @@ export async function repairPhoto(id: number, signal: AbortSignal) {
   return photo
 }
 
-export type PageSource = boolean | 'joint' | { previewTask: number }
+export type PageSource = boolean | 'joint' | 'receipt' | { previewTask: number }
 export async function documentPage(claimId: number, fileId: number, page: number, signal: AbortSignal, source: PageSource = false) {
   const session = token
   const task = typeof source === 'object' ? source.previewTask : undefined
   if (!session || ![task ?? claimId, fileId, page].every(id => Number.isSafeInteger(id) && id > 0))
     throw new ApiError('无法打开该页，请重新读取报账单。')
-  const section = source === 'joint' ? 'joint-review' : source ? 'review' : 'contracts'
+  const section = source === 'receipt' ? 'brief/receipts' : source === 'joint' ? 'joint-review' : source ? 'review' : 'contracts'
   const path = task ? 'material-previews/' + task : 'claims/' + claimId + '/' + section + '/' + fileId
   const response = await send(path + '/pages/' + page, undefined, 'GET', signal)
   const image = await response.blob()

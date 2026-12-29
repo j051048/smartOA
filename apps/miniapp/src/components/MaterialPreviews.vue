@@ -7,13 +7,14 @@ import { correction, editFields, fieldLabel, fieldValue, kind, matchingReport, o
   type Editable, type PreviewItem, type PreviewReport } from '@/material-previews'
 import { scanConflict, scanPatch, scanPlan, type ScanForm, type ScanPatch, type ScanSource } from '../../../shared/scan-fill'
 import ContractResults from './ContractResults.vue'
+import { voucherBanner } from '../../../shared/approval-brief'
 import ContractViewer from './ContractViewer.vue'
 
 const props = defineProps<{
   files: Attachment[]; amountCents: number; disabled: boolean; active: boolean
   version?: number; hasContract: boolean; scanForm: ScanForm
 }>()
-const emit = defineEmits<{ editing: [boolean]; scan: [ScanPatch] }>()
+const emit = defineEmits<{ editing: [boolean]; scan: [ScanPatch]; recognized: [number, string] }>()
 const report = shallowRef<PreviewReport>()
 const failure = ref('')
 const loading = ref(false)
@@ -21,6 +22,10 @@ const opened = ref(0)
 const selected = computed(() => report.value?.items.find(item => item.id === opened.value && item.state === 'ready'))
 const doc = computed(() => selected.value ? original(selected.value, report.value) : undefined)
 const view = ref<{ page: number; code?: string; line?: number }>()
+function banner(id: number) {
+  const item = report.value?.items.find(row => row.id === id)
+  return item?.voucher && report.value ? voucherBanner(item.voucher.lines, report.value) : undefined
+}
 const fields = ref<Editable[]>([])
 const editing = shallowRef<PreviewItem>()
 const reason = ref('')
@@ -61,6 +66,11 @@ async function refresh(retryId?: number) {
     if (!matchingReport(result, current)) throw new Error('预审材料与当前附件不一致，请刷新。')
     if (result.items.find(i => i.id === opened.value)?.taskId !== selected.value?.taskId) closeDetail()
     report.value = result
+    for (const item of result.items) {
+      const code = item.contract ? 'contract' : item.voucher?.kind
+      if (item.state === 'ready' && !item.code && code && ['invoice', 'receipt', 'contract'].includes(code))
+        emit('recognized', item.id, code)
+    }
     if (pending.value) timer = setTimeout(() => refresh(), 2000)
     return result
   } catch (error) {
@@ -179,7 +189,7 @@ async function applyScan() {
     </view>
     <view v-if="failure" class="error">{{ failure }} 请刷新预审，或先保存云草稿。{{ report ? '下方为上次获取的结果。' : '' }}</view>
     <view v-if="pending || (!report && !failure)" class="hint tip">正在预审{{ pending ? ' ' + pending + ' 份材料' : '' }}，可以继续填表。</view>
-    <view v-if="report" class="hint tip">风险规则 V{{ report.riskVersion }} · {{ report.thresholdBasis === 'line_amount' ? '行合计' : '单价' }}达到 ¥{{ formatCents(report.thresholdCents) }} 预警。正式提交后由财务复核。</view>
+    <view v-if="report" class="hint tip">{{ report.thresholdBasis === 'line_amount' ? '行合计' : '单价' }}达到 ¥{{ formatCents(report.thresholdCents) }} 预警。正式提交后由财务复核。</view>
     <view v-if="saved" class="notice">{{ saved }}</view>
     <view v-if="report && (report.invoiceTotalCents != null || report.receiptTotalCents != null)" class="totals">
       <text v-if="report.invoiceTotalCents != null">发票 ¥{{ formatCents(report.invoiceTotalCents) }}</text>
@@ -191,7 +201,7 @@ async function applyScan() {
         <text class="heading">扫描填单</text>
         <button class="link" :disabled="blocked || !picks.length" @tap="clearPicks">清空勾选</button>
       </view>
-      <view class="hint tip">点击原文核对，勾选后确认带入。未勾选的字段保持不变，经费项目请自行选择。</view>
+      <view class="hint tip">点击原文核对，勾选后确认带入。未勾选的字段保持不变，请核对经费项目。</view>
       <view v-for="note in plan.notices" :key="note" class="notice warning">{{ note }}</view>
       <view v-for="row in plan.rows" :key="row.id" class="candidate"
         :class="{ picked: picks.includes(row.id), muted: !!row.disabled }">
@@ -212,7 +222,7 @@ async function applyScan() {
           <view v-if="source.text" class="excerpt">{{ source.text }}</view>
         </button>
       </view>
-      <ContractViewer v-if="scanView" :claim-id="0" :preview-task-id="scanView.taskId" :doc="scanView.doc"
+      <ContractViewer v-if="scanView" :claim-id="0" :preview-task-id="scanView.taskId" :doc="scanView.doc" :banner="banner(scanView.doc.id)"
         :initial="scanView.initial" @close="scanView = undefined" />
       <view v-if="proposed.description" class="notice wrap">带入后的报账事由{{ '\n' + proposed.description }}</view>
       <view v-if="scanHint || conflict" id="scan-hint" class="notice warning">{{ conflict || scanHint }}</view>
@@ -258,7 +268,7 @@ async function applyScan() {
             <view class="between link">{{ mark.title }} · 第 {{ mark.evidence[0].page }} 页第 {{ mark.evidence[0].line }} 行<text class="chevron" /></view>
             <view class="excerpt">{{ mark.evidence[0].text }}</view>
           </button>
-          <ContractViewer v-if="view" :claim-id="0" :preview-task-id="selected.taskId" :doc="doc" :initial="view" @close="view = undefined" />
+          <ContractViewer v-if="view" :claim-id="0" :preview-task-id="selected.taskId" :doc="doc" :banner="banner(selected.id)" :initial="view" @close="view = undefined" />
         </template>
         <view v-for="entry in selected.history" :key="entry.version" class="notice">
           <view class="hint">{{ entry.actor }} · {{ localTime(entry.createdAt) }}</view>

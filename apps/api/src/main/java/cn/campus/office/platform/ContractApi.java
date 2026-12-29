@@ -106,7 +106,8 @@ class ContractApi {
         boolean complete=raw.stream().allMatch(d->d.review()!=null);
         var docs=raw.stream().map(d->new Document(d.id(),d.name(),d.taskId(),d.attempt(),d.state(),d.error(),d.cached(),
             summary?null:d.engine(),summary?0:d.pages(),
-            d.analysis()==null?null:d.analysis().forViewer(summary,claim.amountCents(),count>1),
+            d.analysis()==null?null:actor.id()==claim.submitterId()?d.analysis().previewOnly():
+                d.analysis().forViewer(summary,claim.amountCents(),count>1),
             full?d.review():null)).toList();
         if(docs.size()!=count) throw conflict("合同清单有变化，请刷新报账详情");
         String status=docs.stream().anyMatch(d->d.state().equals("running"))?"running":

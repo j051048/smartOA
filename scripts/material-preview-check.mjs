@@ -229,6 +229,7 @@ async function verify(){
     await raw('head','claims/'+claimId+'/decisions',{stage:1,decision:'approved'})
   }
   const claim='claims/'+claimId
+  await raw('teacher',claim+'/archive-document',{kind:'print'},409)
   const snapshot=await raw('finance',claim+'/'+review)
   assert.equal(snapshot.items.length,3)
   assert.ok(snapshot.items.every(i=>i.reused && i.id!==receiptId))
@@ -248,6 +249,21 @@ async function verify(){
   assert.ok(doc.cached && !contracts.complete && doc.state==='ready' && !doc.review)
   const decision=(user,stage,status)=>raw(user,claim+'/decisions',{stage,decision:'approved',opinion:'已对照原件核实'},status)
   await decision('finance',2,409)
+  const brief=await api.request('/'+claim+'/brief')
+  assert.ok(brief.contractsPending===1 && brief.high>0 && brief.receiptPages.length===0)
+  schemaCases.push(['ApprovalBrief',brief])
+  const submitter=await raw('teacher',claim+'/contracts'), head=await raw('head',claim+'/contracts')
+  assert.ok(submitter.documents[0].analysis.findings.every(f=>!f.reason.includes('风险提示') && f.reason.startsWith('经办人仅')))
+  assert.ok(head.documents[0].analysis.findings.some(f=>!f.reason.startsWith('经办人仅')))
+  await raw('other',claim+'/brief',undefined,403)
+  await raw('admin',claim+'/brief',undefined,403)
+  await raw('root',claim+'/brief',undefined,403)
+  if(process.argv.includes('--phone')){
+    execFileSync(process.execPath,['scripts/phone-finance-ui.cjs'],{input:JSON.stringify({port,id:claimId,token:tokens.finance,
+      receiptId:nextId,invoiceId,contractId}),stdio:['pipe','inherit','inherit'],windowsHide:true})
+    assert.equal((await raw('finance',claim+'/review')).editVersion,1)
+    assert.ok((await raw('finance',claim+'/contracts')).complete)
+  }else{
   const changes={baseVersion:vouchers.editVersion,sourceToken:vouchers.sourceToken,attachmentId:invoiceId,
     changes:[{field:'buyer',lineIndex:null,value:'示范学校教学部'}],reason:'财务核对原件后独立记录修正'}
   const reviewed=await raw('finance',claim+'/review/corrections',changes)
@@ -256,13 +272,24 @@ async function verify(){
     taskId:doc.taskId,attempt:doc.attempt,manual:false,summary:'联调人工核对六类条款与原件，已登记风险。',
     decisions:doc.analysis.findings.map(f=>({code:f.code,decision:'confirmed',note:'按合同原文记录'}))})
   assert.ok(reviewedContracts.complete)
+  }
+  assert.equal((await raw('finance',claim+'/brief')).contractsPending,0)
   await decision('finance',2)
   await decision('leader',3)
   const done=await decision('principal',4)
   assert.ok(done.state==='archived' && done.budget.state==='spent')
+  const sheet=await raw('teacher',claim+'/archive-document',{kind:'print'})
+  assert.ok(sheet.school && sheet.claim.archiveNo===done.archiveNo)
+  await raw('teacher',claim+'/archive-document',{kind:'annotated'},403)
+  await raw('other',claim+'/archive-document',{kind:'print'},403)
+  await raw('finance',claim+'/archive-document',{kind:'invalid'},400)
+  if(process.argv.includes('--phone')){
+    execFileSync(process.execPath,['scripts/archived-evidence-ui.cjs'],{input:JSON.stringify({port,id:claimId,
+      token:tokens.finance,archiveNo:done.archiveNo,claimNo:done.claimNo}),stdio:['pipe','inherit','inherit'],windowsHide:true})
+  }
   const joint=await raw('finance',claim+'/joint-review')
   console.log('PASS new sources only, cached raw facts, finance correction, mandatory contract disposition, joint status',joint.status,'archive',done.archiveNo)
-  schemaCases.push(['MaterialPreviewSnapshots',snapshot])
+  schemaCases.push(['MaterialPreviewSnapshots',snapshot],['ArchiveDocument',sheet],['SchoolModules',await raw('teacher','auth/modules')])
   if(process.env.CAMPUS_SCHEMA_CHECK==='1'){
     const check=`import json,sys,jsonschema
 with open('contracts/campus-api.openapi.json',encoding='utf8') as f: components=json.load(f)['components']

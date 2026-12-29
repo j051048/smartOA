@@ -1,13 +1,12 @@
 import { mayReview, permissions, type User } from './office.ts'
 
 // 展示顺序只决定首页的八个位置。全部应用和搜索使用同一份已授权目录。
-export function shortcutOrder(user: User, hasAgents = true) {
+export function shortcutOrder(user: User, _hasAgents = true) {
   const { root, admin, technician, teacher, reviewer } = permissions(user)
   if (technician) return ['repairs', 'todo', 'messages', 'calendar', 'create']
   if (root) return ['users','approvals','agents','policies','meals','risk','announcements','meetings','venues','repairs']
   if (admin) return ['announcements','meetings','venues','repairs','food','units','todo','calendar','create']
-  if (teacher) return ['claim','scan','leaves','repairs','venues',reviewer ? 'pending' : 'announcements',
-    ...(hasAgents ? ['agents','food','meetings'] : ['meetings','food']),'drafts']
+  if (teacher) return ['claim','leaves','repairs','venues',reviewer?'pending':'announcements','meetings','food','mine','calendar','todo']
   if (mayReview(user)) return ['pending','processed','budgets','risk','archive','announcements','meetings','venues']
   if (reviewer) return ['pending','processed','leaves','repairs','food','archive','announcements','meetings','venues','calendar','create']
   return ['todo','calendar','create','messages']
@@ -22,7 +21,7 @@ export function shortcutsFor<T extends {key: string}>(user: User, apps: T[]) {
 }
 
 const aliases: Record<string,string> = {
-  claim: '经费报销 发起报账 新建报账 一句话填单 智能填单',
+  claim: '经费报销 报账草稿箱 草稿 续填 补件 发起报账 新建报账 一句话填单 智能填单',
   scan: '发票识别 扫票 扫描填单 OCR',
   agents: 'AI 智能体中心 积分 额度 计费 用量统计 调用记录 退还 智能填单 合同扫描',
   food: '食安 食品安全 餐厅 食堂自查 问题反馈 整改派单 验收 复核 超时催办 统计公示 众小合',

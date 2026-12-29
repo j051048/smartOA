@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { contractBanner } from '../../shared/approval-brief'
 import AnnotatedPage from './AnnotatedPage.vue'
 import type { ContractDoc } from './contract-review'
 
@@ -13,5 +14,5 @@ defineExpose({ locate: (page: number) => viewer.value?.locate(page) })
 
 <template>
   <AnnotatedPage ref="viewer" :claim-id="claimId" :file-id="doc.id" :pages="doc.pages" :active="active"
-    :items="items" @select="emit('select', $event)" />
+     :banner="contractBanner(doc.analysis?.findings || [])" :items="items" @select="emit('select', $event)" />
 </template>

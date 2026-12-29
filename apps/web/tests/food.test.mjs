@@ -16,7 +16,7 @@ test('食安入口保留教师八个快捷位置，排除超级管理员和校�
   const food = { key:'food', label:'食堂安全', group:'日常办公' }
   const apps = ['claim','scan','leaves','repairs','venues','announcements','meetings','drafts'].map(key=>({ key })).concat(food)
   assert.deepEqual(shortcutsFor({roles:['teacher']},apps).map(a=>a.key),
-    ['claim','scan','leaves','repairs','venues','announcements','meetings','food'])
+    ['claim','leaves','repairs','venues','announcements','meetings','food'])
   assert.deepEqual(appGroups([food],'整改派单')[0].entries,[food])
   assert.deepEqual(appGroups([food],'众小合')[0].entries,[food])
 })

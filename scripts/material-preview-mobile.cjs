@@ -61,12 +61,14 @@ async function main(){
   await p.locator('input:visible').first().fill(user.username)
   await p.locator('input:visible').last().fill('session-placeholder')
   await p.getByText('登录',{exact:true}).last().tap()
-  await p.tap('#desk-drafts')
+  await p.tap('#desk-apps')
+  await p.tap('#app-drafts')
   const [response]=await Promise.all([
     p.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/material-previews'),
     p.tap('#draft-'+draftId)
   ])
   step='automatic preview'
+  await p.waitForSelector('#claim-step-2.active')
   const report=await response.json()
   assert.deepEqual(report.items.map(t=>t.id),[invoiceId,receiptId,contractId])
   assert.ok(report.items.every(t=>t.state==='ready'))
@@ -105,18 +107,18 @@ async function main(){
     await p.tap(pick+'description')
     await photo(p,'scan',p.locator('#scan-fill'))
     await p.tap('#scan-confirm')
-    const [check]=await Promise.all([
-      p.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/reimbursements/precheck'),p.tap('#scan-apply')
+    const [check,saved]=await Promise.all([
+      p.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/reimbursements/precheck'),
+      p.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname==='/api/v1/claim-drafts/'+draftId
+        &&r.request().postDataJSON().amountCents===200000),
+      p.tap('#scan-apply')
     ])
     assert.equal(check.status(),200)
     await p.waitForSelector('#scan-applied')
     assert.equal(Number(await p.inputValue('#claim-amount input')),2000)
     assert.equal(await p.inputValue('#claim-title input'),'')
     assert.equal(await p.inputValue('#claim-description textarea'),report.items[0].scan.find(r=>r.field==='description').value)
-    const [saved]=await Promise.all([
-      p.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname==='/api/v1/claim-drafts/'+draftId),
-      p.tap('#claim-save')
-    ])
+    await p.waitForSelector('#draft-saved')
     assert.equal(saved.status(),200)
     assert.equal((await saved.json()).amountCents,200000)
     await photo(p,'scan-saved',p.locator('#claim-amount'))

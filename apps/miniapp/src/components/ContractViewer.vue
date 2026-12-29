@@ -1,17 +1,31 @@
 <script setup lang="ts">
 import { computed, nextTick, onUnmounted, ref, watch } from 'vue'
-import { downloadContractPage, downloadMaterialPage, errorText } from '@/api'
+import { contractBanner } from '../../../shared/approval-brief'
+import { download, downloadContractPage, downloadMaterialPage, errorText } from '@/api'
 import { pageMarks, riskLevels, type ContractDocument } from '@/contracts'
 
 const props = defineProps<{
   claimId: number; doc: ContractDocument; initial: { page: number; code?: string; line?: number }
-  previewTaskId?: number
+  previewTaskId?: number; voucher?: boolean; brief?: boolean; banner?: string
 }>()
 defineEmits<{ close: [] }>()
 const page = ref(props.initial.page)
 const marks = computed(() => pageMarks(props.doc, page.value))
 const index = ref(marks.value.findIndex(m => m.finding.code === props.initial.code && m.evidence.line === props.initial.line))
 const current = computed(() => marks.value[index.value])
+const headline = computed(() => {
+  const entries = props.doc.analysis?.findings || []
+  if (props.banner || props.voucher || props.brief) return {
+    text: props.banner || '请与票据原件核对',
+    tone: entries.some(f => f.level === 'high') ? 'high' : 'manual',
+  }
+  return contractBanner(entries)
+})
+function chooseMark(i: number) {
+  const group = marks.value.filter(m => m.evidence.line === marks.value[i].evidence.line)
+  const pos = group.indexOf(current.value)
+  index.value = pos < 0 ? i : marks.value.indexOf(group[(pos + 1) % group.length])
+}
 const path = ref('')
 const error = ref('')
 const enlarged = ref(false)
@@ -32,7 +46,9 @@ async function showPage() {
   try {
     const url = props.previewTaskId
       ? await downloadMaterialPage(props.previewTaskId, page.value)
-      : await downloadContractPage(props.claimId, props.doc.id, page.value)
+      : props.brief || props.voucher
+        ? await download('/claims/' + props.claimId + (props.brief ? '/brief/receipts/' : '/review/') + props.doc.id + '/pages/' + page.value)
+        : await downloadContractPage(props.claimId, props.doc.id, page.value)
     if (key !== request) release(url)
     else path.value = url
   } catch (e) {
@@ -61,6 +77,7 @@ void showPage()
       <button :disabled="!loaded" @tap="enlarged = !enlarged">{{ enlarged ? '还原' : '放大' }}</button>
       <button @tap="$emit('close')">关闭</button>
     </view>
+    <view class="risk-headline wrap" :class="headline.tone">{{ headline.text }}</view>
     <scroll-view class="canvas" scroll-x scroll-y :scroll-into-view="anchor">
       <view v-if="error" class="empty">{{ error }}<button class="retry" @tap="showPage">重新加载</button></view>
       <view v-else-if="!path" class="empty">正在加载原文…</view>
@@ -69,13 +86,13 @@ void showPage()
         <template v-if="loaded">
           <button v-for="(mark, i) in marks" :id="'evidence-' + i" :key="i" class="region"
             :style="mark.style" :class="[mark.finding.level, { active: index === i }]"
-            :aria-label="mark.finding.title + '，第 ' + mark.evidence.line + ' 行'" @tap="index = i" />
+            :aria-label="mark.finding.title + '，第 ' + mark.evidence.line + ' 行'" @tap="chooseMark(i)" />
         </template>
       </view>
     </scroll-view>
     <view class="caption">
       <view class="between">
-        <text v-if="current" class="wrap">{{ riskLevels[current.finding.level] }} · {{ current.finding.title }}</text>
+        <text v-if="current" class="wrap">{{ banner || voucher || brief ? (current.finding.level === 'high' ? '预警' : '原文') : riskLevels[current.finding.level] }} · {{ current.finding.title }}</text>
         <text v-else>{{ marks.length ? '点选标注查看说明' : '本页暂无标注' }}</text>
         <button v-if="marks.length > 1" class="link" @tap="index = (index + 1) % marks.length">
           {{ current ? '下一处 ' + (index + 1) + '/' + marks.length : '查看 ' + marks.length + ' 处标注' }}
@@ -98,6 +115,10 @@ void showPage()
 .tools { padding: 0 14rpx; font-size: 26rpx; }
 .tools button { padding: 24rpx 14rpx; }
 .tools button[disabled] { color: #afc3c7; }
+.risk-headline { padding: 16rpx 26rpx; font-size: 26rpx; font-weight: 650; line-height: 1.45; background: #486273; }
+.risk-headline.high { background: #ac2a39; }
+.risk-headline.medium { background: #a64a0a; }
+.risk-headline.low { background: #195ba2; }
 .canvas { flex: 1; height: 0; min-height: 0; background: #294954; }
 .paper { position: relative; width: 100%; }
 .paper.enlarged { width: 200%; }

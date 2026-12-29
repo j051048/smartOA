@@ -24,7 +24,9 @@ class FoodApi {
     }
     @PostMapping @Transactional(isolation=Isolation.READ_COMMITTED)
     public FoodService.Detail create(@AuthenticationPrincipal Ticket ticket,@RequestBody Map<String,Object> body) {
-        return food.create(store.writing(ticket.token(),false),body);
+        var actor=store.writing(ticket.token(),false);
+        SchoolModules.current(store).require("food");
+        return food.create(actor,body);
     }
     @PostMapping("/{id}/actions") @Transactional(isolation=Isolation.READ_COMMITTED)
     public FoodService.Detail act(@AuthenticationPrincipal Ticket ticket,@PathVariable long id,@RequestBody Map<String,Object> body) {
@@ -32,6 +34,8 @@ class FoodApi {
     }
     @PostMapping("/publish") @Transactional(isolation=Isolation.READ_COMMITTED)
     public FoodService.Board publish(@AuthenticationPrincipal Ticket ticket,@RequestBody Map<String,Object> body) {
-        return food.publish(store.writing(ticket.token(),false),body);
+        var actor=store.writing(ticket.token(),false);
+        SchoolModules.current(store).require("food");
+        return food.publish(actor,body);
     }
 }

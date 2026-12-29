@@ -2,6 +2,7 @@
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { ElButton, ElMessageBox } from 'element-plus'
 import { Download, FileSearch, ScanLine } from '@lucide/vue'
+import { canConfirmLowRisk } from '../../shared/approval-brief'
 import ContractPage from './ContractPage.vue'
 import { decisions, levels, newDraft, reviewBody, useContractReview, type ReviewDraft } from './contract-review'
 import { localTime, type Attachment, type Claim } from './office'
@@ -32,6 +33,14 @@ const editing = computed(() => editable.value && !review.value && doc.value?.sta
 const submitting = computed(() => operation.value === 'submit')
 const drafts = new Map<string, ReviewDraft>()
 const draft = ref(newDraft())
+const untouched = computed(() => draft.value.decisions.filter(entry => {
+  const risk = analysis.value?.findings.find(f => f.code === entry.code)
+  return risk && canConfirmLowRisk(risk,entry)
+}))
+function confirmLow() {
+  if (!editing.value || props.saving || operation.value || doc.value?.state !== 'ready') return
+  for (const row of untouched.value) row.decision = 'confirmed'
+}
 const valid = computed(() => doc.value && editing.value && !!reviewBody(doc.value, draft.value))
 const viewer = ref<InstanceType<typeof ContractPage>>()
 const heading = ref<HTMLElement>()
@@ -133,6 +142,8 @@ onMounted(() => void load())
             <div class="totals">
               <span v-for="stat in counts" :key="stat.level" :class="['level', stat.level]">{{ stat.label }} {{ stat.count }}</span>
             </div>
+            <button v-if="editing && untouched.length" id="confirm-low" class="action-link"
+              :disabled="!!operation || saving" @click="confirmLow">已核对，确认其余 {{ untouched.length }} 项低风险</button>
             <small v-if="!summaryOnly">{{ doc.engine }}{{ doc.cached ? ' · 复用缓存' : '' }} · 第 {{ doc.attempt }} 次识别</small>
           </div>
           <div class="split" :class="{ paired: !summaryOnly && doc.pages > 0 }">

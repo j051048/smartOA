@@ -81,14 +81,17 @@ class FinanceClearance {
     }
 
     Report view(Claim claim,Account actor,FinanceFollowups.Status status) {
+        var bill=vouchers.view(claim,null);
+        return view(claim,actor,status,bill,joint.view(claim,bill));
+    }
+
+    Report view(Claim claim,Account actor,FinanceFollowups.Status status,FinanceReview.Result bill,JointReview.Result combo) {
         long id=claim.id();
         var w=followups.find(id);
         boolean late=w!=null && w.changed(status);
         boolean formal=catalog.formal(claim.ruleVersion());
         boolean assigned=claim.stage()==2 && claim.canDecide() && claim.state().equals("in_review");
         boolean canReview=assigned || (late && actor.id()==w.reviewer());
-        var bill=vouchers.view(claim,null);
-        var combo=joint.view(claim,bill);
         int risk=policies.forClaim(id).version();
         String basis=bill.thresholdBasis().name();
         var checklist=new Checklist(id);
@@ -190,7 +193,7 @@ class FinanceClearance {
             var status=followups.sources(claim.id(),true);
             var report=view(claim,actor,status);
             if(report.outstanding>0)
-                throw conflict("请在 Web 端完成签收单逐份核对和财务异常处置，再通过二审。需补件时可直接退回。");
+                throw conflict("请完成签收单逐份核对和财务异常处置，再通过二审。需补件时可直接退回。");
             followups.sign(claim.id(),actor.id(),status);
         } else if(claim.stage()>2) followups.requireSettled(claim.id());
     }

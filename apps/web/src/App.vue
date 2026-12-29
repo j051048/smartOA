@@ -123,7 +123,7 @@ async function changePassword() {
         <ElButton id="login" type="primary" native-type="submit" size="large" :loading="busy">
           登录工作台 <ArrowRight :size="17" />
         </ElButton>
-        <div class="login-note"><KeyRound :size="16" /><p>本机演示账号请查看项目文件<br /><code>.local/campus-accounts.txt</code></p></div>
+        <div class="login-note"><KeyRound :size="16" /><p>请使用学校分配的校园账号。<br />如忘记密码，请联系学校管理员。</p></div>
       </form>
     </div>
   </main>

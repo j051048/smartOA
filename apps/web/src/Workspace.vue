@@ -21,6 +21,8 @@ import { mayReview, notificationScope, permissions, roles, type Claim, type Role
 import { errorText, request } from './api'
 import { createReadGuard } from './scoped-read'
 import { deskSearch, queues, type DeskRow, type Workbench } from './desk'
+import { preset, enabled, validModules, type Modules } from '../../shared/school-modules'
+import SchoolSettings from './SchoolSettings.vue'
 import { appGroups, shortcutsFor } from './desk-apps'
 import { foodAccess } from './food'
 import type { RecordTarget } from './wechat'
@@ -84,14 +86,15 @@ const sections = {
       : access.teacher ? '提交故障说明和现场照片，跟踪维修进度，完工后验收。' : '核对本部门的维修报价、现场照片与费用依据。' },
   archive: { name: '归档台账', group: '经费管理', icon: Archive, description: '查看校领导终审通过的报账单、归档编号与完整审批记录。' },
   budgets: { name: '预算管理', group: '经费管理', icon: Wallet, description: '按年度分配部门和项目经费。采购申请先预占额度，转报账不重复占用，终审通过后扣减。' },
+  modules: { name:'学校模块',group:'组织管理',icon:LayoutDashboard,description:'选择核心版、扩展版，或按学校实际需要调整服务。' },
   users: { name: '用户与权限', group: '组织管理', icon: Users, description: '管理职工账号、所属部门及业务角色。' },
   roles: { name: '角色权限', group: '组织管理', icon: UserRoundCog, description: '查看各角色的办理范围、人员分配与部门审批配置。' },
   approvals: { name: '审批配置中心', group: '组织管理', icon: Workflow, description: '导入教职工，为各部门指定审批人，管理临时代理和在途单据交接。' },
   policies: { name: '材料规则', group: '经费管理', icon: ListChecks, description: '核定五类报账的金额分档、事前申请单、会议纪要和材料份数。新提交及退回重提使用最新版本，历史单据保留原规则。' },
   units: { name: '部门目录', group: '组织管理', icon: Network, description: access.root ? '管理部门层级及编号，维护审批归属。' : '查看校内组织架构与部门编号。' },
   expense: { name: '报账预检', group: '经费管理', icon: FilePenLine, description: '填写报账类型与金额，核对材料要求和审批路径。' },
-  drafts: { name: access.teacher ? '报账草稿' : '本地草稿', group: '经费管理', icon: Files,
-    description: access.teacher ? '从微信小程序拍照上传后保存云草稿，回到这里继续填写。正式提交时才占用经费。' : '本地草稿只保存在当前浏览器。' },
+  drafts: { name: access.teacher ? '我要报账' : '本地草稿', group: '经费管理', icon: Files,
+    description: access.teacher ? '拍票或手动填写，草稿自动同步到手机和电脑。提交后才占用经费。' : '本地草稿只保存在当前浏览器。' },
   risk: { name: center ? 'AI 风控中心' : '风险复核', group: center ? '经费管理' : '业务预览', icon: ShieldCheck,
     description: access.root ? '查看全校匿名统计，调整合同检查规则和财务预警阈值。'
       : center ? '查阅合同与财务风险，核对原单并记录纠错反馈。' : '按当前口径用示例金额试算签收单预警。' },
@@ -112,13 +115,24 @@ if (access.reviewer) pages.push('pending', 'processed')
 if (hasFood) pages.push('purchases')
 if (access.business) pages.push('archive')
 if (mayReview(props.user)) pages.push('budgets')
-if (access.root) pages.push('users')
+if (access.root) pages.push('users','modules')
 if (access.admin) pages.push('units')
 if (access.root) pages.push('roles', 'approvals', 'meals', 'policies')
 if (!access.technician) pages.push('expense')
 if (access.business) pages.push('drafts')
 if (access.business || access.root) pages.push('risk')
-const groups = [...new Set(pages.map(key => sections[key].group))]
+const modules=ref<Modules>(preset(0,false))
+const settings=ref<InstanceType<typeof SchoolSettings>>()
+const simple=access.teacher && !access.reviewer
+const visiblePages=computed(()=>pages.filter(k=>enabled(modules.value,k) && !(access.teacher && k==='expense') &&
+  !(simple && ['risk','agents','food','meals','purchases','archive','progress'].includes(k))))
+const groups=computed(()=>[...new Set(visiblePages.value.map(k=>sections[k].group))])
+async function readModules(){
+  try {
+    const value=await request<Modules>('auth/modules')
+    if(validModules(value) && value.version>=modules.value.version) modules.value=value
+  } catch { /* 可继续打开核心服务。可选业务同时由服务端校验。 */ }
+}
 
 const page = ref<Page>(pages[0])
 const deskView = ref<InstanceType<typeof WorkbenchView>>()
@@ -149,7 +163,7 @@ const tones: Partial<Record<Page,string>> = {
 }
 const apps = [
   ...(access.teacher ? [
-    { key: 'claim', label: '经费报账', icon: ReceiptText, tone: 'green', group: '经费管理' },
+    { key: 'claim', label: '我要报账', icon: ReceiptText, tone: 'green', group: '经费管理' },
     { key: 'scan', label: '发票扫描', icon: ScanText, tone: 'aqua', group: '经费管理' },
   ] : []),
   ...pages.map(key => ({ key, label: sections[key].name, icon: sections[key].icon, tone: tones[key] ?? 'green', group: sections[key].group })),
@@ -157,16 +171,18 @@ const apps = [
   ...(access.business ? [{ key: 'notices', label: '站内通知', icon: Bell, tone: 'red', group: '日常办公' }] : []),
   { key: 'messages', label: '微信与消息', icon: MessagesSquare, tone: 'aqua', group: '日常办公' },
 ]
-const shortcuts = shortcutsFor(props.user, apps)
+const availableApps=computed(()=>apps.filter(app=>enabled(modules.value,app.key) && !(access.teacher && ['drafts','expense'].includes(app.key))))
+const shortcuts = computed(()=>shortcutsFor(props.user, availableApps.value))
 const searchOpen = ref(false)
 const appsOnly = ref(false)
 const queryInput = ref<HTMLInputElement>()
 const query = ref('')
-const matchedApps = computed(() => appGroups(apps.filter(app => !appsOnly.value || app.key !== 'home'), query.value))
+const matchedApps = computed(() => appGroups(availableApps.value.filter(app => !appsOnly.value || app.key !== 'home'), query.value))
 const matchedRows = computed(() => appsOnly.value ? [] : deskSearch(desk.value, query.value))
 const reads = createReadGuard()
 const opens = createReadGuard()
 async function readDesk() {
+  void readModules()
   const ticket = reads.begin()
   loading.value = true
   try {
@@ -183,7 +199,8 @@ function service(key: string) {
   searchOpen.value = false
   if (key === 'notices') void notifications.value?.refresh()
   else if (key === 'messages') wechat.value = 'settings'
-  else if (access.teacher && (key === 'scan' || key === 'claim')) {
+  else if (access.teacher && key === 'claim') void navigate('drafts')
+  else if (access.teacher && key === 'scan') {
     void beginDraft({ category: 'procurement', amountCents: 0, scan: key === 'scan' })
   }
   else if (key === 'create') openCalendar(undefined, undefined, true)
@@ -197,7 +214,7 @@ function openDeskRow(row: DeskRow) {
   if (row.kind === 'task') return openCalendar(row.item.date, row.item.id)
   return openRecord(row)
 }
-async function openRecord(row: RecordTarget) {
+async function openRecord(row: RecordTarget, expectedArchive?:string) {
   if (row.kind === 'purchase') return navigate('purchases', undefined, '', undefined, undefined, row.id)
   if (row.kind === 'meal') return navigate('meals', undefined, '', undefined, undefined, row.id)
   if (row.kind === 'food') return navigate('food', undefined, '', undefined, undefined, row.id)
@@ -210,6 +227,10 @@ async function openRecord(row: RecordTarget) {
   try {
     const claim = await request<Claim>('claims/' + row.id, undefined, undefined, ticket.signal)
     if (!opens.accepts(ticket)) return
+    if(expectedArchive && (claim.state!=='archived' || claim.archiveNo!==expectedArchive)) {
+      ElMessage.warning('归档编号与记录不符，请核对审批单。')
+      return
+    }
     const scope = row.kind === 'approval' ? notificationScope(props.user, claim) : 'mine'
     if (!scope || claim.id !== row.id || !pages.includes(scope)) throw new Error('单据已变更，请刷新后重试。')
     await navigate(scope, undefined, '', claim)
@@ -245,14 +266,17 @@ const drafts = ref<Draft[]>([])
 const draft = ref<Draft | null>(null)
 const connection = ref<'loading' | 'offline' | 'online'>('loading')
 const rulesReady = ref(false)
+const schoolService = ref(false)
 const statusText = computed(() => ({
-  loading: '正在连接', offline: '本地服务离线', online: '本地服务在线',
+  loading: '正在连接', offline: '服务离线', online: schoolService.value ? '校园服务在线' : '本地服务在线',
 }[connection.value]))
 
 async function refresh() {
   connection.value = 'loading'
   try {
-    rulesReady.value = (await getStatus()).rulesReady
+    const status = await getStatus()
+    rulesReady.value = status.rulesReady
+    schoolService.value = status.mode === 'school'
     connection.value = 'online'
   } catch {
     connection.value = 'offline'
@@ -331,6 +355,7 @@ async function navigate(target: Page, item?: Draft, filter: Role | '' = '', clai
   if (page.value === 'risk' && target !== page.value && risk.value && !await risk.value.canLeave()) return
   if (approvals.value && target !== page.value && !await approvals.value.canLeave()) return
   if (agents.value && target !== page.value && !await agents.value.canLeave()) return
+  if (settings.value && target !== page.value && !await settings.value.canLeave()) return
   if (target !== 'approvals') importStaff.value = false
   userFilter.value = filter
   if (target === 'repairs') focusRepair.value = focusId
@@ -394,6 +419,11 @@ onMounted(() => {
   if (access.business) readLocal()
   refresh()
   void readDesk()
+  const archive = /^#archive\/(\d+)\/(DA-[A-Z0-9-]+)$/.exec(location.hash)
+  if(archive && access.business) {
+    history.replaceState(history.state,'',location.pathname+location.search)
+    void openRecord({kind:'approval',id:Number(archive[1])},archive[2])
+  }
   window.addEventListener('keydown', shortcut)
   document.addEventListener('visibilitychange', syncDesk)
   polling = window.setInterval(syncDesk, 60_000)
@@ -419,7 +449,7 @@ onBeforeUnmount(() => {
       <nav class="office-nav">
         <template v-for="group in groups" :key="group">
           <h2 v-if="group !== '日常办公'">{{ group }}</h2>
-          <button v-for="key in pages.filter(i => sections[i].group === group)" :key="key"
+          <button v-for="key in visiblePages.filter(i => sections[i].group === group)" :key="key"
             :class="{ active: page === key }" :aria-current="page === key ? 'page' : undefined"
             :id="'nav-' + key" :title="sections[key].name" @click="navigate(key)">
             <component :is="sections[key].icon" :size="19" />
@@ -454,7 +484,7 @@ onBeforeUnmount(() => {
         <button id="desk-search" class="desk-search" aria-label="搜索服务、申请或待办" @click="search()">
           <Search :size="16" /><span>搜索服务、申请或待办</span><kbd>/</kbd>
         </button>
-        <button class="status" :class="connection" title="重新检查本地服务" :disabled="connection === 'loading'" @click="refresh(); syncDesk()">
+        <button v-if="!simple || connection === 'offline'" class="status" :class="connection" title="重新检查校园服务" :disabled="connection === 'loading'" @click="refresh(); syncDesk()">
           <i></i>{{ statusText }}<RefreshCw :size="14" :class="{ spin: connection === 'loading' }" />
         </button>
         <Notifications v-if="access.business" ref="notifications" :user="user" :pending="desk?.announcements"
@@ -471,15 +501,16 @@ onBeforeUnmount(() => {
         </section>
         <div v-if="page === 'mine'" class="applications">
           <button id="mine-claims" :aria-pressed="application === 'claims'" @click="switchApplications('claims')">报账申请</button>
-          <button v-if="hasFood" id="mine-purchases" :aria-pressed="application === 'purchases'" @click="switchApplications('purchases')">采购申请</button>
+          <button v-if="hasFood && (modules.purchases || desk?.purchases?.length)" id="mine-purchases" :aria-pressed="application === 'purchases'" @click="switchApplications('purchases')">采购申请</button>
           <button id="mine-repairs" :aria-pressed="application === 'repairs'" @click="switchApplications('repairs')">报修申请</button>
           <button id="mine-leaves" :aria-pressed="application === 'leaves'" @click="switchApplications('leaves')">请假申请</button>
           <button id="mine-venues" :aria-pressed="application === 'venues'" @click="switchApplications('venues')">场馆预约</button>
-          <button v-if="hasFood" id="mine-food" :aria-pressed="application === 'food'" @click="switchApplications('food')">食安事项</button>
+          <button v-if="hasFood && (modules.food || desk?.food?.length)" id="mine-food" :aria-pressed="application === 'food'" @click="switchApplications('food')">食安事项</button>
         </div>
         <WorkbenchView v-if="page === 'home' || page === 'todo' || page === 'progress'" :key="page" ref="deskView" :mode="page"
-          :data="desk" :user="user" :services="shortcuts" :loading="loading" :failure="failure" :points="desk?.agentWallet?.balance"
+          :data="desk" :user="user" :services="shortcuts" :loading="loading" :failure="failure" :points="simple ? undefined : desk?.agentWallet?.balance"
           @open="openDeskRow" @service="service" @day="openCalendar" @leave="openLeave" @refresh="readDesk" />
+        <SchoolSettings v-else-if="page==='modules' && access.root" ref="settings" @saved="modules=$event" />
         <AgentCenter v-else-if="page === 'agents'" ref="agents" :user="user" @service="service" @changed="readDesk" />
         <PurchasesView v-else-if="page === 'purchases' || (page === 'mine' && application === 'purchases')" :key="page" ref="purchases"
           :user="user" :mine="page === 'mine'" :focus-id="page === 'purchases' ? focusPurchase : undefined"
@@ -519,7 +550,7 @@ onBeforeUnmount(() => {
         <template v-else-if="page === 'drafts'">
         <ClaimDrafts v-if="access.teacher" ref="cloud" :initial="startDraft" :user="user" @submitted="submitted" />
         <section v-if="!access.teacher || drafts.length" class="panel">
-          <div class="panel-title"><h2>本地预检草稿 <small>{{ drafts.length }} 条</small></h2>
+          <div class="panel-title"><h2>{{ access.teacher?'旧版草稿':'本地预检草稿' }} <small>{{ drafts.length }} 条</small></h2>
             <ElButton v-if="!access.teacher" type="primary" @click="navigate('expense')">新建预检</ElButton>
           </div>
           <div v-if="drafts.length === 0" class="empty">
@@ -532,7 +563,7 @@ onBeforeUnmount(() => {
               <p>保存于 {{ new Date(item.updatedAt).toLocaleString('zh-CN', { hour12: false }) }}</p></div>
             <div class="row-actions">
               <ElButton @click="navigate('expense', item)">继续编辑</ElButton>
-              <ElButton v-if="access.teacher" @click="cloud?.create({ category: item.category, amountCents: item.amountCents })">转为云草稿</ElButton>
+              <ElButton v-if="access.teacher" @click="cloud?.create({ category: item.category, amountCents: item.amountCents })">转入报账单</ElButton>
               <button class="icon-link" title="删除草稿" aria-label="删除草稿" @click="remove(item)"><Trash2 /></button>
             </div>
           </div>
@@ -609,7 +640,7 @@ onBeforeUnmount(() => {
         </template>
         <template v-if="!access.technician">
         <h3>怎样预检材料？</h3>
-        <p>选择报账类型，输入不超过两位小数的人民币金额，点击「材料预检」。系统只发送类型和金额给本地服务。</p>
+        <p>选择报账类型，输入不超过两位小数的人民币金额，点击「材料预检」。系统只发送类型和金额给校园服务。</p>
         <h3>如何办理报账？</h3>
         <p>经办教师在「报账草稿」或小程序按当前材料清单提交，审批人通过「待我审批」查阅原件并办理。退回时请填写原因，重提时说明补正内容。校领导终审通过后自动归档。</p>
         <p v-if="access.teacher">在「全部应用」打开「经费报账」可用一句话填单。从「发票扫描」进入，上传后对照原件勾选需填入的字段。请先保存云草稿再换设备。</p>
@@ -639,7 +670,7 @@ onBeforeUnmount(() => {
           <p>在「AI 风控中心」选择历史版本，核对并载入参数，填写变更原因后发布。新版本适用于新提交与退回重提的单据。</p>
         </template>
         <h3>服务离线怎么办？</h3>
-        <p>启动本地 Java 服务后，点击顶部服务状态重新连接，再刷新业务列表。</p>
+        <p>请检查网络，点击顶部服务状态重新连接，再刷新业务列表。</p>
       </div>
     </ElDrawer>
   </div>

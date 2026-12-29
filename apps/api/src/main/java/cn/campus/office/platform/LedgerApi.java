@@ -22,6 +22,28 @@ class LedgerApi {
         this.access=access;
     }
 
+    record Document(String school,ClaimAccess.Claim claim) {}
+
+    @PostMapping("/api/v1/claims/{id}/archive-document")
+    @Transactional(isolation=org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
+    public ResponseEntity<Document> document(@AuthenticationPrincipal Ticket ticket,@PathVariable long id,
+                                             @RequestBody Map<String,Object> body) {
+        var actor=store.writing(ticket.token(),false);
+        String kind=new Fields(body).only("kind").text("kind",16);
+        if(!Set.of("print","annotated").contains(kind)) throw invalid("请选择审批单或标注凭证");
+        boolean annotated=kind.equals("annotated");
+        if(annotated && (!actor.has("finance") || actor.has("administrator") || actor.has("super_admin"))) throw forbidden();
+        var c=annotated?access.finance(actor,id):access.get(actor,id);
+        if(!"archived".equals(c.state()) || c.archiveNo()==null || c.archivedAt()==null)
+            throw conflict("仅已归档单据可生成审批单和标注凭证");
+        var signed=c.records().stream().filter(r->r.revision()==c.revision() && "approved".equals(r.decision()))
+            .map(ClaimAccess.RecordItem::stage).toList();
+        if(signed.size()!=4 || !signed.containsAll(List.of(1,2,3,4))) throw conflict("本版审批记录不完整，请先核对档案");
+        String school=store.db.queryForObject("SELECT name FROM campus_school WHERE id=1",String.class);
+        store.audit(actor.id(),annotated?"archive_evidence":"archive_print",id);
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new Document(school,c));
+    }
+
     @PostMapping(value="/api/v1/claims/archive/export",consumes=MediaType.APPLICATION_JSON_VALUE)
     @Transactional
     public ResponseEntity<byte[]> export(@AuthenticationPrincipal Ticket ticket,@RequestBody Map<String,Object> body) {

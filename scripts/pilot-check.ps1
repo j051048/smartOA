@@ -57,7 +57,7 @@ try{
     if (!(Test-Path '.local/verification/release/target/campus-api.jar')) { throw 'Run -Phase Build first.' }
     if ($Phase -in 'All','Office'){
         Start-PilotFixture DraftTest
-        Invoke-PilotScenario claim-draft-check
+        Invoke-PilotScenario claim-draft-check @('--ui')
         Start-PilotFixture FlowTest
         Invoke-PilotScenario approval-check
         Start-PilotFixture PreviewTest
@@ -68,8 +68,12 @@ try{
         Invoke-PilotScenario material-preview-check @('--edges')
         Invoke-PilotScenario material-preview-check @('--scan')
         Invoke-PilotScenario material-preview-check
+        Invoke-PilotScenario material-preview-check @('--phone')
         Start-PilotFixture FormalTest
         Invoke-PilotScenario material-preview-check @('--formal')
+        Invoke-PilotScenario material-preview-check @('--formal','--edges')
+        Invoke-PilotScenario material-preview-check @('--formal','--ui')
+        Invoke-PilotScenario material-preview-check @('--formal','--phone')
     }
     if ($Phase -in 'All','Accounts'){
         Start-PilotFixture WechatTest

@@ -32,7 +32,7 @@ function picked(event: { detail: { value: string | number } }) {
     </button>
   </view>
   <template v-if="budget">
-    <view class="hint wrap">{{ budget.year }} 年度 · {{ budget.unitName }}{{ budget.version ? ' · V' + budget.version : '' }}</view>
+    <view class="hint wrap">{{ budget.year }} 年度 · {{ budget.unitName }}</view>
     <picker v-if="choices.length > 4" id="budget-picker" mode="selector" :range="labels"
       :value="index < 0 ? 0 : index" :disabled="disabled || loading" @change="picked">
       <view class="between budget-option">

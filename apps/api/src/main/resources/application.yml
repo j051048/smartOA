@@ -3,6 +3,9 @@ spring:
     name: campus-office
   profiles:
     default: local
+    # Existing office beans use the local selector. The school group reuses them without pilot data or local SQL.
+    group:
+      school: local
   jackson:
     read:
       strict-duplicate-detection: true

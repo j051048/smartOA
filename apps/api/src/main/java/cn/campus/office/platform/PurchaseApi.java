@@ -34,9 +34,10 @@ class PurchaseApi {
     public Board list(@AuthenticationPrincipal Ticket t) {
         var actor=t.user();
         if(!PurchaseBook.member(actor)) throw OfficeError.forbidden();
+        var modules=SchoolModules.current(book.store);
         var halls=book.db.query("SELECT id,name FROM campus_food_hall WHERE school_id=1 ORDER BY id",
             (r,n)->new Hall(r.getLong(1),r.getString(2)));
-        return new Board(AnnouncementRules.today().toString(),PurchaseBook.applicant(actor),halls,book.list(actor,false));
+        return new Board(AnnouncementRules.today().toString(),modules.purchases() && PurchaseBook.applicant(actor),modules.food()?halls:List.of(),book.list(actor,false));
     }
 
     @GetMapping("/{id}") @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
@@ -45,6 +46,9 @@ class PurchaseApi {
     @PostMapping @Transactional(isolation=Isolation.READ_COMMITTED)
     public Detail create(@AuthenticationPrincipal Ticket t,@RequestBody Map<String,Object> body) {
         var actor=book.store.writing(t.token(),false);
+        var modules=SchoolModules.current(book.store);
+        modules.require("purchases");
+        if(body.get("hallId")!=null) modules.require("food");
         return read(actor,service.create(actor,body));
     }
 

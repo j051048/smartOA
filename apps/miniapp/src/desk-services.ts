@@ -1,3 +1,4 @@
+import { enabled, preset, type Modules } from '../../shared/school-modules.ts'
 import type { repairRole, User } from './office'
 import type { Filter } from './routing'
 
@@ -24,7 +25,7 @@ export function agentAccess(user: User) {
 }
 
 // 先根据岗位生成可用入口，再从同一份目录中取首页快捷方式和搜索结果。
-export function serviceCatalog(user: User, reviewer: boolean, repair: ReturnType<typeof repairRole>) {
+export function serviceCatalog(user: User, reviewer: boolean, repair: ReturnType<typeof repairRole>, modules:Modules=preset(1,true)) {
   const teacher = user.roles.includes('teacher')
   const business = teacher || reviewer
   const food = foodAccess(user)
@@ -33,7 +34,7 @@ export function serviceCatalog(user: User, reviewer: boolean, repair: ReturnType
   const work: Service[] = []
   if (teacher) {
     claims.push(
-      service('submit', '经费报账', 'bill', 'mint', { url: '/pages/precheck/index' }, '报销 发起报账 智能填单 一句话 合同'),
+      service('submit', '我要报账', 'bill', 'mint', { url: '/pages/precheck/index' }, '报销 发起报账 智能填单 一句话 合同'),
       service('scan', '发票扫描', 'scan', 'scan', { url: '/pages/precheck/index?scan=invoice' }, '拍照 识别 扫票 OCR'),
       service('drafts', '报账草稿', 'doc', 'orange', { url: '/pages/drafts/index' }, '报销 云草稿箱 续填 补件'),
       service('returns', '退回补件', 'reset', 'orange', { filter: 'rejected' }, '补正 重新提交'),
@@ -61,6 +62,12 @@ export function serviceCatalog(user: User, reviewer: boolean, repair: ReturnType
   if (business || repair === 'dispatcher') {
     office.push(service('venues', repair === 'dispatcher' ? '场馆审批' : '场馆预约', 'calendar', 'cyan',
       { url: '/pages/venues/index' }, '会议室 场地'))
+  }
+  if (repair === 'dispatcher') {
+    office.push(
+      service('publish', '通知发布', 'notice', 'red', { url: '/pages/published/index?kind=notice' }, '行政通知 公告 发布 回执 催办'),
+      service('host', '会议管理', 'meet', 'purple', { url: '/pages/published/index?kind=meeting' }, '发起会议 创建会议 动态签到码 出勤'),
+    )
   }
   if (business) {
     office.push(
@@ -93,12 +100,12 @@ export function serviceCatalog(user: User, reviewer: boolean, repair: ReturnType
   const sections = [
     { name: '经费与审批', entries: claims }, { name: '校园服务', entries: office },
     { name: '我的工作', entries: work }, { name: '账号与消息', entries: account },
-  ].filter(group => group.entries.length)
+  ].map(group=>({...group, entries:group.entries.filter(e=>enabled(modules,e.key))})).filter(group => group.entries.length)
   const order = teacher
-    ? ['submit', 'scan', 'leaves', 'repairs', 'venues', 'announcements', 'meetings', 'food']
+    ? ['submit', 'leaves', 'repairs', 'venues', reviewer?'pending':'announcements', 'meetings', 'food', 'applications', 'schedule']
     : reviewer
       ? ['pending', 'processed', 'leaves', 'repairs', 'food', 'venues', 'announcements', 'meetings', 'archive', 'applications']
-      : ['repairs', 'venues', 'food', 'schedule', 'create', 'messages', 'wechat', 'account']
+      : ['publish', 'host', 'repairs', 'venues', 'food', 'schedule', 'create', 'messages', 'wechat', 'account']
   const byKey = new Map<string, Service>()
   for (const group of sections) for (const entry of group.entries) byKey.set(entry.key, entry)
   const favorites = order.map(key => byKey.get(key)).filter((s): s is Service => !!s).slice(0, 8)

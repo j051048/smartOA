@@ -84,7 +84,7 @@ async function submit(wechat = false) {
         <button id="wechat-login" class="wechat link" :disabled="busy" hover-class="pressed" @tap="submit(true)">{{ viaWechat ? '正在验证微信…' : '微信登录' }}</button>
       </view>
     </view>
-    <view class="hint footer">试点环境，请使用分配的测试账号和示例材料。</view>
+    <view class="hint footer">请使用学校分配的校园账号，忘记密码请联系学校管理员。</view>
   </view>
 </template>
 

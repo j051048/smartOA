@@ -87,7 +87,7 @@ public class RiskPolicies {
             .map(code->new Check(code,true,List.of(),"medium")).toList());
         store.db.update("""
             INSERT INTO campus_risk_policy(school_id,version_no,threshold_cents,contract_json,reason,publisher_name)
-            SELECT school_id,1,receipt_limit_cents,?,'沿用试点初始阈值及六项合同检查','系统初始化'
+            SELECT school_id,1,receipt_limit_cents,?,'沿用初始阈值及六项合同检查','系统初始化'
             FROM campus_rule_version WHERE school_id=1 ORDER BY version_no DESC LIMIT 1
             """,mapper.writeValueAsString(defaults));
     }

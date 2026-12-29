@@ -60,6 +60,10 @@ export default defineConfig({
   // Keep the entry and lazy chunks on the same drive when the desktop is a Windows junction.
   resolve: { preserveSymlinks: true },
   optimizeDeps: { include: ['qrcode-generator'] },
-  server: { host: '127.0.0.1', port: 5173, strictPort: true, proxy },
+  server: {
+    host: '127.0.0.1', port: 5173, strictPort: true, proxy,
+    // Windows can exclusively lock editor staging files until the atomic replace.
+    watch: { ignored: ['**/*.tmpdir', '**/*.tmpdir/**', '**/*.tmp'] },
+  },
   preview: { host: '127.0.0.1', port: 5173, strictPort: true, proxy },
 })

@@ -9,7 +9,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 /** Dedicated local school only. Existing users and passwords are never overwritten. */
 @Component
-@Profile("local")
+@Profile("local & !school")
 class PilotData implements ApplicationRunner {
     // The document-engine pilot needs the normal working directory for local OCR models.
     // Keep its generated credentials strictly separate from the ordinary pilot.

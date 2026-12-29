@@ -29,6 +29,12 @@ async function pageFor(origin) {
       return route.abort()
     }
     try {
+      if(!business && process.env.CAMPUS_QA_BUILD==='release'){
+        const dist=path.resolve(mobile?'apps/miniapp/dist/build/h5':'apps/web/dist')
+        const file=path.resolve(dist,url.pathname==='/'?'index.html':url.pathname.slice(1))
+        if(!file.startsWith(dist+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile())return route.abort()
+        return route.fulfill({path:file})
+      }
       const options={maxRedirects:0,timeout:15000}
       if(business) options.url=api+url.pathname+url.search
       const response=await route.fetch(options)
@@ -95,7 +101,8 @@ async function login(origin,user='teacher') {
 async function mobileDraft(previous) {
   const p=await login(h5)
   step='H5 inspect '+(previous?'edited':'initial')+' cloud draft'
-  const list=await result(p,'GET',drafts,()=>p.tap('#desk-drafts'))
+  await p.tap('#desk-apps')
+  const list=await result(p,'GET',drafts,()=>p.tap('#app-drafts'))
   const item=list.find(d=>d.id===draftId)
   assert.ok(item && item.category==='procurement' && item.amountCents===12850)
   assert.equal(item.attachments.length,1)
@@ -107,6 +114,7 @@ async function mobileDraft(previous) {
     assert.deepEqual(item.attachments,previous.attachments)
   }
   await p.tap('#draft-'+draftId)
+  await p.waitForSelector('#claim-step-2.active')
   await p.waitForSelector(draftFile(file.id))
   assert.equal(await p.inputValue('#claim-title input'),item.title)
   assert.equal(Number(await p.inputValue('#claim-amount input')),128.50)
@@ -133,6 +141,7 @@ async function openWeb(item) {
   await p.click('#nav-drafts')
   await p.click(row(item.id))
   await p.waitForSelector('#draft-title')
+  await p.waitForSelector('#draft-steps[data-step="2"]')
   await p.waitForFunction(expected=>document.querySelector('#draft-title')?.value===expected,item.title)
   assert.equal(Number(await p.inputValue('#draft-amount')),128.50)
   await p.waitForFunction(()=>!document.querySelector('#draft-submit')?.disabled && !!document.querySelector('#draft-submit'))
@@ -144,6 +153,9 @@ async function submit(p,id,count) {
   step='Web confirm draft '+id+' submission'
   const claim=await result(p,'POST',detail(id)+'/submit',async()=>{
     await p.click('#draft-submit')
+    await p.waitForSelector('#draft-confirmation')
+    await p.waitForSelector('#draft-steps[data-step="3"]')
+    assert.ok((await p.textContent('#draft-confirmation')).includes(title))
     await p.click('.el-message-box .el-button--primary')
   })
   assert.ok(claim.id>0 && claim.title===title && claim.amountCents===12850)
@@ -182,10 +194,13 @@ async function supplement(first) {
   await p.waitForSelector('#scope-todo')
   await p.locator('.desk-entry[data-claim-id="'+first.id+'"]:visible').last().tap()
   await p.tap('#claim-resubmit')
+  await p.waitForSelector('#claim-step-1.active')
   await p.waitForSelector('#claim-rejection')
   assert.ok((await p.innerText('#claim-rejection')).includes(opinion))
   const fileId=first.attachments[0].id
   await p.waitForSelector(draftFile(fileId))
+  await p.tap('#claim-next')
+  await p.waitForSelector('#claim-step-2.active')
   if(first.budget){
     const project=p.locator('.budget-option[data-project-code="'+first.budget.projectCode+'"]')
     await project.waitFor()
@@ -195,18 +210,34 @@ async function supplement(first) {
   }
   step='H5 upload supplementary PDF'
   const [chooser]=await Promise.all([p.waitForEvent('filechooser'),p.tap('#attachment-pdf')])
-  const upload=await result(p,'POST','attachments',()=>chooser.setFiles({
-    name:'supplement.pdf',mimeType:'application/pdf',buffer:samplePdf(2),
-  }))
+  // Choosing the project may already have created the supplement. Match the save containing both files.
+  const [sync,upload]=await Promise.all([
+    p.waitForResponse(r=>{
+      if(r.request().method()!=='POST'||!/^\/api\/v1\/claim-drafts(?:\/\d+)?$/.test(new URL(r.url()).pathname))return false
+      const data=r.request().postDataJSON()
+      return data.previousId===first.id&&data.attachmentIds.length===2
+    }),
+    result(p,'POST','attachments',()=>chooser.setFiles({
+      name:'supplement.pdf',mimeType:'application/pdf',buffer:samplePdf(2),
+    }))
+  ])
   await p.waitForSelector(draftFile(upload.id))
-  await photo(p,'h5-supplement')
-  step='H5 save supplement to cloud'
-  const saved=await result(p,'POST',drafts,()=>p.tap('#claim-save'))
+  step='H5 automatic supplement save'
+  assert.equal(sync.status(),200)
+  const saved=await sync.json()
   await p.waitForSelector('#draft-saved')
+  await photo(p,'h5-supplement')
   assert.equal(saved.previousId,first.id)
   if(first.budget)assert.equal(saved.projectCode,first.budget.projectCode)
   assert.equal(saved.title,title)
   assert.deepEqual(saved.attachments.map(a=>a.id),[fileId,upload.id])
+  await p.tap('#claim-next')
+  await p.waitForSelector('#claim-step-3.active')
+  assert.ok((await p.innerText('#claim-summary')).includes(title))
+  assert.ok((await p.innerText('#claim-summary')).includes('supplement.pdf'))
+  await p.tap('#claim-back')
+  await p.waitForSelector('#claim-step-2.active')
+  assert.equal(await p.inputValue('#claim-title input'),title)
   await p.close()
   return saved
 }
@@ -222,29 +253,31 @@ async function main() {
   const initial=await mobileDraft()
   const p=await openWeb(initial)
   stalePage=await openWeb(initial)
-  step='Web update draft'
-  await p.fill('#draft-title',title)
-  const saved=await result(p,'POST',detail(draftId),()=>p.click('#draft-save'))
+  step='Web autosave draft after typing'
+  const saved=await result(p,'POST',detail(draftId),()=>p.fill('#draft-title',title))
+  await p.waitForSelector('#draft-version[data-state="saved"]')
   assert.equal(saved.version,initial.version+1)
   assert.equal(saved.title,title)
   assert.deepEqual(saved.attachments,initial.attachments)
   await photo(p,'web-continued')
   step='Web stale version keeps edits'
   const localTitle='另一设备尚未同步的标题'
-  await stalePage.fill('#draft-title',localTitle)
   const [conflict]=await Promise.all([
     stalePage.waitForResponse(r=>r.request().method()==='POST' && new URL(r.url()).pathname==='/api/v1/'+detail(draftId)),
-    stalePage.click('#draft-save')
+    stalePage.fill('#draft-title',localTitle)
   ])
   assert.equal(conflict.status(),409)
   await stalePage.waitForSelector('#draft-refresh-conflict')
+  await stalePage.waitForSelector('#draft-version[data-state="conflict"]')
+  assert.ok(await stalePage.isDisabled('#draft-submit'))
   assert.equal(await stalePage.inputValue('#draft-title'),localTitle)
   await photo(stalePage,'web-conflict')
   await stalePage.click('#draft-refresh-conflict')
   await stalePage.click('.el-message-box .el-button--primary')
   await stalePage.waitForFunction(t=>document.querySelector('#draft-title')?.value===t,title)
+  await stalePage.waitForSelector('#draft-version[data-state="saved"]')
   await stalePage.close()
-  console.log('PASS stale device conflict, local edits retained until explicit reload')
+  console.log('PASS Web autosave and stale device conflict, local edits retained until explicit reload')
   await mobileDraft(saved)
   console.log('PASS H5 cloud photo and amount, Web edit, H5 reload and same attachment')
   const first=await submit(p,draftId,1)

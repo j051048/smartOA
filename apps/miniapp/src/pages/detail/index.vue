@@ -1,16 +1,19 @@
 <script setup lang="ts">
 import CampusButton from '@/components/CampusButton.vue'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { onHide, onLoad, onPullDownRefresh, onShow, onUnload } from '@dcloudio/uni-app'
 import Attachments from '@/components/Attachments.vue'
 import RepairSource from '@/components/RepairSource.vue'
 import Resubmissions from '@/components/Resubmissions.vue'
-import ContractResults from '@/components/ContractResults.vue'
-import { currentUser, decide, errorText, getClaim, getContracts, getFinanceClearance, requireUser } from '@/api'
+import { lateNotice } from '../../../../shared/approval-brief'
+import ApprovalBrief from '@/components/ApprovalBrief.vue'
+import ReviewLights from '@/components/ReviewLights.vue'
+import { currentUser, decide, errorText, getClaim, getContracts, request, requireUser } from '@/api'
+import { authorizedReport, type Clearance, type Finance } from '@/finance-audit'
 import { canSeeOriginal, needsReview, type ContractReport } from '@/contracts'
 import { categoryLabels, formatCents } from '@/domain'
 import { fundingLabels } from '@/budget'
-import { clearanceMode, clearanceNotice, localTime, stages, statusText, type Claim, type Decision } from '@/office'
+import { clearanceMode, localTime, stages, statusText, type Claim, type Decision } from '@/office'
 import { confirmAction, openClaims } from '@/routing'
 
 const claim = ref<Claim>()
@@ -23,16 +26,51 @@ const contracts = ref<ContractReport>()
 const contractsError = ref('')
 const hasContracts = computed(() => claim.value?.attachments.some(file => file.code === 'contract'))
 const reviewPending = computed(() => needsReview(claim.value, contracts.value))
-const clearance = ref<ReturnType<typeof clearanceNotice>>()
+const clearanceReport = ref<Clearance>()
+const finance = ref<Finance>()
+const financeError = ref('')
+const clearanceError = ref('')
+const auditError = ref('')
+const auditBusy = ref(false)
+const editing = ref(false)
+const revisionKey = ref(0)
+const mode = computed(() => claim.value && clearanceMode(claim.value, currentUser()))
+const reviewing = computed(() => mode.value === 'review' || mode.value === 'followup' && !!clearanceReport.value)
 const clearanceLoading = ref(false)
-const clearanceError = ref(false)
-const approvalBlocked = computed(() => reviewPending.value || clearanceLoading.value || clearance.value?.late === false)
+const locked = computed(() => processing.value || busy.value || auditBusy.value)
+const lateBlock = ref(false)
+const approvalBlocked = computed(() => lateBlock.value || reviewPending.value || clearanceLoading.value ||
+  claim.value?.stage === 2 && (!clearanceReport.value?.canReview ||
+    clearanceReport.value.formal && clearanceReport.value.outstanding > 0))
 let clearanceRequest = 0
 let clearanceTimer: ReturnType<typeof setTimeout> | undefined
 let id = 0
 let hidden = false
+const suspended = ref(false)
+let sessionBeforeHide: ReturnType<typeof currentUser>
+let resuming = false
 let generation = 0
 let timer: ReturnType<typeof setTimeout> | undefined
+
+function jump(selector:string) {
+  uni.pageScrollTo({selector, duration:180})
+}
+
+function addPhrase(value: string) {
+  if (!claim.value?.canDecide || locked.value || !value.trim()) return
+  const prior = opinion.value.replace(/\s+$/, '')
+  if (prior.split('\n').includes(value)) {
+    uni.showToast({ title: '已包含该意见', icon: 'none' })
+    return
+  }
+  const next = prior ? prior + '\n' + value : value
+  if (next.length > 500) {
+    uni.showToast({ title: '意见不能超过 500 字', icon: 'none' })
+    return
+  }
+  opinion.value = next
+  uni.showToast({ title: prior ? '已追加到审批意见' : '已填入审批意见', icon: 'none' })
+}
 
 function returnToList() {
   const current = claim.value
@@ -56,6 +94,7 @@ async function checkContracts() {
   try {
     const report = await getContracts(id)
     if (key !== generation) return
+    if (contracts.value?.status === 'running' && report.status !== 'running') revisionKey.value++
     contracts.value = report
     if (report.status === 'running') timer = setTimeout(checkContracts, 3000)
   } catch (e) {
@@ -65,65 +104,150 @@ async function checkContracts() {
   }
 }
 
-function resetClearance() {
+function stopFinance() {
   clearanceRequest++
   clearTimeout(clearanceTimer)
-  clearance.value = undefined
-  clearanceLoading.value = clearanceError.value = false
+  clearanceLoading.value = false
+}
+
+function resetClearance() {
+  stopFinance()
+  finance.value = clearanceReport.value = undefined
+  editing.value = false
+  financeError.value = clearanceError.value = auditError.value = ''
 }
 
 async function checkClearance() {
   const item = claim.value
-  const mode = item && clearanceMode(item, currentUser())
-  if (!mode || hidden || !item) return
-  const key = ++clearanceRequest
-  clearanceLoading.value = mode === 'review'
+  if (!mode.value || hidden || !item) return
+  stopFinance()
+  const key = clearanceRequest
+  const active = () => key === clearanceRequest && !hidden && claim.value === item
+  const root = '/claims/' + item.id
+  clearanceLoading.value = mode.value === 'review'
+  const previous = clearanceReport.value
   try {
-    const report = await getFinanceClearance(item.id)
-    if (hidden || key !== clearanceRequest || claim.value !== item) return
-    clearance.value = clearanceNotice(mode, report)
-    clearanceError.value = false
-    if (report.formal && report.waiting && mode === 'review')
-      clearanceTimer = setTimeout(checkClearance, 3500)
-  } catch {
-    // Only show errors for an actual current assignment. The server always rechecks approval.
-    if (key === clearanceRequest && mode === 'review') clearanceError.value = true
+    const result = await request<Clearance>(root + '/clearance')
+    if (!active()) return
+    clearanceReport.value = authorizedReport(result,item)
+    clearanceError.value = ''
+    if (previous?.waiting && !result.waiting) revisionKey.value++
+  } catch (e) {
+    if (!active()) return
+    clearanceReport.value = undefined
+    clearanceError.value = errorText(e)
   } finally {
-    if (key === clearanceRequest) clearanceLoading.value = false
+    if (active()) clearanceLoading.value = false
+  }
+  if (!reviewing.value) return
+  try {
+    const data = await request<Finance>(root + '/review')
+    if (!active()) return
+    finance.value = authorizedReport(data,item)
+    financeError.value = ''
+  } catch (e) {
+    if (!active()) return
+    finance.value = undefined
+    financeError.value = errorText(e)
+  }
+  if (clearanceReport.value?.waiting || finance.value?.status === 'running')
+    clearanceTimer = setTimeout(checkClearance, 3500)
+}
+
+async function reloadAudit() {
+  if (hidden || locked.value || editing.value || !claim.value) return
+  auditError.value = ''
+  revisionKey.value++
+  await Promise.all([checkContracts(),checkClearance()])
+}
+
+async function submitReview(path: string, body: object) {
+  const item = claim.value
+  if (!item || !reviewing.value || locked.value || hidden || editing.value && path !== 'review/corrections') return
+  auditBusy.value = true
+  auditError.value = ''
+  stopFinance()
+  stopChecking()
+  try {
+    await request('/claims/' + item.id + '/' + path, body)
+    if (!hidden && claim.value === item) {
+      uni.showToast({ title: ['contracts','review'].includes(path) ? '已发起识别' : '已保存', icon: 'success' })
+    }
+  } catch (e) {
+    if (!hidden && claim.value === item) auditError.value = errorText(e) + ' 请核对最新记录后再操作。'
+  } finally {
+    if (!hidden && claim.value === item) {
+      revisionKey.value++
+      await Promise.all([checkContracts(), checkClearance()])
+    }
+    auditBusy.value = false
   }
 }
 
 function pause() {
-  resetClearance()
+  sessionBeforeHide = currentUser()
+  suspended.value = true
   hidden = true
   stopChecking()
-  contracts.value = undefined
+  stopFinance()
+}
+// 微信打开原件或系统切后台会触发 onHide。返回时先复验身份和最新分派，再显示同一版本下填写的意见。
+async function resume() {
+  if (hidden || locked.value || !suspended.value || resuming) return
+  resuming = true
+  try {
+    if (!sessionBeforeHide || sessionBeforeHide !== currentUser()) {
+      claim.value = contracts.value = undefined
+      resetClearance()
+      opinion.value = ''
+    }
+    await refresh(true)
+  } finally {
+    resuming = false
+    if (!hidden) suspended.value = false
+  }
 }
 onHide(pause)
-onUnload(pause)
+onUnload(() => {
+  pause()
+  resetClearance()
+  sessionBeforeHide = claim.value = contracts.value = undefined
+  opinion.value = ''
+})
 onShow(() => {
   if (!hidden) return
   hidden = false
-  void refresh()
+  void resume()
 })
+watch(locked, active => { if (!active) void resume() })
 
-async function refresh() {
-  if (busy.value || processing.value || !requireUser()) return
+async function refresh(preserve = false) {
+  if (locked.value || (editing.value && !preserve) || !requireUser()) return
   busy.value = true
   stopChecking()
-  resetClearance()
-  contracts.value = undefined
+  if (!preserve) {
+    resetClearance()
+    contracts.value = undefined
+  }
   error.value = ''
   try {
     if (!Number.isSafeInteger(id) || id < 1) throw new Error('单据编号无效。')
     const latest = await getClaim(id)
+    if (preserve && (!mode.value || mode.value !== clearanceMode(latest,currentUser()) || claim.value?.revision !== latest.revision))
+      resetClearance()
     if (claim.value?.stage !== latest.stage || !latest.canDecide) opinion.value = ''
     claim.value = latest
-    void checkContracts()
-    void checkClearance()
+    revisionKey.value++
+    if (preserve) await Promise.all([checkContracts(),checkClearance()])
+    else {
+      void checkContracts()
+      void checkClearance()
+    }
     decisionError.value = ''
   } catch (e) {
     claim.value = undefined
+    contracts.value = undefined
+    resetClearance()
     error.value = errorText(e)
   } finally {
     busy.value = false
@@ -132,7 +256,7 @@ async function refresh() {
 
 async function act(decision: Decision) {
   const item = claim.value
-  if (!item?.canDecide || processing.value || busy.value) return
+  if (!item?.canDecide || locked.value || editing.value) return
   decisionError.value = ''
   const reason = opinion.value.trim()
   const returning = decision === 'rejected'
@@ -148,8 +272,9 @@ async function act(decision: Decision) {
     const yes = await confirmAction(returning ? '退回经办人' : '同意此单据',
       item.title + ' · ¥' + formatCents(item.amountCents) + (item.stage === 4 && !returning ? '。终审通过后自动归档。' : '。确认后无法撤回。') + settlement,
       returning ? '退回' : '同意', returning)
-    if (!yes) return
+    if (!yes || hidden || claim.value !== item || !returning && approvalBlocked.value) return
     claim.value = await decide(item.id, item.stage, decision, reason)
+    revisionKey.value++
     resetClearance()
     void checkClearance()
     void checkContracts()
@@ -157,6 +282,11 @@ async function act(decision: Decision) {
     uni.showToast({ title: returning ? '已退回' : '已审批通过', icon: 'success' })
   } catch (e) {
     decisionError.value = errorText(e) + ' 请刷新后核对进度。'
+    if ((e as { status?: number }).status === 409) {
+      void checkContracts()
+      void checkClearance()
+      revisionKey.value++
+    }
   } finally {
     processing.value = false
   }
@@ -169,17 +299,17 @@ onPullDownRefresh(async () => {
 </script>
 
 <template>
-  <view class="sheet">
+  <view v-show="!suspended" class="sheet">
     <view v-if="error" class="card">
       <view class="error">{{ error }}</view>
-      <button class="link actions" @tap="refresh">重新加载</button>
+      <button class="link actions" @tap="refresh()">重新加载</button>
     </view>
     <view v-else-if="!claim" class="hint empty">正在读取单据…</view>
     <template v-else>
       <view class="card">
         <view class="between">
           <text class="state" :class="claim.state">{{ statusText(claim) }}</text>
-          <button class="link" :disabled="busy || processing" hover-class="pressed" @tap="refresh">{{ busy ? '更新中' : '刷新' }}</button>
+          <button class="link" :disabled="locked || editing" hover-class="pressed" @tap="refresh()">{{ busy ? '更新中' : '刷新' }}</button>
         </view>
         <view class="heading subject wrap">{{ claim.title }}</view>
         <view class="amount">¥{{ formatCents(claim.amountCents) }}</view>
@@ -195,6 +325,7 @@ onPullDownRefresh(async () => {
         </view>
         <view class="wrap">{{ claim.description }}</view>
       </view>
+      <ApprovalBrief v-if="claim" :claim="claim" :revision-key="revisionKey" :reviewing="reviewing" @jump="jump" @phrase="addPhrase" @late="lateBlock = $event && claim.stage >= 3" />
       <Resubmissions v-if="claim.revision > 1 && !busy" :key="claim.id" :claim-id="claim.id" />
       <RepairSource v-if="claim.repair" :source="claim.repair" />
       <view v-if="claim.budget" id="claim-budget" class="card">
@@ -217,14 +348,12 @@ onPullDownRefresh(async () => {
         <view class="policy link wrap">材料规则 V{{ claim.ruleVersion }} · {{ claim.policyName }}</view>
         <Attachments :files="claim.attachments" :contract-visible="canSeeOriginal(contracts)" />
       </view>
-      <view v-if="hasContracts" class="card contract-report">
-        <view class="between">
-          <view class="heading">合同风险识别</view>
-          <button class="link" :disabled="processing || busy" @tap="checkContracts">刷新结果</button>
-        </view>
-        <ContractResults v-if="contracts" :report="contracts" :claim-id="claim.id" />
-        <view v-else-if="contractsError" class="error">{{ contractsError }}</view>
-        <view v-else class="hint tip">正在读取本版合同识别结果…</view>
+      <view v-if="auditError" class="error">{{ auditError }}</view>
+      <view id="financial-checks" v-if="hasContracts || reviewing">
+      <ReviewLights :claim="claim" :reviewing="reviewing" :contracts="contracts"
+        :finance="finance" :report="clearanceReport" :finance-error="financeError" :contract-error="contractsError"
+        :check-error="clearanceError" :disabled="locked" :editing="editing"
+        @editing="editing = $event" @submit="submitReview" @reload="reloadAudit" />
       </view>
       <view class="card">
         <view class="heading">审批记录</view>
@@ -239,26 +368,22 @@ onPullDownRefresh(async () => {
           <view v-if="record.opinion" class="wrap tip">{{ record.opinion }}</view>
         </view>
       </view>
-      <view v-if="clearance || clearanceError || clearanceLoading" id="claim-clearance" class="card">
-        <view class="heading">{{ clearance?.late ? '延迟识别待跟进' : '签收单与财务风险处置' }}</view>
-        <view v-if="clearance" class="notice warning">
-          {{ clearance.late ? '二审后识别结果有变化，' : '' }}还有 {{ clearance.count }} 项待核对。请在 Web 端打开本单，进入「签收单与财务风险处置」{{ clearance.late ? '登记跟进措施。' : '逐项核对，完成后刷新本页。需要补件时可直接退回。' }}
-        </view>
-        <view v-if="clearanceError" class="notice warning">暂时无法读取处置进度，请刷新重试。审批时系统会再次核验。</view>
-        <view v-else-if="!clearance" class="hint">正在读取财务处置进度…</view>
-        <button v-if="!clearanceLoading" class="link tip" :disabled="processing || busy" @tap="refresh">刷新进度</button>
-      </view>
-      <view v-if="claim.canDecide" class="card">
+      <view v-if="claim.canDecide" id="approval-opinion" class="card">
         <view class="heading">填写审批意见</view>
-        <view v-if="reviewPending" class="notice warning">请先在 Web 端逐份完成人工复核，再刷新结果后同意。需要补件时可直接退回。</view>
+        <view v-if="editing" class="notice warning">请先保存或取消票据修正。</view>
+        <view v-if="lateBlock" class="notice warning">{{ lateNotice }}</view>
+        <view v-if="reviewPending" class="notice warning">请在上方逐份完成合同复核。需要补件时可直接退回。</view>
+        <view v-if="clearanceError || (clearanceReport?.formal && clearanceReport.outstanding)" class="notice warning">
+          {{ clearanceError ? '核对进度读取失败，请刷新。' : '仍有 ' + clearanceReport?.outstanding + ' 项待核对。' }}
+        </view>
         <label class="field">
           <textarea v-model="opinion" maxlength="500" :disabled="processing" placeholder="退回时请说明补件要求，最多 500 字" />
         </label>
         <view v-if="decisionError" class="error">{{ decisionError }}</view>
         <view class="row actions">
-          <button class="return" :disabled="processing || busy" hover-class="pressed" @tap="act('rejected')">退回补件</button>
+          <button class="return" :disabled="locked || editing" hover-class="pressed" @tap="act('rejected')">退回补件</button>
           <view class="approve">
-            <CampusButton type="primary" size="large" block :round="false" :disabled="processing || busy || approvalBlocked" @click="act('approved')">
+            <CampusButton type="primary" size="large" block :round="false" :disabled="locked || editing || approvalBlocked" @click="act('approved')">
               {{ claim.stage === 4 ? '同意并归档' : '同意' }}
             </CampusButton>
           </view>

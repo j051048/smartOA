@@ -85,7 +85,7 @@ async function runCheck() {
 
 <template>
   <div v-if="offline" class="offline-notice" role="alert">
-    <CircleAlert :size="17" /><span>本地服务离线，材料预检暂不可用。{{ allowDrafts ? '仍可保存本地草稿。' : '' }}</span>
+    <CircleAlert :size="17" /><span>暂时无法连接，材料预检不可用。{{ allowDrafts && !teacher ? '仍可保存本地草稿。' : '' }}</span>
     <button @click="emit('retry')">重新连接</button>
   </div>
   <div class="columns">
@@ -122,9 +122,9 @@ async function runCheck() {
               <ClipboardCheck v-if="!busy" :size="17" />{{ busy ? '预检中' : '材料预检' }}
             </ElButton>
             <ElButton v-if="teacher" id="draft-continue" :disabled="busy || offline" @click="continueDraft">
-              {{ draft ? '转为云草稿' : '填写报账' }}
+              {{ draft ? '继续填写报账' : '填写报账' }}
             </ElButton>
-            <ElButton v-if="allowDrafts" :disabled="busy" @click="submitDraft"><Save :size="16" />保存本地草稿</ElButton>
+            <ElButton v-if="allowDrafts && !teacher" :disabled="busy" @click="submitDraft"><Save :size="16" />保存本地草稿</ElButton>
           </div>
         </div>
       </form>

@@ -6,7 +6,7 @@ let browser,step='setup'
 async function main(){
  let body=''
  for await (const chunk of process.stdin) body+=chunk
- const {port,token,id,claimNo,reject}=JSON.parse(body)
+ const {port,token,id,claimNo,reject,readOnly,late}=JSON.parse(body)
  assert.ok(Number.isInteger(port)&&port>1024&&port<=65535&&![8080,5173,5174].includes(port))
  assert.ok(Number.isSafeInteger(id)&&id>0)
  const base='http://127.0.0.1:'+port,dist=path.resolve('apps/web/dist')
@@ -21,7 +21,7 @@ async function main(){
    const r=route.request(),u=new URL(r.url())
    if(u.origin!==base||u.username||u.password)return route.abort()
    if(u.pathname.startsWith('/api/v1/')){
-     if(r.method()!=='GET' && !(r.method()==='POST' && [root+'/clearance',root+'/decisions'].includes(u.pathname)))return route.abort()
+     if(r.method()!=='GET' && (readOnly || !(r.method()==='POST' && [root+'/clearance',root+'/decisions'].includes(u.pathname))))return route.abort()
      const response=await route.fetch({maxRedirects:0})
      if(!response.ok())error='HTTP '+response.status()+' '+u.pathname
      return route.fulfill({response})
@@ -41,6 +41,32 @@ async function main(){
  await p.click('#nav-pending')
  await p.fill('#claim-search',claimNo)
  await p.click('tr[data-claim-id="'+id+'"] button.claim-open')
+ step='approval summary'
+ await p.waitForSelector('#approval-brief .signals button.red')
+ await p.click('.approval-phrases button:first-child')
+ assert.equal(await p.inputValue('#opinion'),'情况属实，同意')
+ if(late){
+   assert.equal(readOnly,true)
+   await p.getByText(/请原财务复核人完成跟进后刷新/).first().waitFor()
+   assert.ok(await p.isDisabled('#approve'))
+   assert.ok(await p.isEnabled('#reject'))
+   assert.equal(await p.locator('#approve-next,#finance-review,.inspect').count(),0)
+   assert.ok(!error,error)
+   console.log('PASS Web late recognition blocks third approval but preserves return')
+   return
+ }
+ if(readOnly){
+   await p.click('#approval-brief [data-section="voucher"]')
+   await p.click('#approval-brief .rows button.red')
+   await p.waitForSelector('#approval-brief .annotation.high[aria-pressed="true"]')
+   assert.ok((await p.innerText('#approval-brief .risk-headline')).includes('预警'))
+   assert.equal(await p.locator('[data-clearance],#finance-review').count(),0)
+   await shot('head-brief','#approval-brief')
+   assert.ok(!error,error)
+   console.log('PASS Web head receipt warning, readonly original and approval suggestion')
+   return
+ }
+ await shot('finance-brief','#approval-brief')
  step='read finance review'
  await p.waitForSelector('[data-check^="receipt-"]')
  assert.ok(await p.isDisabled('#approve'))

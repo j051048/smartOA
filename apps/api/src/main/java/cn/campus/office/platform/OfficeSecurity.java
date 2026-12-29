@@ -56,7 +56,7 @@ class OfficeSecurity {
                     "/api/v1/auth/repair-official/callback").permitAll()
                 .requestMatchers(HttpMethod.POST,"/api/v1/auth/login","/api/v1/auth/wechat/login").permitAll()
                 .requestMatchers("/api/v1/messages","/api/v1/messages/**").authenticated()
-                .requestMatchers("/api/v1/admin/agents","/api/v1/admin/approval-center","/api/v1/admin/approval-center/**","/api/v1/admin/staff-import/**")
+                .requestMatchers("/api/v1/admin/modules","/api/v1/admin/agents","/api/v1/admin/approval-center","/api/v1/admin/approval-center/**","/api/v1/admin/staff-import/**")
                     .access((identity,ctx)->new AuthorizationDecision(
                         identity.get().getPrincipal() instanceof Ticket ticket && ticket.user().has("super_admin")))
                 .requestMatchers("/api/v1/claim-drafts","/api/v1/claim-drafts/**",

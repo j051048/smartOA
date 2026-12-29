@@ -78,7 +78,7 @@ export function formatCents(cents: number) {
 export function isStatus(data: unknown): data is ServiceStatus {
   const s = data as Partial<ServiceStatus> | null
   return s?.status === 'ok' && s.service === 'campus-office'
-    && typeof s.mode === 'string' && typeof s.rulesReady === 'boolean'
+    && (s.mode === 'local' || s.mode === 'school') && typeof s.rulesReady === 'boolean'
 }
 
 function isTexts(value: unknown) {

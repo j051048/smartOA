@@ -20,7 +20,9 @@ class MealApi {
 
     @PostMapping("/food/roles") @Transactional(isolation=Isolation.READ_COMMITTED)
     public MealDuties.Roles configure(@AuthenticationPrincipal Ticket t,@RequestBody Map<String,Object> body) {
-        return duties.configure(store.writing(t.token(),true),body);
+        var actor=store.writing(t.token(),true);
+        SchoolModules.current(store).require("food");
+        return duties.configure(actor,body);
     }
 
     @GetMapping("/meals") @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
@@ -31,7 +33,9 @@ class MealApi {
 
     @PostMapping("/meals") @Transactional(isolation=Isolation.READ_COMMITTED)
     public MealService.Detail plan(@AuthenticationPrincipal Ticket t,@RequestBody Map<String,Object> body) {
-        return meals.plan(store.writing(t.token(),true),body);
+        var actor=store.writing(t.token(),true);
+        SchoolModules.current(store).require("meals");
+        return meals.plan(actor,body);
     }
 
     @PostMapping("/meals/{id}/{action:change|cancel|submit|remind}") @Transactional(isolation=Isolation.READ_COMMITTED)

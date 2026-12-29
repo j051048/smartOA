@@ -10,6 +10,8 @@ import { openClaims, openCalendar } from '@/routing'
 import { readDraft } from '@/draft'
 import { chinaDay, dayLabel, mine, minePreview, tasks, type Workbench } from '@/workbench'
 import { isInProgress } from '../../../../shared/desk-progress'
+import { getModules } from '@/school-modules'
+import { preset } from '../../../../shared/school-modules'
 import DeskServices from '@/components/DeskServices.vue'
 import DeskEntry from '@/components/DeskEntry.vue'
 import SchedulePanel from '@/components/SchedulePanel.vue'
@@ -20,6 +22,7 @@ let topInset = 0
 // #ifdef MP-WEIXIN
 topInset = uni.getWindowInfo?.().statusBarHeight || uni.getSystemInfoSync().statusBarHeight || 0
 // #endif
+const modules=ref(preset(0,false))
 const user = ref(currentUser())
 const teacher = computed(() => user.value?.roles.includes('teacher'))
 const reviewer = computed(() => user.value && canReview(user.value))
@@ -57,7 +60,8 @@ async function refresh() {
   desk.value = undefined
   saved.value = false
   try {
-    const me = await getMe()
+    const [me,config] = await Promise.all([getMe(),getModules()])
+    if(id===sequence) modules.value=config
     if (id !== sequence) return
     user.value = me
     if (!hasApplications.value) tab.value = 'todo'
@@ -123,7 +127,7 @@ onPullDownRefresh(async () => {
           <button id="desk-stat-day" hover-class="pressed" @tap="openCalendar(day)">
             <view class="number">{{ desk.todayCount }}</view>今日日程
           </button>
-          <button v-if="agentAccess(user)" id="desk-agents" hover-class="pressed" @tap="openAgents">
+          <button v-if="agentAccess(user) && (!teacher || reviewer)" id="desk-agents" hover-class="pressed" @tap="openAgents">
             <view v-if="desk.agentWallet" class="number">{{ desk.agentWallet.balance }}</view>
             <image v-else src="/static/desk-ke.png" mode="aspectFit" />
             {{ desk.agentWallet ? '可用积分' : '智能体中心' }}
@@ -142,10 +146,10 @@ onPullDownRefresh(async () => {
             全部应用 ›
           </navigator>
         </view>
-        <DeskServices :user="user" />
-        <view v-if="repairs === 'dispatcher'" class="hint note">请在电脑端维护场馆、发布通知、创建会议、跟进签到与回执，管理维保名册及组织人员。</view>
+        <DeskServices :user="user" :modules="modules" />
+        <view v-if="repairs === 'dispatcher'" class="hint note">从「通知发布」跟进回执和催办，在「会议管理」创建会议、出示签到码。名册维护和报表导出请使用电脑端。</view>
         <view v-if="repairs === 'worker'" class="hint note">仅显示派给你的工单。收费项目须先获批准再施工。<text v-if="user.roles.includes('vendor')">请在「维修工单」绑定微信服务号，接收派单和催办。</text></view>
-        <navigator v-if="saved" url="/pages/precheck/index?draft=1" class="between note link" hover-class="pressed">继续填写本机草稿<view class="chevron" /></navigator>
+        <navigator v-if="saved" url="/pages/precheck/index?draft=1" class="between note link" hover-class="pressed">继续填写旧版草稿<view class="chevron" /></navigator>
       </view>
       <view class="card entries">
         <view class="between">

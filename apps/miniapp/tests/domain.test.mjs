@@ -32,6 +32,8 @@ test('只恢复五种分类和有效整数分的草稿', () => {
 
 test('拒绝错误服务、金额不匹配、未知分档和损坏的提示列表', () => {
   assert.equal(isStatus({ status:'ok', service:'other', mode:'local', rulesReady:false }), false)
+  assert.equal(isStatus({ status:'ok', service:'campus-office', mode:'school', rulesReady:false }), true)
+  assert.equal(isStatus({ status:'ok', service:'campus-office', mode:'other', rulesReady:false }), false)
   const r = {
     category: 'travel', amountCents: 1000000, band: 'boundary', reviewRequired: true,
     canSubmit: false, notices: ['待确认'], approvalSteps: ['校领导'],

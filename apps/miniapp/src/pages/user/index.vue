@@ -90,7 +90,7 @@ async function exit() {
         <view class="heading">微信绑定与订阅</view><view class="chevron" />
       </navigator>
       <navigator v-if="agentAccess(user)" id="user-agents" class="between settings" hover-class="pressed" url="/pages/agents/index">
-        <view class="heading">智能体中心与积分</view><view class="chevron" />
+        <view class="heading">智能体中心</view><view class="chevron" />
       </navigator>
     </view>
     <view v-if="user.roles.includes('teacher')" class="card">
@@ -122,7 +122,7 @@ async function exit() {
         <view class="actions"><CampusButton block type="primary" :loading="saving" @click="updatePassword">更新密码并重新登录</CampusButton></view>
       </template>
     </view>
-    <view class="card">
+    <view v-if="error || !user.roles.includes('teacher')" class="card">
       <view class="between">
         <view class="heading">服务连接</view>
         <button class="link" :disabled="busy" @tap="refresh" hover-class="pressed">{{ busy ? '检测中' : '重新检测' }}</button>

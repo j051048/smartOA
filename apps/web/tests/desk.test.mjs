@@ -46,7 +46,7 @@ test('按岗位精选常用入口并保留权限约束', () => {
   const apps=['claim','scan','leaves','repairs','meetings','announcements','venues','drafts','pending','processed',
     'budgets','risk','todo','archive','calendar','policies','roles','users','approvals','create','messages'].map(key=>({key}))
   const keys=(roles,granted=apps)=>shortcutsFor({roles},granted).map(a=>a.key)
-  assert.deepEqual(keys(['teacher']),['claim','scan','leaves','repairs','venues','announcements','meetings','drafts'])
+  assert.deepEqual(keys(['teacher']),['claim','leaves','repairs','venues','announcements','meetings','calendar','todo'])
   assert.ok(keys(['teacher','department_head']).includes('pending'))
   assert.equal(keys(['teacher','department_head']).length,8)
   assert.ok(keys(['finance']).includes('budgets'))

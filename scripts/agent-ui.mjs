@@ -12,7 +12,7 @@ export async function verifyUi({origin,call,people,sessions,visitor,id,price,uni
   assert.equal(origin,'http://127.0.0.1:18080/api/v1/')
   const url=new URL(origin).origin,errors=[]
   const browser=await chromium.launch({channel:'msedge',headless:true})
-  let stage='launch',active
+  let stage='launch',active,handoffFile
   mkdirSync(out,{recursive:true})
   async function open(user,page='agents',mobile=false){
     const dist=path.resolve(mobile?'apps/miniapp/dist/build/h5':'apps/web/dist')
@@ -31,7 +31,9 @@ export async function verifyUi({origin,call,people,sessions,visitor,id,price,uni
       if(req.url().startsWith(origin)){
         const endpoint=target.pathname.slice('/api/v1/'.length)
         if(mobile&&endpoint==='auth/login')return route.fulfill({json:{token,user:identity}})
-        if(req.method()!=='GET'&&!(req.method()==='POST'&&/^(?:attachments|agents\/runs|admin\/agents|material-previews|reimbursements\/precheck)$/.test(endpoint))){
+        const save=mobile&&user===visitor&&handoffFile&&req.method()==='POST'&&/^claim-drafts(?:\/\d+)?$/.test(endpoint)
+          &&JSON.stringify(req.postDataJSON()?.attachmentIds)===JSON.stringify([handoffFile])
+        if(!save&&req.method()!=='GET'&&!(req.method()==='POST'&&/^(?:attachments|agents\/runs|admin\/agents|material-previews|reimbursements\/precheck)$/.test(endpoint))){
           errors.push('unexpected write '+endpoint)
           return route.abort()
         }
@@ -50,7 +52,7 @@ export async function verifyUi({origin,call,people,sessions,visitor,id,price,uni
       await p.locator('input:visible').last().fill('local-session')
       await p.getByText('登录',{exact:true}).last().tap()
 
-      await p.waitForSelector('#desk-agents')
+      await p.waitForSelector('#desk-apps')
     }else{
       await p.click('#nav-'+page)
       await p.waitForSelector('#agent-stats')
@@ -77,7 +79,8 @@ export async function verifyUi({origin,call,people,sessions,visitor,id,price,uni
   }
   async function openCenter(user=visitor){
     const m=await open(user,'desk',true)
-    await m.tap('#desk-agents')
+    await m.tap('#desk-apps')
+    await m.tap('#app-agents')
     await m.waitForSelector('#agent-usage')
     return m
   }
@@ -115,9 +118,10 @@ export async function verifyUi({origin,call,people,sessions,visitor,id,price,uni
 
     stage='mobile center'
     const m=await open(visitor,'desk',true)
-    assert.equal(Number(await m.innerText('#desk-agents .number')),balance)
+    assert.equal(await m.locator('#desk-agents').count(),0)
     await photo(m,'mobile-home')
-    await m.tap('#desk-agents')
+    await m.tap('#desk-apps')
+    await m.tap('#app-agents')
     await m.waitForSelector('#agent-guide')
     assert.equal(Number(await m.innerText('#agent-balance')),balance)
     await photo(m,'mobile-center')
@@ -161,10 +165,13 @@ export async function verifyUi({origin,call,people,sessions,visitor,id,price,uni
       assert.ok(scan.lines.length)
       await photo(doc,'mobile-invoice','#agent-lines')
       stage='carry the paid invoice to the free claim form'
+      handoffFile=scan.uploadId
       await doc.tap('#agent-to-claim')
+      await doc.waitForSelector('#claim-step-1.active')
       await doc.waitForSelector('#material-previews')
       await doc.waitForSelector('#attachment-'+scan.uploadId+':visible')
       await doc.waitForSelector('#scan-fill',{timeout:90000})
+      await doc.waitForSelector('#draft-saved')
       await photo(doc,'mobile-claim','#scan-fill')
       assert.equal((await call(visitor,'agents')).wallet.balance,scan.wallet.balance)
       await doc.close()

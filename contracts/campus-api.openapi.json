@@ -2,13 +2,16 @@
   "openapi": "3.1.0",
   "info": {
     "title": "校园智慧办公 · 本地联调接口",
-    "version": "0.19.0",
+    "version": "0.20.0",
     "description": "本地示范学校的合成数据联调。除服务状态、登录和微信公开配置外均需 Bearer 会话。正式制度需超级管理员按校方依据确认后发布。JSON 金额统一使用人民币分。工作台日期、通知截止日、请假与返岗时段、日程、场馆预约时段及会议注明的本地时间按北京时间。创建与更新时间戳为 UTC。"
   },
   "servers": [{"url": "http://127.0.0.1:8080"}],
   "security": [{"bearerAuth": []}],
   "tags": [{"name": "服务"},{"name": "会话"},{"name": "微信与业务消息"},{"name": "工作台"},{"name": "请假审批"},{"name": "报修维保"},{"name": "食堂安全"},{"name": "陪餐管理"},{"name": "事前采购与批次对账"},{"name": "智能体与积分"},{"name": "组织与人员"},{"name": "材料校验"},{"name": "附件"},{"name": "报账"},{"name": "站内通知"},{"name": "行政通知"},{"name": "会议签到"},{"name": "场馆预约"},{"name": "风控管理"},{"name": "预算管理"}],
   "paths": {
+    "/api/v1/auth/modules": {"get":{"tags":["工作台"],"operationId":"getSchoolModules","summary":"读取当前学校的应用开关","responses":{"200":{"description":"读取当前学校的应用开关","content":{"application/json":{"schema":{"$ref":"#/components/schemas/SchoolModules"}}}},"400":{"$ref":"#/components/responses/BadRequest"},"401":{"$ref":"#/components/responses/Unauthorized"},"403":{"$ref":"#/components/responses/Forbidden"},"409":{"$ref":"#/components/responses/Conflict"}}}},
+    "/api/v1/admin/modules": {"post":{"tags":["工作台"],"operationId":"publishSchoolModules","summary":"超级管理员按当前版本发布学校应用开关","requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/SchoolModules"}}}},"responses":{"200":{"description":"超级管理员按当前版本发布学校应用开关","content":{"application/json":{"schema":{"$ref":"#/components/schemas/SchoolModules"}}}},"400":{"$ref":"#/components/responses/BadRequest"},"401":{"$ref":"#/components/responses/Unauthorized"},"403":{"$ref":"#/components/responses/Forbidden"},"409":{"$ref":"#/components/responses/Conflict"}}}},
+    "/api/v1/claims/{id}/archive-document": {"post":{"tags":["报账"],"operationId":"archiveDocument","summary":"核验归档状态、当版四级审批和访问权限，登记打印或财务标注导出请求","parameters":[{"$ref":"#/components/parameters/Id"}],"requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["kind"],"additionalProperties":false,"properties":{"kind":{"type":"string","enum":["print","annotated"]}}}}}},"responses":{"200":{"description":"核验归档状态、当版四级审批和访问权限，登记打印或财务标注导出请求","content":{"application/json":{"schema":{"$ref":"#/components/schemas/ArchiveDocument"}}}},"400":{"$ref":"#/components/responses/BadRequest"},"401":{"$ref":"#/components/responses/Unauthorized"},"403":{"$ref":"#/components/responses/Forbidden"},"409":{"$ref":"#/components/responses/Conflict"}}}},
     "/api/v1/claims/{id}/resubmissions": {
       "get": {
         "tags": ["报账"],
@@ -21,6 +24,131 @@
           "401": {"$ref":"#/components/responses/Unauthorized"},
           "403": {"$ref":"#/components/responses/Forbidden"},
           "409": {"$ref":"#/components/responses/Conflict"}
+        }
+      }
+    },
+    "/api/v1/claims/{id}/brief": {
+      "get": {
+        "tags": [
+          "报账"
+        ],
+        "operationId": "getApprovalBrief",
+        "summary": "按实际单据访问范围返回审核摘要，不含财务处置记录",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "本版材料、合同、签收和待核对计数",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalBrief"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "description": "预览繁忙，请稍后重试。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/claims/{id}/brief/receipts/{attachmentId}/pages/{page}": {
+      "get": {
+        "tags": [
+          "报账"
+        ],
+        "operationId": "getBriefReceiptPage",
+        "summary": "查看审批摘要的签收单原文",
+        "description": "当前报账单的一审、终审或财务人员只读查看，限本版明确申报为签收或验收并识别为签收单的材料。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          },
+          {
+            "name": "attachmentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/Id"
+            },
+            "description": "该次报账修订中 DocumentReview.id 对应的附件。"
+          },
+          {
+            "name": "page",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 6
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "凭证单页 JPEG，保留原件版式和内容。",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "429": {
+            "description": "预览繁忙，请稍后重试。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -594,10 +722,10 @@
     "/api/v1/status": {
       "get": {
         "operationId": "serviceStatus",
-        "summary": "检查本地服务",
+        "summary": "检查校园服务运行模式与材料制度状态",
         "responses": {
           "200": {
-            "description": "本机服务已就绪。",
+            "description": "服务已就绪。local 表示本机演练，school 表示单校部署。",
             "content": {
               "application/json": {
                 "schema": {
@@ -607,7 +735,7 @@
                   "properties": {
                     "status": {"type":"string","enum":["ok"]},
                     "service": {"type":"string","enum":["campus-office"]},
-                    "mode": {"type":"string","enum":["local"]},
+                    "mode": {"type":"string","enum":["local","school"]},
                     "rulesReady": {"type":"boolean","description":"正式材料制度全部金额档核定后为 true。"}
                   }
                 }
@@ -2043,6 +2171,8 @@
       }
     },
     "schemas": {
+      "SchoolModules": {"type":"object","additionalProperties":false,"required":["version","food","meals","purchases","budgets"],"properties":{"version":{"type":"integer","minimum":1},"food":{"type":"boolean"},"meals":{"type":"boolean"},"purchases":{"type":"boolean"},"budgets":{"type":"boolean"}},"allOf":[{"if":{"properties":{"meals":{"const":true}}},"then":{"properties":{"food":{"const":true}}}},{"if":{"properties":{"purchases":{"const":true}}},"then":{"properties":{"budgets":{"const":true}}}}]},
+      "ArchiveDocument": {"type":"object","additionalProperties":false,"required":["school","claim"],"properties":{"school":{"type":"string"},"claim":{"$ref":"#/components/schemas/Claim"}}},
       "ThresholdBasis": {"type":"string","enum":["unit_price","line_amount"]},
       "ResubmissionSummary": {
         "type": "object",
@@ -4157,6 +4287,203 @@
         }
       },
       "ContractRiskCode": {"type": "string", "enum": ["imbalance", "exemption", "payment", "acceptance", "warranty", "jurisdiction"]},
+      "ApprovalBrief": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "revision",
+          "pendingChecks",
+          "materialGaps",
+          "discrepancies",
+          "contracts",
+          "high",
+          "medium",
+          "manual",
+          "contractsPending",
+          "receipts",
+          "pendingReceipts",
+          "incompleteReceipts",
+          "overLimit",
+          "thresholdCents",
+          "waiting",
+          "late",
+          "formal",
+          "needsVerification",
+          "thresholdBasis",
+          "receiptPages"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "pendingChecks": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "materialGaps": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "discrepancies": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "contracts": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "high": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "medium": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "manual": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "contractsPending": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "receipts": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "pendingReceipts": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "incompleteReceipts": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "overLimit": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "thresholdCents": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "waiting": {
+            "type": "boolean"
+          },
+          "late": {
+            "type": "boolean"
+          },
+          "formal": {
+            "type": "boolean"
+          },
+          "needsVerification": {
+            "type": "boolean"
+          },
+          "thresholdBasis": {
+            "type": "string",
+            "enum": [
+              "unit_price",
+              "line_amount"
+            ]
+          },
+          "receiptPages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BriefReceipt"
+            }
+          }
+        }
+      },
+      "BriefReceipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "pages",
+          "lines"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string"
+          },
+          "pages": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BriefRow"
+            }
+          }
+        }
+      },
+      "BriefRow": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "quantity",
+          "unitPriceCents",
+          "amountCents",
+          "page",
+          "line",
+          "box"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "quantity": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "unitPriceCents": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "amountCents": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "line": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "box": {
+            "type": "array",
+            "items": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "minItems": 4,
+            "maxItems": 4
+          }
+        }
+      },
       "ContractFinding": {
         "type": "object",
         "additionalProperties": false,

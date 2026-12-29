@@ -1,0 +1,250 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { runInNewContext } from 'node:vm'
+import ts from 'typescript'
+import * as vue from 'vue'
+import * as drafts from '../src/claim-drafts.ts'
+import * as sync from '../src/draft-sync.ts'
+import * as money from '../src/reimbursement.ts'
+import * as api from '../src/api.ts'
+import * as guards from '../src/scoped-read.ts'
+
+const initial = { title:'采购耗材', amountCents:12800, category:'procurement', description:'教学耗材',
+  ruleVersion:7, attachments:[{ id:3, name:'测试票据.jpg', size:6, code:'voucher' }] }
+const stored = { ...initial, id:25, version:4 }
+const tick = () => new Promise(resolve => setImmediate(resolve))
+function ack(body) {
+  const { attachmentIds, materialCodes, version=0, requestId, ...fields } = body
+  return { ...fields, id:25, version:version+1,
+    attachments:attachmentIds.map((id,i) => ({ id, name:'测试票据.jpg', size:6, code:materialCodes[i] })) }
+}
+function fixture(write, current) {
+  const adopts=[]
+  const requests=[]
+  let active=true
+  const writer = sync.createDraftWriter({
+    active:()=>active, current:()=>current,
+    write:(path,body)=>{ requests.push({path,body}); return write(body,requests.length) },
+    adopt:(value,stamp)=>{ current=value; adopts.push({value,stamp}) },
+  })
+  return { writer, requests, adopts, leave:() => { active=false } }
+}
+
+test('输入时自动保存串行发送，新键入内容不会被迟到的保存响应覆盖，同一内容不重复写入',async()=>{
+  const gate=Promise.withResolvers()
+  const {writer,requests,adopts}=fixture(async (body,n)=>{ if(n===1)await gate.promise; return ack(body) })
+  const form=structuredClone(initial)
+  const a=writer.save(form,'a')
+  form.attachments[0].id=5
+  form.title='采购教学耗材'
+  const b=writer.save(form,'b')
+  await tick()
+  assert.equal(requests.length,1)
+  assert.deepEqual(requests[0].body.attachmentIds,[3])
+  gate.resolve()
+  await Promise.all([a,b])
+  assert.deepEqual(requests.map(r=>r.path),['claim-drafts','claim-drafts/25'])
+  assert.deepEqual(requests[1].body.attachmentIds,[5])
+  assert.equal(requests[1].body.version,1)
+  assert.equal(adopts[1].value.title,form.title)
+  await writer.save(form,'c')
+  assert.equal(requests.length,2)
+  assert.equal(adopts.at(-1).stamp,'c')
+})
+
+test('新建草稿已写入但响应丢失，先按原请求恢复编号，再同步编辑，绝不另建一份',async()=>{
+  const {writer,requests,adopts}=fixture(async (body,n)=>{
+    if(n===1) throw new api.ApiError('断网',true)
+    return ack(body)
+  })
+  await assert.rejects(writer.save(initial,'a'),/断网/)
+  assert.ok(writer.uncertain())
+  await writer.save({...initial,title:'核对后的标题'},'b')
+  assert.deepEqual(requests[0],requests[1])
+  assert.equal(requests[2].path,'claim-drafts/25')
+  assert.equal(requests[2].body.version,1)
+  assert.equal(adopts.at(-1).value.title,'核对后的标题')
+  assert.equal(writer.uncertain(),false)
+})
+
+test('另一设备更新、删除或提交，或返回错误草稿时，阻断后续自动保存且不重建',async()=>{
+  for(const respond of [
+    ()=>{ throw new api.ApiError('草稿已提交或删除',false,409) },
+    ()=>{ throw new api.ApiError('无权操作',false,403) },
+    body=>({...ack(body),id:7}), body=>({...ack(body),version:9}), body=>({...ack(body),title:'其他草稿'}),
+  ]){
+    const {writer,requests,adopts}=fixture(respond,stored)
+    await assert.rejects(writer.save({...initial,title:'有修改'},'a'))
+    await assert.rejects(writer.save({...initial,title:'继续修改'},'b'))
+    assert.equal(requests.length,1)
+    assert.equal(adopts.length,0)
+  }
+})
+
+test('切换账号或退出编辑器后停止队列，迟到的成功响应无效',async()=>{
+  for(const how of ['switch','close']){
+    const gate=Promise.withResolvers()
+    const {writer,requests,adopts,leave}=fixture(async body=>{await gate.promise; return ack(body)})
+    const a=writer.save(initial,'a'), b=writer.save({...initial,title:'另一次修改'},'b')
+    await tick()
+    if(how==='switch')leave()
+    else writer.stop()
+    gate.resolve()
+    assert.deepEqual((await Promise.allSettled([a,b])).map(r=>r.status),['rejected','rejected'])
+    assert.equal(requests.length,1)
+    assert.equal(adopts.length,0)
+  }
+})
+
+test('唯一项目自动带入，补件、已有选择、旧项目和多项目不做替换',()=>{
+  const funds={required:true,projects:[{code:'A'}]}
+  assert.equal(sync.defaultProject(funds,initial,''),'A')
+  for(const args of [
+    [funds,{...initial,previousId:1},''],[funds,initial,'chosen'],[funds,{...initial,projectCode:'old'},''],
+    [{...funds,required:false},initial,''],[{...funds,projects:[{code:'A'},{code:'B'}]},initial,''],
+  ])assert.equal(sync.defaultProject(...args),undefined)
+})
+
+test('按已识别的原件匹配清单，不覆盖人工类型、修正记录或同名替换件',()=>{
+  const file={id:9,code:''}
+  const row={...file,state:'ready',history:[],voucher:{kind:'receipt'}}
+  const infer=(changes={},code)=>sync.inferredType(file,{items:[{...row,...changes}]},code&&{requirements:[{code}]})
+  assert.equal(infer(),'receipt')
+  assert.equal(infer({},'acceptance'),'acceptance')
+  assert.equal(infer({},'voucher'),'voucher')
+  assert.equal(infer({},'invoice'),undefined)
+  assert.equal(infer({voucher:{kind:'invoice'}}),'invoice')
+  assert.equal(infer({contract:{}}),'contract')
+  for(const changes of [{id:1},{code:'invoice'},{state:'failed'},{state:'running'},{history:[{}]},{voucher:{kind:'unknown'}}])
+    assert.equal(infer(changes),undefined)
+  file.code='invoice'
+  assert.equal(infer(),undefined)
+})
+
+// Run the real setup logic, substituting only network, view components and browser events.
+const script=readFileSync(new URL('../src/DraftEditor.vue',import.meta.url),'utf8')
+  .split('<script setup lang="ts">')[1].split('</script>')[0]
+const {outputText}=ts.transpileModule(script+'\nexport { form, budget, amount, result, dirty, step, save, load, saved, syncState, retrying, syncFailure, continueForm, canLeave, previews, chooseType, project, upload }',
+  {compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}})
+async function editor(request,target={category:'procurement',amountCents:0}){
+  const state={},events=[],timers=new Map()
+  let generation=1
+  const rule={ruleVersion:7,requirements:[{code:'voucher',label:'凭证',min:1,max:8}]}
+  const modules={
+    vue:{...vue,onMounted:()=>{},onBeforeUnmount:cb=>{state.unmount=cb}},
+    'element-plus':{ ElMessage:{success:()=>{}},ElMessageBox:{confirm:async()=>true} },
+    './api':{...api,request,sessionGeneration:()=>generation},
+    './scoped-read':guards,'./claim-drafts':drafts,'./draft-sync':sync,
+    './reimbursement':{...money,precheck:async input=>({...rule,...input})},
+    './DraftConfirmation.vue':{default:{}},
+  }
+  const props=vue.reactive({user:{id:7},target})
+  runInNewContext(outputText,{
+    exports:state,defineProps:()=>props,defineEmits:()=>((...args)=>events.push(args)),defineExpose:()=>{},require:k=>modules[k],
+    setTimeout:(fn,delay)=>{timers.set(fn,delay);return fn}, clearTimeout:fn=>timers.delete(fn),
+    window:{removeEventListener:()=>{}},document:{removeEventListener:()=>{}},
+  })
+  state.events=events
+  state.switchUser=()=>generation++
+  state.advance=async delay=>{
+    await tick()
+    for(const [fn,ms] of [...timers]) if(ms===delay){timers.delete(fn);fn()}
+    await tick()
+  }
+  await state.load()
+  state.budget.value={data:{required:false}}
+  await tick()
+  return state
+}
+
+test('三步报账自动预检、连续修改、停顿保存，不修改则不建空草稿，关闭前同步最后一次修改',async()=>{
+  const writes=[]
+  const state=await editor(async(path,body)=>{writes.push({path,body}); return ack(body)})
+  assert.equal(state.step.value,1)
+  state.budget.value={data:{required:true,year:2026,version:4,projects:[{code:'A'}]}}
+  await state.advance(950)
+  assert.equal(state.project.value,'A')
+  assert.equal(writes.length,0)
+  state.continueForm()
+  assert.equal(state.step.value,2)
+  state.form.value.title='购置'
+  state.form.value.title='购置办公耗材'
+  state.amount.value='128.00'
+  await state.advance(360)
+  assert.equal(state.result.value.amountCents,12800)
+  await state.advance(950)
+  assert.equal(writes.length,1)
+  assert.equal(writes[0].body.projectCode,'A')
+  assert.equal(state.syncState.value,'saved')
+  state.form.value.description='周三教研使用'
+  assert.equal(await state.canLeave(),true)
+  assert.equal(writes[1].body.description,'周三教研使用')
+  assert.equal(writes[1].body.version,1)
+  state.unmount()
+})
+
+test('编辑器保存过程中再编辑，保留后续输入，冲突保留现场，明确重新载入后解除阻断',async()=>{
+  const gate=Promise.withResolvers()
+  let writes=0
+  const state=await editor(async(path,body)=>{
+    if(!body)return stored
+    if(++writes===1){await gate.promise; return ack(body)}
+    throw new api.ApiError('草稿过期',false,409)
+  },{id:25})
+  state.form.value.title='先输入'
+  await state.advance(950)
+  state.form.value.title='后输入'
+  gate.resolve()
+  await tick()
+  assert.equal(state.form.value.title,'后输入')
+  assert.equal(state.saved.value.title,'先输入')
+  assert.ok(state.dirty.value)
+  await state.advance(950)
+  assert.equal(state.syncState.value,'conflict')
+  assert.equal(state.form.value.title,'后输入')
+  state.form.value.title='冲突中继续编辑'
+  await state.advance(950)
+  await state.save(true)
+  assert.equal(writes,2)
+  await state.load()
+  assert.equal(state.form.value.title,stored.title)
+  assert.equal(state.syncState.value,'saved')
+  state.unmount()
+})
+
+test('确认提交时同步最后修改，断网仅重试本次提交，成功后不再保存或复活草稿',async()=>{
+  const writes=[]
+  const state=await editor(async(path,body)=>{
+    if(!body)return stored
+    writes.push({path,body})
+    if(!path.endsWith('/submit'))return ack(body)
+    if(writes.length===2)throw new api.ApiError('响应丢失',true)
+    return {claimNo:'TEST',revision:1}
+  },{id:25})
+  state.form.value.title='最终标题'
+  await state.save(true)
+  assert.ok(state.retrying.value)
+  assert.equal(state.step.value,3)
+  await state.advance(950)
+  await state.save(true)
+  await state.advance(950)
+  assert.deepEqual(writes.map(w=>w.path),['claim-drafts/25','claim-drafts/25/submit','claim-drafts/25/submit'])
+  assert.equal(writes[0].body.title,'最终标题')
+  assert.equal(writes[1].body.version,5)
+  assert.deepEqual(writes[2],writes[1])
+  assert.equal(state.events[0][0],'submitted')
+  state.unmount()
+})
+
+test('自动保存定时器到期前切换身份，不会将原账号草稿写入新账号',async()=>{
+  let writes=0
+  const state=await editor(async()=>{writes++})
+  state.form.value.description='仅当前账户可见'
+  await tick()
+  state.switchUser()
+  await state.advance(950)
+  await state.save()
+  assert.equal(writes,0)
+  state.unmount()
+})

@@ -38,6 +38,15 @@ test('金额不匹配或缺少校领导终审时拒绝结果', async t => {
   await assert.rejects(precheck(expense), { disconnected: false })
 })
 
+test('允许本机与单校服务，拒绝未知部署模式', async t => {
+  const send = t.mock.method(globalThis, 'fetch', async () => Response.json({}))
+  for (const mode of ['local', 'school', 'unknown']) {
+    send.mock.mockImplementation(async () => Response.json({status:'ok', service:'campus-office', mode, rulesReady:false}))
+    if (mode === 'unknown') await assert.rejects(getStatus(), { disconnected: true })
+    else assert.deepEqual(await getStatus(), { mode, rulesReady:false })
+  }
+})
+
 test('后端不可达时显式离线，不提供模拟预检', async t => {
   t.mock.method(globalThis, 'fetch', async () => { throw new TypeError('offline') })
   await assert.rejects(getStatus(), { disconnected: true })

@@ -3,6 +3,7 @@ import { computed, nextTick, onScopeDispose, ref, watch } from 'vue'
 import { ElButton, ElMessage, ElMessageBox } from 'element-plus'
 import { PencilLine, ScanLine } from '@lucide/vue'
 import { ApiError, errorText, request } from './api'
+import { voucherBanner } from '../../shared/approval-brief'
 import AnnotatedPage from './AnnotatedPage.vue'
 import { lineWarning, validate, type DocumentReview, type Result, type Source } from './finance-review'
 import type { Claim } from './office'
@@ -217,6 +218,7 @@ defineExpose({ canLeave, locateLine: (key: string) => { select(key); locate(key)
     </div>
     <div v-if="active" class="view">
       <AnnotatedPage ref="viewer" :claim-id="claim.id" :file-id="doc.id" :pages="doc.pages" :active="selected"
+        :banner="{ text:voucherBanner(doc.lines,result), tone:doc.lines.some(l => lineWarning(l,result)) ? 'high' : 'manual' }"
         :items="marks" voucher @select="select" />
       <p v-if="selectedMark" class="multiline quote">{{ source(selectedMark.e) }}　{{ selectedMark.e.text }}</p>
     </div>

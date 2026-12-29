@@ -1,0 +1,62 @@
+// Synthetic records only. Render the compiled assets and limit writes to the audit endpoint.
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict')
+const runtime=path.join(process.env.USERPROFILE,'.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright')
+const {chromium}=require(fs.existsSync(runtime)?runtime:'playwright')
+let browser,phase='setup',error=''
+async function run() {
+  const {port,id,token,archiveNo,claimNo}=JSON.parse(fs.readFileSync(0,'utf8'))
+  assert.ok(Number.isInteger(port) && port>1024 && port<=65535 && ![8080,5173,5174].includes(port))
+  assert.ok(Number.isSafeInteger(id) && id>0 && /^DA-[A-Z0-9-]+$/.test(archiveNo))
+  const home='http://127.0.0.1:'+port,dist=path.resolve('apps/web/dist'),out='.local/verification/previews/'
+  browser=await chromium.launch({channel:'msedge',headless:true})
+  const p=await browser.newPage({viewport:{width:1490,height:1210},serviceWorkers:'block'})
+  p.setDefaultTimeout(16000)
+  p.on('pageerror',()=>error='page script error')
+  await p.route('**/*',async route=>{
+    const r=route.request(),u=new URL(r.url())
+    if(u.origin!==home||u.username||u.password)return route.abort()
+    if(u.pathname.startsWith('/api/v1/')){
+      if(r.method()!=='GET' && !(r.method()==='POST' && u.pathname==='/api/v1/claims/'+id+'/archive-document'))return route.abort()
+      const response=await route.fetch({maxRedirects:0})
+      if(!response.ok())error='HTTP '+response.status()+' '+u.pathname
+      return route.fulfill({response})
+    }
+    const file=path.resolve(dist,u.pathname==='/'?'index.html':u.pathname.slice(1))
+    if(!file.startsWith(dist+path.sep)||!fs.existsSync(file))return route.abort()
+    return route.fulfill({path:file})
+  })
+  await p.addInitScript(t=>sessionStorage.setItem('campus-office.v1.session',t),token)
+  phase='open archived claim'
+  await p.goto(home+'/')
+  await p.click('#nav-archive')
+  await p.fill('#claim-search',claimNo)
+  await p.click('tr[data-claim-id="'+id+'"] button.claim-open')
+  phase='approval print'
+  await p.click('#archive-print')
+  await p.waitForSelector('#archive-preview img')
+  await p.locator('#archive-preview img').evaluate(img=>img.decode())
+  assert.equal(await p.locator('.approval-paper .signatures tr').count(),4)
+  assert.ok((await p.innerText('.approval-paper')).includes(archiveNo))
+  const sheet=await p.pdf({format:'A4',preferCSSPageSize:true,printBackground:true,path:out+'approval.pdf'})
+  assert.ok(sheet.length>10000)
+  assert.equal((sheet.toString('latin1').match(/\/Type\s*\/Page\b/g)||[]).length,1)
+  await p.getByText('返回档案',{exact:true}).click()
+  phase='annotated evidence'
+  const [download]=await Promise.all([p.waitForEvent('download',{timeout:42000}),p.click('#archive-evidence')])
+  assert.equal(download.suggestedFilename(),archiveNo+'-标注凭证.pdf')
+  await download.saveAs(out+'annotated.pdf')
+  const pdf=fs.readFileSync(out+'annotated.pdf').toString('latin1')
+  assert.ok(pdf.startsWith('%PDF-1.4'))
+  const pages=(pdf.match(/\/Type \/Page\b/g)||[]).length
+  assert.ok(pages>=3)
+  phase='authenticated link'
+  await p.goto(home+'/?verify=1#archive/'+id+'/'+archiveNo)
+  await p.waitForSelector('#archive-print')
+  assert.ok((await p.innerText('.el-drawer__body')).includes(archiveNo))
+  assert.equal(error,'')
+  console.log('PASS archive access, four approvals, A4 print, authenticated QR target, marked PDF pages',pages)
+}
+run().catch(e=>{
+  console.error('FAIL',phase,error||e.name,e.stack?.match(/archived-evidence-ui\.cjs:\d+:\d+/)?.[0])
+  process.exitCode=1
+}).finally(async()=>{await browser?.close()})

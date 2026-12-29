@@ -1,12 +1,13 @@
 <script setup lang="ts">
+import type { Modules } from '../../../shared/school-modules'
 import { computed } from 'vue'
 import { canReview, repairRole, type User } from '@/office'
 import { openCalendar, openClaims, openSchedule } from '@/routing'
 import { searchServices, serviceCatalog, type Destination } from '@/desk-services'
 import { chinaDay } from '@/workbench'
 
-const props = defineProps<{ user: User; all?: boolean; query?: string }>()
-const catalog = computed(() => serviceCatalog(props.user, canReview(props.user), repairRole(props.user)))
+const props = defineProps<{ user: User; modules:Modules; all?: boolean; query?: string }>()
+const catalog = computed(() => serviceCatalog(props.user, canReview(props.user), repairRole(props.user),props.modules))
 const groups = computed(() => props.all
   ? searchServices(catalog.value.sections, props.query || '')
   : [{ name: '常用服务', entries: catalog.value.favorites }])

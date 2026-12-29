@@ -7,7 +7,7 @@ import { type Attachment, type Claim, localTime } from './office'
 import { formatAmount } from './reimbursement'
 
 const props = defineProps<{claim: Claim; saving: boolean}>()
-const emit = defineEmits<{ download: [file: Attachment] }>()
+const emit = defineEmits<{ changed: []; download: [file: Attachment] }>()
 const levels = { receipt: '逐份核对', block: '需退回或排除', explain: '须说明', info: '提示' }
 const decisions = { verified: '已核实', manual: '已按原件核验', explained: '差异已查明',
   dismissed: '已按原件排除误报', escalated: '已移交后续处理', followed: '已跟进' }
@@ -55,6 +55,7 @@ async function save(item: Item) {
   try {
     await request(url, { key: item.key, token: item.token, decision: edit.decision, note: edit.note.trim() })
     delete edits[item.token]
+    emit('changed')
     ElMessage.success('已保存核对意见')
   } catch (err) { ElMessage.error(errorText(err)) }
   finally { await reload(); saving.value = false }

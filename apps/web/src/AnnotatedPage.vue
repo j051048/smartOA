@@ -9,6 +9,7 @@ export type Mark = {
   finding: { code: string; title: string; level: keyof typeof levels }
 }
 const props = defineProps<{
+  banner?: { text: string; tone: string }; receipt?: boolean
   claimId?: number; previewTask?: number; fileId: number; pages: number; active: string; items: Mark[]; voucher?: boolean; joint?: boolean
 }>()
 const mode = props.joint ? 'joint' : props.voucher ? 'voucher' : 'contract'
@@ -16,7 +17,7 @@ const label = { joint: '材料', voucher: '票据', contract: '合同' }[mode]
 const action = mode === 'contract' ? '查看说明和建议' : '核对提取字段'
 const emit = defineEmits<{ select: [key: string] }>()
 const { url, failure, show } = usePageImage(props.claimId ?? 0, props.fileId,
-  props.previewTask !== undefined ? { previewTask: props.previewTask } : props.joint ? 'joint' : props.voucher)
+  props.previewTask !== undefined ? { previewTask: props.previewTask } : props.receipt ? 'receipt' : props.joint ? 'joint' : props.voucher)
 // A cross-document jump can mount this viewer directly on page two or later.
 const page = ref(props.items.find(m => m.key === props.active)?.e.page ?? 1)
 const zoom = ref(100)
@@ -56,6 +57,7 @@ defineExpose({ locate })
 
 <template>
   <aside ref="viewer" :aria-label="label + '原文与标注'" class="viewer">
+    <div v-if="banner" class="risk-headline" :class="banner.tone" role="status">{{ banner.text }}</div>
     <div class="tools">
       <div>
         <button class="icon-link" :aria-label="'上一页' + label" :disabled="page <= 1" @click="changePage(-1)"><ChevronLeft /></button>
@@ -94,6 +96,10 @@ defineExpose({ locate })
 </template>
 
 <style scoped>
+.risk-headline { padding: 11px 14px; font-weight: 650; color: white; background: #486273; line-height: 1.5; }
+.risk-headline.high { background: #ab2737; }
+.risk-headline.medium { background: #a54809; }
+.risk-headline.low { background: #18599d; }
 .viewer {
   position: sticky; top: 0; align-self: start; border: 1px solid var(--line); border-radius: 8px;
   overflow: hidden; background: white; font-variant-numeric: tabular-nums;

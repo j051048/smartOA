@@ -30,6 +30,11 @@ final class ContractReview {
                 && CODES.equals(findings.stream().map(Finding::code).toList())
                 && findings.stream().allMatch(f->f.valid(pages));
         }
+        // Keep highlights on the submitter's own original, without the reviewer's analysis or recommendations.
+        Analysis previewOnly() {
+            return new Analysis(partyA,partyB,schoolRole,amountCents,List.of(),findings.stream()
+                .map(f->new Finding(f.code,f.title,f.level,"经办人仅可查看本单的合同标注。","如有疑问，请联系部门负责人核对原件。",f.evidence)).toList());
+        }
         Analysis forViewer(boolean summary,long claimed,boolean multiple) {
             if(summary) return new Analysis(null,null,"unknown",null,List.of("分管审批可查阅六项复核结论。"),
                 findings.stream().map(f->new Finding(f.code,f.title,f.level,

@@ -109,7 +109,8 @@ async function check(){
   await pwsh('smoke',['-ReleaseTest'],'smoke')
   const specs={access:['access-check.mjs'],workbench:['workbench-check.cjs'],leave:['leave-check.cjs',mode],
     venue:['venue-check.cjs',mode],repair:['repair-check.cjs',mode],announcement:['announcement-ui.cjs',mode],
-    risk:['risk-center-check.cjs','inspect'],meeting:['meeting-ui.cjs',mode,'rotation'],budget:['reconcile-budgets.mjs']}
+    risk:['risk-center-check.cjs','inspect'],meeting:['meeting-ui.cjs',mode,'rotation'],budget:['reconcile-budgets.mjs'],
+    'mobile-admin':['mobile-admin-check.mjs',mode],'teacher-delivery':['teacher-delivery.cjs',mode]}
   const failures=[]
   for(const key of selected.length?selected:mode==='check'?['workbench','budget']:Object.keys(specs)){
     assert.ok(Object.hasOwn(specs,key),'Unknown scenario')

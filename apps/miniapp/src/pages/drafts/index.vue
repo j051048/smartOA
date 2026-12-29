@@ -74,7 +74,7 @@ onPullDownRefresh(async () => {
     <view v-if="issue" class="card error">{{ issue }}</view>
     <view v-if="!drafts.length && !busy && !issue" class="card empty">
       <view class="heading">暂无云草稿</view>
-      <view class="hint">发起报账后可先上传凭证，点击「保存云草稿」，再到电脑上续填。</view>
+      <view class="hint">上传凭证或填写信息后，看到「已保存云草稿」就能在电脑上续填。</view>
     </view>
     <view v-for="item in drafts" :key="item.id" class="card entry">
       <navigator :id="'draft-' + item.id" :url="'/pages/precheck/index?cloudId=' + item.id + scan" :open-type="scan ? 'redirect' : 'navigate'" hover-class="pressed">
@@ -84,7 +84,7 @@ onPullDownRefresh(async () => {
         </view>
         <view class="heading wrap subject">{{ item.title || '未填写事由' }}</view>
         <view class="between">
-          <text class="hint">{{ item.attachments.length }} 份凭证 · V{{ item.version }} · {{ localTime(item.updatedAt) }}</text>
+          <text class="hint">{{ item.attachments.length }} 份凭证 · {{ localTime(item.updatedAt) }}</text>
           <view class="chevron" />
         </view>
       </navigator>

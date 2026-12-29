@@ -63,7 +63,7 @@ class FinanceFollowups {
     void requireSettled(long id) {
         var w=find(id);
         if(w!=null && w.changed(sources(id,true)))
-            throw conflict("二审后有新的识别结果，请原财务复核人先在 Web 端完成跟进，或退回补件。");
+            throw conflict("二审后有新的识别结果，请原财务复核人先完成跟进，或退回补件。");
     }
     void close(long id,Status s) {
         store.db.update("""

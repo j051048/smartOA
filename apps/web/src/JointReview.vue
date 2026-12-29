@@ -83,7 +83,7 @@ async function confirm() {
   if (ok && editable.value && !disabled.value && target === body.value && await load('confirm'))
     ElMessage.success('联合审核意见已保存。')
 }
-defineExpose({ submitting, canLeave, reload: () => load() })
+defineExpose({ expand: () => { expanded.value = true }, submitting, canLeave, reload: () => load() })
 onMounted(() => void load())
 </script>
 

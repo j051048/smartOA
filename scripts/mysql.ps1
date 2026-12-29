@@ -1,7 +1,10 @@
 #requires -Version 7.2
 [CmdletBinding()]
 param([ValidateSet('start','stop','status')][string]$Action='start',[switch]$WechatTest,[switch]$DraftTest,[switch]$FlowTest,[switch]$PreviewTest,[switch]$FormalTest,
-    [switch]$ReleaseTest,[ValidatePattern('\A[0-9a-f]{32}\z', Options='None')][string]$RestoreTest)
+    [switch]$ReleaseTest,[ValidatePattern('\A[0-9a-f]{32}\z', Options='None')][string]$SchoolTest,
+    [ValidatePattern('\A[0-9a-f]{32}\z', Options='None')][string]$SchoolRestore,
+    [ValidatePattern('\A[a-z][a-z0-9_]{2,31}\z', Options='None')][string]$SchoolRestoreCode,
+    [ValidatePattern('\A[0-9a-f]{32}\z', Options='None')][string]$RestoreTest)
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -9,10 +12,14 @@ $local = Join-Path $root '.local'
 $package = 'mysql-8.4.13.1-winx64'
 $homeDir = Join-Path $local $package
 $archive = Join-Path $local "downloads/$package.zip"
-$selected = @($WechatTest,$DraftTest,$FlowTest,$PreviewTest,$FormalTest,$ReleaseTest,$RestoreTest) | Where-Object { $_ }
+$selected = @($WechatTest,$DraftTest,$FlowTest,$PreviewTest,$FormalTest,$ReleaseTest,$RestoreTest,$SchoolTest,$SchoolRestore) | Where-Object { $_ }
 if (@($selected).Count -gt 1) { throw 'Choose one test instance.' }
+if ($SchoolRestoreCode -and !$SchoolRestore) { throw 'School restore identity required.' }
+if ($SchoolRestore -and $Action -eq 'start' -and (!$SchoolRestoreCode -or $SchoolRestoreCode -in 'pilot','office','campus_pilot')) {
+    throw 'Dedicated recovery school code required.'
+}
 if ($selected) {
-    $scenario = if ($RestoreTest) { "restore/$RestoreTest" } elseif ($ReleaseTest) { 'release' } elseif ($FormalTest) { 'formal' } elseif ($PreviewTest) { 'previews' } elseif ($FlowTest) { 'approvals' } elseif ($DraftTest) { 'drafts' } else { 'wechat' }
+    $scenario = if ($SchoolRestore) { "school-restore/$SchoolRestore" } elseif ($SchoolTest) { "school/$SchoolTest" } elseif ($RestoreTest) { "restore/$RestoreTest" } elseif ($ReleaseTest) { 'release' } elseif ($FormalTest) { 'formal' } elseif ($PreviewTest) { 'previews' } elseif ($FlowTest) { 'approvals' } elseif ($DraftTest) { 'drafts' } else { 'wechat' }
     $local = Join-Path $local "verification/$scenario/pilot/.local"
     if ($Action -eq 'start') { $null = New-Item -ItemType Directory -Force -Path $local }
 }
@@ -22,7 +29,7 @@ $credentials = Join-Path $local 'mysql-local.json'
 $identity = Join-Path $instance 'server.json'
 $daemon = Join-Path $homeDir 'bin/mysqld.exe'
 $client = Join-Path $homeDir 'bin/mysql.exe'
-$port = if ($RestoreTest) { 13376 } elseif ($ReleaseTest) { 13366 } elseif ($FormalTest) { 13356 } elseif ($WechatTest) { 13316 } elseif ($DraftTest) { 13326 } elseif ($FlowTest) { 13336 } elseif ($PreviewTest) { 13346 } else { 13306 }
+$port = if ($SchoolRestore) { 13396 } elseif ($SchoolTest) { 13386 } elseif ($RestoreTest) { 13376 } elseif ($ReleaseTest) { 13366 } elseif ($FormalTest) { 13356 } elseif ($WechatTest) { 13316 } elseif ($DraftTest) { 13326 } elseif ($FlowTest) { 13336 } elseif ($PreviewTest) { 13346 } else { 13306 }
 $expectedSha = 'b96b13299bd0e74deaf543ae77d7aea5dac57bfae24ae30902d8899912a43382'
 
 function Install-CampusMysql {
@@ -128,7 +135,7 @@ function Set-CampusPrivateDirectory([string]$Directory) {
     [IO.FileSystemAclExtensions]::SetAccessControl([IO.DirectoryInfo]::new($Directory), $acl)
 }
 
-if ($ReleaseTest -and $Action -eq 'start') { Set-CampusPrivateDirectory $local }
+if (($ReleaseTest -or $SchoolTest -or $SchoolRestore) -and $Action -eq 'start') { Set-CampusPrivateDirectory $local }
 
 $running = Find-CampusMysql
 if ($running) {
@@ -198,9 +205,15 @@ $pending = Join-Path $instance 'pending'
 if (Test-Path -LiteralPath $pending) {
     @(
         "ALTER USER 'root'@'localhost' IDENTIFIED BY '$($cfg.rootPassword)';"
+        if ($SchoolTest) { 'CREATE DATABASE campus_schooltest CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;' }
         'CREATE DATABASE IF NOT EXISTS campus_office CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;'
         "CREATE USER IF NOT EXISTS 'campus_app'@'127.0.0.1' IDENTIFIED BY '$($cfg.password)';"
         'GRANT ALL PRIVILEGES ON `campus\_office`.* TO ''campus_app''@''127.0.0.1'';'
+        if ($SchoolRestore) {
+            $dbGrant=("campus_"+$SchoolRestoreCode).Replace('_','\_')
+            "CREATE DATABASE campus_$SchoolRestoreCode CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;"
+            ('GRANT ALL PRIVILEGES ON `'+$dbGrant+'`.* TO ''campus_app''@''127.0.0.1'';')
+        }
     ) | Set-Content -LiteralPath $initFile -Encoding utf8NoBOM
     $serverOptions += ('"--init-file=' + $initFile.Replace('\','/') + '"')
 }

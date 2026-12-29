@@ -13,25 +13,29 @@ import * as repairs from '../src/repairs.ts'
 function form(api, draft) {
   const script = readFileSync(new URL('../src/pages/precheck/index.vue', import.meta.url), 'utf8')
     .split('<script setup lang="ts">')[1].split('</script>')[0]
-  const { outputText } = ts.transpileModule(script + '\nexport { amount, category, result, checking, files, updateFiles, submit, error, chooseProject, estimate, budgetIssue, refreshBudget, project, storeDraft, repair, loadError, title, description, syncDraft, reload, conflict, cloud, rejection, resubmissionNote, applyScan, scanMessage, scanForm, fileRules }', {
+  const { outputText } = ts.transpileModule(script + '\nexport { amount, category, result, checking, files, updateFiles, submit, error, chooseProject, estimate, budgetIssue, refreshBudget, project, storeDraft, repair, loadError, title, description, syncDraft, reload, conflict, cloud, rejection, resubmissionNote, applyScan, scanMessage, scanForm, fileRules, step, showFiles, continueForm, review, dirty, autoBusy, saveError, recognize, previewEpoch }', {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
   })
-  const page = {}
+  const page = { user: { id: 1, roles: ['teacher'] } }
   const modules = {
-    vue: { ...vue, onUnmounted() {} },
-    '@dcloudio/uni-app': { onLoad(callback) { page.load = callback }, onShow() {}, onHide() {} },
+    vue: { ...vue, onUnmounted(callback) { page.dispose = callback } },
+    '@dcloudio/uni-app': { onLoad(callback) { page.load = callback }, onShow(callback) { page.show = callback }, onHide(callback) { page.hide = callback } },
     '@/domain': domain,
     '@/office': office,
     '@/budget': budget,
     '@/repairs': repairs,
-    '@/api': { listClaimDrafts: () => [], getBudgetOptions: () => ({ required: false }), ...api, errorText: err => err.message, requireUser: () => ({ id: 1, roles: ['teacher'] }) },
+    '@/api': { listClaimDrafts: () => [], getBudgetOptions: () => ({ required: false }), ...api, errorText: err => err.message, requireUser: () => page.user, currentUser: () => page.user },
     '@/draft': { readDraft: () => draft, discardDraft() { page.discarded = true }, saveDraft(d) { page.saved = d } },
     '@/routing': { confirmAction: (_, text) => { page.confirmation = text; return true }, openDetail(id) { page.opened = id } },
   }
   runInNewContext(outputText, {
     exports: page, require: name => modules[name], uni: { setNavigationBarTitle() {}, pageScrollTo({selector}){page.anchor=selector} },
-    setTimeout(callback) { page.timer = callback },
-    clearTimeout() { page.timer = undefined },
+    setTimeout(callback, delay) {
+      const name = delay === 950 ? 'saveTimer' : 'timer'
+      page[name] = callback
+      return name
+    },
+    clearTimeout(name) { if (name) page[name] = undefined },
   })
   return page
 }
@@ -562,4 +566,176 @@ test('维修来源云草稿金额与服务端批复不一致时拒绝载入', as
   await page.load({ repairId: 15 })
   assert.match(page.loadError.value, /维修批复/)
   assert.equal(page.cloud.value, undefined)
+})
+
+test('三步报账可跳过扫描，缺件留在核对页，返回修改后仅最终确认才提交', async () => {
+  const submissions = []
+  const page = form({
+    precheck: () => ({ ...policy, requirements: [invoice] }),
+    submitClaim(data) { submissions.push(data); return { id: 42 } },
+  })
+  await page.load({ scan: 'invoice' })
+  assert.equal(page.step.value, 1)
+  assert.equal(page.saveTimer, undefined)
+  page.continueForm()
+  page.title.value = '教研用品'
+  page.description.value = '教研会议用纸'
+  page.amount.value = '1.15'
+  await page.timer()
+  await page.review()
+  assert.equal(page.step.value, 2)
+  assert.match(page.error.value, /凭证/)
+  page.showFiles()
+  page.updateFiles([{ id: 101, name: '票.jpg', size: 100 }])
+  page.applyScan({ amount: '3.20' })
+  await page.timer()
+  await page.review()
+  assert.equal(page.step.value, 3)
+  assert.equal(submissions.length, 0)
+  page.continueForm()
+  page.description.value = '办公纸'
+  await page.review()
+  await page.submit()
+  assert.equal(submissions.length, 1)
+  assert.equal(submissions[0].description, '办公纸')
+  assert.equal(submissions[0].amountCents, 320)
+  assert.equal(page.saveTimer, undefined)
+})
+
+test('唯一可用项目默认带入，退回和跨年度均需重新选择，不因打开页面创建空草稿', async () => {
+  const plan = { ...options(), projects: options().projects.slice(0, 1) }
+  const api = { getBudgetOptions: () => plan, precheck: () => policy }
+  const page = form(api)
+  await page.load({})
+  assert.equal(page.project.value.code, 'KY')
+  assert.equal(page.saveTimer, undefined)
+  const returned = form({ ...api, getClaim: () => ({ ...draft, state: 'rejected', submitterId: 1, canResubmit: true, records: [] }) })
+  await returned.load({ previousId: 5 })
+  await returned.timer()
+  assert.equal(returned.project.value, undefined)
+  assert.equal(returned.step.value, 1)
+  assert.equal(returned.saveTimer, undefined)
+  const stale = form({ ...api, getClaimDraft: () => ({ ...cloud, ...selection, budgetYear: 2025 }) })
+  await stale.load({ cloudId: 23 })
+  await stale.timer()
+  await stale.refreshBudget()
+  assert.equal(stale.step.value, 2)
+  assert.equal(stale.project.value, undefined)
+  assert.match(stale.budgetIssue.value, /重新选择/)
+  assert.equal(stale.saveTimer, undefined)
+})
+
+test('自动保存串行写入，慢回包期间继续编辑只追加最新快照，不重置扫描结果', async () => {
+  let complete
+  const writes = []
+  const page = form({
+    createClaimDraft(data) { writes.push(data); return new Promise(resolve => { complete = resolve }) },
+    updateClaimDraft(id, data) { writes.push({ id, ...data }); return { ...cloud, version: 4 } },
+  })
+  await page.load({})
+  page.updateFiles([{ id: 12, name: '扫描.pdf', size: 123 }])
+  const old = page.saveTimer()
+  assert.equal(page.autoBusy.value, true)
+  page.title.value = '修改中'
+  page.title.value = '最终稿'
+  await page.syncDraft()
+  await page.submit()
+  assert.equal(writes.length, 1)
+  assert.equal(page.saveTimer, undefined)
+  complete(cloud)
+  await old
+  assert.equal(page.dirty.value, true)
+  assert.equal(page.title.value, '最终稿')
+  await page.saveTimer()
+  assert.equal(page.dirty.value, false)
+  assert.equal(page.cloud.value.version, 4)
+  assert.equal(writes[1].title, '最终稿')
+  assert.equal(writes[1].version, 3)
+  assert.equal(writes[1].id, 23)
+  assert.equal(page.previewEpoch.value, 0)
+  await page.syncDraft()
+  assert.equal(writes.length, 2)
+})
+
+test('云草稿断网后保留请求号，重试成功时用最新修改，版本冲突暂停全部写入并可重新载入', async () => {
+  const calls = [], updates = []
+  const page = form({
+    createClaimDraft(data) {
+      calls.push(data)
+      if (calls.length === 1) throw new Error('断网')
+      return cloud
+    },
+    updateClaimDraft(id, data) {
+      updates.push(data)
+      throw Object.assign(new Error('草稿已更新'), { status: 409 })
+    },
+    getClaimDraft: () => ({ ...cloud, version: 4 }), precheck: () => policy,
+  })
+  await page.load({})
+  page.title.value = '初稿'
+  await page.saveTimer()
+  assert.match(page.saveError.value, /重试保存/)
+  assert.equal(page.saveTimer, undefined)
+  page.title.value = '新修改'
+  await page.saveTimer()
+  assert.equal(calls[0].requestId, calls[1].requestId)
+  assert.equal(updates[0].title, '新修改')
+  assert.match(page.conflict.value, /暂停/)
+  page.title.value = '本机保留'
+  assert.equal(page.saveTimer, undefined)
+  await page.syncDraft()
+  await page.submit()
+  assert.equal(updates.length, 1)
+  assert.equal(page.title.value, '本机保留')
+  await page.reload()
+  await page.timer()
+  assert.equal(page.conflict.value, '')
+  assert.equal(page.dirty.value, false)
+  assert.equal(page.cloud.value.version, 4)
+  assert.equal(page.saveTimer, undefined)
+})
+
+test('金额错误不按零保存，隐藏及卸载时撤销定时任务，切换身份后不得重放旧草稿', async () => {
+  const writes = []
+  const api = { createClaimDraft(data) { writes.push(data); return cloud } }
+  const page = form(api)
+  await page.load({})
+  page.title.value = '原经办人'
+  page.amount.value = '0.001'
+  assert.equal(page.saveTimer, undefined)
+  page.amount.value = ''
+  const delayed = page.saveTimer
+  page.hide()
+  assert.equal(page.saveTimer, undefined)
+  await delayed()
+  page.show()
+  assert.equal(typeof page.saveTimer, 'function')
+  page.user = { id: 2, roles: ['teacher'] }
+  await page.saveTimer()
+  assert.match(page.loadError.value, /身份/)
+  assert.equal(writes.length, 0)
+  const disposed = form(api)
+  await disposed.load({})
+  disposed.title.value = '离开页面'
+  const late = disposed.saveTimer
+  disposed.dispose()
+  await late()
+  assert.equal(writes.length, 0)
+})
+
+test('分类提示按文件和制度匹配，不替换手选类别，换件后旧提示无效', async () => {
+  const receipt = { code: 'receipt', label: '签收单', min: 1, max: 2 }
+  const page = form({ precheck: () => ({ ...policy, requirements: [invoice, receipt] }) })
+  await page.load({})
+  page.updateFiles([{ id: 1 }, { id: 2, code: 'receipt' }])
+  page.recognize(1, 'invoice')
+  page.recognize(2, 'invoice')
+  page.amount.value = '9.90'
+  await page.timer()
+  assert.deepEqual(Array.from(page.files.value, f => f.code), ['invoice', 'receipt'])
+  page.updateFiles([{ id: 3 }])
+  page.recognize(1, 'invoice')
+  assert.equal(page.files.value[0].code, undefined)
+  page.recognize(3, 'receipt')
+  assert.equal(page.files.value[0].code, 'receipt')
 })

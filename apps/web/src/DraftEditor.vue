@@ -1,15 +1,17 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, h, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElButton, ElDrawer, ElMessage, ElMessageBox } from 'element-plus'
-import { Cloud, Download, Paperclip, RefreshCw, Upload, X } from '@lucide/vue'
-import { ApiError, downloadAttachment, errorText, request } from './api'
+import { Check, Cloud, Download, RefreshCw, Upload, X } from '@lucide/vue'
+import { ApiError, downloadAttachment, errorText, request, sessionGeneration } from './api'
 import { createReadGuard } from './scoped-read'
 import { categories, formatAmount, precheck, quantityText, toCents, type Precheck } from './reimbursement'
 import { localTime, type Claim, type User } from './office'
 import type { RepairSource } from './repairs'
-import { checkAmount, checkSource, checkSubmission, checkUpload, createDraftRequest, fromClaim, selection, sameContent,
+import { checkAmount, checkSource, checkSubmission, checkUpload, fromClaim, selection, sameContent,
   type CloudDraft, type DraftFields, type Material, type RepairDraft, type StartDraft } from './claim-drafts'
+import { canStart, createDraftWriter, defaultProject, inferredType } from './draft-sync'
 import BudgetTrial from './BudgetTrial.vue'
+import DraftConfirmation from './DraftConfirmation.vue'
 import RepairFiles from './RepairFiles.vue'
 import MaterialPreviews from './MaterialPreviews.vue'
 import SentenceFill from './SentenceFill.vue'
@@ -19,16 +21,23 @@ import type { ScanPatch } from '../../shared/scan-fill'
 
 const props = defineProps<{ user: User; target: StartDraft | { id: number; scan?: boolean }; drafts: CloudDraft[]; draftError: string }>()
 const emit = defineEmits<{ closed: []; submitted: [claim: Claim]; choose: [id: number] }>()
-const invoiceScan = ref('scan' in props.target && !!props.target.scan)
-const scannedFiles = new Set<number>()
+const invoiceScan = ref('scan' in props.target ? !!props.target.scan : 'category' in props.target && !props.target.amountCents)
+const confirming = ref(false)
+const step = computed(() => confirming.value || retrying.value ? 3 : invoiceScan.value ? 1 : 2)
+const steps = ['选票上传', '核对并补齐', '确认提交']
+const manualCodes = new Set<number>()
+const inferred = ref(new Map<number, string>())
+const identity = props.user.id
+const generation = sessionGeneration()
+const active = () => open.value && !reads.released() && props.user.id === identity && sessionGeneration() === generation
 const top = ref<HTMLElement>()
-function continueForm() {
-  invoiceScan.value = false
+function continueForm(back = false) {
+  invoiceScan.value = back
   top.value?.scrollIntoView({ block: 'start' })
 }
 function chooseDraft(event: Event) {
   const id = Number((event.target as HTMLSelectElement).value)
-  if (!locked.value && !dirty.value && !saved.value && props.drafts.some(d => d.id === id)) emit('choose', id)
+  if (active() && !locked.value && !dirty.value && !saving.value && !saved.value && props.drafts.some(d => d.id === id)) emit('choose', id)
 }
 const open = ref(true)
 const checks = createReadGuard()
@@ -36,6 +45,13 @@ const reads = createReadGuard()
 const busy = ref('')
 const failure = ref('')
 const conflict = ref(false)
+const syncFailure = ref('')
+const saving = ref(false)
+const unresolved = ref(false)
+const stale = ref(false)
+const closing = ref(false)
+let timer: ReturnType<typeof setTimeout> | undefined
+let precheckTimer: ReturnType<typeof setTimeout> | undefined
 const checkFailure = ref('')
 const checking = ref(false)
 const result = ref<Precheck>()
@@ -43,6 +59,7 @@ const previous = ref<Claim>()
 const repair = ref<RepairSource>()
 const form = ref<DraftFields>()
 const saved = ref<CloudDraft>()
+const loaded = ref(0)
 const amount = ref('')
 const cents = computed(() => toCents(amount.value))
 const project = ref('')
@@ -50,23 +67,50 @@ const confirmedProject = ref('')
 const budget = ref<InstanceType<typeof BudgetTrial>>()
 const previews = ref<InstanceType<typeof MaterialPreviews>>()
 const retrying = ref(false)
-const locked = computed(() => !!busy.value || retrying.value)
+const locked = computed(() => !!busy.value || retrying.value || stale.value || closing.value)
 const currentProject = computed(() => {
   const data = budget.value?.data
   return data ? selection(data, project.value) : undefined
 })
 const changedBudget = computed(() => {
   const options = budget.value?.data
-  return !!(options && form.value?.projectCode && project.value === form.value.projectCode &&
-    (!currentProject.value || ((form.value.budgetYear !== options.year || form.value.budgetVersion !== options.version)
+  const prior = saved.value ?? form.value
+  return !!(options && prior?.projectCode && project.value === prior.projectCode &&
+    (!currentProject.value || ((prior.budgetYear !== options.year || prior.budgetVersion !== options.version)
       && confirmedProject.value !== JSON.stringify(currentProject.value))))
 })
 function confirmProject() { confirmedProject.value = JSON.stringify(currentProject.value) || '' }
 const userInput = computed(() => JSON.stringify([form.value?.title, form.value?.category, form.value?.description,
   amount.value, project.value, confirmedProject.value, form.value?.attachments, form.value?.resubmissionNote]))
-const dirty = computed(() => !!form.value && userInput.value !== snapshot.value)
 const snapshot = ref('')
-const makeSave = createDraftRequest()
+const dirty = computed(() => !!form.value && userInput.value !== snapshot.value && (!!saved.value ||
+  !!amount.value || form.value.category !== 'procurement' || canStart(form.value)))
+const syncState = computed(() => conflict.value ? 'conflict' : saving.value ? 'saving' :
+  syncFailure.value || unresolved.value ? 'error' : dirty.value ? 'pending' : saved.value ? 'saved' : 'new')
+const syncHint = computed(() => {
+  switch (syncState.value) {
+    case 'conflict': return '草稿有变化，请先核对'
+    case 'saving': return '正在保存…'
+    case 'error': return '有修改尚未保存'
+    case 'pending': return '等待保存…'
+    case 'saved': return '已保存 · ' + localTime(saved.value!.updatedAt)
+    default: return '填写或上传后自动保存'
+  }
+})
+function writerForDrawer() {
+  return createDraftWriter({
+    active: () => active() && !retrying.value && !conflict.value,
+    current: () => saved.value,
+    write: (path, body) => request<CloudDraft>(path, body),
+    adopt: (updated, stamp) => {
+      saved.value = updated
+      snapshot.value = stamp
+    },
+  })
+}
+let writer = writerForDrawer()
+const showMaterial = (code: string) => result.value?.requirements.find(r => r.code === code)?.label ||
+  scanTypes.find(r => r.code === code)?.label || previous.value?.attachments.find(f => f.code === code)?.label || '待核对'
 const reason = computed(() => previous.value?.records.find(r => r.decision === 'rejected' && r.revision === previous.value?.revision)?.opinion)
 const unconfirmed = computed(() => result.value?.formal && !result.value.confirmed)
 const draftChanges = computed(() => {
@@ -81,42 +125,64 @@ const draftChanges = computed(() => {
     const current = next.attachments.find(f => f.id === old.id)
     if (!current) rows.push('移除　' + old.label + ' · ' + old.name)
     else if (old.code !== current.code) rows.push('改类　' + old.name + ' · ' + old.label + ' → ' +
-      (result.value?.requirements.find(r => r.code === current.code)?.label || current.code || '待分类'))
+      showMaterial(current.code))
   }
   for (const file of next.attachments) if (!prior.attachments.some(f => f.id === file.id)) rows.push('新增　' + file.name)
   return rows
 })
 
 async function canLeave() {
-  if (busy.value || (previews.value && !await previews.value.canLeave())) return false
-  if (!dirty.value && !retrying.value) return true
-  return !!await ElMessageBox.confirm(retrying.value ? '提交结果尚未确认，建议先重试或前往我的申请核对。' : '你有未同步的修改，关闭后将丢失本次编辑。',
-    '关闭报账草稿？', { type: 'warning', confirmButtonText: '关闭', cancelButtonText: '继续编辑' }).catch(() => false)
+  if (busy.value || closing.value || (previews.value && !await previews.value.canLeave())) return false
+  if (!active()) return true
+  closing.value = true
+  try {
+    clearTimeout(timer)
+    if (saving.value) await writer.idle()?.catch(() => {})
+    if (dirty.value && !retrying.value && !conflict.value && !syncFailure.value) await sync()
+    if (!dirty.value && !retrying.value && !unresolved.value && !saving.value) return true
+    const leave = await ElMessageBox.confirm(retrying.value ? '提交结果尚未确认，建议先重试或前往我的申请核对。' :
+      '有修改还未保存，关闭后可能丢失。' + (syncFailure.value || ''),
+      '关闭报账草稿？', { type: 'warning', confirmButtonText: '关闭', cancelButtonText: '继续编辑' }).catch(() => false)
+    return !!leave
+  } finally { closing.value = false }
 }
 defineExpose({ canLeave })
-async function close(done: () => void) { if (await canLeave()) done() }
+async function close(done: () => void) { if (await canLeave()) { stop(); done() } }
 function warn(event: BeforeUnloadEvent) {
-  if (dirty.value || busy.value || retrying.value) { event.preventDefault(); event.returnValue = '' }
+  if (active() && (dirty.value || busy.value || saving.value || unresolved.value || retrying.value)) { event.preventDefault(); event.returnValue = '' }
 }
-function problem(e: unknown) { return e instanceof Error ? e.message : errorText(e) }
+function problem(e: unknown) {
+  if (e instanceof ApiError && e.disconnected) return '暂时无法连接，请检查网络后重试。'
+  return e instanceof Error ? e.message : errorText(e)
+}
 
 async function load() {
-  if (busy.value) return
-  if (form.value && !(await ElMessageBox.confirm('将用云端最新内容替换当前表单。未同步的修改将丢失。', '重新载入云草稿？',
-    { confirmButtonText: '重新载入', cancelButtonText: '保留本端内容' }).catch(() => false))) return
+  if (!active() || locked.value || saving.value || unresolved.value) return
+  if (form.value) {
+    busy.value = '准备重新载入'
+    clearTimeout(timer)
+    const yes = await ElMessageBox.confirm('将用最新草稿替换当前表单。未保存的修改将丢失，请先复制需要保留的内容。', '重新载入草稿？',
+      { confirmButtonText: '重新载入', cancelButtonText: '保留本端内容' }).catch(() => false)
+    busy.value = ''
+    if (!yes || !active()) return
+  }
   const ticket = reads.begin()
   busy.value = '正在读取草稿'
   failure.value = ''
   try {
     const target = props.target
-    const get = <T,>(path: string) => request<T>(path, undefined, undefined, ticket.signal)
+    const get = <T,>(path: string) => {
+      if (!active() || !reads.accepts(ticket)) throw new Error('请重新打开报账。')
+      return request<T>(path, undefined, undefined, ticket.signal)
+    }
     let id = saved.value?.id ?? ('id' in target ? target.id : undefined)
     if (!id && ('previousId' in target || 'repairId' in target)) {
       id = (await get<CloudDraft[]>('claim-drafts')).find(d => 'previousId' in target
         ? d.previousId === target.previousId : d.repairId === target.repairId && !d.previousId)?.id
     }
     const cloud = id ? await get<CloudDraft>('claim-drafts/' + id) : undefined
-    if (cloud && cloud.id !== id) throw new Error('草稿编号异常，请返回列表刷新。')
+    if (cloud && (cloud.id !== id || !Number.isSafeInteger(cloud.version) || cloud.version < 1))
+      throw new Error('草稿信息有变化，请返回列表刷新。')
     const previousId = cloud?.previousId ?? ('previousId' in target ? target.previousId : undefined)
     const repairId = cloud?.repairId ?? ('repairId' in target ? target.repairId : undefined)
     let prior: Claim | undefined
@@ -138,7 +204,13 @@ async function load() {
     const model = cloud ?? base
     const mismatch = checkSource(model, source)
     if (mismatch) throw new Error(mismatch)
-    if (!reads.accepts(ticket)) return
+    if (!active() || !reads.accepts(ticket)) return
+    if (conflict.value && !cloud) throw new Error('原草稿已经变化，请关闭并在草稿列表或我的申请中核对。')
+    writer.stop()
+    writer = writerForDrawer()
+    manualCodes.clear()
+    inferred.value.clear()
+    syncFailure.value = ''
     previous.value = prior
     repair.value = source
     setForm(model, cloud)
@@ -149,6 +221,7 @@ async function load() {
   } finally { if (reads.accepts(ticket)) busy.value = '' }
 }
 function setForm(item: DraftFields, cloud?: CloudDraft) {
+  loaded.value++
   saved.value = cloud
   form.value = { ...item, attachments: item.attachments.map(f => ({ ...f })) }
   // A returned claim released its hold. Only restore a choice explicitly saved for this supplement.
@@ -156,6 +229,7 @@ function setForm(item: DraftFields, cloud?: CloudDraft) {
   confirmedProject.value = ''
   amount.value = item.amountCents ? (item.amountCents / 100).toFixed(2) : ''
   snapshot.value = userInput.value
+  if (!cloud && 'category' in props.target && item.amountCents) snapshot.value = ''
 }
 
 function defaultCode() { return result.value?.requirements.length === 1 ? result.value.requirements[0].code : '' }
@@ -164,6 +238,16 @@ const scanTypes = [
 ]
 const materialTypes = computed(() => result.value?.requirements ?? scanTypes)
 const requiresReclassification = (code: string) => code && !materialTypes.value.some(r => r.code === code)
+const checklist = computed(() => result.value?.requirements.map(row => {
+  const count = form.value?.attachments.filter(file => file.code === row.code).length ?? 0
+  return { ...row, count, status: count < row.min ? '还缺 ' + (row.min - count) + ' 份' :
+    count > row.max ? '多选 ' + (count - row.max) + ' 份' : count ? '已选 ' + count + ' 份' : '选交',
+    warning: count < row.min || count > row.max }
+}) ?? [])
+function chooseType(file: Material) {
+  manualCodes.add(file.id)
+  inferred.value.delete(file.id)
+}
 function applyFields(patch: ScanPatch & Pick<SentenceFields, 'category'>) {
   if (!form.value || locked.value || checking.value || patch.amount && !toCents(patch.amount)) return
   if ((patch.category || patch.amount) && (repair.value || form.value.repairId)) return
@@ -173,36 +257,60 @@ function applyFields(patch: ScanPatch & Pick<SentenceFields, 'category'>) {
   if (patch.amount) amount.value = patch.amount
   if (patch.amount || patch.category) void check()
   if (invoiceScan.value) continueForm()
-  ElMessage.success('已填入所选内容，请核对表单并保存或提交。')
+  ElMessage.success('已填入所选内容，请核对报账信息。')
 }
 watch([amount, () => form.value?.category], () => {
+  clearTimeout(precheckTimer)
   checks.cancel()
   checking.value = false
   result.value = undefined
   checkFailure.value = ''
+  if (cents.value && !locked.value && active()) precheckTimer = setTimeout(() => void check(), 360)
 }, { flush: 'sync' })
 
 async function check() {
-  if (!form.value || !cents.value) return
+  clearTimeout(precheckTimer)
+  if (!active() || !form.value || !cents.value) return
   const ticket = checks.begin()
   checking.value = true
   checkFailure.value = ''
   try {
     const rule = await precheck({ category: form.value.category, amountCents: cents.value })
-    if (!checks.accepts(ticket)) return
+    if (!active() || !checks.accepts(ticket)) return
     result.value = rule
-    for (const file of form.value.attachments) if (!file.code) file.code = scannedCode(file.id)
   } catch (e) {
     if (checks.accepts(ticket)) { result.value = undefined; checkFailure.value = errorText(e) }
   } finally { if (checks.accepts(ticket)) checking.value = false }
 }
 
-function scannedCode(id: number) {
-  return scannedFiles.has(id) && result.value?.requirements.some(r => r.code === 'invoice') ? 'invoice' : defaultCode()
-}
+watch(() => budget.value?.data, data => {
+  if (!form.value || !active()) return
+  const code = defaultProject(data, form.value, project.value)
+  if (code) {
+    const clean = !dirty.value && !saving.value
+    project.value = code
+    if (clean) snapshot.value = userInput.value
+  }
+})
+watch(() => [previews.value?.report, result.value, previews.value?.opened, locked.value], () => {
+  if (!active() || !form.value || locked.value || previews.value?.opened || conflict.value) return
+  const report = previews.value?.report
+  for (const file of form.value.attachments) {
+    if (manualCodes.has(file.id)) continue
+    const guess = inferred.value.get(file.id)
+    if (guess && requiresReclassification(guess) && guess === file.code) {
+      const generic = guess !== 'contract' && materialTypes.value.some(r => r.code === 'voucher')
+      file.code = generic ? 'voucher' : ''
+      inferred.value.delete(file.id)
+    }
+    if (file.code) continue
+    const type = inferredType(file, report, result.value) || defaultCode()
+    if (type) { file.code = type; inferred.value.set(file.id, type) }
+  }
+})
 
 async function upload(event: Event, replace?: number) {
-  if (!form.value || locked.value) return
+  if (!active() || !form.value || locked.value || conflict.value) return
   const input = event.target as HTMLInputElement
   const files = Array.from(input.files ?? [])
   input.value = ''
@@ -216,15 +324,15 @@ async function upload(event: Event, replace?: number) {
       const body = new FormData()
       body.append('file', original)
       const file = await request<Material>('attachments', body)
-      if (reads.released()) return
+      if (!active()) return
       if (replace !== undefined) list.splice(replace, 1, { ...file, code: list[replace].code })
-      else {
-        if (invoiceScan.value) scannedFiles.add(file.id)
-        list.push({ ...file, code: scannedCode(file.id) })
-      }
+      else list.push({ ...file, code: defaultCode() })
     }
   } catch (e) { failure.value = errorText(e) }
-  finally { busy.value = '' }
+  finally {
+    busy.value = ''
+    if (active() && dirty.value && !checking.value && !saving.value) void sync()
+  }
 }
 async function download(file: Material) {
   try { await downloadAttachment(file.id, file.name) }
@@ -234,9 +342,10 @@ async function download(file: Material) {
 function fields(): DraftFields {
   const item = form.value!
   const funds = budget.value?.data
-  const prior = project.value && item.projectCode === project.value
+  const baseline = saved.value ?? item
+  const prior = project.value && baseline.projectCode === project.value
   const choice = funds && !changedBudget.value ? currentProject.value : prior ? {
-    projectCode: item.projectCode, budgetYear: item.budgetYear, budgetVersion: item.budgetVersion,
+    projectCode: baseline.projectCode, budgetYear: baseline.budgetYear, budgetVersion: baseline.budgetVersion,
   } : undefined
   return {
     title: item.title, description: item.description, category: item.category, amountCents: cents.value ?? 0,
@@ -246,45 +355,88 @@ function fields(): DraftFields {
   }
 }
 
+async function sync() {
+  clearTimeout(timer)
+  if (saving.value) {
+    try { await writer.idle() } catch { return false }
+  }
+  if (!active() || !form.value || conflict.value || retrying.value || saving.value) return false
+  const draft = fields()
+  syncFailure.value = checkAmount(amount.value) || checkSource(draft, repair.value)
+  if (syncFailure.value || (!saved.value && !canStart(draft) && draft.category === 'procurement' && !unresolved.value)) return false
+  saving.value = true
+  try {
+    await writer.save(draft, userInput.value)
+    return active()
+  } catch (e) {
+    if (active()) {
+      conflict.value = e instanceof ApiError && (e.status === 409 || e.status === 403)
+      syncFailure.value = conflict.value
+        ? '草稿已在其他设备修改、提交或删除。已暂停保存并保留当前内容，请复制需保留的修改，再重新载入。'
+        : problem(e) + ' 修改仍在本页，请重试保存。'
+    }
+    return false
+  } finally {
+    unresolved.value = writer.uncertain()
+    saving.value = false
+  }
+}
+
+watch(userInput, () => {
+  if (!conflict.value && !retrying.value) syncFailure.value = ''
+  if (!conflict.value && !locked.value) failure.value = ''
+}, { flush: 'sync' })
+watch([userInput, dirty, locked, checking, saving, syncFailure, conflict, () => budget.value?.busy], () => {
+  clearTimeout(timer)
+  if (!active() || (!dirty.value && !unresolved.value) || locked.value || checking.value || saving.value ||
+    syncFailure.value || conflict.value || budget.value?.busy) return
+  timer = setTimeout(() => void sync(), 950)
+})
+function saveOnReturn() {
+  if (document.visibilityState === 'hidden' && active() && dirty.value && !locked.value && !saving.value &&
+    !syncFailure.value && !conflict.value && !budget.value?.busy) void sync()
+}
 async function save(submit = false) {
-  if (busy.value || !form.value || checking.value) return
+  if (!active() || busy.value || closing.value || conflict.value || !form.value || checking.value || (!submit && retrying.value)) return
+  clearTimeout(timer)
   failure.value = checkAmount(amount.value)
   if (failure.value) return
   busy.value = '正在核对'
   let sending = false
   try {
-    conflict.value = false
     if (!retrying.value) {
-      if (submit && !result.value && cents.value) await check()
+      if (!submit) {
+        if (await sync()) ElMessage.success('已保存，可以在其他设备继续填写')
+        return
+      }
+      if (!result.value && cents.value) await check()
+      if (!active()) return
       const draft = fields()
-      const error = checkSource(draft, repair.value) || (submit && checkSubmission(draft, result.value, budget.value?.data))
+      const error = checkSource(draft, repair.value) || checkSubmission(draft, result.value, budget.value?.data)
       if (error) { failure.value = error; return }
-      if (submit) {
-        const summary = '「' + draft.title.trim() + '」 · ¥ ' + formatAmount(draft.amountCents) +
-          ' · ' + draft.attachments.length + ' 份材料。' +
-          (draft.projectCode ? '将占用项目 ' + draft.projectCode + ' 的经费。' : '') +
-          (draft.previousId ? '原单将保留，补件后将重新开始审批。' : '提交后进入部门审批。') +
-          (previews.value?.running ? '部分材料仍在预审，提交后将继续审核。' : '') +
-          (previews.value?.alertCount ? '预审有 ' + previews.value.alertCount + ' 项风险提示，请确认已核对。' : '')
-        const yes = await ElMessageBox.confirm(summary, draft.previousId ? '确认补件重提' : '确认提交报账',
-          { confirmButtonText: '确认提交', cancelButtonText: '返回核对' }).catch(() => false)
-        if (!yes || reads.released()) return
+      if (!await sync() || !saved.value || !sameContent(saved.value, draft)) return
+      const alerts = previews.value?.alertCount ?? 0
+      const summary = h(DraftConfirmation, { draft, project: budget.value?.project?.name,
+        labels: draft.attachments.map(f => showMaterial(f.code)),
+        reviewing: !!previews.value?.running || (!!draft.attachments.length && !previews.value?.report), alerts })
+      confirming.value = true
+      busy.value = '请确认报账内容'
+      const yes = await ElMessageBox.confirm(summary, draft.previousId ? '第 3 步 · 确认补件重提' : '第 3 步 · 确认报账',
+        { confirmButtonText: '确认提交', cancelButtonText: '返回核对', closeOnClickModal: false }).catch(() => false)
+      confirming.value = false
+      if (!yes || !active()) return
+      if (!sameContent(saved.value, fields()) || (previews.value?.alertCount ?? 0) > alerts) {
+        failure.value = '报账信息或风险提示有变化，请核对后重新确认。'
+        return
       }
-      const current = saved.value
-      if (!submit || !current || !sameContent(current, draft)) {
-        busy.value = '正在同步'
-        const updated = await request<CloudDraft>(current ? 'claim-drafts/' + current.id : 'claim-drafts',
-          makeSave(draft, current?.version))
-        if (reads.released()) return
-        setForm(updated, updated)
-      }
-      if (!submit) { ElMessage.success('云草稿已同步，可在其他设备继续填写'); return }
     }
+    if (!active() || !saved.value || saving.value || unresolved.value) return
     busy.value = '正在提交'
-    const { id, version } = saved.value!
+    const { id, version } = saved.value
     sending = true
     const claim = await request<Claim>('claim-drafts/' + id + '/submit', { version })
-    if (reads.released()) return
+    if (!active()) return
+    stop()
     retrying.value = false
     busy.value = ''
     snapshot.value = userInput.value
@@ -292,54 +444,80 @@ async function save(submit = false) {
     emit('submitted', claim)
     ElMessage.success('已提交报账 ' + claim.claimNo + ' · 第 ' + claim.revision + ' 版')
   } catch (e) {
-    if (reads.released()) return
+    if (!active()) return
     retrying.value = sending && e instanceof ApiError && e.disconnected
     failure.value = retrying.value ? '提交结果未确认，请重试本次提交或前往我的申请核对。' : problem(e)
     conflict.value = e instanceof ApiError && e.status === 409
-  } finally { busy.value = '' }
+  } finally { confirming.value = false; busy.value = '' }
 }
-onMounted(() => { window.addEventListener('beforeunload', warn); void load() })
-onBeforeUnmount(() => { checks.cancel(); reads.cancel(); window.removeEventListener('beforeunload', warn) })
+function stop() {
+  clearTimeout(timer)
+  clearTimeout(precheckTimer)
+  checks.cancel()
+  reads.cancel()
+  writer.stop()
+}
+watch(() => props.user.id, user => {
+  if (user === identity) return
+  stop()
+  stale.value = true
+  form.value = saved.value = undefined
+  open.value = false
+}, { flush: 'sync' })
+onMounted(() => {
+  window.addEventListener('beforeunload', warn)
+  document.addEventListener('visibilitychange', saveOnReturn)
+  void load()
+})
+onBeforeUnmount(() => {
+  stop()
+  window.removeEventListener('beforeunload', warn)
+  document.removeEventListener('visibilitychange', saveOnReturn)
+})
 </script>
 
 <template>
-  <ElDrawer v-model="open" size="min(880px, 100%)" :title="invoiceScan ? '发票扫描录入' : previous ? '补件重提' : saved ? '继续填写报账' : '新建报账'"
+  <ElDrawer v-model="open" size="min(830px, 100%)" :title="previous ? '补件重提' : repair ? '维修报账' : '我要报账'"
     :close-on-click-modal="false" :before-close="close" :show-close="!busy" :close-on-press-escape="!busy"
     @closed="emit('closed')">
     <div v-if="form" ref="top" class="draft-editor">
+      <ol id="draft-steps" :data-step="step" aria-label="报账步骤">
+        <li v-for="(label,i) in steps" :key="label" :class="{ passed: i + 1 < step }" :aria-current="step === i + 1 ? 'step' : undefined">
+          <span><Check v-if="i + 1 < step" :size="15" /><template v-else>{{ i + 1 }}</template></span>{{ label }}
+        </li>
+      </ol>
       <div class="bar">
-        <span id="draft-version"><Cloud :size="17" />{{ saved ? 'V' + saved.version + ' · ' + localTime(saved.updatedAt) : '未保存' }}
-          <b v-if="dirty">有未同步修改</b>
+        <span id="draft-version" role="status" :data-state="syncState"><Cloud :size="17" />{{ syncHint }}
         </span>
-        <button v-if="saved" id="draft-reload" class="text-link" :disabled="locked" @click="load">
+        <button v-if="saved && !conflict" id="draft-reload" class="text-link" :disabled="locked || saving || unresolved" @click="load">
           <RefreshCw :size="14" />重新载入</button>
       </div>
       <div v-if="invoiceScan" class="scan-head">
         <img :src="helperImage" alt="" />
-        <div><h3>众小合 · 发票核对</h3>
-          <p>上传发票，核对原件后选择要带入的字段。保存云草稿后可跨端续填。</p>
-          <label v-if="!saved && !dirty && drafts.length">填入
+        <div><h3>众小合 · 选票智能填单</h3>
+          <p>上传发票、签收单或合同。对照原件选择要填入的内容，也可以直接手填。</p>
+          <label v-if="!saved && !dirty && drafts.length">继续草稿
             <select id="scan-choose" :disabled="locked" @change="chooseDraft">
               <option value="">新建报账单</option>
-              <option v-for="d in drafts" :key="d.id" :value="d.id">{{ d.title || '未命名报账' }} · V{{ d.version }} · {{ localTime(d.updatedAt) }}</option>
+              <option v-for="d in drafts" :key="d.id" :value="d.id">{{ d.title || '未命名报账' }} · {{ localTime(d.updatedAt) }}</option>
             </select>
           </label>
           <p v-else-if="draftError && !saved" class="error">草稿列表读取失败，请关闭后刷新重试。</p>
-          <b v-else>{{ form.title || (saved ? '继续填写云草稿' : '新建报账单') }}</b>
+          <b v-else-if="saved">{{ form.title || '继续填写草稿' }}</b>
         </div>
       </div>
       <div v-if="previous" class="prior">
         <strong>{{ previous.claimNo }} · 第 {{ previous.revision }} 版退回意见</strong>
         <p id="draft-reason">{{ reason || '请核对原单材料。' }}</p>
-        <p v-if="previous.budget">原经费项目为 {{ previous.budget.year }} 年度 · {{ previous.budget.projectCode }}，已释放占用。{{ project ? '请核对本次选择。' : '补件时请重新选择项目。' }}</p>
+        <p v-if="previous.budget">原经费项目为 {{ previous.budget.year }} 年度 · {{ previous.budget.projectName }}，已释放占用。{{ project ? '请核对本次选择。' : '补件时请重新选择项目。' }}</p>
       </div>
       <div v-if="repair" class="source">
-        来源工单 {{ repair.no }} · 报价 V{{ repair.quoteVersion }} · 金额与类别随工单锁定
+        来源工单 {{ repair.no }} · 金额与类别按工单填写，不可更改
         <RepairFiles :files="repair.files" />
       </div>
-      <fieldset :disabled="locked">
+      <fieldset :key="loaded" :disabled="locked">
         <div v-show="!invoiceScan">
-        <SentenceFill :key="saved?.id || 0" mode="claim" :disabled="locked || checking" :repair-locked="!!(repair || form.repairId)"
+        <SentenceFill mode="claim" :disabled="locked || checking" :repair-locked="!!(repair || form.repairId)"
           :current="{ title: form.title, category: form.category, description: form.description, amount }" @apply="applyFields" />
         <div class="form-grid">
           <label class="wide">报账标题
@@ -354,7 +532,7 @@ onBeforeUnmount(() => { checks.cancel(); reads.cancel(); window.removeEventListe
             <input id="draft-amount" v-model="amount" inputmode="decimal" :disabled="!!repair" placeholder="0.00" />
           </label>
           <label class="wide">报账事由
-            <textarea id="draft-description" v-model="form.description" rows="3" maxlength="1000" placeholder="填写具体用途、时间及相关说明"></textarea>
+            <textarea id="draft-description" v-model="form.description" rows="2" maxlength="1000" placeholder="填写具体用途、时间及相关说明"></textarea>
           </label>
           <label v-if="previous" class="wide">补正说明{{ result?.formal ? '（重提必填）' : '' }}
             <textarea id="draft-resubmission-note" v-model="form.resubmissionNote" rows="2" maxlength="1000" placeholder="请逐项回应退回意见，说明补充了哪些材料、哪些内容有改动。"></textarea>
@@ -362,41 +540,40 @@ onBeforeUnmount(() => { checks.cancel(); reads.cancel(); window.removeEventListe
         </div>
         <BudgetTrial ref="budget" v-model="project" editing :amount="cents" :disabled="locked" />
         <p v-if="changedBudget" class="hint warn">
-          经费计划已更新。原项目 {{ form.projectCode }} · {{ form.budgetYear }} 年度，请重新选择或确认本次经费。
+          经费计划已更新，请重新选择或确认本次经费。
           <button v-if="currentProject" id="draft-project-confirm" class="text-link" @click="confirmProject">
-            确认使用 {{ currentProject.budgetYear }} 年度 {{ currentProject.projectCode }}</button>
+            确认使用 {{ currentProject.budgetYear }} 年度 {{ budget?.project?.name }}</button>
         </p>
         </div>
         <section class="materials" :class="{ scanning: invoiceScan }">
           <div class="bar">
-            <h3>{{ invoiceScan ? '扫描发票' : '报账材料' }} · {{ form.attachments.length }} / 8</h3>
-            <button id="draft-precheck" class="text-link" :disabled="checking || !cents" @click="check">
-              <RefreshCw :size="14" :class="{ spin: checking }" />{{ checking ? '预检中' : '材料预检' }}</button>
+            <h3>{{ invoiceScan ? '选取票据' : '报账材料' }} · {{ form.attachments.length }} / 8</h3>
+            <button v-if="!invoiceScan" id="draft-precheck" class="text-link" :disabled="checking || !cents" @click="check">
+              <RefreshCw :size="14" :class="{ spin: checking }" />{{ checking ? '正在核对' : '刷新清单' }}</button>
           </div>
           <div v-if="!invoiceScan && result" class="rule">
-            <strong>当前规则 V{{ result.ruleVersion }} · {{ result.policyName }}</strong>
-            <div v-for="r in result.requirements" :key="r.code" class="line">
+            <strong>{{ categories[form.category] }} · ¥ {{ formatAmount(result.amountCents) }} 的材料清单</strong>
+            <div v-for="r in checklist" :key="r.code" class="line">
               <span>{{ r.label }} · {{ quantityText(r) }}</span>
-              <span :class="{ warn: form.attachments.filter(f => f.code === r.code).length < r.min }">
-                已选 {{ form.attachments.filter(f => f.code === r.code).length }} 份</span>
+              <span :class="{ warn: r.warning }">{{ r.status }}</span>
             </div>
             <p v-for="notice in result.notices" :key="notice" class="hint">{{ notice }}</p>
             <p v-if="form.attachments.some(f => requiresReclassification(f.code))" class="warn">
               有材料类型与当前清单不符。请按上方清单重选类型，改类后将重新预审。
             </p>
-            <p v-if="unconfirmed" class="warn">本金额档尚未确认，可先保存云草稿。</p>
+            <p v-if="unconfirmed" class="warn">本金额档尚未确认。可以保留草稿，请联系财务确认。</p>
           </div>
           <p v-else-if="checkFailure" class="hint error">{{ checkFailure }}</p>
-          <p v-else-if="!invoiceScan" class="hint">可先上传发票或合同扫描填单。确定金额后按「材料预检」清单核对材料类型。</p>
+          <p v-else-if="!invoiceScan" class="hint">{{ cents ? '正在核对材料清单…' : '填写金额后，将自动列出所需材料。' }}</p>
           <div v-for="(file,i) in form.attachments" :key="file.id" class="file">
             <RepairFiles v-if="/\.(jpe?g|png)$/i.test(file.name)" :files="[file]" photo-title="报账材料" />
             <button v-else class="document" :title="'下载 ' + file.name" @click="download(file)">
               <Download :size="16" /><span>{{ file.name }}</span><small>{{ Math.ceil(file.size / 1024) }} KB</small>
             </button>
-            <select :data-draft-code="file.id" v-model="file.code" :aria-label="'材料类型 ' + file.name">
+            <select :data-draft-code="file.id" v-model="file.code" :aria-label="'材料类型 ' + file.name" @change="chooseType(file)">
               <option value="">待分类</option>
               <option v-if="requiresReclassification(file.code)" disabled :value="file.code">
-                {{ scanTypes.find(r => r.code === file.code)?.label || file.code }}{{ result ? '（请重选）' : '' }}</option>
+                {{ showMaterial(file.code) }}{{ result ? '（请重选）' : '' }}</option>
               <option v-for="r in materialTypes" :key="r.code" :value="r.code">{{ r.label }}</option>
             </select>
             <label class="pick" :class="{ disabled: locked }">替换
@@ -406,17 +583,17 @@ onBeforeUnmount(() => { checks.cancel(); reads.cancel(); window.removeEventListe
               <X :size="16" /></button>
           </div>
           <label v-if="form.attachments.length < 8" class="pick add" :class="{ disabled: locked }">
-            <Upload :size="18" />{{ invoiceScan ? '选择发票并识别' : '上传材料 · 自动扫描填单' }} <span>JPG、PNG、PDF · 单份 ≤ 5 MB</span>
+            <Upload :size="18" />{{ invoiceScan ? '选择票据并识别' : '补充材料' }} <span>JPG、PNG、PDF · 单份 ≤ 5 MB</span>
             <input type="file" id="draft-file" multiple accept=".pdf,.png,.jpg,.jpeg" @change="upload($event)" />
           </label>
-          <p class="hint"><Paperclip :size="13" /> 保存云草稿后，其他设备才能看到本次修改。移除材料不改变历史原件。</p>
+          <p v-if="form.attachments.length" class="hint">请核对每份材料的类型。替换材料后会重新识别。</p>
         </section>
         <div v-if="previous" class="rule">
           <strong>与第 {{ previous.revision }} 版对照</strong>
           <p v-for="(row, index) in draftChanges" :key="index" class="multiline">{{ row }}</p>
           <p v-if="!draftChanges.length">标题、类别、金额、事由和材料均与上一版相同。</p>
         </div>
-        <MaterialPreviews v-if="form.attachments.length && !retrying && busy !== '正在提交' && open" ref="previews" :key="saved?.version"
+        <MaterialPreviews v-if="form.attachments.length && !retrying && busy !== '正在提交' && open" ref="previews"
           :files="form.attachments" :amount="cents" :locked="locked || checking"
           :scan-form="{ title: form.title, description: form.description, amount, repairId: form.repairId }" @apply="applyFields"
           :accepts-contracts="!!result?.requirements.some(r => r.code === 'contract')" />
@@ -425,14 +602,18 @@ onBeforeUnmount(() => { checks.cancel(); reads.cancel(); window.removeEventListe
     <p v-else-if="busy">{{ busy }}…</p>
     <template #footer>
       <p v-if="failure" class="issue error" role="alert">{{ failure }}</p>
+      <p v-if="syncFailure && syncFailure !== failure" id="draft-sync-error" class="issue error" role="alert">{{ syncFailure }}</p>
       <div class="controls">
         <span v-if="busy" role="status">{{ busy }}…</span>
-        <ElButton v-if="!form || conflict" id="draft-refresh-conflict" :disabled="locked" @click="load">重新载入云草稿</ElButton>
+        <ElButton v-if="!form || conflict" id="draft-refresh-conflict" :disabled="locked || saving" @click="load">重新载入草稿</ElButton>
         <template v-if="form">
-          <ElButton v-if="!invoiceScan || form.attachments.length" id="draft-save" :disabled="locked || checking" @click="save()"><Cloud :size="16" />保存云草稿</ElButton>
-          <ElButton v-if="invoiceScan" id="scan-manual" type="primary" :disabled="locked" @click="continueForm">继续填写报账单</ElButton>
-          <ElButton v-else id="draft-submit" type="primary" :disabled="!!busy || checking || budget?.busy || unconfirmed" @click="save(true)">
-            {{ retrying ? '重试本次提交' : previous ? '补件并重新提交' : '提交报账' }}</ElButton>
+          <ElButton v-if="!invoiceScan && !retrying" id="draft-back" text :disabled="locked" @click="continueForm(true)">上一步</ElButton>
+          <ElButton v-if="!conflict && !retrying && (saved || dirty || syncFailure)" id="draft-save" text :disabled="locked || checking || saving"
+            @click="save()"><Cloud :size="16" />{{ syncFailure ? '重试保存' : '立即同步' }}</ElButton>
+          <ElButton v-if="invoiceScan" id="scan-manual" type="primary" :disabled="locked" @click="continueForm()">
+            {{ form.attachments.length ? '下一步 · 核对信息' : '直接手填' }}</ElButton>
+          <ElButton v-else id="draft-submit" type="primary" :disabled="!!busy || checking || budget?.busy || unconfirmed || conflict || closing" @click="save(true)">
+            {{ retrying ? '重试本次提交' : '下一步 · 确认提交' }}</ElButton>
         </template>
       </div>
     </template>
@@ -441,6 +622,13 @@ onBeforeUnmount(() => { checks.cancel(); reads.cancel(); window.removeEventListe
 
 <style scoped>
 .draft-editor { color:#203e42; }
+#draft-steps { display:flex; list-style:none; padding:0; gap:6px; margin:0 0 14px; }
+#draft-steps li { display:flex; flex:1; align-items:center; justify-content:center; gap:8px; color:#5c7177; font-size:14px; background:#f1f5f5; border-radius:10px; min-height:46px; }
+#draft-steps span { display:grid; place-items:center; width:22px; height:22px; border-radius:50%; border:1px solid currentColor; font-weight:600; }
+#draft-steps .passed { background:#e8f7ef; color:#176647; }
+#draft-steps [aria-current] { background:var(--teal); color:white; font-weight:600; }
+#draft-version[data-state="saved"] { color:#166851; }
+#draft-version:is([data-state="error"],[data-state="conflict"]) { color:#a13724; }
 .scan-head { margin-top:14px; display:flex; align-items:center; gap:18px; padding:18px; border-radius:14px; background:linear-gradient(110deg,#def4ea,#f2f8e9); }
 .scan-head img { width:clamp(54px,10vw,92px); }
 .scan-head div { min-width:0; overflow-wrap:anywhere; }
@@ -481,6 +669,8 @@ textarea { resize:vertical; line-height:1.55; }
 .controls span { margin-right:auto; }
 .controls .el-button { margin:0; min-height:38px; }
 @media(max-width:600px){
+  #draft-steps li { font-size:12px; gap:4px; }
+  #draft-steps span { width:17px; height:17px; }
   .file { grid-template-columns:minmax(0,1fr) auto auto; gap:6px; }
   .file > :first-child { grid-column:1/-1; }
   .controls .el-button { padding-inline:10px; }
