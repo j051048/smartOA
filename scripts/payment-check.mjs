@@ -243,6 +243,8 @@ export async function payments({origin,raw,tokens,find,center,shift,unitId,finan
   assert.deepEqual(appendix.claim,frozen.claim)
   const reversed=appendix.payments.find(p=>p.itemId===action.id)
   assert.equal(reversed.state,'reversed')
+  assert.ok(reversed.events.some(e=>e.action==='确认冲正并恢复待付'))
+  assert.ok(appendix.payments.every(p=>p.events.every(e=>e.itemId===p.itemId)))
   assert.equal(reversed.receiptSha256,createHash('sha256').update(pdf).digest('hex'))
   assert.deepEqual(reversed.vouchers.map(v=>v.voucherNo).sort(),pair.map(v=>v.voucherNo).sort())
   assert.ok(appendix.payments.every(p=>p.itemId!==right.id && p.itemId!==open.id))

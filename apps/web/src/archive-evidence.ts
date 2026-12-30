@@ -5,6 +5,7 @@ import type { DocumentReview, Result } from './finance-review.ts'
 import type { Entry, Item, Report } from './finance-clearance.ts'
 import type { JointResult } from './joint-review.ts'
 import type { itemStates } from './payments.ts'
+import type { TravelRow, TravelEntry, TravelMoney } from '../../shared/travel.ts'
 import type { Requirement, ThresholdBasis } from './reimbursement.ts'
 
 export type Sheet = { school: string; claim: Claim; evidenceVersion: 1 | 0; sha256: string }
@@ -29,12 +30,27 @@ type Payment = {
   batchNo: string; state: keyof typeof itemStates; amountCents: number; paidOn: string; hasReceipt: boolean
   itemId: number; bankRef: string; reverseOn: string; reverseReason: string; reverseRef: string
   cashier: string; approver: string; receiptName: string; receiptSha256: string
+  events: { itemId:number; actorName:string; action:string; note:string; createdAt:string }[]
   vouchers: { voucherNo: string; direction: number; entryDate: string; amountCents: number; originalNo: string
     debitCode: string; creditCode: string; summary: string; actorName: string }[]
+}
+type LinkedFile = { id:number; name:string; mediaType:string; sha256:string }
+type Trip = Pick<TravelRow,'no'|'state'|'advanceCents'|'offsetCents'|'supplementCents'|'refundCents'> & {
+  netPaidCents:number; proof:boolean
+  money:(Omit<TravelMoney,'file'|'confirmed'> & {state:string;file:LinkedFile|null})[]
+  entries:(Omit<TravelEntry,'summary'> & {kind:TravelMoney['kind']|'offset';actor:string})[]
+}
+type Portion = { batchNo:string; amountCents:number }
+type Purchase = {
+  no:string; invoiceNo:string; grossCents:number; remainingBlueCents:number; proof:boolean
+  allocations:(Portion & {appliedCents:number})[]
+  credits:{id:number; exchange:boolean; amountCents:number; reviewedAt:string; reviewer:string; opinion:string
+    redNo:string; replacementNo:string; parts:Portion[]; red:LinkedFile|null; replacement:LinkedFile|null}[]
 }
 type Archive = {
   sha256: string; archiveNo: string; revisionId: number; parts: Part[]
   payments: Payment[]; followups: number
+  asOf:string; travel:Trip|null; purchase:Purchase|null
   followupDetails: (Pick<Entry,'actor'|'decision'|'note'|'createdAt'> & {title:string})[]
 }
 export type Sealed = Archive & { state: 'sealed'; format: 1; reviews: FrozenReviews; claim: Claim; school: string }

@@ -35,6 +35,7 @@ final class ArchivePackage implements Closeable {
         if("page".equals(p.kind())) return "pages/"+p.attachmentId()+"-"+p.page()+".jpg";
         return "originals/"+p.attachmentId()+"."+ext(p.mediaType());
     }
+    static String path(ArchiveTrace.File file) { return "linked/"+file.id()+"."+ext(file.mediaType()); }
     private static String h(Object value) { return HtmlUtils.htmlEscape(Objects.toString(value,""),"UTF-8"); }
     private static String field(Map<?,?> m,String key) { return h(m.get(key)); }
     private static Map<?,?> obj(Object o) { return o instanceof Map<?,?> map?map:Map.of(); }
@@ -54,6 +55,8 @@ final class ArchivePackage implements Closeable {
             case "escalated" -> "已移交后续处理"; case "followed" -> "已跟进";
             case "paid" -> "已付款"; case "posted" -> "已入账"; case "reversing" -> "冲正待审"; case "reversed" -> "已冲正";
             case "pending" -> "待审批"; case "ready" -> "待登记"; case "failed" -> "付款失败";
+            case "advance" -> "预借款"; case "offset" -> "抵扣借款"; case "supplement" -> "补付"; case "refund" -> "余款归还";
+            case "closed" -> "已结清"; case "posting" -> "待入账";
             default -> h(value);
         };
     }
@@ -133,18 +136,58 @@ final class ArchivePackage implements Closeable {
                 .append(p.size()).append(" 字节</p>");
         if(!list(review.get("missingPages")).isEmpty()) html.append("<p>部分预览页归档时不可用，请对照原件核查。</p>");
         html.append("<h2>付款与补充复核</h2><p>截至 ").append(h(appendix.asOf())).append("，以下为独立附录。</p>");
-        if(appendix.payments().isEmpty()) html.append("<p>暂无关联付款。</p>");
+        settlement(html,appendix);
+        if(appendix.payments().isEmpty() && appendix.travel()==null) html.append("<p>暂无关联付款。</p>");
         for(var p:appendix.payments()) {
             html.append("<p>").append(h(p.batchNo())).append(" · ¥").append(money(p.amountCents())).append("　")
                 .append(h(p.paidOn())).append("　").append(h(p.bankRef())).append("　").append(decision(p.state()))
                 .append(p.hasReceipt()?"　回单见 receipts/"+p.itemId()+".*":"").append("</p>");
-            for(var v:p.vouchers()) html.append("<p>").append(v.direction()>0?"入账":"冲正").append("　")
-                .append(h(v.voucherNo())).append("　").append(h(v.entryDate())).append("　¥").append(money(v.amountCents())).append("</p>");
+            if(!p.reverseReason().isBlank()) html.append("<p>冲正　").append(h(p.reverseOn())).append("　")
+                .append(h(p.reverseRef())).append("　").append(h(p.reverseReason())).append("</p>");
+            for(var v:p.vouchers()) html.append("<p>").append(v.direction()>0?"入账":"冲正原凭证 "+h(v.originalNo())).append("　")
+                .append(h(v.voucherNo())).append("　").append(h(v.entryDate())).append("　¥").append(money(v.amountCents()))
+                .append("　借 ").append(h(v.debitCode())).append("　贷 ").append(h(v.creditCode())).append("　").append(h(v.actorName())).append("</p>");
+            for(var e:p.events()) html.append("<p>").append(h(e.createdAt())).append("　").append(h(e.action())).append("　")
+                .append(h(e.actorName())).append("　").append(h(e.note())).append("</p>");
         }
         for(var r:appendix.followups()) html.append("<p>").append(h(r.title())).append(" · ").append(h(r.actor())).append(" · ")
             .append(decision(r.decision())).append("　").append(h(r.note())).append("　").append(h(r.createdAt())).append("</p>");
         for(var p:m.parts()) if("page".equals(p.kind())) page(html,p,list(review.get("marks")));
         return html.append("</body></html>").toString().getBytes(UTF_8);
+    }
+    private static String link(ArchiveTrace.File file) {
+        return file==null?"":"　<a href=\""+path(file)+"\">"+h(file.name())+"</a>";
+    }
+    private static void settlement(StringBuilder html,ArchiveLinks.Appendix appendix) {
+        var t=appendix.travel();
+        if(t!=null) {
+            html.append("<h3>差旅结算　").append(h(t.no())).append("　").append(decision(t.state())).append("</h3><p>预借 ¥")
+                .append(money(t.advanceCents())).append("　抵扣 ¥").append(money(t.offsetCents())).append("　应补付 ¥")
+                .append(money(t.supplementCents())).append("　应归还 ¥").append(money(t.refundCents()))
+                .append("　已确认净付 ¥").append(money(t.netPaidCents())).append("</p>");
+            if(!t.proof())html.append("<p>流水及回单仅原业务授权人员可见。</p>");
+            for(var m:t.money())html.append("<p>").append(decision(m.kind())).append("　¥").append(money(m.amountCents()))
+                .append("　").append(h(m.date())).append("　").append(h(m.actor())).append("　").append(decision(m.state()))
+                .append("　").append(h(m.reference())).append(link(m.file())).append("</p>");
+            for(var v:t.entries())html.append("<p>").append(decision(v.kind())).append("　").append(h(v.no())).append("　")
+                .append(h(v.date())).append("　¥").append(money(v.amountCents())).append("　借 ").append(h(v.debit()))
+                .append("　贷 ").append(h(v.credit())).append("　").append(h(v.actor())).append("</p>");
+        }
+        var p=appendix.purchase();
+        if(p!=null) {
+            html.append("<h3>采购核销　").append(h(p.no())).append("</h3><p>蓝票 ").append(h(p.invoiceNo()))
+                .append("　原额 ¥").append(money(p.grossCents())).append("　原票余额 ¥").append(money(p.remainingBlueCents())).append("</p>");
+            for(var a:p.allocations())html.append("<p>").append(h(a.batchNo())).append("　分摊 ¥").append(money(a.amountCents()))
+                .append("　核销 ¥").append(money(a.appliedCents())).append("</p>");
+            if(!p.proof())html.append("<p>红票、换票及审核意见仅原业务授权人员可见。</p>");
+            for(var c:p.credits()) {
+                html.append("<p>").append(c.exchange()?"等额换票":"红字冲销").append("　¥").append(money(c.amountCents()))
+                    .append("　").append(h(c.reviewedAt())).append("　").append(h(c.reviewer())).append("　").append(h(c.opinion()))
+                    .append("　").append(h(c.redNo())).append(link(c.red())).append("　").append(h(c.replacementNo())).append(link(c.replacement()));
+                for(var a:c.parts())html.append("　").append(h(a.batchNo())).append(" ¥").append(money(a.amountCents()));
+                html.append("</p>");
+            }
+        }
     }
     private static void page(StringBuilder html,ArchiveEvidence.Part p,List<?> docs) {
         html.append("<article><h2>").append(h(p.name())).append(" · 第 ").append(p.page()).append(" 页</h2>")

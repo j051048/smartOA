@@ -129,9 +129,10 @@ public final class CampusAiGateway {
                     || answer.outputTokens() < 0 || answer.outputTokens() > MAX_OUTPUT) return fallback(Status.INVALID);
             return new Result(Status.OK, answer.advice(), answer.inputTokens(), answer.outputTokens());
         });
+        Thread worker;
         try {
-            // Keep the slot until the adapter really stops, even if it ignores cancellation.
-            Thread.startVirtualThread(() -> {
+            // Only the worker releases its slot, even when cancellation precedes call.run().
+            worker = Thread.startVirtualThread(() -> {
                 try { call.run(); } finally { slots.release(); }
             });
         } catch (RuntimeException e) {
@@ -139,10 +140,13 @@ public final class CampusAiGateway {
             return fallback(Status.UNAVAILABLE);
         }
         try {
-            return call.get(deadline.toMillis(), TimeUnit.MILLISECONDS);
-        } catch (TimeoutException e) {
-            call.cancel(true);
-            return fallback(Status.TIMEOUT);
+            // FutureTask publishes its result before the worker's finally block. Joining the
+            // worker ensures a completed request has returned its permit before we reply.
+            if (!worker.join(deadline)) {
+                call.cancel(true);
+                return fallback(Status.TIMEOUT);
+            }
+            return call.get();
         } catch (InterruptedException e) {
             call.cancel(true);
             Thread.currentThread().interrupt();

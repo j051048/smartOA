@@ -1,6 +1,6 @@
 // Optional Edge pass. Use the same ephemeral certificate and pinned HTTPS client as the API checks.
 import assert from 'node:assert/strict'
-import {existsSync} from 'node:fs'
+import {existsSync,readFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {createRequire} from 'node:module'
 
@@ -134,13 +134,38 @@ export function schoolUI({call,authority,step}){
           assert.equal(await page.getAttribute('#setup-step-3','aria-pressed'),'true')
           await capture('school-ready')
           await page.click('#setup-step-1')
-          assert.equal(await page.locator('#onboarding tbody tr').count(),1)
+          assert.equal(await page.locator('#onboarding .detail tbody tr').count(),1)
           await capture('school-route')
+          const checks=page.locator('#coverage tbody tr')
+          assert.equal(await checks.count(),5)
+          await page.selectOption('#coverage-category','procurement')
+          assert.equal(await checks.count(),1)
+          const detail=await checks.innerText()
+          assert.match(detail,/采购/)
+          assert.match(detail,/黄老师（qa_teacher）/)
+          assert.match(detail,/路线通过/)
+          await page.locator('#coverage').scrollIntoViewIfNeeded()
+          await capture('school-coverage')
+          // Download always includes all departments and categories, even under a local filter.
+          const [download]=await Promise.all([page.waitForEvent('download'),page.click('#coverage-export')])
+          assert.equal(download.suggestedFilename(),'全校报账审批检查.csv')
+          const csv=readFileSync(await download.path(),'utf8')
+          assert.ok(csv.startsWith('\ufeff部门,经办人,类别,'))
+          const rows=csv.split(/\r?\n/).filter(r=>r.startsWith('"实验中心","黄老师（qa_teacher）",') && r.includes('"路线通过"'))
+          assert.equal(rows.length,5)
+          for(const name of ['采购','维修','设备租赁','服务','差旅'])assert.ok(rows.some(r=>r.includes('"'+name+'"')))
+          for(const name of ['王主任','郑会计','董副校长','曾校长'])assert.ok(rows.every(r=>r.includes(name)))
+          assert.ok(csv.includes('"校办","张老师（qa_other）",') && !csv.includes('尚未锁定四级'))
           await page.click('#setup-routes')
           await page.waitForSelector('#approval-stage-1')
           assert.equal(await page.inputValue('#approval-unit'),String(data.unitId))
           for(const [i,id] of data.expectedIds.entries())
             assert.equal(await page.inputValue('#approval-stage-'+(i+1)),String(id))
+          await page.click('#approvals-required')
+          await page.waitForSelector('#required-impact')
+          assert.equal(await page.locator('.stages label.fixed').count(),4)
+          assert.equal(await page.locator('#required-save,#required-stage-3,#required-stage-4').count(),0)
+          await capture('school-four-stages')
         }
       }
       assert.deepEqual(errors,[])

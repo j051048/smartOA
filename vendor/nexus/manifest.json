@@ -10,8 +10,9 @@
     {
       "source": "services/paddle_ocr/app.py",
       "path": "services/paddle_ocr/app.py",
-      "sha256": "fa9f9d682fb3b03dabc81e96a2c619c6e7220b5195c5c164d2562188de24be30",
-      "bytes": 10553
+      "upstream": { "sha256": "fa9f9d682fb3b03dabc81e96a2c619c6e7220b5195c5c164d2562188de24be30", "bytes": 10553 },
+      "sha256": "eef38daa8c58c216b6d85b6f57094fddbc367486094ff67c62c8839eca40ef66",
+      "bytes": 10833
     },
     {
       "source": "services/paddle_ocr/engine.py",
@@ -76,8 +77,9 @@
     {
       "source": "services/paddle_ocr/tests/test_service.py",
       "path": "services/paddle_ocr/tests/test_service.py",
-      "sha256": "d56ebe927314dd379523e99c62799593e24d0bc9b5fc4557c30ba94a809f3119",
-      "bytes": 11392
+      "upstream": { "sha256": "d56ebe927314dd379523e99c62799593e24d0bc9b5fc4557c30ba94a809f3119", "bytes": 11392 },
+      "sha256": "bac978e00a2af5d6b5fbf72507ce4afff09670ab3ee462618d65f027a6a242a2",
+      "bytes": 12651
     },
     {
       "source": "nexus_backend/app/intelligence/checks.py",

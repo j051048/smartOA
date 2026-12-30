@@ -14,7 +14,7 @@ import ApprovalTransfer from './ApprovalTransfer.vue'
 import ApprovalRules from './ApprovalRules.vue'
 import ApprovalRequirements from './ApprovalRequirements.vue'
 
-const props = defineProps<{ startImport: boolean; startUnit?: number }>()
+const props = defineProps<{ startImport: boolean; startUnit?: number; schoolStandard: boolean }>()
 const tabs = { import: '教职工导入', routes: '审批人配置', rules: '报账流程规则', required: '必经岗位', proxies: '临时代理', transfer: '在途交接', finance: '财务风险交接', history: '操作记录' }
 type Tab = keyof typeof tabs
 const tab = ref<Tab>(props.startImport ? 'import' : 'routes')
@@ -188,7 +188,7 @@ async function saveRoute() {
       </fieldset>
       <FinanceHandover v-else-if="tab === 'finance'" ref="handover" @changed="refresh" />
       <fieldset v-else-if="tab === 'required'" :disabled="busy || needsRefresh">
-        <ApprovalRequirements ref="required" :units="units" :center="center" :commit="commit" @rules="openRules" />
+        <ApprovalRequirements ref="required" :units="units" :center="center" :commit="commit" :school-standard="schoolStandard" @rules="openRules" />
       </fieldset>
       <div v-else-if="tab === 'history'">
         <p class="form-body">最近 100 条全校操作记录，时间均为北京时间。</p>

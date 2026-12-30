@@ -10,7 +10,7 @@ import org.springframework.mock.env.MockEnvironment;
 class BuildInfoTest {
     @Test void versionComesFromTheFilteredArtifactAndRevisionIsOptional() {
         var info = BuildInfo.load(new MockEnvironment());
-        assertEquals("1.0.0-rc.2", info.version());
+        assertEquals("1.0.0-rc.3", info.version());
         assertNull(info.revision());
         assertNull(BuildInfo.load(new MockEnvironment().withProperty("CAMPUS_BUILD_REVISION", "   ")).revision());
         assertEquals("abc123.rc-2", BuildInfo.load(

@@ -143,6 +143,23 @@ class CampusAiSlotsTest {
             assertEquals(BUSY, gateway.probe("b", "").status());
         } finally { release.countDown(); }
         assertEquals(OK, probe.get(3, TimeUnit.SECONDS).status());
+        assertEquals(OK, gateway.suggest(INPUT).status());
+    }
+
+    @Test void completedCallsReturnTheirOnlyPermitBeforeTheNextDispatch() {
+        var calls = new AtomicInteger();
+        var gateway = gateway(settings().withProperty("CAMPUS_AI_MAX_CONCURRENCY", "1"), r -> {
+            calls.incrementAndGet();
+            return OfflineAdvicePilot.answer(r);
+        }, System::nanoTime);
+        // Neither an invalid model nor a missing provider may consume the next caller's slot.
+        for (int i = 0; i < 200; i++) {
+            assertEquals(INVALID, gateway.suggest("default", "fixture-a", INPUT).status());
+            assertEquals(UNAVAILABLE, gateway.probe("c", "").status());
+        }
+        assertEquals(0, calls.get());
+        assertEquals(OK, gateway.suggest(INPUT).status());
+        assertEquals(1, calls.get());
     }
 
     @Test void rateCapBelongsToSlotNotModelOrOperation() {

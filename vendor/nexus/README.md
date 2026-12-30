@@ -1,5 +1,6 @@
 # Nexus 代码复用清单
 
+RC3 在本仓库修正了 `app.py` 的取消处理与原生预测器并发保护，并更新 `tests/test_service.py`。这两个文件的 `upstream` 字段保留原始快照的大小和摘要，构建仍逐字节验证校园版的全部文件。
 来源为当前项目同级目录 `../nexus-ai-kuaiji` 的工作区快照。按文件白名单复制，未修改来源项目。每个文件的原路径、当前路径、字节数和 SHA-256 见 [manifest.json](manifest.json)。不依赖原目录即可在项目根目录运行 `python -B vendor/nexus/verify.py` 校验 24 个文件。清单用于核对本地副本是否改变，不代表签名或许可证授权。
 
 ## 可分离使用的服务

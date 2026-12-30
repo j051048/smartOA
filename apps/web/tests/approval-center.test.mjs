@@ -12,6 +12,17 @@ test('必经岗位对所有启用规则生效，停用规则不阻断，会签�
   assert.deepEqual(missingStages({ ...rule, stages: [1, 2, 4] }, [1, 2, 3]), [3])
 })
 
+test('学校四级要求逐一提示旧规则缺失的领导岗位，修复或停用后解除提示', () => {
+  const standard = [1, 2, 3, 4]
+  for (const category of ['*', 'procurement']) {
+    const rule = { category, enabled: true, stages: [1, 2, 4] }
+    assert.deepEqual(missingStages(rule, standard), [3])
+    assert.deepEqual(missingStages({ ...rule, stages: [1, 2, 3] }, standard), [4])
+    assert.deepEqual(missingStages({ ...rule, enabled: false }, standard), [])
+    assert.deepEqual(missingStages({ ...rule, stages: standard }, standard), [])
+  }
+})
+
 test('仅接受非空、5 MB 内的 xlsx，确认要求令牌和逐行预检全部通过', () => {
   const max = 5 * 1024 * 1024
   assert.equal(fileIssue({ name: '组织.XLSX', size: max }), '')

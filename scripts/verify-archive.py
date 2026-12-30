@@ -12,7 +12,7 @@ import zlib
 
 SUMS = "SHA256SUMS.txt"
 FIXED = {SUMS, "index.html", "manifest.json", "reviews.json", "appendix.json"}
-FILES = re.compile(r"(?:(?:originals|receipts)/[1-9][0-9]*\.(?:pdf|png|jpg)|pages/[1-9][0-9]*-[1-9][0-9]*\.jpg)")
+FILES = re.compile(r"(?:(?:originals|receipts|linked)/[1-9][0-9]*\.(?:pdf|png|jpg)|pages/[1-9][0-9]*-[1-9][0-9]*\.jpg)")
 HEX = re.compile(r"[0-9a-fA-F]{64}")
 TYPES = {"application/pdf": "pdf", "image/png": "png", "image/jpeg": "jpg"}
 HEADERS = {"pdf": b"%PDF-", "png": b"\x89PNG\r\n\x1a\n", "jpg": b"\xff\xd8\xff"}
@@ -118,6 +118,19 @@ def receipts(appendix, checks):
         key = number(payment["itemId"])
         require(key not in seen and type(payment["hasReceipt"]) is bool, "付款编号重复或回单标识无效")
         seen.add(key)
+        if "events" in payment:
+            require(all(number(e["itemId"]) == key for e in payment["events"]), "付款事件与本单不符")
+            vouchers = payment["vouchers"]
+            require(all(number(v["itemId"]) == key and number(v["amountCents"]) == number(payment["amountCents"])
+                        and v["direction"] in (1, -1) for v in vouchers), "付款凭证金额或归属异常")
+            if payment["state"] == "reversed":
+                require(payment["reverseRef"] and payment["reverseOn"] and payment["reverseReason"], "缺少冲正凭据")
+                if vouchers:
+                    pair = {v["direction"]: v for v in vouchers}
+                    require(len(vouchers) == 2 and set(pair) == {1, -1}
+                            and pair[1]["voucherNo"] == pair[-1]["originalNo"], "冲正凭证未对应原凭证")
+            else:
+                require(all(v["direction"] == 1 for v in vouchers), "未冲正付款存在红字凭证")
         sha = payment["receiptSha256"]
         if not payment["hasReceipt"]:
             require(sha in (None, ""), "付款记录标记无回单但保留回单指纹")
@@ -125,6 +138,66 @@ def receipts(appendix, checks):
         matches = {f"receipts/{key}.{ext}" for ext in HEADERS} & checks.keys()
         require(len(matches) == 1 and checks[next(iter(matches))] == digest(sha), "回单缺失、重复或与付款附录不一致")
         expected.update(matches)
+    return expected
+
+
+def settlements(links, manifest, checks):
+    expected = set()
+
+    def linked(file, visible):
+        require((file is not None) == visible, "关联凭据与授权范围不符")
+        if visible:
+            ext = TYPES.get(file["mediaType"])
+            name = f'linked/{number(file["id"])}.{ext}'
+            require(ext and name not in expected and checks.get(name) == digest(file["sha256"]), "关联凭据缺失、重复或指纹不符")
+            expected.add(name)
+
+    trip, purchase = links.get("travel"), links.get("purchase")
+    if trip is None and purchase is None:
+        return expected
+    cost = number(manifest["claim"]["amountCents"])
+    if trip is not None:
+        require(purchase is None and not links["payments"] and type(trip["proof"]) is bool, "差旅结算来源不一致")
+        loan = number(trip["advanceCents"], 0)
+        amounts = {"advance": loan, "offset": min(cost, loan), "refund": max(loan-cost, 0), "supplement": max(cost-loan, 0)}
+        require(all(number(trip[k+"Cents"], 0) == v for k, v in amounts.items()), "差旅抵扣或差额不符")
+        seen, net = set(), 0
+        for row in trip["money"]:
+            k = row["kind"]
+            require(k in {"advance", "refund", "supplement"} and k not in seen and amounts[k] == number(row["amountCents"])
+                    and (row["state"] == "confirmed" or (k == "refund" and row["state"] == "pending"))
+                    and bool(row["reference"]) == trip["proof"], "差旅收付款异常")
+            linked(row["file"], trip["proof"])
+            if row["state"] == "confirmed":
+                net += -amounts[k] if k == "refund" else amounts[k]
+            seen.add(k)
+        require(("advance" in seen) == (loan > 0) and net == number(trip["netPaidCents"], 0)
+                and (trip["state"] not in {"closed", "posting"} or net == cost), "差旅收付款不平")
+        entries = {v["kind"]: number(v["amountCents"]) for v in trip["entries"]}
+        valid = {k: v for k, v in amounts.items() if v > 0} if trip["state"] == "closed" else {}
+        require(entries == valid and len(entries) == len(trip["entries"]), "差旅记账分录缺失或重复")
+    else:
+        gross = number(purchase["grossCents"])
+        proof = purchase["proof"]
+        allocated = {a["batchNo"]: number(a["amountCents"]) for a in purchase["allocations"]}
+        applied = {a["batchNo"]: number(a["appliedCents"], 0) for a in purchase["allocations"]}
+        require(type(proof) is bool and len(allocated) == len(purchase["allocations"]) and sum(allocated.values()) == gross
+                and sum(applied.values()) == cost, "采购分摊汇总不符")
+        remaining, net = allocated.copy(), allocated.copy()
+        for c in purchase["credits"]:
+            swap = c["exchange"]
+            require(type(swap) is bool and bool(c["redNo"]) == proof and bool(c["replacementNo"]) == (proof and swap)
+                    and (proof or not c["opinion"]), "采购票据与权限不符")
+            linked(c["red"], proof)
+            linked(c["replacement"], proof and swap)
+            require(sum(number(row["amountCents"]) for row in c["parts"]) == number(c["amountCents"]), "红冲分摊金额不符")
+            for row in c["parts"]:
+                key = row["batchNo"]
+                require(key in remaining and remaining[key] >= row["amountCents"], "红冲超过原票分摊金额")
+                remaining[key] -= row["amountCents"]
+                if not swap:
+                    net[key] -= row["amountCents"]
+        require(net == applied and sum(remaining.values()) == number(purchase["remainingBlueCents"], 0), "采购核销或原票余额不符")
     return expected
 
 
@@ -145,6 +218,7 @@ def verify(path, sha256=None):
         require(number(links["revisionId"]) == manifest["revisionId"] and digest(links["manifestSha256"]) == root,
                 "付款附录与归档版本或指纹不匹配")
         expected.update(receipts(links, checks))
+        expected.update(settlements(links, manifest, checks))
         require(expected == set(checks) - FIXED, "存在归档清单或付款附录未列出的文件")
 
         # Hash the original bytes, not re-serialized JSON. UTF-8 characters may cross chunk boundaries.

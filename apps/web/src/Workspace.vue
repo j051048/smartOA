@@ -615,7 +615,7 @@ onBeforeUnmount(() => {
         <DirectoryView v-else-if="page === 'users' || page === 'units'" :key="page + userFilter" :page="page" :user="user" :initial-role="userFilter"
           @configure="importStaff = $event; navigate('approvals')" />
         <RolesView v-else-if="page === 'roles'" :user="user" @manage="navigate('users', undefined, $event)" @configure="navigate('approvals')" />
-        <ApprovalCenter v-else-if="page === 'approvals' && access.root" ref="approvals" :start-import="importStaff" :start-unit="routeUnit" />
+        <ApprovalCenter v-else-if="page === 'approvals' && access.root" ref="approvals" :start-import="importStaff" :start-unit="routeUnit" :school-standard="schoolService" />
         <ExpenseForm v-else-if="page === 'expense'" :draft="draft" :allow-drafts="access.business" :teacher="access.teacher"
           :offline="connection === 'offline'" :rules-ready="rulesReady" @save="save" @reset="draft = null"
           @offline="connection = 'offline'" @online="connection = 'online'" @retry="refresh" @continue="beginDraft" />

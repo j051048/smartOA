@@ -1,10 +1,10 @@
 {
-  "release": "1.0.0-rc.2",
-  "miniVersionCode": "100",
+  "release": "1.0.0-rc.3",
+  "miniVersionCode": "101",
   "api": {
-    "version": "0.37.0",
+    "version": "0.38.0",
     "paths": 186,
-    "sha256": "3770ed9a1ad14d33918406bcc652e8f7aa7397acef92d36352675cb4242b7825"
+    "sha256": "f90a149df2e8cd856749ca9a2196d67bb0b416660ccbb09597f33e8b64879adc"
   },
   "database": {
     "version": 45,
@@ -61,9 +61,9 @@
     }
   },
   "inputs": {
-    "apps/api/pom.xml": "000d5c5b7c3a3a4ddb90eecb434f7e10a8add28acd5cac3097e3994bea2f4368",
-    "apps/web/package-lock.json": "0f29ee2856cc1b81c161092352a9d60cda103ffd200667b434f840725f504ed1",
-    "apps/miniapp/package-lock.json": "2b5592d676475fafe2e3c1d309b060f29e1589cb59779a44e932dcc03ce778a0",
+    "apps/api/pom.xml": "210fb31ae8e0d10209e648f306c193241bf4df5ee4b880ea1457f4c148178423",
+    "apps/web/package-lock.json": "11f191a1e85095e269859544dd6421d0a4ba75a8cc24feee60964ec5d67ecd88",
+    "apps/miniapp/package-lock.json": "5e009583ca1ea3e1e2614ee1745d4cc2429e4dc49b24168ddb46aa60783fdc5a",
     "services/paddle_ocr/requirements.lock": "0bc2f3c78f03f22681c1257dacf4b67e55b79791e74eff8c953813dfcbbdae5e",
     "services/risk/requirements-ocr-win.lock": "3fea156f3241ff2b0cefa30ce5f503ca01b9badd9ba9ddcc6acf08768d4f0356",
     "services/paddle_ocr/model_manifest.json": "02a481da5d74722961ec065739f2adc26a0970e005359da0e7ac5d240ce0f55b",

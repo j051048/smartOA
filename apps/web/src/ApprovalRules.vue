@@ -164,8 +164,9 @@ async function simulate() {
             <option value="">{{ form.rule.coSigners.length >= 8 ? '已满 8 人' : lane.options.length ? '＋ 选择同岗会签人' : '暂无其他候选人' }}</option>
             <option v-for="user in lane.options" :key="user.id" :value="user.id">{{ identity(user) }} · {{ user.unitName }}</option>
           </select>
-          <small v-if="lane.stage > 2 && lane.signed.length">取消岗位前先移除会签人</small>
+          <small v-if="!required.includes(lane.stage) && lane.signed.length">取消岗位前先移除会签人</small>
         </template>
+        <p v-else-if="required.includes(lane.stage)" class="error">请勾选此必经岗位后再启用规则。</p>
         <p v-else>本规则跳过此岗</p>
       </div>
     </div>
@@ -186,7 +187,9 @@ async function simulate() {
     <div v-if="rules.length" class="rules">
       <div v-for="row in rules" :key="row.id" class="rule" :data-rule="row.id">
         <div><strong>{{ row.name }}</strong><p>{{ describe(row) }}</p></div>
-        <div>{{ row.stages.map(role).join(' → ') }}<p>版本 {{ row.version }} · {{ row.coSigners.length }} 人会签</p></div>
+        <div>{{ row.stages.map(role).join(' → ') }}<p>版本 {{ row.version }} · {{ row.coSigners.length }} 人会签</p>
+          <p v-if="missingStages(row, required).length" class="error">缺少必经岗位，须补齐或停用后才能提交报账。</p>
+        </div>
         <span class="tag" :class="{ neutral: !row.enabled }">{{ row.enabled ? '已启用' : '已停用' }}</span>
         <button class="action-link rule-edit" :aria-label="'编辑' + row.name" @click="edit(row)">编辑</button>
       </div>

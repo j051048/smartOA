@@ -11,6 +11,8 @@ import { qrImage } from './meeting-qr'
 import { approvedRecords, readEvidence, validateSheet, type ArchiveEvidence, type Part, type Sheet } from './archive-evidence'
 
 const ArchiveSnapshot = defineAsyncComponent(()=>import('./ArchiveSnapshot.vue'))
+const ArchiveSettlement = defineAsyncComponent(()=>import('./ArchiveSettlement.vue'))
+const includeSettlement = ref(false)
 const props=defineProps<{claim:Claim; finance:boolean}>()
 const sheet = shallowRef<Sheet>()
 const snapshot = shallowRef<ArchiveEvidence>()
@@ -28,7 +30,7 @@ const status = ref('')
 const controller = new AbortController()
 onBeforeUnmount(()=>controller.abort())
 function printSheet() { window.print() }
-async function open(kind:'print'|'annotated'|'verify'|'package'|'original', part?:Part) {
+async function open(kind:'print'|'settlement'|'annotated'|'verify'|'package'|'original', part?:Part) {
   if(status.value) return
   if(kind!=='print' && !props.finance) return
   const {signal} = controller, generation = sessionGeneration()
@@ -51,13 +53,21 @@ async function open(kind:'print'|'annotated'|'verify'|'package'|'original', part
       }
       return
     }
-    const data=validateSheet(await request<Sheet>('claims/'+claim.id+'/archive-document',{kind},'POST',signal),claim)
+    const data=validateSheet(await request<Sheet>('claims/'+claim.id+'/archive-document',
+      {kind:kind==='settlement'?'print':kind},'POST',signal),claim)
     if (!valid()) return
     const item=data.claim
-    if (kind==='print') { sheet.value=data; return }
+    if (kind==='print') { includeSettlement.value=false; sheet.value=data; return }
     const verified = data.evidenceVersion===1 ? await readEvidence(item,signal) : null
     if(!valid()) return
-    if(verified && verified.state!=='sealed') throw new ApiError('电子档案校验未通过，请联系管理员核实。')
+    if(verified && (verified.state!=='sealed' || verified.sha256!==data.sha256)) throw new ApiError('电子档案校验未通过，请联系管理员核实。')
+    if(kind==='settlement'){
+      if(!verified)throw new ApiError('历史单据未保存快照，无法打印结算附录。')
+      snapshot.value=verified
+      includeSettlement.value=true
+      sheet.value=data
+      return
+    }
     if(verified) snapshot.value=verified
     else ElMessage.warning('历史单据未保存快照，标注凭证依据现存材料生成。')
     const {annotated} = await import('./annotated-evidence')
@@ -89,6 +99,7 @@ async function open(kind:'print'|'annotated'|'verify'|'package'|'original', part
         <ShieldCheck :size="16"/>{{ snapshot ? '重新校验' : '校验并查看档案' }}
       </ElButton>
       <ElButton id="archive-print" :disabled="!!status || damaged" @click="open('print')"><Printer :size="16"/>打印报销审批单</ElButton>
+      <ElButton v-if="finance && snapshot?.state==='sealed'" id="archive-print-settlement" :disabled="!!status" @click="open('settlement')">连同结算附录打印</ElButton>
       <ElButton v-if="finance" id="archive-evidence" :disabled="!!status || damaged" @click="open('annotated')"><FileDown :size="16"/>导出标注凭证 PDF</ElButton>
       <span v-if="status" role="status">{{ status }}</span>
     </div>
@@ -130,6 +141,12 @@ async function open(kind:'print'|'annotated'|'verify'|'package'|'original', part
           <template v-if="sheet.evidenceVersion===1">归档快照 · SHA-256 前 16 位 {{ sheet.sha256.slice(0,16) }}　扫码登录核对电子档案。</template>
           <template v-else>历史单据未保存快照，依据现存资料重印。扫码登录核对归档记录。</template></footer>
       </article>
+      <article v-if="finance && includeSettlement && snapshot?.state==='sealed'" class="approval-paper settlement-paper">
+        <header>{{ sheet.school }}<h1>结算附录</h1></header>
+        <div class="serial"><span>归档号　{{ c.archiveNo }}</span><span>报账号　{{ c.claimNo }}　·　第 {{ c.revision }} 版</span></div>
+        <ArchiveSettlement :data="snapshot" print/>
+        <footer>对应终审快照 SHA-256　{{ sheet.sha256 }}<br>附录反映查询时的结算状态，不计入终审快照指纹。</footer>
+      </article>
     </div>
   </Teleport>
 </template>
@@ -160,6 +177,7 @@ async function open(kind:'print'|'annotated'|'verify'|'package'|'original', part
 .approval-paper .signatures td{height:18mm}
 .approval-paper tr,.approval-paper footer{break-inside:avoid}
 .approval-paper footer{font-size:9pt;line-height:2;margin-top:5mm}
+.settlement-paper{break-before:page;margin-top:6mm}
 @media print {
   @page {size:A4;margin:14mm}
   html:has(#archive-preview),body:has(#archive-preview){overflow:visible!important;background:#fff!important;height:auto!important;width:auto!important;padding:0!important;margin:0!important}

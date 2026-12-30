@@ -5,9 +5,8 @@ import { Download, FileArchive } from '@lucide/vue'
 import { approvedRecords, frozenPages, readFrozenPage, type ArchiveEvidence, type Part } from './archive-evidence'
 import { approvalPath, formatAmount, basisLabel } from './reimbursement'
 import { localTime } from './office'
-import { decisions } from './finance-clearance'
+import ArchiveSettlement from './ArchiveSettlement.vue'
 import { signLabel } from '../../shared/claim-flow'
-import { itemStates } from './payments'
 import ArchivedReviews from './ArchivedReviews.vue'
 import AnnotatedPage from './AnnotatedPage.vue'
 import { ApiError } from './api'
@@ -104,37 +103,7 @@ function toggle(event:Event) { open.value=(event.target as HTMLDetailsElement).o
         <ArchivedReviews v-if="open" :claim="data.claim" :reviews="reviews"/>
       </details>
     </template>
-    <section v-if="data.state==='sealed'" id="archive-payments">
-      <b>归档后关联记录</b>　<span>截至本次查询，重新校验可更新</span>
-      <details v-if="data.followups">
-        <summary>归档后跟进 · {{ data.followups }} 条</summary>
-        <div v-for="(row,index) in data.followupDetails" :key="index" class="entry">
-          <b>{{ row.title }} · {{ decisions[row.decision] || row.decision }}</b>　{{ row.actor }} · {{ row.createdAt }}
-          <div>{{ row.note }}</div>
-        </div>
-      </details>
-      <div v-if="!data.payments.length">暂无付款批次及会计凭证</div>
-      <div v-for="p in data.payments" :key="p.itemId" class="entry">
-        <div><b>{{ p.batchNo }} · {{ itemStates[p.state] }}</b>　¥{{ formatAmount(p.amountCents) }}</div>
-        <div v-if="p.paidOn || p.hasReceipt">{{ p.paidOn }}　{{ p.hasReceipt ? '已关联银行回单' : '未关联银行回单' }}</div>
-        <div v-if="p.reverseOn" class="notice">冲正日期 {{ p.reverseOn }}　{{ p.reverseReason }}</div>
-        <div v-for="v in p.vouchers" :key="v.voucherNo" :class="{notice:v.direction===-1}">
-          {{ v.direction===-1 ? '红冲凭证' : '会计凭证' }} {{ v.voucherNo }}　{{ v.entryDate }}　{{ v.direction===-1 ? '−' : '' }}¥{{ formatAmount(Math.abs(v.amountCents)) }}
-        </div>
-        <details>
-          <summary>付款与凭证明细</summary>
-          <div>出纳 {{ p.cashier }}　审批人 {{ p.approver || '—' }}</div>
-          <div v-if="p.bankRef">付款流水 {{ p.bankRef }}</div>
-          <div v-if="p.reverseRef">冲正流水 {{ p.reverseRef }}</div>
-          <div v-if="p.hasReceipt">{{ p.receiptName }}<div class="digest">SHA-256　<code>{{ p.receiptSha256 }}</code></div></div>
-          <div v-for="v in p.vouchers" :key="v.voucherNo" class="entry">
-            <b>{{ v.voucherNo }}</b><span v-if="v.originalNo">　原凭证 {{ v.originalNo }}</span>
-            <div>借方 {{ v.debitCode }} · 贷方 {{ v.creditCode }} · {{ v.actorName }}</div>
-            <div>{{ v.summary }}</div>
-          </div>
-        </details>
-      </div>
-    </section>
+    <ArchiveSettlement v-if="data.state==='sealed'" :data="data"/>
   </div>
 </template>
 
@@ -149,16 +118,12 @@ function toggle(event:Event) { open.value=(event.target as HTMLDetailsElement).o
 .digest {margin:4px 0;color:#536967;font-size:12px;overflow-wrap:anywhere}
 .versions {margin:12px 0}
 .notice {color:#915609;padding:5px 0}
-details,#archive-payments {border-top:1px solid #e0eae8}
+details {border-top:1px solid #e0eae8}
 summary {padding:11px 0;font-weight:600;color:#12665a;cursor:pointer}
 .original {display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:5px 0}
 .original>div {flex:1 1 220px;min-width:0}
 .original .el-button {margin-left:0}
 #archive-page {position:relative;margin:8px 0 18px}
-#archive-payments {padding-top:10px}
-#archive-payments span {color:#5a717b}
 .entry {padding:7px 0}
 .entry+.entry {border-top:1px dashed #d6e0de}
-.entry details {border-top:0}
-.entry summary {padding:5px 0}
 </style>

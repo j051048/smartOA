@@ -3,14 +3,16 @@ import { computed, nextTick, onMounted, ref, shallowRef, watch } from 'vue'
 import { ElButton } from 'element-plus'
 import { Check, RefreshCw, ArrowRight, ListChecks } from '@lucide/vue'
 import { request, errorText } from './api'
+import ApprovalCoverage from './ApprovalCoverage.vue'
+import type { Coverage } from './coverage'
 import { approvalPath, categories, formatAmount, type Category } from './reimbursement'
 
 type Applicant = { id:number; name:string; username:string; head:boolean; path:string[]; current:string[]; problem:string }
 type Unit = { id:number; name:string; staff:number; teachers:number; routed:number; projects:number;
-  fundedProjects:number; ready:boolean; applicants:Applicant[] }
+  fundedProjects:number; ready:boolean; applicants:Applicant[]; coverage:Coverage }
 type Report = { school:string; year:number; formal:boolean; policyVersion:number; confirmed:number; bands:number;
   ranges:{ category:Category; fromCents:number; toCents:number; confirmed:boolean }[]; riskVersion:number
-  budgetEnabled:boolean; budgetRequired:boolean; budgetPublished:boolean; foodEnabled:boolean; halls:number; units:Unit[] }
+  budgetEnabled:boolean; budgetRequired:boolean; budgetPublished:boolean; foodEnabled:boolean; halls:number; units:Unit[]; requiredStages:number[] }
 const emit=defineEmits<{open:[target:'users'|'units'|'roles'|'import'|'approvals'|'policies'|'risk'|'modules'|'maintenance']}>()
 const unitId=defineModel<number>('unitId',{required:true})
 const data=shallowRef<Report>()
@@ -25,7 +27,8 @@ const steps=computed(()=>{
   if(!d || !u) return []
   return [
     {title:'组织与人员', ok:u.teachers>0, note:u.teachers+' 名经办教师'},
-    {title:'默认四级审批', ok:!!u.teachers && u.routed===u.teachers, note:u.teachers ? u.routed+' / '+u.teachers+' 人可流转':'待导入教师'},
+    {title:'审批路线', ok:!!u.teachers && u.coverage.passed===u.coverage.total,
+      note:u.teachers ? u.coverage.passed+' / '+u.coverage.total+' 组可流转':'待导入教师'},
     {title:'报账制度', ok:!!d.confirmed && d.confirmed===d.bands, note:d.formal?d.confirmed+' / '+d.bands+' 档已核定':'待发布正式制度'},
     {title:'预算与试办', ok:u.ready,
       note:!funded.value?'未启用预算':!d.budgetPublished?'年度预算未发布':u.fundedProjects+' 个可用项目'},
@@ -98,7 +101,7 @@ onMounted(inspect)
             <label><input v-model="issuesOnly" type="checkbox"> 仅看异常</label>
             <ElButton id="setup-routes" type="primary" @click="emit('open','approvals')">配置审批人和代理</ElButton>
           </header>
-          <p>这里逐人检查默认四级审批，代理到期后由原审批人办理。按金额和类别配置的流程请在审批配置中心预览。</p>
+          <p>下表为默认四级人选。下方「全员审批检查」按实际类别和金额匹配规则，包含会签、当前代理和到期后的路线。</p>
           <div v-if="applicants.length" class="grid-scroll">
             <table class="office-table"><thead><tr><th>经办人</th><th v-for="s in approvalPath" :key="s">{{ s }}</th></tr></thead>
               <tbody><tr v-for="a in applicants" :key="a.id">
@@ -138,7 +141,7 @@ onMounted(inspect)
           <p v-if="selected.ready">选择审批模拟通过的经办教师，按已核定的金额档上传凭证。退回后从原单补件，终审通过后在归档台账核对单号和预算流水。</p>
           <ul v-else>
             <li v-if="!selected.teachers">导入至少一名经办教师。</li>
-            <li v-else-if="!selected.routed">为经办人安排四名不同的审批人。</li>
+            <li v-else-if="!selected.coverage.eligible">请在全员审批检查中核对人员、分档和可用经费。</li>
             <li v-if="!data.confirmed">发布并核定至少一个正式材料档位。</li>
             <li v-if="funded && !selected.fundedProjects">请财务核对当年额度、部门项目及可用余额。</li>
           </ul>
@@ -150,6 +153,8 @@ onMounted(inspect)
           <button v-else class="text-link" @click="step=1">查看可试办人员 <ArrowRight :size="15"/></button>
         </footer>
       </section>
+      <ApprovalCoverage :key="checked+'-'+unitId" :units="data.units" :selected="selected" :stages="data.requiredStages"
+        :funded="!!funded" @configure="emit('open','approvals')" />
       <section class="panel row extra">
         <h3>扩展服务</h3>
         <span>{{ data.halls?'食堂 '+data.halls+' 间 · 食安'+(data.foodEnabled?'已开启':'未开启'):'食堂尚未登记，启用食安前请联系运维登记名册' }}</span>

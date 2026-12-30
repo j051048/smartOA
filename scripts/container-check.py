@@ -111,6 +111,10 @@ def run_live(compose, execute, env, tls, journey):
     env["CAMPUS_DB_CA_FILE"] = str(tls / "issuer.crt")
     docker("info")
     school("--profile", "*", "build", "api", "web", "migrate", "backup", verbose=True)
+    for service in ("api", "web", "migrate", "backup"):
+        image = docker("image", "inspect", "--format", "{{.Id}}", PROJECT + "-" + service + ":local").strip()
+        assert image.startswith("sha256:") and len(image) == 71
+        print("RC image", service, image, flush=True)
     # Never use an existing DB, a shared network, a fixed host port or host volume.
     docker("network", "create", "--internal", NETWORK)
     try:
@@ -154,7 +158,11 @@ def run_live(compose, execute, env, tls, journey):
                     data=json.dumps(dict(address=address, admin=admin)))
         print("PASS proxy, login, service health, queues, offline Paddle inference")
         result = json.loads(job("backup", "backup"))
-        assert result["counts"]["objects"] >= 120 and result["counts"]["migrationVersion"] >= 41
+        baseline = json.loads((ROOT / "version-baseline.json").read_text(encoding="utf-8"))["database"]
+        # A successful backup from an older image is not proof of a complete upgrade.
+        assert result["counts"]["migrationVersion"] == baseline["version"]
+        assert result["counts"]["objects"] == baseline["tables"] + baseline["views"] + 1
+        print("PASS migration", baseline["version"], "objects", result["counts"]["objects"], flush=True)
         if journey:
             assert result["counts"]["evidenceRecords"] == 1 and result["counts"]["evidenceParts"] >= 3
         saved = json.loads(job("backup", "verify", result["id"]))

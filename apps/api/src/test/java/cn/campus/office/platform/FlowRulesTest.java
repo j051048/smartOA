@@ -78,6 +78,42 @@ class FlowRulesTest {
         assertThrows(OfficeError.class,()->FlowRules.plan(owner,staff,fixed,parse(List.of(1,2,4),co),required));
         assertEquals(required,FlowRules.plan(owner,staff,fixed,parse(List.of(1,2,4),List.of()),required).required());
     }
+    @Test void schoolRequiresFourDistinctPrimarySignersEvenWithALegacyMinimum() {
+        var owner=person(1,7,"teacher","school_leader");
+        var staff=List.of(owner,person(2,7,"department_head"),person(3,7,"finance"),
+            person(4,7,"supervising_leader","school_leader"),person(5,7,"school_leader"));
+        var fixed=Collections.<Long>nCopies(4,null);
+        for(var shortPath:List.of(List.of(1,2),List.of(1,2,3),List.of(1,2,4))) {
+            var stored=new Required(3,shortPath);
+            var rule=parse(shortPath,List.of());
+            assertSame(stored,stored.effective(false));
+            assertEquals(shortPath,FlowRules.plan(owner,staff,fixed,rule,stored.effective(false)).required().stages());
+            var school=stored.effective(true);
+            assertEquals(List.of(1,2,3,4),school.stages());
+            assertEquals(409,assertThrows(OfficeError.class,()->FlowRules.plan(owner,staff,fixed,rule,school)).status);
+        }
+        var school=Required.ORIGINAL.effective(true);
+        var full=parse(List.of(1,2,3,4),List.of());
+        assertThrows(OfficeError.class,()->FlowRules.plan(owner,staff.subList(0,4),fixed,full,school));
+        var plan=FlowRules.plan(owner,staff,fixed,full,school);
+        assertEquals(List.of(2L,3L,4L,5L),plan.steps().stream().map(FlowRules.Step::userId).toList());
+        assertSame(school,school.effective(true));
+    }
+    @Test void schoolBlocksShortInFlightVotesAndHonorsFullHistoricalRoutes() {
+        var head=new ClaimAccess.FlowStep(1,"部门代理人","primary","approved","");
+        var finance=new ClaimAccess.FlowStep(2,"财务接收人","primary","approved","");
+        var extra=new ClaimAccess.FlowStep(2,"兼任分管领导","added","approved","加签");
+        var principal=new ClaimAccess.FlowStep(4,"校领导","primary","pending","");
+        var missing=List.of(head,finance,extra,principal);
+        var legacy=new ClaimFlow.Frozen(List.of(1,2,4),List.of(),Required.ORIGINAL);
+        assertEquals(legacy.stages(),legacy.verify(4,missing,false));
+        assertEquals(409,assertThrows(OfficeError.class,()->legacy.verify(4,missing,true)).status);
+        var full=new ClaimFlow.Frozen(List.of(1,2,3,4),List.of(),Required.ORIGINAL);
+        assertThrows(OfficeError.class,()->full.verify(4,missing,true));
+        var supervisor=new ClaimAccess.FlowStep(3,"分管领导","primary","approved","");
+        assertEquals(full.stages(),full.verify(4,List.of(head,finance,extra,supervisor,principal),true));
+        assertEquals(List.of(1,2),full.required().stages());
+    }
     @Test void frozenVersionCannotBeReplacedByTheCurrentPolicyOrAnAddedSigner() {
         var mapper=new tools.jackson.databind.ObjectMapper();
         var old=Required.read(mapper,0,null);

@@ -38,6 +38,7 @@ class ClaimFlow {
     }
     void add(Account actor,Claim claim,Fields f) {
         if(!claim.canDecide()) throw forbidden();
+        if(store.school) frozen(claim.id()).checkStandard();
         checkVersion(claim,f);
         if(f.id("stage")!=claim.stage()) throw conflict("审批环节已变化，请刷新");
         long id=claim.id(),target=f.id("userId");
@@ -69,7 +70,7 @@ class ClaimFlow {
         int stage=claim.stage();
         if(!accept) return new Progress(false,false,stage);
         var steps=claim.flow().steps();
-        var route=frozen(claim.id()).verify(stage,steps);
+        var route=frozen(claim.id()).verify(stage,steps,store.school);
         if(steps.stream().filter(s->s.stage()==stage && s.state().equals("pending")).count()>1)
             return new Progress(true,false,stage);
         var role=ApprovalRound.Stage.values()[stage-1];
@@ -81,6 +82,14 @@ class ClaimFlow {
     // Check every vote against the version fixed at submission, even after delegation
     // or handover. Changes to the live school policy never rewrite an in-flight round.
     record Frozen(List<Integer> stages,List<FlowRules.Co> co,FlowRules.Required required) {
+        void checkStandard() {
+            if(!FlowRules.FOUR_STAGES.equals(stages))
+                throw conflict("旧单审批路线缺少学校必经岗位。请退回经办人，补齐审批配置后按四级路线重提");
+        }
+        List<Integer> verify(int stage,List<ClaimAccess.FlowStep> steps,boolean school) {
+            if(school) checkStandard();
+            return verify(stage,steps);
+        }
         List<Integer> verify(int stage,List<ClaimAccess.FlowStep> steps) {
             var main=steps.stream().filter(s->s.kind().equals("primary")).map(ClaimAccess.FlowStep::stage).toList();
             var peers=steps.stream().filter(s->s.kind().equals("co")).map(ClaimAccess.FlowStep::stage).toList();
@@ -108,6 +117,10 @@ class ClaimFlow {
     void verifyArchive(Claim claim) {
         long id=claim.id();
         var steps=claim.flow().steps();
+        if(store.school) {
+            if(claim.stage()!=4) throw conflict("学校报账需校领导终审后才能归档");
+            frozen(id).verify(claim.stage(),steps,true);
+        }
         long added=store.count("""
             SELECT COUNT(*) FROM campus_flow_history WHERE school_id=1 AND module='claim' AND object_id=? AND action_label='报账加签'
             """,id);

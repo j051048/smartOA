@@ -251,6 +251,8 @@ public final class SchoolRuntime implements SmartInitializingSingleton {
             for(int i=0;i<halls.size();i++)
                 store.db.update("INSERT INTO campus_food_hall(school_id,id,name) VALUES(1,?,?)",i+1,halls.get(i));
             long user=store.createUser(fields.code("admin"),fields.text("name",60),1,List.of("super_admin"),true,password);
+            store.db.update("INSERT INTO campus_flow_requirement(school_id,version_no,stages_json) VALUES(1,1,?)",
+                mapper.writeValueAsString(FlowRules.FOUR_STAGES));
             // Version 1 belongs to the historic local pilot format. Start with a typed, unconfirmed version.
             var pending=MaterialPolicy.CATEGORIES.stream().map(category->new MaterialRules.Rule(category,1,
                 MaterialPolicy.MAX_CENTS,List.of(new MaterialRules.Requirement("voucher","报账凭证",1,8)),false)).toList();

@@ -67,6 +67,15 @@ async function run() {
   await p.locator('#archive-payments').waitFor()
   await p.locator('#archive-integrity').evaluate(e=>e.scrollIntoView({block:'start'}))
   await p.screenshot({path:out+'archive-snapshot.png'})
+  phase='print the same approval with a separate settlement appendix'
+  await p.click('#archive-print-settlement')
+  await p.waitForSelector('#archive-preview .settlement')
+  assert.ok((await p.innerText('.settlement-paper')).includes(sha256))
+  assert.equal(await p.locator('#archive-preview .settlement .el-button').count(),0)
+  const reprint=await p.pdf({format:'A4',preferCSSPageSize:true,printBackground:true,path:out+'settlement.pdf'})
+  assert.ok((reprint.toString('latin1').match(/\/Type\s*\/Page\b/g)||[]).length>=2)
+  await p.getByText('返回档案',{exact:true}).click()
+  phase='download ZIP'
   const [bundle]=await Promise.all([p.waitForEvent('download'),p.click('#archive-package')])
   await bundle.saveAs(out+'archive.zip')
   const {execFileSync}=require('node:child_process')

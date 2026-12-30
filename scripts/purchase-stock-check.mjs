@@ -1,6 +1,7 @@
 // Use the same WechatTest-only sessions, synthetic PDF generator, OCR and four-stage approval path as purchase-check.
 import {strict as assert} from 'node:assert'
 import {randomUUID} from 'node:crypto'
+import {verifySettlement} from './settlement-archive-check.mjs'
 
 export async function stockJourney(ctx){
   const {api,call,people,source,widgets:ui,submit,get,act,guard,denied,balance,check,approach,ready,
@@ -169,7 +170,7 @@ export async function stockJourney(ctx){
 
   step('two net claims and two archives')
   const claims=[],seals=[]
-  const evidence=id=>call('finance','claims/'+id+'/archive-evidence')
+  const evidence=async id=>sample('claims/{id}/archive-evidence',null,await call('finance','claims/'+id+'/archive-evidence'))
   for(const [name,cents] of [['first',75000],['second',125000]]){
     await command('teacher','claim',await body(name,cents))
     assert.equal(r.claimingCents,cents)
@@ -186,6 +187,9 @@ export async function stockJourney(ctx){
     assert.equal(seal.reviews.purchaseAllocations.length,2)
     assert.deepEqual(seal.reviews.purchaseAllocations.map(a=>a.applied_cents),originals.slice(1).map(o=>o[3]))
     assert.deepEqual(seal.reviews.purchaseCredits.map(c=>c.amount_cents),name==='first'?[25000]:[])
+    assert.equal(seal.purchase.remainingBlueCents,cents)
+    assert.equal(seal.purchase.invoiceNo,bills[name].invoiceNo)
+    assert.equal(seal.purchase.credits.length,name==='first'?1:0)
     seals.push(seal.sha256)
     await ledger(done)
     claims.push(done)
@@ -223,6 +227,17 @@ export async function stockJourney(ctx){
     const verified=await evidence(claim.id)
     assert.equal(verified.sha256,seals[i])
     assert.equal(verified.payments.length,1)
+    assert.equal(verified.travel,null)
+    assert.equal(verified.purchase.remainingBlueCents,i?0:75000)
+    assert.equal(verified.purchase.credits.length,1)
+    const [c]=verified.purchase.credits
+    assert.equal(c.exchange,Boolean(i))
+    assert.equal(c.redNo,i?bills.exchange.invoiceNo:bills.credit.invoiceNo)
+    assert.ok(c.red?.sha256)
+    assert.equal(c.replacementNo,i?bills.replacement.invoiceNo:'')
+    assert.equal(c.replacement?.id,i?credit('second').replacementFile.id:undefined)
+    assert.equal(verified.reviews.purchaseCredits.length,i?0:1)
+    await verifySettlement(ctx,claim.id,seals[i])
   }
   console.log('PASS immutable batch and credit snapshot plus linked payment after invoice exchange')
   console.log('PASS posted invoice exchanged, same archive and financial totals, post-close inventory surplus and zero balance')
@@ -277,6 +292,11 @@ async function pay({call,origin,sessions,sample,source},claims){
   const batch=async()=> (await book()).batches.find(b=>b.id===id)
   try{
     sessions.cashier=(await call(null,'auth/login',account)).token
+    const restricted=await call('cashier','claims/'+claims[0].id+'/archive-evidence')
+    assert.equal(restricted.purchase.proof,false)
+    assert.equal(restricted.purchase.credits[0].red,null)
+    assert.equal(restricted.purchase.credits[0].redNo,'')
+    await verifySettlement({origin,sessions},claims[0].id,restricted.sha256,true)
     const req={requestId:randomUUID(),cashierId:cashier.id,revisionIds:claims.map(c=>c.id),note:'两张采购报账单合并付款'}
     const created=await post('finance','batches',req)
     id=created.id

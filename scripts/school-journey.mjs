@@ -37,6 +37,8 @@ async function archiveProof(api,step,sheet,originals,receipt,expected){
   assert.equal(sealed.reviews.policy.version,claim.ruleVersion)
   assert.equal(sealed.reviews.review.claimAmountCents,claim.amountCents)
   assert.deepEqual(sealed.reviews.flow.stages,[1,2,3,4])
+  assert.deepEqual(sealed.reviews.flow.requiredStages,[1,2,3,4])
+  assert.ok(sealed.reviews.flow.requiredVersion>0)
   assert.ok(sealed.reviews.clearance.history.some(h=>h.item.key==='receipt-'+claim.attachments[1].id && h.decision==='manual'))
   assert.ok(sealed.payments.some(p=>p.hasReceipt && p.receiptSha256===hash(receipt) && p.vouchers.length))
 
@@ -305,7 +307,7 @@ export async function verifySchoolJourney({call,authority,admin,staff,expected,s
   const expectedIds=approvers.map(([who])=>ids[who])
   const rulePath='admin/approval-center/rules', ruleName='实验中心小额采购'
   const rule={id:0,version:0,unitId,name:ruleName,enabled:true,category:'procurement',
-    minCents:amountCents,maxCents:amountCents+1,stages:[1,2],coSigners:[]}
+    minCents:amountCents,maxCents:amountCents+1,stages:[1,2,3,4],coSigners:[]}
   const pdfs=[1,2,3].map(samplePdf)
   let previous=expected?.previous,id=expected?.id
   if(!expected){
@@ -351,8 +353,25 @@ export async function verifySchoolJourney({call,authority,admin,staff,expected,s
     assert.equal(options.version,0)
     const budget=await api('finance','budgets',{year:options.year,baseVersion:0,limitCents,warningPercent:80,reason:'隔离验收项目预算',
       units:[{unitId,limitCents,projects:[{code:projectCode,name:'实验材料',limitCents}]}]})
-    assert.ok(unit(await setup()).ready)
+    const ready=await setup(), coverage=unit(ready).coverage
+    assert.deepEqual(ready.requiredStages,[1,2,3,4])
+    assert.ok(unit(ready).ready && coverage.complete && coverage.passed===5 && coverage.total===5 && coverage.eligible===1)
+    assert.deepEqual(coverage.budgets,Array(5).fill('partial'))
+    assert.ok(coverage.warnings.some(w=>w.area==='差旅'))
+    const other=ready.units.find(u=>u.applicants.some(a=>a.id===ids.other))
+    assert.ok(other && !other.ready && !other.coverage.complete && other.coverage.passed===0 && other.coverage.total===5)
     if(screen)await screen('ready',tokens.root,{unitId,expectedIds})
+    step('all applicants, categories and one-cent wildcard boundary')
+    const boundaryName='全类别单分金额检查'
+    const boundary=(await api('root',rulePath,{...rule,name:boundaryName,category:'*',reason:'验收全校逐档检查'}))
+      .rules.find(r=>r.name===boundaryName)
+    const matrix=unit(await setup()).coverage
+    assert.ok(matrix.complete && matrix.total===15 && matrix.passed===15)
+    const exact=matrix.spans.filter(r=>r.ruleId===boundary.id)
+    assert.equal(new Set(exact.map(s=>s.category)).size,5)
+    assert.ok(exact.every(s=>s.fromCents===amountCents && s.toCents===amountCents))
+    await api('root',rulePath,{...boundary,enabled:false,reason:'验证停用后重新检查'})
+    assert.equal(unit(await setup()).coverage.total,5)
     step('upload and draft submission')
     const file=async i=>(await api('teacher','attachments',upload(pdfs[i-1],'proof-'+i+'.pdf'))).id
     const invoice=await file(1)
@@ -387,13 +406,31 @@ export async function verifySchoolJourney({call,authority,admin,staff,expected,s
     const decide=(claim,stage,decision='approved',status=200)=>api(approvers[stage-1][0],'claims/'+claim.id+'/decisions',
       {stage,decision,opinion:decision==='rejected'?reason:'已核对本版凭证，通过。'},status)
     step('school rule, snapshot and resubmission')
+    const fixed=(await center()).required
+    assert.deepEqual(fixed.stages,[1,2,3,4])
+    for(const stages of [[1,2],[1,2,3],[1,2,4]]){
+      await api('root','admin/approval-center/required',{version:fixed.version,stages,reason:'验证学校必经岗位锁定'},409)
+      for(const category of ['procurement','*'])await api('root',rulePath,
+        {...rule,stages,category,reason:'验证指定类别和通用规则均不能跳级'},409)
+    }
+    const legacyName='旧版两级规则'
+    const inactive=(await api('root',rulePath,{...rule,name:legacyName,enabled:false,stages:[1,2],
+      reason:'模拟已停用的旧规则'})).rules.find(r=>r.name===legacyName)
+    assert.equal(inactive.enabled,false)
+    await api('root',rulePath,{...inactive,enabled:true,reason:'验证旧规则不能再次启用'},409)
     const active=(await api('root',rulePath,{...rule,reason:'合成小额采购路径'})).rules.find(r=>r.name===ruleName)
     assert.ok(active?.enabled && active.version===1)
+    await api('root',rulePath,{...active,stages:[1,2,4],reason:'验证修改不能跳级'},409)
+    const preview=await api('root','admin/approval-center/preview',{ownerId:ids.teacher,category:'procurement',amountCents})
+    assert.deepEqual(preview.steps.filter(s=>s.kind==='primary').map(s=>s.stage),rule.stages)
     const first=await submit(screen?undefined:await file(2))
     await api('teacher',reminder,current,409)
     previous=first.id
     assert.equal(first.flow.ruleName,ruleName)
-    assert.deepEqual(first.flow.steps.map(s=>s.stage),[1,2])
+    assert.deepEqual(first.flow.steps.map(s=>s.stage),rule.stages)
+    const early={stage:1,version:first.flow.version,decision:'approved',opinion:'验证主审岗位防绕过'}
+    await api('head','claims/'+previous+'/decisions',{...early,stage:4},409)
+    await api('principal','claims/'+previous+'/decisions',early,403)
     await api('root',rulePath,{...active,enabled:false,reason:'下一版恢复默认四级审批'})
     const pinned=await api('teacher','claims/'+previous)
     assert.deepEqual(pinned.flow,first.flow)
@@ -445,7 +482,7 @@ export async function verifySchoolJourney({call,authority,admin,staff,expected,s
   assert.ok(old.claimNo===claim.claimNo && old.state==='rejected' && old.budget.state==='released')
   assert.equal(old.flow.ruleName,ruleName)
   assert.equal(old.flow.ruleVersion,1)
-  assert.deepEqual(old.flow.steps.map(s=>s.stage),[1,2])
+  assert.deepEqual(old.flow.steps.map(s=>s.stage),rule.stages)
   assert.deepEqual(claim.flow.steps.map(s=>s.stage),[1,2,3,4])
   const disabled=(await center()).rules.find(r=>r.name===ruleName)
   assert.ok(disabled && !disabled.enabled && disabled.version===2)

@@ -31,6 +31,8 @@
 !scripts/school-backup-plan.mjs
 !scripts/school-snapshot.mjs
 !scripts/archive-integrity.sql
+!scripts/purchase-integrity.sql
+!scripts/travel-integrity.sql
 !scripts/school-watch.mjs
 !scripts/school-replica.mjs
 !scripts/school-grants.mjs

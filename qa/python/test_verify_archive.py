@@ -87,6 +87,66 @@ class VerifyArchive(unittest.TestCase):
         with self.assertRaises(Invalid):
             verify(pack(self.envelope()))
 
+    def linked(self, key):
+        data = b"%PDF-receipt-" + str(key).encode()
+        self.files[f"linked/{key}.pdf"] = data
+        return dict(id=key, mediaType="application/pdf", sha256=sha(data))
+
+    def test_trip_payment_reconciliation_and_receipt_visibility(self):
+        self.manifest["claim"]["amountCents"] = 500
+        self.appendix["payments"] = []
+        amounts = {"advance": 600, "offset": 500, "refund": 100}
+        trip = self.appendix["travel"] = dict(
+            state="closed", advanceCents=600, offsetCents=500, refundCents=100, supplementCents=0, netPaidCents=500,
+            proof=True, entries=[dict(kind=k, amountCents=n) for k, n in amounts.items()],
+            money=[dict(kind=k, amountCents=amounts[k], state="confirmed", reference=k, file=self.linked(i))
+                   for i, k in enumerate(("advance", "refund"), 20)])
+        verify(pack(self.envelope()))
+        trip["money"][1]["state"] = "pending"
+        with self.assertRaises(Invalid):
+            verify(pack(self.envelope()))
+        trip["money"][1]["state"] = "confirmed"
+        trip["proof"] = False
+        with self.assertRaises(Invalid):
+            verify(pack(self.envelope()))
+        for row in trip["money"]:
+            del self.files['linked/%d.pdf' % row["file"]["id"]]
+            row.update(file=None, reference="")
+        verify(pack(self.envelope()))
+        trip["entries"].pop()
+        with self.assertRaises(Invalid):
+            verify(pack(self.envelope()))
+
+    def test_red_invoice_and_replacement_keep_the_net_amount(self):
+        self.manifest["claim"]["amountCents"] = 750
+        credits = [dict(exchange=swap, amountCents=250, parts=[dict(batchNo="a", amountCents=250)],
+                        redNo="r%d" % n, replacementNo="new" if swap else "", red=self.linked(n),
+                        replacement=self.linked(33) if swap else None) for n, swap in [(31, False), (32, True)]]
+        self.appendix["purchase"] = dict(proof=True, grossCents=1000, remainingBlueCents=500,
+                                         allocations=[dict(batchNo="a", amountCents=1000, appliedCents=750)], credits=credits)
+        verify(pack(self.envelope()))
+        credits[1]["parts"][0]["batchNo"] = "other"
+        with self.assertRaises(Invalid):
+            verify(pack(self.envelope()))
+        credits[1]["parts"][0]["batchNo"] = "a"
+        self.files["linked/33.pdf"] = b"%PDF-wrong"
+        with self.assertRaises(Invalid):
+            verify(pack(self.envelope()))
+
+    def test_reversed_voucher_pair_and_item_isolation(self):
+        p = self.appendix["payments"][0]
+        p.update(state="reversed", amountCents=200, events=[dict(itemId=7)], reverseRef="R1", reverseOn="2026-12-01",
+                 reverseReason="退回", vouchers=[dict(itemId=7, direction=1, amountCents=200, voucherNo="A"),
+                                                dict(itemId=7, direction=-1, amountCents=200, originalNo="A")])
+        verify(pack(self.envelope()))
+        p["events"][0]["itemId"] = 8
+        with self.assertRaises(Invalid):
+            verify(pack(self.envelope()))
+        p["events"][0]["itemId"] = 7
+        p["vouchers"][1]["originalNo"] = "B"
+        with self.assertRaises(Invalid):
+            verify(pack(self.envelope()))
+
     def test_recomputed_checksum_list_does_not_hide_changed_evidence(self):
         files = self.envelope()
         for name in ["originals/8.pdf", "pages/8-1.jpg", "reviews.json"]:

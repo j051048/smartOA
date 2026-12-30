@@ -142,7 +142,9 @@ jobs:
         with:
           python-version: "3.13"
       - name: Verify vendor digests and license files
-        run: python scripts/check-sources.py
+        run: |
+          python scripts/check-sources.py
+          python -B vendor/nexus/verify.py
 
   release:
     name: Release inputs, script tests and MySQL 8.4

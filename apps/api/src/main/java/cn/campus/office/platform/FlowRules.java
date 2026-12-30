@@ -2,6 +2,7 @@ package cn.campus.office.platform;
 
 import java.util.*;
 import org.springframework.context.annotation.Profile;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.ObjectMapper;
 import cn.campus.office.platform.OfficeStore.Account;
@@ -12,6 +13,7 @@ import static cn.campus.office.platform.OfficeError.*;
 /** Branches are resolved only at submission. The assignment and policy snapshot belong to the revision. */
 @Service @Profile("local")
 class FlowRules {
+    static final List<Integer> FOUR_STAGES=List.of(1,2,3,4);
     private final OfficeStore store;
     private final ApprovalRouting routing;
     private final ObjectMapper mapper;
@@ -35,6 +37,9 @@ class FlowRules {
     /** Only primary stages count. Extra signatures and delegated roles cannot fill a missing stage. */
     record Required(int version,List<Integer> stages) {
         static final Required ORIGINAL=new Required(0,List.of(1,2));
+        Required effective(boolean school) {
+            return school && !FOUR_STAGES.equals(stages) ? new Required(version,FOUR_STAGES) : this;
+        }
         static Required read(ObjectMapper mapper,int version,String json) {
             if(version==0) return ORIGINAL;
             if(json==null) throw conflict("找不到本单的必经岗位版本，请联系管理员");
@@ -56,13 +61,39 @@ class FlowRules {
             throw conflict("有 "+invalid.size()+" 条启用规则缺少必经岗位，请先调整或停用。"+examples+(invalid.size()>8?"等":""));
         }
     }
-    Required required() {
+    private Required storedRequirement() {
         return store.db.query("""
             SELECT version_no,stages_json FROM campus_flow_requirement WHERE school_id=1 ORDER BY version_no DESC LIMIT 1
             """,(r,n)->Required.read(mapper,r.getInt(1),r.getString(2))).stream().findFirst().orElse(Required.ORIGINAL);
     }
+    Required required() {
+        return storedRequirement().effective(store.school);
+    }
+    // Upgraded schools may have an older two/three-role minimum. Never reinterpret an
+    // archived version. Append the school standard only with a successful new submission.
+    private int versionForSubmission(Plan plan) {
+        var effective=plan.required.effective(store.school);
+        effective.check(plan.rule.stages);
+        if(!store.school) return effective.version;
+        var saved=storedRequirement();
+        if(saved.stages.equals(FOUR_STAGES)) return saved.version;
+        int version=saved.version+1;
+        try {
+            store.db.update("INSERT INTO campus_flow_requirement(school_id,version_no,stages_json) VALUES(1,?,?)",
+                version,mapper.writeValueAsString(FOUR_STAGES));
+        } catch(DuplicateKeyException concurrent) {
+            // Another teacher can submit the first school claim at the same time.
+            var winner=store.db.queryForObject("""
+                SELECT stages_json FROM campus_flow_requirement WHERE school_id=1 AND version_no=? FOR SHARE
+                """,String.class,version);
+            if(!Required.read(mapper,version,winner).stages.equals(FOUR_STAGES))
+                throw conflict("学校必经岗位已变更，请刷新后重新提交");
+        }
+        return version;
+    }
     // The school's exclusive directory lock serializes this with rule saves and submissions.
     void saveRequired(Account actor,Map<String,Object> body) {
+        if(store.school) throw conflict("学校模式固定部门、财务、分管领导和校领导四级审批，不能调整必经岗位");
         var f=new Fields(body).only("version","stages","reason");
         String reason=f.text("reason",200);
         var previous=required();
@@ -130,7 +161,7 @@ class FlowRules {
     static Rule match(List<Rule> rules,long unit,String type,long amount) {
         return rules.stream().filter(r->r.matches(unit,type,amount))
             .min(Comparator.comparing(r->r.category.equals("*")))
-            .orElseGet(()->new Rule(0,0,unit,"默认四级审批",true,"*",0,null,List.of(1,2,3,4),List.of()));
+            .orElseGet(()->new Rule(0,0,unit,"默认四级审批",true,"*",0,null,FOUR_STAGES,List.of()));
     }
     static void checkFixed(Rule r,List<Long> fixed) {
         if(!r.enabled) return;
@@ -204,11 +235,12 @@ class FlowRules {
     }
     void freeze(long id,Plan plan) {
         var r=plan.rule;
+        int requirement=versionForSubmission(plan);
         store.db.update("""
             INSERT INTO campus_flow_snapshot(school_id,revision_id,rule_id,version_no,rule_name,stages_json,co_json,required_version)
             VALUES(1,?,?,?,?,?,?,?)
             """,id,r.id==0?null:r.id,r.version,r.name,mapper.writeValueAsString(r.stages),mapper.writeValueAsString(r.coSigners),
-            plan.required.version);
+            requirement);
         int slot=0;
         for(var step:plan.steps) {
             slot=step.kind.equals("primary")?0:slot+1;

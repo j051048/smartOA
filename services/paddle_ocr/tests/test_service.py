@@ -236,9 +236,11 @@ def test_busy_rejects_without_queue_then_recovers():
 
 def test_cancelled_request_does_not_free_native_predictor():
     entered, release, finished = threading.Event(), threading.Event(), threading.Event()
+    calls = []
 
     class SlowEngine(FakeEngine):
         def recognize(self, image, page):
+            calls.append(page)
             entered.set()
             try:
                 assert release.wait(5)
@@ -258,13 +260,35 @@ def test_cancelled_request_does_not_free_native_predictor():
                 try:
                     assert await asyncio.to_thread(entered.wait, 3)
                     task.cancel()
-                    with pytest.raises(asyncio.CancelledError):
-                        await task
+                    async with asyncio.timeout(3):
+                        with pytest.raises(asyncio.CancelledError):
+                            await task
+                    assert not finished.is_set()
                     result = await client.post("/v1/recognize", json=payload(), headers=HEADERS)
                     assert result.status_code == 503
+                    assert result.headers["Retry-After"] == "2"
+                    # Busy requests must not reach JSON parsing while the cancelled
+                    # worker still owns the predictor.
+                    unread = await client.post(
+                        "/v1/recognize",
+                        content=b"invalid json",
+                        headers={**HEADERS, "Content-Type": "application/json"},
+                    )
+                    assert unread.status_code == 503
+                    assert calls == [1]
                 finally:
                     release.set()
                     assert await asyncio.to_thread(finished.wait, 3)
+                # The engine finishes just before the worker closes its images
+                # and releases the lock. Only a 503 is valid during that interval.
+                async with asyncio.timeout(3):
+                    while True:
+                        result = await client.post("/v1/recognize", json=payload(), headers=HEADERS)
+                        if result.status_code != 503:
+                            break
+                        await asyncio.sleep(0.01)
+                assert result.status_code == 200
+                assert calls == [1, 1]
 
     asyncio.run(run())
 

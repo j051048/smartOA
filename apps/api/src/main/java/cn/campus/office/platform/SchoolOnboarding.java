@@ -1,6 +1,8 @@
 package cn.campus.office.platform;
 
 import java.util.*;
+import cn.campus.office.platform.ApprovalCoverage.Assignment;
+import static cn.campus.office.reimbursement.MaterialPolicy.MAX_CENTS;
 import java.util.stream.Collectors;
 import org.springframework.context.annotation.Profile;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -18,19 +20,20 @@ class SchoolOnboarding {
     private final MaterialCatalog materials;
     private final BudgetService budgets;
     private final RiskPolicies risks;
+    private final FlowRules flows;
 
-    SchoolOnboarding(OfficeStore store,ApprovalRouting routing,MaterialCatalog materials,BudgetService budgets,RiskPolicies risks) {
+    SchoolOnboarding(OfficeStore store,ApprovalRouting routing,MaterialCatalog materials,BudgetService budgets,RiskPolicies risks,FlowRules flows) {
+        this.flows=flows;
         this.store=store; this.routing=routing; this.materials=materials; this.budgets=budgets; this.risks=risks;
     }
 
     record Band(String category,long fromCents,long toCents,boolean confirmed) {}
     record Applicant(long id,String name,String username,boolean head,List<String> path,List<String> current,String problem) {}
     record Unit(long id,String name,int staff,int teachers,int routed,int projects,int fundedProjects,
-                boolean ready,List<Applicant> applicants) {}
+                boolean ready,List<Applicant> applicants,ApprovalCoverage.Check coverage) {}
     record Report(String school,int year,boolean formal,int policyVersion,int confirmed,int bands,List<Band> ranges,
                   int riskVersion,boolean budgetEnabled,boolean budgetRequired,boolean budgetPublished,
-                  boolean foodEnabled,long halls,List<Unit> units) {}
-    private record Assignment(long unitId,int stage,long principal) {}
+                  boolean foodEnabled,long halls,List<Unit> units,List<Integer> requiredStages) {}
 
     @GetMapping("/api/v1/admin/onboarding")
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
@@ -52,27 +55,44 @@ class SchoolOnboarding {
         var proxies=new HashMap<Assignment,Long>();
         store.db.query("SELECT unit_id,stage,user_id,agent_id FROM campus_flow_active WHERE school_id=1",
             r->{proxies.put(new Assignment(r.getLong(1),r.getInt(2),r.getLong(3)),r.getLong(4));});
+        var required=flows.required();
+        var halls=new LinkedHashMap<Long,ApprovalCoverage.Hall>();
+        if(config.purchases() && config.food())store.db.query("""
+            SELECT h.id,h.name,f.user_id FROM campus_food_hall h LEFT JOIN campus_food_effective f
+              ON h.school_id=f.school_id AND h.id=f.hall_id AND f.duty='fix'
+            WHERE h.school_id=1 ORDER BY h.id
+            """,r->{
+                long id=r.getLong(1);
+                if(!halls.containsKey(id))halls.put(id,new ApprovalCoverage.Hall(r.getString(2),new ArrayList<>()));
+                if(r.getObject(3)!=null)halls.get(id).receivers().add(r.getLong(3));
+            });
+        var check=new ApprovalCoverage(staff,proxies,flows.all(),required,bands,List.copyOf(halls.values()),config.budgets(),
+            store.count("SELECT COUNT(*) FROM campus_travel_policy WHERE school_id=1")>0);
         var units=new ArrayList<Unit>();
         for(var d:plan.directory()) {
             var group=people.getOrDefault(d.unitId(),List.of());
             var route=routes.get(d.unitId());
-            var applicants=group.stream().filter(u->u.has("teacher") && !u.repairWorker()
-                    && !u.has("administrator") && !u.has("super_admin"))
-                .map(u->simulate(u,staff,route.approvers(),proxies,names)).toList();
+            var owners=group.stream().filter(u->u.has("teacher") && !u.repairWorker()
+                    && !u.has("administrator") && !u.has("super_admin")).toList();
+            var applicants=owners.stream().map(u->simulate(u,staff,route.approvers(),proxies,names)).toList();
             int routed=(int)applicants.stream().filter(a->a.problem().isEmpty()).count();
             var fund=funding.get(d.unitId());
             int projects=fund==null ? 0 : fund.projects().size();
             int usable=fund==null || plan.balance().availableCents()<minimum || fund.balance().availableCents()<minimum
                 ? 0 : (int)fund.projects().stream().filter(p->p.balance().availableCents()>=minimum).count();
-            boolean ready=routed>0 && confirmed>0 && (!(config.budgets() || plan.required()) || usable>0);
-            units.add(new Unit(d.unitId(),d.unitName(),group.size(),applicants.size(),routed,projects,usable,ready,applicants));
+            long ceiling=MAX_CENTS;
+            if(config.budgets() || plan.required())ceiling=fund==null?0:
+                Math.min(Math.min(plan.balance().availableCents(),fund.balance().availableCents()),
+                    fund.projects().stream().mapToLong(p->p.balance().availableCents()).max().orElse(0));
+            var coverage=check.assess(d.unitId(),owners,route.approvers(),ceiling);
+            units.add(new Unit(d.unitId(),d.unitName(),group.size(),applicants.size(),routed,projects,usable,coverage.eligible()>0,applicants,coverage));
         }
         return new Report(school,plan.year(),policy.formal(),policy.version(),confirmed,bands.size(),bands,
             risks.current().version(),config.budgets(),plan.required(),plan.version()>0,config.food(),
-            store.count("SELECT COUNT(*) FROM campus_food_hall WHERE school_id=1"),units);
+            store.count("SELECT COUNT(*) FROM campus_food_hall WHERE school_id=1"),units,required.stages());
     }
 
-    private static String label(Account a) { return a.name()+"（"+a.username()+"）"; }
+    static String label(Account a) { return a.name()+"（"+a.username()+"）"; }
 
     // Principal order is the fallback after all active delegations expire. New submissions have no handovers.
     private static Applicant simulate(Account owner,List<Account> staff,List<Long> chosen,

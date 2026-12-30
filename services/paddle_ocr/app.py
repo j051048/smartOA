@@ -88,8 +88,9 @@ def decode_image(value: str) -> tuple[Image.Image, int]:
 class PrivateBoundary:
     """Authenticate and reserve the single predictor before buffering any body."""
 
-    def __init__(self, app: Any, token: str, slot: threading.Lock) -> None:
-        self.app, self.token, self.slot = app, token, slot
+    def __init__(self, app: Any, token: str, predictor_slot: threading.Lock) -> None:
+        self.app, self.token, self.predictor_slot = app, token, predictor_slot
+        self.slot = threading.Lock()
 
     async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
         if scope["type"] != "http" or scope["path"] == "/healthz":
@@ -116,7 +117,9 @@ class PrivateBoundary:
                 scope, receive, send
             )
             return
-        if not self.slot.acquire(blocking=False):
+        # A cancelled request may have left its native worker running. Reject
+        # before buffering another document. The worker still enforces exclusion.
+        if self.predictor_slot.locked() or not self.slot.acquire(blocking=False):
             await JSONResponse(
                 {"detail": "OCR service busy; retry through the accounting queue"},
                 status_code=503,
@@ -157,7 +160,6 @@ def create_app(
     *, token: str | None = None, engine_factory: Callable[[], Any] = PaddleEngine
 ) -> FastAPI:
     configured_token = token if token is not None else os.environ.get("PADDLEOCR_API_TOKEN", "")
-    slot = threading.Lock()
     predictor_slot = threading.Lock()
 
     @asynccontextmanager
@@ -179,7 +181,7 @@ def create_app(
 
     application = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     application.state.ready = False
-    application.add_middleware(PrivateBoundary, token=configured_token, slot=slot)
+    application.add_middleware(PrivateBoundary, token=configured_token, predictor_slot=predictor_slot)
 
     @application.exception_handler(RequestValidationError)
     async def invalid_request(_request: Any, _exc: Any) -> JSONResponse:
@@ -234,9 +236,9 @@ def create_app(
 
     @application.post("/v1/recognize")
     async def recognize(payload: RecognizeRequest) -> JSONResponse:
-        # Keep the capacity reservation even if the HTTP caller disconnects or times
-        # out. Do not add a wait_for timeout which frees it while Paddle still runs.
-        return await run_in_threadpool(recognize_sync, payload)
+        # Let a cancelled HTTP caller leave promptly, including on AnyIO versions
+        # that otherwise shield the wait. Only recognize_sync releases the predictor.
+        return await anyio.to_thread.run_sync(recognize_sync, payload, abandon_on_cancel=True)
 
     return application
 

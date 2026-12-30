@@ -26,7 +26,7 @@ class ArchiveApi {
     }
     record Info(String state,int format,String sha256,long revisionId,String archiveNo,String school,Object claim,
                 List<ArchiveEvidence.Part> parts,Object reviews,List<ArchiveLinks.Payment> payments,int followups,
-                List<ArchiveLinks.Check> followupDetails) {}
+                List<ArchiveLinks.Check> followupDetails,String asOf,ArchiveTrace.Trip travel,ArchiveTrace.Purchase purchase) {}
 
     private ClaimAccess.ArchiveKey authorize(Ticket ticket,long id,String event) {
         var actor=store.writing(ticket.token(),false);
@@ -47,10 +47,11 @@ class ArchiveApi {
             var s=evidence.checked(c);
             if(s!=null) {
                 var m=s.manifest();
-                var appendix=links.read(s);
                 var detail=mapper.readValue(evidence.reviews(m),ArchiveEvidence.OBJECT);
+                var appendix=links.read(s,ticket.user(),detail);
                 return ok.body(new Info("sealed",m.format(),s.sha256(),id,m.archiveNo(),m.school(),m.claim(),m.parts(),
-                    detail,appendix.payments(),appendix.followups().size(),appendix.followups()));
+                    detail,appendix.payments(),appendix.followups().size(),appendix.followups(),
+                    appendix.asOf(),appendix.travel(),appendix.purchase()));
             }
             return ok.body(empty("legacy",c));
         } catch(ArchiveEvidence.Damaged bad) {
@@ -59,7 +60,7 @@ class ArchiveApi {
         }
     }
     private static Info empty(String state,ClaimAccess.ArchiveKey c) {
-        return new Info(state,0,"",c.id(),c.archiveNo(),"",null,List.of(),null,List.of(),0,List.of());
+        return new Info(state,0,"",c.id(),c.archiveNo(),"",null,List.of(),null,List.of(),0,List.of(),"",null,null);
     }
     @GetMapping("/parts/{no}")
     public ResponseEntity<byte[]> part(@AuthenticationPrincipal Ticket ticket,@PathVariable long id,@PathVariable int no) {
@@ -75,9 +76,10 @@ class ArchiveApi {
     @GetMapping("/package")
     public void download(@AuthenticationPrincipal Ticket ticket,@PathVariable long id,HttpServletResponse response) throws IOException {
         var s=require(ticket,id,"archive_package");
-        var appendix=links.read(s);
         var reviews=evidence.reviews(s.manifest());
-        byte[] index=ArchivePackage.index(s,mapper.readValue(reviews,ArchiveEvidence.OBJECT),appendix);
+        var detail=mapper.readValue(reviews,ArchiveEvidence.OBJECT);
+        var appendix=links.read(s,ticket.user(),detail);
+        byte[] index=ArchivePackage.index(s,detail,appendix);
         response.setHeader("Cache-Control","no-store");
         response.setHeader("X-Content-Type-Options","nosniff");
         response.setHeader("Content-Disposition","attachment; filename=\"archive-"+id+".zip\"");
@@ -92,6 +94,12 @@ class ArchiveApi {
             for(var payment:appendix.payments()) if(payment.hasReceipt()) {
                 var data=links.receipt(id,payment);
                 zip.put("receipts/"+payment.itemId()+"."+ArchivePackage.ext(AttachmentsApi.mediaType(payment.receiptName(),data)),data);
+            }
+            if(appendix.travel()!=null) for(var row:appendix.travel().money())
+                if(row.file()!=null) zip.put(ArchivePackage.path(row.file()),links.bytes(row.file()));
+            if(appendix.purchase()!=null) for(var row:appendix.purchase().credits()) {
+                if(row.red()!=null) zip.put(ArchivePackage.path(row.red()),links.bytes(row.red()));
+                if(row.replacement()!=null) zip.put(ArchivePackage.path(row.replacement()),links.bytes(row.replacement()));
             }
             zip.finish();
         }

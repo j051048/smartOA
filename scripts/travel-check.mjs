@@ -8,6 +8,7 @@ import {setTimeout as wait} from 'node:timers/promises'
 import {runWechatPilot} from './wechat-check.mjs'
 import {validate} from './validate-samples.mjs'
 import {travelPilot} from './travel-ui.mjs'
+import {verifySettlement} from './settlement-archive-check.mjs'
 
 const tag=key().slice(0,8),stages=['head','finance','leader','principal']
 const booked=50000,ceiling=100000
@@ -334,6 +335,8 @@ async function journey({origin,call,compiledClient,credentials,today,board,peopl
       r=await report(r,probe)
     }
     step=name+' clearing'
+    const archiveRoute='claims/'+r.claimId+'/archive-evidence'
+    const seal=cancelled?null:await call('finance',archiveRoute)
     const cost=cancelled?0:booked
     assert.deepEqual([r.claimCents,r.offsetCents,r.supplementCents,r.refundCents],
       [cost,Math.min(loan,cost),Math.max(cost-loan,0),Math.max(loan-cost,0)])
@@ -367,6 +370,22 @@ async function journey({origin,call,compiledClient,credentials,today,board,peopl
     await reject('finance',r,'post',posting)
     assert.equal(r.state,'closed')
     const final=await book(r)
+    if(seal){
+      const posted=sample('claims/{id}/archive-evidence',null,await call('finance',archiveRoute))
+      assert.equal(posted.sha256,seal.sha256)
+      assert.deepEqual(posted.reviews,seal.reviews)
+      assert.deepEqual(posted.payments,[])
+      assert.equal(posted.purchase,null)
+      assert.equal(posted.travel.state,'closed')
+      assert.equal(posted.travel.no,r.no)
+      assert.equal(posted.travel.netPaidCents,cost)
+      assert.equal(posted.travel.offsetCents,r.offsetCents)
+      assert.equal(posted.travel.entries.length,final.entries.length)
+      assert.equal(posted.travel.money.length,final.money.length)
+      assert.ok(posted.travel.money.every(m=>m.state==='confirmed'&&m.file?.sha256&&m.reference))
+      await denied('teacher',archiveRoute+'/package')
+      await verifySettlement({origin,sessions},r.claimId,seal.sha256)
+    }
     await check(0)
     assert.ok(!(await task('finance',r.id))?.todo)
     if(probe&&ui)await ui.finish(final)
