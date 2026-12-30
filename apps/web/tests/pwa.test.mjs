@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
 import { registerPwa } from '../src/pwa.ts'
+import { buildInfo } from '../pwa/build-info.ts'
 import {
   createServiceWorker,
   PWA_CACHE_PREFIX,
@@ -208,6 +209,7 @@ test('Service Worker 预缓存应用外壳，API 与带凭据请求全部直连�
     worker.request('/assets/app-abc.js', { method: 'POST' }),
     worker.request('/assets/app-abc.js', { headers: { Range: 'bytes=0-10' } }),
     worker.request('/api/v1/wechat/messages'),
+    worker.request('/version.json'),
     worker.request('https://other.example/assets/app-abc.js'),
     worker.request('https://school.example:8443/api/v1/status'),
   ]
@@ -229,6 +231,13 @@ test('Service Worker 预缓存应用外壳，API 与带凭据请求全部直连�
     'https://school.example/assets/app-abc.js',
   ])
   assert.equal(worker.stores.get(worker.cacheName).size, 3)
+})
+
+test('Web 构建版本文件只包含公开版本信息并校验构建标识', () => {
+  assert.deepEqual(buildInfo('1.0.0-rc.2', ''), { version: '1.0.0-rc.2' })
+  assert.deepEqual(buildInfo('1.0.0-rc.2', ' abc123.rc-2 '), { version: '1.0.0-rc.2', revision: 'abc123.rc-2' })
+  assert.throws(() => buildInfo('1.0.0-rc.2', 'bad revision'), /CAMPUS_BUILD_REVISION/)
+  assert.throws(() => buildInfo('not-a-version', 'abc123'), /package version/)
 })
 
 test('Service Worker 命中带 Vary: Origin 的预缓存静态资源与离线外壳', async () => {

@@ -1,0 +1,242 @@
+# Coolify 部署手册（独立 Dockerfile 资源）
+
+本手册面向在 Coolify 上把 **Web、API、MySQL 作为独立资源**部署的运维人员。部署契约、数据库角色和 Compose 命令仍以[容器交付契约](../contracts/container-deployment.md)为准；本手册只补充 Coolify 路线。
+
+Coolify 的 Dockerfile 应用不会读取 `deploy/compose.*.yml` 里的 `${VAR:-default}` 默认值、`${VAR:?}` 必填提示或外部密钥。**必须在 Coolify 应用的 Environment Variables 页面直接配置 API 运行所需变量**，否则 API 容器会在启动时被 `container_api.py` 拒绝。仓库中的 Compose 文件面向 Docker Compose CLI（外部数据库网络、本机回环 Web 端口、jobs profile），不要把它们当作 Coolify 的整栈一键模板。
+
+## 1. 资源与网络
+
+| Coolify 资源 | 构建 / 镜像 | 端口与域名 | 说明 |
+| --- | --- | --- | --- |
+| API 应用 | 仓库根目录，Dockerfile `deploy/Dockerfile.api` | 容器端口 8080；**不配置域名、不发布宿主端口** | 入口 [`container_api.py`](container_api.py) 强制监听 `0.0.0.0:8080`，并按 `CAMPUS_ENV` 选择 demo/school profile |
+| Web 应用 | 仓库根目录，Dockerfile `deploy/Dockerfile.web` | 容器端口 80；给 Web 配置 HTTPS 域名并指向端口 80 | Nginx 将 `/api/` 反向代理到 `smartoa-api:8080` |
+| MySQL | MySQL 8.4（Coolify 数据库资源或校方托管实例） | 3306 仅内网，**不开放公网端口** | demo 与正式学校必须使用不同实例和账号 |
+
+- API、Web、MySQL 必须位于**同一所学校的专用 Docker 网络**。在 API 应用的网络设置（Network）中把网络别名（Network Alias）设为 `smartoa-api`；Web 的 `deploy/nginx.conf` 依赖这个名字。API 和 MySQL 都不应分配公共域名。
+- 不要让多所学校共用同一个带有 `smartoa-api` 别名的网络。多校共用一台 Coolify 服务器时，按 Coolify 的 Destinations（一个 destination 对应一个 Docker 网络）为每所学校建立独立网络并把三个资源放到该校 destination；如果当前版本的 Coolify Proxy 无法路由非默认 destination 上的 Web，应改为**一校一台服务器或一校一个 Coolify 实例**，并先验证 Web 域名可访问。
+- Web 通过在 Coolify 配置的域名提供 PWA 与 `/api/` 同源访问；HTTPS 由 Coolify 代理终止，API 和 MySQL 端口不对公网暴露。
+
+## 2. API 环境变量
+
+模板是给 **Coolify 环境变量编辑器**使用的纯 `KEY=value` 文本，不是 shell 脚本；不要把值包在引号里。复制时只复制所需模板，不要把两个模板混在一起。
+
+### 独立演示环境
+
+使用 [`coolify.demo.env.example`](coolify.demo.env.example)，只配置：
+
+- `CAMPUS_ENV=demo`
+- `CAMPUS_DEMO_DB_HOST`：Coolify 内网中**专用** MySQL 资源的主机名，不能用 `127.0.0.1` / `localhost`
+- `CAMPUS_DEMO_DB_PORT=3306`
+- `CAMPUS_MYSQL_PASSWORD`：演示库 `campus_office` 的应用账号 `campus_app` 的密码
+- `CAMPUS_OCR_MAX_CONCURRENCY=1`（默认值，按机器容量调整）
+
+演示库由 API 启动时自动建表和写入合成数据，必须使用独立、可丢弃的数据库。演示 API 不允许出现任何 `CAMPUS_SCHOOL_*`、`CAMPUS_WECHAT_*`、`CAMPUS_OFFICIAL_*`、`CAMPUS_AI_*` 或 `CAMPUS_ADMIN_TOTP_*` 变量；不要复用正式学校库或正式微信凭据。
+
+### 正式学校（常驻 API）
+
+使用 [`coolify.school.env.example`](coolify.school.env.example)。必须填写的常驻变量：
+
+| 变量 | 值 |
+| --- | --- |
+| `CAMPUS_ENV` | `school` |
+| `CAMPUS_SCHOOL_CODE` | 学校代码；只含小写字母、数字、下划线，数据库名是 `campus_<校码>` |
+| `CAMPUS_SCHOOL_DB_HOST` / `PORT` | MySQL 内网主机名和端口（默认 3306） |
+| `CAMPUS_SCHOOL_DB_USER` / `PASSWORD` | 业务账号，区别于迁移、备份和管理员账号 |
+| `CAMPUS_SCHOOL_DB_CA` | 容器内挂载的 CA 文件**绝对路径**，默认 `/run/secrets/school-db-ca` |
+| `CAMPUS_OCR_MAX_CONCURRENCY=2` 等 | 按[配置模板](school.env.example)和容量保留；`CAMPUS_AI_ENABLED=0` 为默认关闭 |
+
+模型启用的完整参数对照表（`default` 与 A/B/C 槽位、共享开关、场景范围、超时、并发、限流）以及 Web 发布策略与 `.env` 的区别见[统一模型接口](../contracts/ai-gateway.md#变量与连接槽位)。环境变量只提供部署许可和连接配置；启用模型还须由超级管理员在 Web「AI 模型管理」中选择已配置槽位和型号、设置单价与月预算、开启业务场景并发布策略。`CAMPUS_AI_ENABLED=0` 始终关闭模型调用；`CAMPUS_AI_LEGACY_DEFAULT=1` 只用于已有 035 安装的显式兼容，新安装保持默认 `0`。
+
+关于数据库 TLS：
+
+- 远程数据库必须使用受信任证书，`container_api.py` 在未显式设置测试例外时要求 `CAMPUS_SCHOOL_DB_CA`。数据库服务器证书必须覆盖 `CAMPUS_SCHOOL_DB_HOST` 中的主机名，且由该 CA 签发。
+- **不要在 Coolify 里设置 `CAMPUS_SCHOOL_DB_TLS` 或 `CAMPUS_ALLOW_TEST_DB_TLS`**。入口会根据 CA 自动设置 `VERIFY_IDENTITY`；`CAMPUS_ALLOW_TEST_DB_TLS=1` 仅用于隔离、一次性的合成测试，不能用于正式学校。
+- 使用 Coolify 自带 MySQL 时，先确认其数据库证书的主机名和签发链能被 API 的 `VERIFY_IDENTITY` 校验通过；默认自签证书不满足时，必须给数据库配置覆盖内部主机名的证书，或改用校方/云托管的合规 MySQL。不要用关闭校验来绕过。
+
+### 挂载 CA 文件
+
+API 镜像以 UID 10001 的 `campus` 用户运行。推荐使用 Coolify 的 **Persistent Storage → Add → Host File Mount（主机文件挂载）**：
+
+1. 由运维在部署服务器上创建 CA 文件，例如 `/etc/campus/school-db-ca.pem`，只包含公开 CA 证书链，权限设为 root 所有、容器 UID 10001 可读（如 `0644`）；不要把私钥放进来。
+2. 在 **API 应用**（只挂给 API，不挂给 Web 或 MySQL）的 Persistent Storage 中添加 Host File Mount：Host File Path 填服务器绝对路径，Destination Path 填 `/run/secrets/school-db-ca`。
+3. 重新部署 API，确认 `docker exec <api-container> test -r /run/secrets/school-db-ca` 成功。若挂载到其他路径，同步修改 `CAMPUS_SCHOOL_DB_CA`。
+4. CA 文件不要提交到 Git，也不要放在仓库目录内；更新证书后重新部署 API。
+
+不要试图用 `CAMPUS_SCHOOL_DB_HOST=127.0.0.1` 绕过 CA：API 在独立容器里，127.0.0.1 指向 API 容器自身，不是数据库。
+
+## 3. 启动前配置预检
+
+入口程序提供不连接数据库、不启动进程、不回显密钥的纯配置检查：
+
+```sh
+python3 -B /app/container_api.py config
+```
+
+成功时退出码为 0，并输出一行 `DEPLOY_CONFIG_OK: mode=demo task=serve` 或 `DEPLOY_CONFIG_OK: mode=school task=serve`。失败时退出码为 1，逐行输出 `DEPLOY_CONFIG_ERROR: <变量名>: <原因>`；所有问题会一次汇总，但不会打印变量值或密钥。它检查变量组合、profile、遗留的 `SPRING_DATASOURCE_*` 覆盖、端口、CA 文件是否存在、权限与 TLS 模式等，**不检查数据库连通性、账号密码是否正确或证书主机名是否匹配**，这些要在启动时由真实连接验证。
+
+在 Coolify 部署后的 API 容器中验证当前生效环境：
+
+```sh
+docker ps --format '{{.Names}}' | grep -i api   # 在运行容器所在服务器执行
+docker exec <api-container> python3 -B /app/container_api.py config
+```
+
+也可以在具有同一镜像的 Docker 主机上先用环境文件预检。正式模板把 CA 指向容器内的 `/run/secrets/school-db-ca`，预检时也要按实际宿主机 CA 路径挂载（与下节的 Host File Mount 目标一致）：
+
+```sh
+docker run --rm --env-file /secure/coolify.school.env \
+  -v /etc/campus/school-db-ca.pem:/run/secrets/school-db-ca:ro <API_IMAGE> config
+docker run --rm --env-file /secure/coolify.demo.env <API_IMAGE> config
+```
+
+建校任务使用独立的 `/secure/init.env`（只含 `school` 常驻 API 变量、管理员初始化信息及可选 `CAMPUS_SCHOOL_HALLS`，不含迁移/备份/数据库管理员/`CAMPUS_MYSQL_*` 等只给一次性 job 的变量），用同一入口加参数检查：
+
+```sh
+docker run --rm --env-file /secure/init.env \
+  -v /etc/campus/school-db-ca.pem:/run/secrets/school-db-ca:ro <API_IMAGE> config --initialize-school
+```
+
+若修改了 `CAMPUS_SCHOOL_DB_CA` 的容器内路径或 CA 的宿主机路径，同步调整 `-v` 两侧和模板中的值。
+
+只有 `school` 模式允许 `--initialize-school`；`demo`、其他参数和缺失/空白的 `CAMPUS_SCHOOL_INITIAL_PASSWORD` 都会被拒绝。`CAMPUS_AI_LEGACY_DEFAULT` 仅接受 `0` 或 `1`。
+
+> 预检通过不代表容器健康。数据库迁移、初始化、证书校验和 Web 代理链路要按下一节和验收清单实测。
+
+## 4. 构建参数、版本标识与发布核对
+
+Coolify 的 Dockerfile 构建不会自动注入当前 Git 提交。发布时在 **API 与 Web 两个应用**的构建参数（Build Arguments，或当前 Coolify 版本中勾选为构建期可用的变量）里设置同一个 `CAMPUS_BUILD_REVISION`，值为完整提交 SHA 或不可变发布标签。它是构建参数，不是运行期补丁；只需让 Dockerfile 在构建阶段读到它，不要在容器启动后替换 `/version.json` 或 JAR 内容。
+
+- API 镜像把版本与 `CAMPUS_BUILD_REVISION` 写入 `BuildInfo`，由 `/api/v1/status` 返回 `version` 和 `revision`。
+- Web 镜像构建时生成 `/version.json`（内容含 `version` 与可选 `revision`），Nginx 返回 `no-cache`，Service Worker 不拦截该文件。
+- 两个镜像的 `version` 来自同一应用版本；发布核对还要求两边的 `revision` **非空且完全相等**。为空时本地开发可正常构建，但正式发布核对会失败。
+- `CAMPUS_BUILD_REVISION` 格式错误会直接使镜像构建失败；运行入口也会拒绝格式非法的值。Compose 构建和手工 `docker build` 使用同一参数名。
+
+部署 API 与 Web 后，在可访问正式域名的运维机（Node.js 22+）执行：
+
+```sh
+node scripts/version-check.mjs \
+  --api https://office.school.example \
+  --web https://office.school.example
+```
+
+成功时输出 `{"ok":true,"version":"1.0.0-rc.2","revision":"<同一提交或标签>","api":"https://office.school.example/api/v1/status","web":"https://office.school.example/version.json"}`。脚本分别读取 `<API>/api/v1/status` 与 `<Web>/version.json`，要求两者为 JSON、版本一致且构建标识非空一致；不允许 HTML 回退页、重定向、凭据或非本机 HTTP。失败时先看两个应用的构建日志，确认本次 API 与 Web 都由同一提交、同一 `CAMPUS_BUILD_REVISION` 重新构建并部署。
+
+使用 Compose 时，在环境文件中填写该变量，或在执行构建的 shell 中导出 `CAMPUS_BUILD_REVISION="$(git rev-parse HEAD)"`（shell 变量优先于 `--env-file`），再执行 `docker compose ... build api web migrate backup`。`migrate`、`backup` 镜像不带版本端点，但仍使用同一发布标签和同一提交构建。手工构建镜像也可显式传入 `--build-arg CAMPUS_BUILD_REVISION=<提交或标签>`。
+
+## 5. Web 应用
+
+- 用与 API 相同的仓库提交创建 Web 应用：Dockerfile `deploy/Dockerfile.web`。Web 运行期不需要 `CAMPUS_*` 环境变量。
+- 为 Web 配置 HTTPS 域名并指向容器端口 **80**；不要给 API 或 MySQL 配置公共域名/端口。
+- Web 镜像内的 Nginx `/api/` 反向代理固定到 `smartoa-api:8080`。确认 API 别名和网络设置正确，否则页面能打开但 API 会返回 502。
+- 镜像自带 `/healthz` 健康检查；API 镜像自带 `container_api.py health` 健康检查（检查内部风控 `/health` 和数据库驱动的 `/api/v1/status`）。不要用 `curl` 或 `wget` 自定义 API 健康检查，镜像里可能没有这些工具。
+- PWA 安装和 Service Worker 需要 HTTPS，正式环境通过 Coolify 代理证书即可满足；API 不缓存业务数据，详见 [Web README](../apps/web/README.md)。
+
+## 6. 首次建校、迁移与备份任务
+
+**常驻 API 环境变量模板不包含任何一次性凭据。** 首次建校、授权、迁移、初始化和备份使用与本次发布同一提交构建的对应角色镜像，在临时容器中执行；不要把 `CAMPUS_SCHOOL_MIGRATION_*`、`CAMPUS_SCHOOL_BACKUP_*`、`CAMPUS_SCHOOL_DB_ADMIN_*`、`CAMPUS_SCHOOL_INITIAL_PASSWORD`、`CAMPUS_SCHOOL_NAME/ADMIN/ADMIN_NAME/HALLS` 写进 Coolify 常驻 API 应用。
+
+在 Linux Docker 主机（例如 Coolify 部署服务器）上，先检出与本发布同提交的仓库并在仓库根目录执行预检；也可继续使用 Compose 一次性任务（需要 `docker compose`，命令与镜像标签已在契约中固定）：
+
+```sh
+python3 -B scripts/container-check.py          # 静态/配置检查（不需要 Docker）
+python3 -B scripts/container-check.py --live   # 有 Docker + OpenSSL 的 Linux 环境：完整镜像与数据库演练
+```
+
+正式学校的首次交付顺序与 Compose 命令见[容器交付契约「首次交付」](../contracts/container-deployment.md#首次交付)，旧校升级见[「旧校升级和回退」](../contracts/container-deployment.md#旧校升级和回退)。
+
+如果使用 Compose 一次性服务，各服务只接收自己那段 `environment:`，可以继续用一份 `/secure/opening.env`。直接 `docker run --env-file` 或 `scripts/school-ops.mjs` 会把文件整份注入容器，因此**必须按任务拆分环境文件**（放在仓库外、仅运维可读；除特别说明外，每个文件都要有 `CAMPUS_ENV=school` 和 `CAMPUS_SCHOOL_CODE`，以及该任务用到的数据库主机、端口、CA 等基础项）：
+
+| 文件示例 | 用途 | 内容要点 |
+| --- | --- | --- |
+| `/secure/init.env` | `init`（API 镜像的 `--initialize-school`） | 常驻 API 变量（数据库主机/端口/用户/密码/CA、OCR、告警、可选模型配置等）加 `CAMPUS_SCHOOL_NAME`、`CAMPUS_SCHOOL_ADMIN`、`CAMPUS_SCHOOL_ADMIN_NAME`、`CAMPUS_SCHOOL_INITIAL_PASSWORD`、可选 `CAMPUS_SCHOOL_HALLS`。不得包含迁移/备份/数据库管理员/`CAMPUS_MYSQL_*` 变量、管理员 TOTP 或常驻 API 禁止的其它一次性变量 |
+| `/secure/grants.env` | `grants prepare\|activate\|audit\|harden` | 数据库连接/CA、`CAMPUS_SCHOOL_DB_USER/PASSWORD`、`CAMPUS_SCHOOL_MIGRATION_USER/PASSWORD`、`CAMPUS_SCHOOL_BACKUP_USER/PASSWORD`、`CAMPUS_SCHOOL_DB_ADMIN_USER/PASSWORD`、可选 `CAMPUS_SCHOOL_DB_ACCOUNT_HOST`（默认 `127.0.0.1`）；不包含建校初始化字段 |
+| `/secure/migrate.env` | `migrate plan\|apply\|check` | 数据库连接/CA、`CAMPUS_SCHOOL_MIGRATION_USER/PASSWORD`；可保留 `DB_USER`/`BACKUP_USER` 名称供账号分离核对，不带备份密钥或管理员密码 |
+| `/secure/backup.env` | `backup` | 数据库连接/CA、`CAMPUS_SCHOOL_BACKUP_USER/PASSWORD`、`CAMPUS_SCHOOL_BACKUP_KEY`（32 字节标准 base64），可选 `CAMPUS_BACKUP_HOUR`、`CAMPUS_BACKUP_RETENTION_DAYS` |
+| `/secure/restore.env` | `restore <备份编号>` | 只需 `CAMPUS_ENV=school`、`CAMPUS_SCHOOL_CODE`、`CAMPUS_SCHOOL_BACKUP_KEY`、可选 `CAMPUS_SCHOOL_RESTORE_ADMIN_PASSWORD`；`restore` 固定 `--network none`，环境文件含任何数据库连接、迁移、备份账号或数据库管理员凭据都会被拒绝 |
+
+`CAMPUS_SCHOOL_HALLS` 只影响初始化且必须写成 env 文件中**单引号包住的一行 JSON 数组**，数组内用双引号，不能有尾逗号，例如 `CAMPUS_SCHOOL_HALLS='["南区食堂","北区食堂"]'`。它只能放在独立 `init.env` 中，不要传入常驻服务或其它任务，也不要拆成多行。
+
+三个一次性任务角色由不同 Dockerfile 构建，`--image` 不能随便互换：
+
+- `grants` / `migrate`：`deploy/Dockerfile.migrate` 构建的 `<project>-migrate:<tag>`（MySQL 8.4 客户端 + Node；默认入口是迁移脚本）。
+- `init`：`deploy/Dockerfile.api` 构建的 `<project>-api:<tag>`（API 镜像入口 `container_api.py`）。
+- `backup` / `restore`：`deploy/Dockerfile.backup` 构建的 `<project>-backup:<tag>`（默认入口是备份/恢复脚本）。
+
+`scripts/school-ops.mjs` 强制显式传入镜像、环境文件、网络（`restore` 固定断网）、校码确认和需要的 CA 挂载，打印不含密钥摘要后调用本机 `docker run`。示例（把引号里的内容换成实际镜像引用、学校专用网络、校码和宿主机 CA 路径）：
+
+```sh
+MIGRATE_IMAGE='registry.example/school-migrate:1.0.0-rc.2'
+API_IMAGE='registry.example/school-api:1.0.0-rc.2'
+BACKUP_IMAGE='registry.example/school-backup:1.0.0-rc.2'
+NET='school-example-net'
+CA='/etc/campus/school-db-ca.pem'
+CODE='schoolcode'
+
+node scripts/school-ops.mjs grants prepare --image "$MIGRATE_IMAGE" --env-file /secure/grants.env --network "$NET" --ca-file "$CA" --confirm "$CODE"
+node scripts/school-ops.mjs migrate plan --image "$MIGRATE_IMAGE" --env-file /secure/migrate.env --network "$NET" --ca-file "$CA" --confirm "$CODE"
+node scripts/school-ops.mjs migrate apply --image "$MIGRATE_IMAGE" --env-file /secure/migrate.env --network "$NET" --ca-file "$CA" --confirm "$CODE"
+node scripts/school-ops.mjs migrate check --image "$MIGRATE_IMAGE" --env-file /secure/migrate.env --network "$NET" --ca-file "$CA" --confirm "$CODE"
+node scripts/school-ops.mjs grants activate --image "$MIGRATE_IMAGE" --env-file /secure/grants.env --network "$NET" --ca-file "$CA" --confirm "$CODE"
+node scripts/school-ops.mjs init --image "$API_IMAGE" --env-file /secure/init.env --network "$NET" --ca-file "$CA" --confirm "$CODE"
+```
+
+旧校升级时在 `migrate plan` 或 `migrate apply` 增加已核实的 `--baseline=<032..039>`；只在环境文件带 `CAMPUS_SCHOOL_DB_CA` 时需 `--ca-file`，正式学校必须带 CA。备份与恢复示例：
+
+```sh
+node scripts/school-ops.mjs backup --image "$BACKUP_IMAGE" --env-file /secure/backup.env --network "$NET" --backup-volume school-example-backups --ca-file "$CA" --confirm "$CODE"
+node scripts/school-ops.mjs restore 20261230T010203Z-0123456789abcdef0123456789abcdef \
+  --image "$BACKUP_IMAGE" --env-file /secure/restore.env \
+  --backup-volume school-example-backups --recovery-volume school-example-restore --confirm "$CODE"
+```
+
+工具只负责安全地启动任务容器并汇报结果；`grants`、`migrate`、`init` 完成后仍要按验收清单验证健康与业务。要点：
+
+1. DBA（或 Coolify 数据库管理员）先创建**空库** `campus_<校码>`（utf8mb4 / utf8mb4_0900_ai_ci）和专用内网网络；准备地址覆盖 API、迁移、备份任务的账号来源限制 `CAMPUS_SCHOOL_DB_ACCOUNT_HOST`。
+2. 按 [配置模板](school.env.example) 准备上述受控临时文件与只读 CA 挂载（Compose 可用一份合并的 `/secure/opening.env`）；不要把文件提交到 Git，也不要贴进聊天或日志。
+3. 同一发布标签依次执行：`grants prepare` → `migrate plan` → `migrate apply` → `migrate check` → `grants activate` → `init`。`migrate` 默认入口是 `/usr/local/bin/node /app/scripts/school-migrate.mjs`；`grants` 由包装器或 Compose 用 `/usr/local/bin/node /app/scripts/school-grants.mjs` 覆盖入口。
+4. 初始化完成后，从 Coolify API 环境变量中移除全部一次性变量（它们本就不应存在），只保留 [`coolify.school.env.example`](coolify.school.env.example) 的常驻变量，重新部署 API/Web 并验收。
+5. 日常迁移必须停写、先确认可恢复备份，再执行 `plan/apply/check`；备份/恢复任务使用 `deploy/Dockerfile.backup` 同一发布标签，详见[自动备份与恢复演练](../contracts/container-deployment.md#自动备份与恢复演练)。
+
+如果无法在部署服务器执行临时容器，或需要 Coolify 自动编排建校/迁移/备份，应改用[Compose 交付路线](../contracts/container-deployment.md)或在 Coolify 中把 jobs 建成独立的一次性资源（使用各自的 job 环境变量，绝不能复用常驻 API 的环境变量）。**不要在 Coolify 已运行的 API 容器里用 `docker exec` 注入一次性凭据执行建校或迁移。**
+
+## 7. 发布检查清单
+
+- [ ] Coolify API 应用的环境变量来自正确模板（demo 与 school 不混用），`CAMPUS_ENV` 与所选数据库匹配。
+- [ ] API 容器的 `container_api.py config` 返回 `DEPLOY_CONFIG_OK`，且部署日志无 `DEPLOY_CONFIG_ERROR`。
+- [ ] API、Web、MySQL 在同一个学校专用网络；API 有 `smartoa-api` 别名；未给 API/MySQL 分配公共域名或公开端口。
+- [ ] API 与 Web 的发布构建参数都设置了同一个非空 `CAMPUS_BUILD_REVISION`；部署后 `node scripts/version-check.mjs --api <地址> --web <地址>` 返回 `ok:true`，两边版本与构建标识一致。
+- [ ] 一次性任务使用对应角色镜像（`migrate`/`api`/`backup`），非 demo 任务用 `--confirm` 确认校码；直接注入容器的 `--env-file` 按任务拆分，`init.env` 不含迁移/备份/管理员凭据，`restore.env` 不含数据库凭据。
+- [ ] 正式学校已挂载 CA 文件；数据库证书覆盖 `CAMPUS_SCHOOL_DB_HOST`；没有设置 `CAMPUS_ALLOW_TEST_DB_TLS=1` 或手工 `CAMPUS_SCHOOL_DB_TLS`。
+- [ ] 建校/迁移任务执行成功后才启动常驻 API；API 与 Web 使用同一发布提交或镜像标签，学校库版本匹配。
+- [ ] 通过 Web 域名验证登录、`/api/v1/status` 和业务页面；确认 HTTPS 证书有效、PWA 可安装、`/api/` 返回 JSON 而非 502。
+- [ ] 如启用 AI 模型：确认部署已设置 `CAMPUS_AI_ENABLED=1` 和所需槽位/场景，且超级管理员已在 Web「AI 模型管理」发布供应商、路由、价格与预算；只改 `.env` 不会绕过 Web 发布策略。
+- [ ] 正式学校关闭 `main` 无审批自动部署；仅用经确认的发布标签，先备份/验真再升级。
+- [ ] API 中不包含任何 job-only 凭据；管理员 TOTP 密钥仅在启用后通过受保护方式注入常驻 API。
+
+## 8. 常见故障
+
+| 现象 | 排查 |
+| --- | --- |
+| API 启动日志 `DEPLOY_CONFIG_ERROR: CAMPUS_ENV: set the deployment mode to demo or school` | 该资源是 Dockerfile 应用，未读取 Compose 的默认值；在 Coolify Environment Variables 填入对应模板，重新部署，并用 `docker exec ... container_api.py config` 复核 |
+| `DEPLOY_CONFIG_ERROR: CAMPUS_SCHOOL_DB_CA` | CA 路径不是容器内绝对路径、未挂载 Host File Mount、文件不可读，或远程数据库主机却没配 CA；检查挂载目标 `/run/secrets/school-db-ca` 与 UID 10001 读取权限 |
+| `DEPLOY_CONFIG_ERROR: SPRING_DATASOURCE_*` 或 `SPRING_PROFILES_ACTIVE` | 删掉旧 Spring 覆盖变量；容器入口会从 `CAMPUS_ENV` 自动设置 profile 和监听地址 |
+| 版本核对提示“缺少构建标识”“构建标识不一致”或 `/version.json` 返回 HTML | 在 API 和 Web 应用的构建参数中设置同一个非空 `CAMPUS_BUILD_REVISION` 并重新构建两个镜像；确认 Web 的 `/version.json` 未被 SPA 回退成 `index.html`，不要靠运行期替换文件绕过 |
+| 版本核对提示“版本不一致”或 API 未返回有效 version | API 与 Web 不是同一次发布：用同一提交和发布标签构建并部署两个镜像，API 日志或 `/api/v1/status` 应返回语义化版本（如 `1.0.0-rc.2`） |
+| 建校后没有食堂或启动时报 `CAMPUS_SCHOOL_HALLS` 格式错误 | `CAMPUS_SCHOOL_HALLS` 只在独立 `init.env` 中写一行单引号 JSON 数组、双引号名称、无尾逗号；不传则初始为零个食堂，随后在学校后台创建 |
+| `school-ops.mjs` 提示 `--image`、网络、校码确认或环境文件被拒绝 | 检查镜像角色、完整不可变 tag/digest、`CAMPUS_ENV=school`、`--confirm` 与 `CAMPUS_SCHOOL_CODE` 一致、对应任务环境文件是否含禁止字段；`restore` 不要传 `--network` |
+| 配置了模型地址和密钥但仍走本地规则 | 检查 `CAMPUS_AI_ENABLED=1`、槽位是否在 `CAMPUS_AI_SCENES` 的允许场景内，以及 Web「AI 模型管理」是否已发布并启用对应的供应商/型号/场景；`CAMPUS_AI_LEGACY_DEFAULT=1` 只用于已有 035 安装的显式兼容 |
+| API 容器反复重启/unhealthy | 先看启动日志是否有数据库 TLS/主机名校验、库未迁移或学校未初始化；`health` 失败也说明 `/api/v1/status` 或内部风控未就绪，不要只加大重启次数 |
+| 页面能打开，`/api/` 返回 502 | API 未运行，或 Web 与 API 不在同一网络、API 未设置 `smartoa-api` 网络别名；检查 Web 容器内能否解析并连接 `smartoa-api:8080` |
+| 安装 PWA 无提示 | 确认访问的是 HTTPS 正式域名（本地 localhost 例外），并检查 `/manifest.webmanifest`、`/sw.js` 和 `/icons/` 返回 200 |
+| 学校换库或调岗后余额为 0、旧流水仍在 | 属[智能体中心与用量](../../contracts/AGENTS.md)的既定计费规则：可用余额按 0 展示，已有流水与原部门保留；不是部署错误 |
+
+## 9. 官方参考与验证边界
+
+Coolify 官方文档（页面名称以所用版本为准）：
+
+- [Docker Compose 资源与环境变量](https://coolify.io/docs/applications/builds/docker-compose)
+- [Destinations / Docker 网络隔离](https://coolify.io/docs/core/networking/destinations/manage)
+- [File mounts（主机文件挂载）](https://coolify.io/docs/core/persistent-storage/storage-mounts/file-mounts)
+- [Coolify 网络与代理](https://coolify.io/docs/core/networking-in-coolify)
+
+本仓库的自动化可以在没有 Docker/Coolify 的机器上验证环境变量模板、构建参数/版本核对脚本、一次性任务包装器、`container_api.py config`、配置拒绝信息和 Java/前端回归；**真实 Coolify 中的域名、代理、构建参数传递、数据库证书主机名、MySQL 版本和容器健康状态仍需在目标服务器按第 7 节验收**。有 Linux Docker 和 OpenSSL 时，先执行 `python3 -B scripts/container-check.py --live` 验证镜像与数据库交付链路。

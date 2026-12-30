@@ -24,6 +24,7 @@ class LocalApi {
     private final RiskPolicies risk;
     private final MaterialCatalog materials;
     private final ApplicationAvailability availability;
+    private final BuildInfo build;
 
     LocalApi(ReceiptPreview preview, MaterialCatalog materials, ApplicationAvailability availability,RiskPolicies risk,
              org.springframework.core.env.Environment env) {
@@ -33,6 +34,7 @@ class LocalApi {
         this.preview = preview;
         this.materials = materials;
         this.availability = availability;
+        this.build = BuildInfo.load(env);
     }
 
     @GetMapping("/status")
@@ -45,6 +47,9 @@ class LocalApi {
         status.put("mode",mode);
         if(demo) status.put("environment","demo"); // Older clients still accept mode=local.
         status.put("rulesReady",materials.ready());
+        // Optional additive fields: older APIs or deployments without a build revision stay valid.
+        status.put("version",build.version());
+        if(build.revision()!=null) status.put("revision",build.revision());
         return ResponseEntity.ok(status);
     }
 

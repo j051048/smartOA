@@ -1,6 +1,7 @@
 // New schools: prepare and activate. Existing installations: audit first, then
 // explicitly harden only standard direct table grants. Never reset credentials.
 import {resolve} from 'node:path'
+import {isIP} from 'node:net'
 import {fileURLToPath} from 'node:url'
 import {expected,options,Refusal,requireThat,run,scripts,session} from './school-migrate.mjs'
 
@@ -12,23 +13,87 @@ const appendOnly=new Set([
   'campus_flow_history','campus_flow_snapshot','campus_finance_handover','campus_voucher_edit','campus_rule_version',
   'campus_material_release','campus_risk_policy','campus_risk_basis','campus_agent_change',
   'campus_repair_event','campus_leave_event','campus_booking_event','campus_food_event',
-  'campus_meal_event','campus_purchase_event','campus_model_policy','campus_quality_charge'
+  'campus_meal_event','campus_purchase_event','campus_model_policy','campus_quality_charge',
+  'campus_pay_reference','campus_pay_receipt','campus_pay_voucher','campus_pay_event'
 ])
 const noDelete=new Set(['campus_ai_advice','campus_ai_feedback','campus_model_call',
-  'campus_quality_sample','campus_quality_run','campus_flow_rule'])
+  'campus_quality_sample','campus_quality_run','campus_flow_rule','campus_pay_batch','campus_pay_item'])
 const rights=table=>appendOnly.has(table)?'INSERT':noDelete.has(table)?'INSERT,UPDATE':'INSERT,UPDATE,DELETE'
 const writeTables=bundle=>[...expected(bundle,bundle.length)].filter(([,type])=>type==='InnoDB').map(([name])=>name)
 const tableScope=(db,name)=>identifier(db)+'.'+identifier(name)
 // Schema wildcards are escaped only for database-level grants.
 const scopeFor=(db,partialRevokes)=>identifier(partialRevokes?db:db.replaceAll('_','\\_'))+'.*'
 
+function ipv4Number(value){
+  const parts=value.split('.')
+  if(parts.length!==4)return null
+  let result=0
+  for(const part of parts){
+    if(!/^(?:0|[1-9][0-9]{0,2})$/.test(part))return null
+    const octet=Number(part)
+    if(octet>255)return null
+    result=((result<<8)|octet)>>>0
+  }
+  return result
+}
+
+function dotted(number){
+  return [24,16,8,0].map(shift=>(number>>>shift)&255).join('.')
+}
+
+// Account source passed to CREATE USER and matched against SHOW GRANTS.
+// MySQL treats CIDR input as an IP/netmask account; normalize it ourselves so
+// malformed masks fail before touching the database and the stored account has
+// one deterministic spelling.
+export function accountHost(value=envAccountHost()){
+  const host=typeof value==='string'?value:''
+  const fail=reason=>{throw new Refusal('CAMPUS_SCHOOL_DB_ACCOUNT_HOST: '+reason)}
+  if(host==='%')return host
+  if(host==='')fail('set %, a hostname, an IPv4 address, or an IPv4 network such as 10.0.1.0/24 or 10.0.1.0/255.255.255.0')
+  if(host.includes('/')){
+    const match=/^(\d{1,3}(?:\.\d{1,3}){3})\/([0-9]{1,2}|(?:\d{1,3}\.){3}\d{1,3})$/.exec(host)
+    if(!match)fail('use an IPv4 CIDR or dotted netmask such as 10.0.1.0/24 or 10.0.1.0/255.255.255.0')
+    const address=ipv4Number(match[1])
+    if(address===null)fail('address must be a valid IPv4 address with no leading zero octets')
+    let mask
+    if(/^[0-9]{1,2}$/.test(match[2])){
+      if(!/^(?:[1-9]|[12][0-9]|3[0-2])$/.test(match[2]))fail('CIDR prefix length must be 1..32')
+      const prefix=Number(match[2])
+      if(prefix===32)return dotted(address)
+      mask=(0xffffffff<<(32-prefix))>>>0
+    }else{
+      mask=ipv4Number(match[2])
+      if(mask===null)fail('netmask must be four decimal octets from 0 to 255 with no leading zeros')
+      if(mask===0)fail('netmask must contain at least one network bit')
+      if(mask===0xffffffff)return dotted(address)
+      const inverse=(~mask)>>>0
+      if((((inverse+1)>>>0)&inverse)!==0)fail('netmask must be contiguous from the most significant bit, for example 255.255.255.0')
+    }
+    if(((address&mask)>>>0)!==address)fail('host bits must be zero; use the network address such as 10.0.1.0/24')
+    return dotted(address)+'/'+dotted(mask)
+  }
+  if(/^[0-9.]+$/.test(host)){
+    const address=ipv4Number(host)
+    if(address===null)fail('IPv4 addresses must have four octets from 0 to 255 with no leading zeros')
+    return dotted(address)
+  }
+  if(isIP(host)===6)return host
+  if(!/^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$/.test(host))fail('invalid hostname, IPv4/IPv6 address, or wildcard; use % only as the complete host')
+  if(host.split('.').some(label=>!label||label.length>63||label.startsWith('-')||label.endsWith('-')))
+    fail('hostname labels must be 1..63 characters, contain only letters, digits and hyphens, and not start or end with a hyphen')
+  return host
+}
+
+function envAccountHost(){
+  return process.env.CAMPUS_SCHOOL_DB_ACCOUNT_HOST??'127.0.0.1'
+}
+
 export function setup(args,env){
   const [action]=args
   requireThat((args.length===1 && ['prepare','activate','audit'].includes(action)) ||
     (action==='harden' && args.length===2 && args[1]==='--confirm=campus_'+env.CAMPUS_SCHOOL_CODE),
     'usage: prepare | activate | audit | harden --confirm=campus_<school code>')
-  const host=env.CAMPUS_SCHOOL_DB_ACCOUNT_HOST??'127.0.0.1'
-  requireThat(host==='%' || /^[a-z0-9][a-z0-9.\-/:]{0,254}$/i.test(host),'invalid account source')
+  const host=accountHost(env.CAMPUS_SCHOOL_DB_ACCOUNT_HOST??'127.0.0.1')
   const users=roles.map(role=>env['CAMPUS_SCHOOL_'+role+'_USER']??'')
   const admin=env.CAMPUS_SCHOOL_DB_ADMIN_USER??'',secret=env.CAMPUS_SCHOOL_DB_ADMIN_PASSWORD??''
   requireThat(/^[a-z][a-z0-9_]{0,31}$/i.test(admin) && secret,'missing administrator credentials')
@@ -147,7 +212,13 @@ async function provision(settings,bundle,query){
     }
     return {checked:2,tablesHardened:plan.length}
   }
-  for(const sql of grants(settings,bundle,partial==='1'))await query(sql)
+  for(const sql of grants(settings,bundle,partial==='1')){
+    try{await query(sql)}
+    catch(error){
+      const reason=error instanceof Refusal?error.message:(error?.code?'client error '+error.code:'unexpected client failure')
+      throw new Refusal('GRANT/REVOKE statement failed: '+reason)
+    }
+  }
   if(action==='activate')requireThat(!(await audit(settings,bundle,partial==='1',query)).length,'activation audit failed')
   return {accounts:3}
 }
@@ -163,7 +234,8 @@ async function main(){
 }
 if(process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)){
   main().catch(error=>{
-    console.error('School grants refused: '+(error instanceof Refusal?error.message:'check client and account configuration'))
+    const reason=error instanceof Refusal?error.message:(error?.code?'MySQL client error '+error.code:'check client and account configuration')
+    console.error('School grants refused: '+reason)
     process.exitCode=1
   })
 }

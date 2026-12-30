@@ -12,7 +12,7 @@
 
 本机开发、独立演示和正式学校分开配置。正式学校使用单校数据库和独立的授权、迁移、建校与备份任务。超级管理员在 Web「组织管理 → 后台维护」查看数据库、风控、OCR 与审核队列。统一模型调用默认关闭，四类辅助建议可直接使用本地规则。
 
-[容器交付与新校启动](contracts/container-deployment.md) · [数据库迁移](contracts/schema-migrations.md) · [备份恢复](contracts/school-operations.md) · [运行监测](contracts/runtime-health.md) · [大模型接口](contracts/ai-gateway.md) · [交付验收](output/容器化交付/验收记录.md)
+[容器交付与新校启动](contracts/container-deployment.md) · [Coolify 部署手册](deploy/coolify.md) · [数据库迁移](contracts/schema-migrations.md) · [备份恢复](contracts/school-operations.md) · [运行监测](contracts/runtime-health.md) · [大模型接口](contracts/ai-gateway.md) · [交付验收](output/容器化交付/验收记录.md)
 
 ## 智能审核增强
 

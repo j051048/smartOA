@@ -48,7 +48,16 @@
     <directory>${campus.build.directory}</directory>
     <finalName>campus-api</finalName>
     <resources>
-      <resource><directory>src/main/resources</directory></resource>
+      <resource>
+        <directory>src/main/resources</directory>
+        <filtering>true</filtering>
+        <includes><include>build-info.properties</include></includes>
+      </resource>
+      <resource>
+        <directory>src/main/resources</directory>
+        <filtering>false</filtering>
+        <excludes><exclude>build-info.properties</exclude></excludes>
+      </resource>
       <resource>
         <directory>../../infra/mysql/init</directory>
         <targetPath>db</targetPath>

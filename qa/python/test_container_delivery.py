@@ -4,10 +4,29 @@ import unittest
 import runpy
 import shutil
 import subprocess
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
 from tempfile import TemporaryDirectory
 from pathlib import Path
 from unittest.mock import patch, MagicMock
 from deploy import container_api as entry
+
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def read_env_template(name):
+    values = {}
+    path = ROOT / "deploy" / name
+    for number, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        key, separator, value = line.partition("=")
+        if separator != "=" or not key or key != key.strip() or key in values:
+            raise AssertionError(f"{name}:{number} is not a unique plain KEY=value line")
+        values[key] = value.strip()
+    return values
 
 
 class ContainerRuntime(unittest.TestCase):
@@ -50,6 +69,7 @@ class ContainerRuntime(unittest.TestCase):
                     self.school | {"CAMPUS_SCHOOL_MIGRATION_PASSWORD": "test"},
                     self.school | {"CAMPUS_SCHOOL_DB_TLS": "DISABLED"},
                     self.school | {"CAMPUS_SCHOOL_DB_TLS": "VERIFY_IDENTITY"},
+                    self.school | {"CAMPUS_AI_LEGACY_DEFAULT": "true"},
                     self.school | {"CAMPUS_SCHOOL_INITIAL_PASSWORD": "test"},
                     self.demo | {"CAMPUS_WECHAT_SECRET": "test"},
                     self.demo | {"JAVA_OPTS": "-jar other.jar"},
@@ -83,3 +103,194 @@ class ContainerRuntime(unittest.TestCase):
             self.assertEqual(entry.serve(task), 0)
         launch.assert_called_once()
         self.assertEqual(launch.call_args.args[0][-1], task[0])
+
+    def test_reports_every_configuration_problem_without_leaking_values_or_mutating_env(self):
+        env = self.demo | {
+            "SPRING_PROFILES_ACTIVE": "school",
+            "SPRING_DATASOURCE_URL": "jdbc:mysql://secret-host/db",
+            "JAVA_OPTS": "-Xmx512m -Dpassword=hidden",
+            "CAMPUS_RISK_PORT": "0",
+            "CAMPUS_RISK_HOST": "http://bad host",
+            "CAMPUS_WECHAT_SECRET": "do-not-print",
+            "CAMPUS_DEMO_DB_PORT": "70000",
+        }
+        before = dict(env)
+        with self.assertRaises(entry.ConfigurationRejected) as raised:
+            entry.configure(env, [])
+        keys = {key for key, _ in raised.exception.issues}
+        self.assertTrue({
+            "SPRING_PROFILES_ACTIVE", "SPRING_DATASOURCE_URL", "JAVA_OPTS",
+            "CAMPUS_RISK_PORT", "CAMPUS_RISK_HOST", "CAMPUS_WECHAT_SECRET",
+            "CAMPUS_DEMO_DB_PORT",
+        }.issubset(keys))
+        message = str(raised.exception)
+        self.assertIn("DEPLOY_CONFIG_ERROR: JAVA_OPTS", message)
+        self.assertNotIn("do-not-print", message)
+        self.assertNotIn("secret-host", message)
+        self.assertEqual(env, before)
+
+    def test_missing_mode_still_checks_profile_and_legacy_overrides(self):
+        env = {"SPRING_PROFILES_ACTIVE": "production", "SPRING_DATASOURCE_URL": "jdbc:mysql://old"}
+        with self.assertRaises(entry.ConfigurationRejected) as raised:
+            entry.configure(env, [])
+        self.assertEqual({key for key, _ in raised.exception.issues},
+                         {"CAMPUS_ENV", "SPRING_PROFILES_ACTIVE", "SPRING_DATASOURCE_URL"})
+        self.assertEqual(env, {"SPRING_PROFILES_ACTIVE": "production",
+                               "SPRING_DATASOURCE_URL": "jdbc:mysql://old"})
+
+    def test_school_initialization_password_is_non_empty_only_for_initialization(self):
+        blank = self.school | {"CAMPUS_SCHOOL_INITIAL_PASSWORD": "   "}
+        with self.assertRaises(entry.ConfigurationRejected) as raised:
+            entry.configure(dict(blank), ["--initialize-school"])
+        self.assertEqual([key for key, _ in raised.exception.issues],
+                         ["CAMPUS_SCHOOL_INITIAL_PASSWORD"])
+        env = dict(blank)
+        entry.configure(env, [])
+        self.assertNotIn("CAMPUS_SCHOOL_INITIAL_PASSWORD", env)
+        env = self.school | {"CAMPUS_SCHOOL_INITIAL_PASSWORD": "synthetic"}
+        entry.configure(env, ["--initialize-school"])
+        self.assertEqual(env["CAMPUS_SCHOOL_INITIAL_PASSWORD"], "synthetic")
+        env = dict(self.demo | {"JAVA_OPTS": "-Xmx1g"})
+        self.assertEqual(entry.configure(env, []), ("127.0.0.1", "8010", ["-Xmx1g"]))
+        self.assertNotIn("JAVA_OPTS", env)
+        legacy = self.school | {"CAMPUS_AI_LEGACY_DEFAULT": "1"}
+        entry.configure(legacy, [])
+        self.assertEqual(legacy["CAMPUS_AI_LEGACY_DEFAULT"], "1")
+
+    def test_config_command_is_diagnostics_only(self):
+        with patch.dict(os.environ, self.demo, clear=True):
+            out, err = StringIO(), StringIO()
+            with redirect_stdout(out), redirect_stderr(err):
+                self.assertEqual(entry.config_command([]), 0)
+            self.assertEqual(out.getvalue().strip(), "DEPLOY_CONFIG_OK: mode=demo task=serve")
+            self.assertEqual(err.getvalue(), "")
+        bad = self.demo | {"SPRING_DATASOURCE_URL": "jdbc:mysql://hidden", "JAVA_OPTS": "-Dsecret=hidden"}
+        with patch.dict(os.environ, bad, clear=True):
+            out, err = StringIO(), StringIO()
+            with redirect_stdout(out), redirect_stderr(err):
+                self.assertEqual(entry.config_command([]), 1)
+            self.assertEqual(out.getvalue(), "")
+            self.assertIn("DEPLOY_CONFIG_ERROR: SPRING_DATASOURCE_URL", err.getvalue())
+            self.assertIn("DEPLOY_CONFIG_ERROR: JAVA_OPTS", err.getvalue())
+            self.assertNotIn("hidden", err.getvalue())
+        with patch.dict(os.environ, self.school | {"CAMPUS_SCHOOL_INITIAL_PASSWORD": "synthetic"}, clear=True):
+            out = StringIO()
+            with redirect_stdout(out):
+                self.assertEqual(entry.config_command(["--initialize-school"]), 0)
+            self.assertEqual(out.getvalue().strip(),
+                             "DEPLOY_CONFIG_OK: mode=school task=initialize-school")
+
+
+class CoolifyDelivery(unittest.TestCase):
+    def test_demo_template_is_minimal_and_accepted_by_the_entrypoint(self):
+        template = read_env_template("coolify.demo.env.example")
+        self.assertEqual(template, {
+            "CAMPUS_ENV": "demo",
+            "CAMPUS_DEMO_DB_HOST": "",
+            "CAMPUS_DEMO_DB_PORT": "3306",
+            "CAMPUS_MYSQL_PASSWORD": "",
+            "CAMPUS_OCR_MAX_CONCURRENCY": "1",
+        })
+        env = template | {"CAMPUS_DEMO_DB_HOST": "demo-db", "CAMPUS_MYSQL_PASSWORD": "synthetic"}
+        entry.configure(env, [])
+        self.assertEqual(env["SPRING_PROFILES_ACTIVE"], "demo")
+        self.assertEqual(env["CAMPUS_OCR_MAX_CONCURRENCY"], "1")
+        self.assertNotIn("CAMPUS_SCHOOL_DB_HOST", env)
+
+    def test_school_template_keeps_job_credentials_and_tls_out_of_the_api(self):
+        template = read_env_template("coolify.school.env.example")
+        self.assertEqual(template, {
+            "CAMPUS_ENV": "school",
+            "CAMPUS_SCHOOL_CODE": "",
+            "CAMPUS_SCHOOL_DB_HOST": "",
+            "CAMPUS_SCHOOL_DB_PORT": "3306",
+            "CAMPUS_SCHOOL_DB_USER": "",
+            "CAMPUS_SCHOOL_DB_PASSWORD": "",
+            "CAMPUS_SCHOOL_DB_CA": "/run/secrets/school-db-ca",
+            "CAMPUS_OCR_MAX_CONCURRENCY": "2",
+            "CAMPUS_ALERT_QUEUE_AGE_SECONDS": "600",
+            "CAMPUS_ALERT_FAILURES": "3",
+            "CAMPUS_AI_ENABLED": "0",
+            "CAMPUS_AI_LEGACY_DEFAULT": "0",
+        })
+        env = template | {
+            "CAMPUS_SCHOOL_CODE": "schooltest",
+            "CAMPUS_SCHOOL_DB_HOST": "private-db",
+            "CAMPUS_SCHOOL_DB_USER": "school_api",
+            "CAMPUS_SCHOOL_DB_PASSWORD": "synthetic",
+        }
+        class ContainerPath:
+            def __init__(self, value):
+                self.value = str(value)
+
+            def is_absolute(self):
+                return self.value.startswith("/")
+
+            def is_file(self):
+                return self.value == "/run/secrets/school-db-ca"
+
+        # The template targets the Linux container image; do not judge its CA path with Windows drive rules.
+        with patch.object(entry, "Path", ContainerPath):
+            entry.configure(env, [])
+        self.assertEqual(env["SPRING_PROFILES_ACTIVE"], "school")
+        self.assertEqual(env["CAMPUS_SCHOOL_DB_TLS"], "VERIFY_IDENTITY")
+        self.assertEqual(env["CAMPUS_OCR_MAX_CONCURRENCY"], "2")
+        self.assertNotIn("CAMPUS_SCHOOL_DB_TLS", template)
+        self.assertNotIn("CAMPUS_ALLOW_TEST_DB_TLS", template)
+        self.assertNotIn("CAMPUS_AI_API_KEY", template)
+        for key in template:
+            self.assertFalse(key.startswith((
+                "CAMPUS_SCHOOL_MIGRATION_", "CAMPUS_SCHOOL_BACKUP_", "CAMPUS_SCHOOL_DB_ADMIN_",
+                "CAMPUS_DEMO_", "CAMPUS_MYSQL_", "CAMPUS_WECHAT_", "CAMPUS_OFFICIAL_",
+            )), key)
+            self.assertNotIn(key, {
+                "CAMPUS_SCHOOL_INITIAL_PASSWORD", "CAMPUS_SCHOOL_NAME", "CAMPUS_SCHOOL_ADMIN",
+                "CAMPUS_SCHOOL_ADMIN_NAME", "CAMPUS_SCHOOL_HALLS", "CAMPUS_ADMIN_TOTP_SECRET",
+            })
+
+    def test_coolify_guide_is_linked_and_covers_the_required_operations(self):
+        guide = (ROOT / "deploy" / "coolify.md").read_text(encoding="utf-8")
+        contract = (ROOT / "contracts" / "container-deployment.md").read_text(encoding="utf-8")
+        for needle in ("coolify.demo.env.example", "coolify.school.env.example", "smartoa-api",
+                       "Host File Mount", "container_api.py config", "CAMPUS_SCHOOL_DB_CA",
+                       "/run/secrets/school-db-ca:ro", "CAMPUS_BUILD_REVISION",
+                       "scripts/version-check.mjs", "scripts/school-ops.mjs", "Dockerfile.migrate",
+                       "Dockerfile.backup", "init.env", "grants.env", "migrate.env", "backup.env",
+                       "restore.env", "contracts/ai-gateway.md", "CAMPUS_AI_LEGACY_DEFAULT"):
+            self.assertIn(needle, guide)
+        self.assertIn("deploy/coolify.md", contract)
+        self.assertIn("deploy/coolify.school.env.example", contract)
+
+    def test_build_metadata_and_one_shot_tools_are_wired_and_documented(self):
+        api = (ROOT / "deploy" / "Dockerfile.api").read_text(encoding="utf-8")
+        web = (ROOT / "deploy" / "Dockerfile.web").read_text(encoding="utf-8")
+        nginx = (ROOT / "deploy" / "nginx.conf").read_text(encoding="utf-8")
+        template = (ROOT / "deploy" / "school.env.example").read_text(encoding="utf-8")
+        contract = (ROOT / "contracts" / "container-deployment.md").read_text(encoding="utf-8")
+        guide = (ROOT / "deploy" / "coolify.md").read_text(encoding="utf-8")
+        readme = (ROOT / "README.md").read_text(encoding="utf-8")
+        self.assertIn("ARG CAMPUS_BUILD_REVISION", api)
+        self.assertIn("CAMPUS_BUILD_REVISION=${CAMPUS_BUILD_REVISION}", api)
+        self.assertIn("ARG CAMPUS_BUILD_REVISION", web)
+        self.assertIn("CAMPUS_BUILD_REVISION", template)
+        self.assertIn("version.json", nginx)
+        self.assertIn("no-cache", nginx)
+        for needle in ("CAMPUS_BUILD_REVISION", "scripts/version-check.mjs", "scripts/school-ops.mjs",
+                       "init.env", "restore.env"):
+            self.assertIn(needle, contract)
+        self.assertIn("deploy/coolify.md", readme)
+        self.assertIn("构建参数", guide)
+
+    def test_ai_gateway_documents_all_slots_and_web_publish_policy(self):
+        doc = (ROOT / "contracts" / "ai-gateway.md").read_text(encoding="utf-8")
+        for slot in ("", "_A", "_B", "_C"):
+            for suffix in ("_BASE_URL", "_API_KEY", "_CHAT_MODEL", "_MODELS"):
+                self.assertIn("CAMPUS_AI" + slot + suffix, doc)
+        for variable in (
+            "CAMPUS_AI_ENABLED", "CAMPUS_AI_SCENES", "CAMPUS_AI_TIMEOUT_SECONDS",
+            "CAMPUS_AI_MAX_CONCURRENCY", "CAMPUS_AI_REQUESTS_PER_MINUTE", "CAMPUS_AI_LEGACY_DEFAULT",
+        ):
+            self.assertIn(variable, doc)
+        for phrase in ("Web 发布策略", "首次发布策略之前", "新安装不会因为",
+                       "CAMPUS_AI_LEGACY_DEFAULT=1", "model-center.md"):
+            self.assertIn(phrase, doc)

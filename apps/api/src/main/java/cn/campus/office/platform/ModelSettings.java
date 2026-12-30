@@ -34,10 +34,13 @@ class ModelSettings {
     private final ObjectMapper mapper;
     private final Set<String> permitted;
     private final Map<String,String> fingerprints=new HashMap<>();
+    private final boolean legacyDefault;
 
     ModelSettings(OfficeStore store,CampusAiGateway gateway,ObjectMapper mapper,Environment environment) {
         this.store=store; this.gateway=gateway; this.mapper=mapper;
         permitted=new HashSet<>(Arrays.asList(environment.getProperty("CAMPUS_AI_SCENES",String.join(",",SCENES)).split(",")));
+        legacyDefault=!environment.matchesProfiles("demo")
+            && "1".equals(environment.getProperty("CAMPUS_AI_LEGACY_DEFAULT","0"));
         for(String code:SLOTS) {
             String prefix="CAMPUS_AI_"+(code.equals("default")?"":code.toUpperCase(Locale.ROOT)+"_");
             fingerprints.put(code,digest(environment.getProperty(prefix+"BASE_URL","")));
@@ -54,16 +57,25 @@ class ModelSettings {
             SELECT version_no,policy_json FROM campus_model_policy WHERE school_id=1 ORDER BY version_no DESC LIMIT 1
             """,(r,n)->new Revision(r.getLong(1),mapper.readValue(r.getString(2),Policy.class)));
         if(!stored.isEmpty()) return stored.getFirst();
-        // Upgrading a 035 installation preserves the original default route and no extra cap.
-        String model=gateway.models("default").stream().findFirst().orElse("");
-        return new Revision(1,new Policy(null,List.of(new Provider("default","默认供应商",model,true,0,0)),
-            SCENES.stream().map(s->new Route(s,"default",true)).toList()));
+        return initial(legacyDefault,gateway.models("default"));
+    }
+    static Revision initial(boolean legacyDefault,List<String> models) {
+        String model=models.stream().filter(m->m!=null && !m.isBlank()).findFirst().orElse("");
+        boolean enabled=legacyDefault;
+        return new Revision(1,new Policy(null,List.of(new Provider("default","默认供应商",model,enabled,0,0)),
+            SCENES.stream().map(s->new Route(s,"default",enabled)).toList()));
+    }
+    // A configured provider alone is not permission to route: both scene and provider must be enabled.
+    static Route routable(Policy policy,String scene) {
+        return policy.routes.stream().filter(r->r.scene.equals(scene) && r.enabled)
+            .filter(r->policy.providers.stream().anyMatch(p->p.slot.equals(r.slot) && p.enabled && !p.model.isBlank()))
+            .findFirst().orElse(null);
     }
     Binding route(String scene) {
         if(!gateway.enabled() || !permitted.contains(scene)) return null;
         var revision=current();
-        var route=revision.policy.routes.stream().filter(r->r.scene.equals(scene)).findFirst().orElse(null);
-        if(route==null || !route.enabled) return null;
+        var route=routable(revision.policy,scene);
+        if(route==null) return null;
         return bind(revision,route.slot);
     }
     Binding bind(Revision revision,String slot) {

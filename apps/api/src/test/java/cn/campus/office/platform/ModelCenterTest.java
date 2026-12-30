@@ -32,4 +32,29 @@ class ModelCenterTest {
             assertThrows(OfficeError.class,()->ModelSettings.requireAdmin(new OfficeStore.Account(1,"a","b",1,"u",List.of(role),true)));
         assertThrows(OfficeError.class,()->ModelSettings.requireAdmin(new OfficeStore.Account(1,"a","b",1,"u",List.of("super_admin"),false)));
     }
+    @Test void newInstallationNeedsAnExplicitPublishedRoute() {
+        var safe=ModelSettings.initial(false,List.of("fixture"));
+        var defaultProvider=safe.policy().providers().getFirst();
+        assertFalse(defaultProvider.enabled());
+        assertEquals("fixture",defaultProvider.model());
+        assertEquals(0,defaultProvider.inputPrice());
+        assertEquals(0,defaultProvider.outputPrice());
+        assertTrue(safe.policy().routes().stream().noneMatch(ModelSettings.Route::enabled));
+        assertNull(ModelSettings.routable(safe.policy(),"guide"));
+        assertNull(ModelSettings.routable(ModelSettings.initial(false,List.of()).policy(),"guide"));
+
+        var published=new ModelSettings.Policy(null,
+            List.of(new ModelSettings.Provider("default","授权线路","fixture",true,120,360)),
+            ModelSettings.SCENES.stream().map(s->new ModelSettings.Route(s,"default",true)).toList());
+        assertNotNull(ModelSettings.routable(published,"guide"));
+        assertTrue(ModelSettings.changes(new LinkedHashMap<>(),published).isEmpty(),
+            "the first explicit publication has no legacy route to protect");
+        assertEquals("0.000204",ModelMeter.yuan(BigDecimal.valueOf(ModelMeter.cost(published.providers().getFirst(),137,11))));
+    }
+    @Test void legacyUpgradeMustOptInToEnabledDefaults() {
+        var legacy=ModelSettings.initial(true,List.of("fixture"));
+        assertTrue(legacy.policy().providers().getFirst().enabled());
+        assertTrue(legacy.policy().routes().stream().allMatch(ModelSettings.Route::enabled));
+        assertNotNull(ModelSettings.routable(legacy.policy(),"guide"));
+    }
 }

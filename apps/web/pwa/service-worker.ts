@@ -60,6 +60,8 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
   // 登录、微信绑定、业务数据与文件导出全部直连后端，既不读缓存也不写缓存。
   if (url.pathname === '/api' || url.pathname.startsWith('/api/')) return;
+  // 构建版本核对必须读取当前线上部署返回的值，不能命中旧 Service Worker 缓存。
+  if (url.pathname === '/version.json') return;
   if (request.headers.has('Authorization') || request.headers.has('Range')) return;
 
   if (request.mode === 'navigate') {

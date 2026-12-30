@@ -12,7 +12,7 @@
 
 API 镜像要求显式指定 demo 或 school，自动选择相应 Spring profile。旧演示服务器在部署新镜像前要先准备 `CAMPUS_ENV=demo`、`CAMPUS_DEMO_DB_HOST`、`CAMPUS_DEMO_DB_PORT` 和 `CAMPUS_MYSQL_PASSWORD`，删除原来的 `SPRING_DATASOURCE_*` 等覆盖配置，确认 MySQL 能用 TLS。若用 Compose 还要提供 `CAMPUS_DEMO_NETWORK`。不要将演示库改名作为学校库。演示持久卷含本机体验账号和缓存，限制访问，新版本模型变更时核对摘要。
 
-Coolify 可维持 Web、API、MySQL 独立资源。两个应用以仓库根目录构建 `deploy/Dockerfile.web` 和 `deploy/Dockerfile.api`，API 在专用内网注册 `smartoa-api` 别名。仅发布 Web，通过反向代理终止 HTTPS，限制请求来源，避免向公网发布 8080、8010、3306。Compose 示例仅映射宿主机 127.0.0.1 的 Web 端口。使用容器代理时让代理加入相应前端网络。不要跨学校共用带相同 API 别名的网络。
+Coolify 可维持 Web、API、MySQL 独立资源。两个应用以仓库根目录构建 `deploy/Dockerfile.web` 和 `deploy/Dockerfile.api`，API 在专用内网注册 `smartoa-api` 别名。仅发布 Web，通过反向代理终止 HTTPS，限制请求来源，避免向公网发布 8080、8010、3306。Compose 示例仅映射宿主机 127.0.0.1 的 Web 端口。使用容器代理时让代理加入相应前端网络。不要跨学校共用带相同 API 别名的网络。独立 Dockerfile API 不读取 Compose 的环境默认值或必填提示，须按 [Coolify 部署手册](../deploy/coolify.md) 和 [环境变量模板](../deploy/coolify.school.env.example)填写变量、挂载数据库 CA，并用一次性任务完成建校、迁移与备份；演示环境另见 [演示模板](../deploy/coolify.demo.env.example)。
 
 ## 先做交付检查
 
@@ -32,12 +32,18 @@ python3 -B scripts/container-check.py --live
 
 容器 Web 仅在入口传入 `X-Forwarded-Proto: https` 时发送 HSTS。只允许受信任的 HTTPS 入口访问 Web，入口应覆盖客户端传来的协议头。验收首页、静态文件、API 和错误响应的 CSP、禁止嵌套、缓存和来源策略。学校如启用动态验证码，按[账号安全](account-security.md)向 API 单独提供动态码密钥。备份和恢复不携带该密钥，接管启动时单独提供。
 
+## 构建标识与发布核对
+
+- `deploy/Dockerfile.api` 和 `deploy/Dockerfile.web` 在构建阶段接受 `CAMPUS_BUILD_REVISION`（完整提交 SHA 或不可变发布标签）。API 镜像把版本与构建标识写入 `BuildInfo`，由 `/api/v1/status` 返回 `version` 和 `revision`；Web 镜像生成 `/version.json`，由 Nginx 以 `no-cache` 返回，Service Worker 按网络优先且不拦截该文件。它不是运行期环境变量，不要在启动后修改容器文件。
+- 构建参数只能为空，或由 1 到 128 个字母、数字、`.`、`_`、`-` 组成且以字母或数字开头的提交/标签；格式错误会使镜像构建失败。空值仅允许本地开发构建，正式发布核对要求非空。Compose 从 [配置模板](../deploy/school.env.example) 的 `CAMPUS_BUILD_REVISION` 传入 `api` 和 `web` 构建；Coolify 的 Dockerfile 应用需在 API、Web 两个应用的构建参数中分别设置同一个值，并在同一次发布重新构建两者。
+- API 与 Web 部署完成后，在可访问正式站点的运维机（Node.js 22+）执行 `node scripts/version-check.mjs --api https://office.school.example --web https://office.school.example`。脚本分别读取 `<API>/api/v1/status` 和 `<Web>/version.json`，要求响应为 JSON、两边语义化版本一致、`revision` 非空且完全相等；接受 HTTPS 站点地址，仅本机 `localhost`/`127.0.0.1`/`[::1]` 可用 HTTP。失败（例如缺少构建标识、版本不一致或 `/version.json` 被回退为 HTML）必须以同一提交和 `CAMPUS_BUILD_REVISION` 重建两个镜像，不得靠运行期替换文件绕过。
+
 ## 首次交付
 
 1. DBA 创建空库 `campus_<校码>`，字符集 utf8mb4，排序规则 utf8mb4_0900_ai_ci。为学校准备独立的数据库网络、可在容器中解析的主机名。确认目标为空和来源网段正确。数据库账号授权工具仅适用于新校，已有学校参考下一节。
-2. 参考 [配置模板](../deploy/school.env.example)，复制到仓库外仅运维账号可读的位置，填好唯一发布标签与运行时配置。示例将建校阶段的受限文件记为 `/secure/opening.env`。涉及口令的值用单引号包裹以避免 Compose 插值。三组账号独立，使用不同的随机强密码。`CAMPUS_SCHOOL_DB_ACCOUNT_HOST` 对应数据库看到的客户端来源，须覆盖授权、迁移、API 与备份任务。备份密钥用每校独立随机 32 字节的标准 Base64，单独托管历史版本。
+2. 参考 [配置模板](../deploy/school.env.example)，复制到仓库外仅运维账号可读的位置，填好唯一发布标签、同一次发布的 `CAMPUS_BUILD_REVISION`（API 与 Web 使用同一个完整提交 SHA 或不可变标签）与运行时配置。示例将建校阶段的受限文件记为 `/secure/opening.env`。涉及口令的值用单引号包裹以避免 Compose 插值。三组账号独立，使用不同的随机强密码。`CAMPUS_SCHOOL_DB_ACCOUNT_HOST` 对应数据库看到的客户端来源，须覆盖授权、迁移、API 与备份任务。备份密钥用每校独立随机 32 字节的标准 Base64，单独托管历史版本。
 3. 跨主机正式连接配好 `CAMPUS_DB_CA_FILE`，指向仓库外公共 CA 文件，证书须覆盖数据库域名。命令中保留 `compose.ca.yml`，此时所有客户端强制 VERIFY_IDENTITY。API 启动时复制 JVM 信任库并临时加入该 CA。只有隔离合成测试可显式设置 `CAMPUS_ALLOW_TEST_DB_TLS=1` 并省略第二个 `-f`，此时 REQUIRED 只加密。正式配置应始终保留 CA 文件和主机名校验。涉及凭据时用 `config -q`，避免把渲染后的配置贴进日志。
-4. 在受控终端执行以下步骤。示例变量 SCHOOL_PROJECT 表示同一所学校的固定 Compose 项目名。确认部署终端无同名环境变量覆盖文件配置。各任务只接收各自需要的凭据。
+4. 在受控终端执行以下步骤。示例变量 SCHOOL_PROJECT 表示同一所学校的固定 Compose 项目名。确认部署终端无同名环境变量覆盖文件配置（若在终端导出 `CAMPUS_BUILD_REVISION`，必须与环境文件中的发布提交一致）。下面的 `build` 会把 `CAMPUS_BUILD_REVISION` 传入 API 与 Web 镜像。各任务只接收各自需要的凭据。
 
 ```sh
 set -eu
@@ -66,12 +72,14 @@ campus_compose --profile ops ps
 campus_compose exec -T backup node /app/scripts/school-backup.mjs health
 ```
 
+需要在 Compose 之外直接启动一次性容器时，使用 `scripts/school-ops.mjs`（`node scripts/school-ops.mjs --help` 查看用法）。它会要求显式指定对应角色镜像（`grants`/`migrate` 用 migrate 镜像、`init` 用 API 镜像、`backup`/`restore` 用 backup 镜像）、任务环境文件、网络与校码确认，并在需要时挂载 CA；`restore` 固定 `--network none`。直接 `docker run --env-file` 会把整个文件注入容器，因此必须按任务拆分环境文件（尤其是 `init.env` 不得混入迁移/备份/管理员凭据，`restore.env` 不得包含数据库连接或凭据），完整规则与示例见 [Coolify 部署手册第 6 节](../deploy/coolify.md#6-首次建校迁移与备份任务)。
+
 ## 旧校升级和回退
 
 - 禁止给正式学校启用无审批的 main 分支自动部署。先校验镜像标签、版本与迁移文件，在副本上演练。未接管的单机学校仍可沿用原启动方式。正式容器要求完整历史。不要在旧库上执行 prepare、activate 或 initialize。
 - 维护窗口停写，核实最后一份备份和恢复结果。停止自动备份后再迁移。专用迁移账户执行 plan，确认目标和变更后 apply、check。未登记的 032、033、034、035、036、037 需从历史发布记录确认原版本，显式提供 `--baseline=032` 等参数。新表同步补充业务账号表级权限。参见[迁移和中断处置](schema-migrations.md)。
 - 启动与库版本匹配的构建并核对登录、待办、原件、预算、归档及监测。无结构变化可回到同一库版本的旧镜像。若表结构已变更，在隔离实例恢复对应备份、核对增量业务并经校方确认再切换。禁止回写原库、删除历史或用旧 API 强行启动。
-- Web 和 API 在部署平台独立确认构建与健康状态，核对同一次发布的两个版本。公有仓库禁止放入配置、密钥、备份、真实附件和学校名册。合并上游前做好本地改动副本，核对历史、差异和部署触发器。本轮只在本地快进到 `e9b518a`，未推送。
+- Web 和 API 在部署平台独立确认构建与健康状态，并运行 `node scripts/version-check.mjs` 核对同一次发布的版本与构建标识（两边 `revision` 非空且相等，见[构建标识与发布核对](#构建标识与发布核对)）。公有仓库禁止放入配置、密钥、备份、真实附件和学校名册。合并上游前做好本地改动副本，核对历史、差异和部署触发器。
 
 ## 自动备份与恢复演练
 

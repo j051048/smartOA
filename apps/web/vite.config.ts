@@ -1,6 +1,8 @@
-import { defineConfig } from 'vite'
+import { defineConfig, loadEnv } from 'vite'
 import type { Plugin } from 'vite'
 import vue from '@vitejs/plugin-vue'
+import packageInfo from './package.json'
+import { buildInfo } from './pwa/build-info'
 import { createServiceWorker, PWA_PUBLIC_ASSETS, PWA_STATIC_REVISION } from './pwa/service-worker'
 
 const backend = {
@@ -23,11 +25,12 @@ function fnv1a(hash: number, value: string): number {
   return hash >>> 0
 }
 
-function pwaServiceWorker(): Plugin {
+function pwaServiceWorker(revision: string | undefined): Plugin {
   return {
     name: 'campus-pwa-service-worker',
     apply: 'build',
     generateBundle(_options, bundle) {
+      const info = buildInfo(packageInfo.version, revision)
       const files = Object.values(bundle)
         .filter((item) => !item.fileName.endsWith('.map') && item.fileName !== 'sw.js')
         .map((item) => ({
@@ -36,6 +39,7 @@ function pwaServiceWorker(): Plugin {
         }))
         .sort((left, right) => left.name.localeCompare(right.name))
       let hash = fnv1a(2166136261, PWA_STATIC_REVISION)
+      hash = fnv1a(hash, JSON.stringify(info))
       for (const file of files) {
         hash = fnv1a(hash, file.name)
         hash = fnv1a(hash, file.content)
@@ -52,12 +56,19 @@ function pwaServiceWorker(): Plugin {
         fileName: 'sw.js',
         source: createServiceWorker({ version, precache }),
       })
+      this.emitFile({
+        type: 'asset',
+        fileName: 'version.json',
+        source: `${JSON.stringify(info)}\n`,
+      })
     },
   }
 }
 
-export default defineConfig({
-  plugins: [vue(), pwaServiceWorker()],
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, '.', 'CAMPUS_')
+  return {
+  plugins: [vue(), pwaServiceWorker(env.CAMPUS_BUILD_REVISION)],
   // Keep the entry and lazy chunks on the same drive when the desktop is a Windows junction.
   resolve: { preserveSymlinks: true },
   optimizeDeps: { include: ['qrcode-generator'] },
@@ -67,4 +78,5 @@ export default defineConfig({
     watch: { ignored: ['**/*.tmpdir', '**/*.tmpdir/**', '**/*.tmp'] },
   },
   preview: { host: '127.0.0.1', port: 5173, strictPort: true, proxy },
+  }
 })

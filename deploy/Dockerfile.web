@@ -8,6 +8,9 @@ RUN --mount=type=cache,target=/root/.npm cd apps/web && npm ci --ignore-scripts
 COPY apps/shared ./apps/shared
 COPY apps/miniapp/src ./apps/miniapp/src
 COPY apps/web ./apps/web
+ARG CAMPUS_BUILD_REVISION
+RUN if [ "${#CAMPUS_BUILD_REVISION}" -gt 128 ]; then echo "CAMPUS_BUILD_REVISION must be empty or a commit SHA/immutable release tag (max 128 characters)" >&2; exit 1; fi; \
+    case "$CAMPUS_BUILD_REVISION" in "" ) ;; -*|.*|_*|*[!A-Za-z0-9._-]* ) echo "CAMPUS_BUILD_REVISION must be empty or a commit SHA/immutable release tag" >&2; exit 1 ;; esac
 RUN cd apps/web && npm run build
 
 FROM nginx:1.27-alpine

@@ -22,16 +22,36 @@
 3. 按学校发布流程应用环境变量。可从 `guide` 单场景开始，核对状态、用量和审批阻断，再分场景放开。独立演示模式禁用模型。智能体中心相应开关关闭后，关联场景也保留本地规则。引导和补正关联材料助手，合同关联合同初筛，票据同时检查申报和识别类型的开关。没有可识别票据时只提供本地提示。
 4. 停用时设置 `CAMPUS_AI_ENABLED=0` 并依发布流程替换 API 进程。已打开的页面重新核对后显示本地结果。切换供应商或学校环境前先停止接单、确认在途任务结束。停用模型无需回退数据库或改审批流程。
 
+### 变量与连接槽位
+
+`CAMPUS_AI_BASE_URL` 等地址必须是受信任的 HTTPS 网关根路径，通常以 `/v1` 结尾；程序追加 `/chat/completions`，不接受账号、查询串、片段或重定向。密钥只能通过服务端受保护的环境注入，禁止进入 Web、小程序、提交记录、工单或构建产物。四个槽位的地址与密钥规则相同，每个连接最多 32 个模型，默认型号自动列入允许清单。
+
+| 槽位 | 地址 | 仅服务端密钥 | 默认型号（网关已授权且支持 JSON 对象输出） | 可选型号，英文逗号分隔 |
+| --- | --- | --- | --- | --- |
+| 默认 `default` | `CAMPUS_AI_BASE_URL` | `CAMPUS_AI_API_KEY` | `CAMPUS_AI_CHAT_MODEL` | `CAMPUS_AI_MODELS` |
+| A | `CAMPUS_AI_A_BASE_URL` | `CAMPUS_AI_A_API_KEY` | `CAMPUS_AI_A_CHAT_MODEL` | `CAMPUS_AI_A_MODELS` |
+| B | `CAMPUS_AI_B_BASE_URL` | `CAMPUS_AI_B_API_KEY` | `CAMPUS_AI_B_CHAT_MODEL` | `CAMPUS_AI_B_MODELS` |
+| C | `CAMPUS_AI_C_BASE_URL` | `CAMPUS_AI_C_API_KEY` | `CAMPUS_AI_C_CHAT_MODEL` | `CAMPUS_AI_C_MODELS` |
+
+共享开关与调用限制（对四个槽位共同生效）：
+
 | 变量 | 默认或要求 |
 | --- | --- |
-| `CAMPUS_AI_ENABLED` | 默认 0，仅 1 启用 |
-| `CAMPUS_AI_BASE_URL` | 受信任的 HTTPS 网关根路径，通常以 `/v1` 结尾。程序追加 `/chat/completions`。不接受账号、查询串、片段或重定向 |
-| `CAMPUS_AI_CHAT_MODEL` | 该网关已授权且支持 JSON 对象输出的模型标识 |
-| `CAMPUS_AI_API_KEY` | 仅服务端使用的 Bearer 凭据 |
-| `CAMPUS_AI_SCENES` | 默认 `guide,contract,voucher,supplement`，英文逗号分隔，不加空格 |
+| `CAMPUS_AI_ENABLED` | 部署总开关，默认 `0`，仅 `1` 允许模型调用；为 `0` 时即使 Web 已启用也全部使用本地规则 |
+| `CAMPUS_AI_SCENES` | 部署允许的业务场景，默认 `guide,contract,voucher,supplement`，英文逗号分隔、不加空格；Web 场景开关无法扩大此范围 |
 | `CAMPUS_AI_TIMEOUT_SECONDS` | 默认 60，范围 1 到 120 秒 |
-| `CAMPUS_AI_MAX_CONCURRENCY` | 默认每进程 2，范围 1 到 8 |
-| `CAMPUS_AI_REQUESTS_PER_MINUTE` | 每个连接默认每进程 30，范围 1 到 600，重试计入 |
+| `CAMPUS_AI_MAX_CONCURRENCY` | 四个连接共享的每进程并发上限，默认 2，范围 1 到 8 |
+| `CAMPUS_AI_REQUESTS_PER_MINUTE` | 每个连接分别限流的每进程每分钟请求上限，默认 30，范围 1 到 600，重试计入；各连接分别熔断 |
+| `CAMPUS_AI_LEGACY_DEFAULT` | 默认 `0`；仅显式设为 `1` 时，为已有 035 安装保留旧版“未发布策略即启用默认连接、无限额、零单价”的兼容行为，且同时需补录真实协议单价；演示模式忽略此开关 |
+
+### 环境变量与 Web 发布策略
+
+`.env`（或正式环境注入的运行环境变量）和 Web「AI 模型管理」解决的是两件事：
+
+- **部署环境变量是许可与连接配置**：决定这一部署是否允许外部模型、可连接哪些槽位及上游地址/密钥、允许选择的型号与业务场景，以及进程级超时、并发和限流。修改这些变量必须按正式发布流程更新或重启 API 进程；四个连接不共享密钥、限流或故障转移，调用失败不会自动转给其它服务。
+- **Web 发布策略是实际路由配置**：超级管理员在 Web「组织管理 → AI 模型管理」中选择已配置的连接槽位和型号、设置输入/输出单价与学校月预算、启用供应商与业务场景，并明确**发布**。只有已发布的启用策略才会路由到供应商；策略保存/发布直接生效并保留版本和操作原因。Web 场景开关只能缩小不能超出 `CAMPUS_AI_SCENES`。
+
+**新安装不会因为 `.env` 已配置 URL、密钥并设置 `CAMPUS_AI_ENABLED=1` 就启用默认供应商或任何场景**：在管理员首次发布策略之前，默认供应商与全部场景保持关闭，继续使用本地规则。已有 035 安装只有在部署中显式设置 `CAMPUS_AI_LEGACY_DEFAULT=1` 时才临时兼容旧隐式默认；管理员首次在 Web 保存策略后，系统始终使用已发布策略，后续行为不再依赖该兼容开关，不要按数据库版本自动推断开启。无论兼容开关如何，演示模式都关闭全部模型调用。完整管理与预算口径见 [AI 模型配置与运营管理](model-center.md)。
 
 ## 两层接口
 

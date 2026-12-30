@@ -960,7 +960,9 @@
                     "service": {"type":"string","enum":["campus-office"]},
                     "mode": {"type":"string","enum":["local","school"]},
                     "environment": {"const":"demo","description":"独立演示环境返回 demo，保持旧客户端 mode=local 兼容。"},
-                    "rulesReady": {"type":"boolean","description":"正式材料制度全部金额档核定后为 true。"}
+                    "rulesReady": {"type":"boolean","description":"正式材料制度全部金额档核定后为 true。"},
+                    "version": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?:-rc\\.[0-9]+)?$", "description": "构建时写入的应用版本。"},
+                    "revision": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$", "description": "部署方提供的构建标识；未提供时为空字符串。"}
                   }
                 }
               }
