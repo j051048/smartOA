@@ -15,7 +15,8 @@ export async function fixtures(date,paid,split=false){
     const page=await browser.newPage()
     await page.route('**/*',r=>r.abort())
     const invoiceNo='2791000'+Date.now(),tag=invoiceNo.slice(-10)
-    const school='星河实验学校',seller='星河设备有限公司',item='保温展示台'
+    const stock=split==='stock'
+    const school='星河实验学校',seller='星河设备有限公司',item=stock?'隔热保温垫':'保温展示台'
     const unit=(paid/200).toFixed(2),total=(paid/100).toFixed(2)
     const files={},receipts=[]
     const pdf=async (name,title,lines)=>{
@@ -29,14 +30,34 @@ export async function fixtures(date,paid,split=false){
       '甲方在验收合格后30日内支付全部合同款。','质保期为24个月。争议由甲方所在地人民法院管辖。'])
     for(const i of [0,1]){
       const batchNo='PC-'+tag+'-'+(i+1)
-      const items=item+' · 不锈钢 1 台 × '+unit+' 元'
+      const items=stock?item+' · 10 米 × 100 元':item+' · 不锈钢 1 台 × '+unit+' 元'
       receipts.push({batchNo,items,amountCents:paid/2,date})
       await pdf('receipt-'+i+'.pdf','物资签收单',[
         '单据编号：'+batchNo,'签收日期：'+date,'收货单位：'+school,'供货单位：'+seller,
-        '品名　　　 数量　　 单价　　　 金额',item+'　　 1　　　 '+unit+'　　 '+unit,
+        '品名　　　 数量　　 单价　　　 金额',item+(stock?'　　 10　　　 100.00':'　　 1　　　 '+unit)+'　　 '+unit,
         '合计金额：'+unit+'元','签收人：测试经办人'])
     }
     files['revised.pdf']=files['receipt-0.pdf']
+    if(stock){
+      const bills={}
+      for(const [name,amount] of Object.entries({first:1000,credit:-250,second:1250,exchange:-1250,replacement:1250,
+        positive:100,full:1000,reversed:-1000})){
+        const number='27911'+String(Object.keys(bills).length).padStart(2,'0')+invoiceNo.slice(7)
+        bills[name]={invoiceNo:number,amountCents:Math.abs(amount)*100}
+        const gross=amount.toFixed(2)
+        await pdf(name+'.pdf',amount<0?'电子发票（红字）':'电子发票（普通发票）',[
+          '发票号码：'+number,'开票日期：'+date,'购买方：'+school,'销售方：'+seller,
+          '项目名称　 数量　 单价　　 金额　　 税率　 税额',item+'　  '+amount/100+'　　 100.00　 '+gross+'　 0%　　0.00',
+          '合计 ￥'+gross+' ￥0.00','价税合计（小写）￥'+gross])
+      }
+      const references={}
+      for(const amount of [75000,125000]){
+        references[amount]='TEST-'+tag+'-'+amount
+        await pdf('bank-'+amount+'.pdf','合成银行回单',['付款单位：'+school,'收款单位：'+seller,
+          '银行流水：'+references[amount],'付款日：'+date,'人民币：'+(amount/100).toFixed(2)+' 元'])
+      }
+      return {receipts,files,bills,references}
+    }
     await pdf('invoice.pdf','电子发票（普通发票）',[
       '发票号码：'+invoiceNo,'开票日期：'+date,'购买方：'+school,'销售方：'+seller,
       '项目名称　 数量　 单价　　 金额　　 税率　 税额',item+'　  2　　 '+unit+'　 '+total+'　 0%　　0.00',
@@ -54,8 +75,8 @@ export async function fixtures(date,paid,split=false){
   }finally{await browser.close()}
 }
 
-export async function verifyUi({origin,call,people,sessions,budget,balance,check,ready,review,approve,ledger,approach,sample,board}){
-  const source=await fixtures(board.today,200000)
+export async function verifyUi({origin,call,people,sessions,budget,balance,check,ready,review,approve,ledger,approach,sample,board},stock){
+  const source=stock?.source??await fixtures(board.today,200000)
   const apply=approach('第一食堂保温展示台采购')
   const base=await balance()
   assert.equal(origin,'http://127.0.0.1:18080/api/v1/')
@@ -103,7 +124,11 @@ export async function verifyUi({origin,call,people,sessions,budget,balance,check
       await p.tap('#app-purchases')
       await p.waitForSelector('#purchase-new')
     }else{
-      await p.click('#nav-'+page)
+      // The streamlined teacher workspace exposes purchasing through All Apps only.
+      if(user==='teacher'&&page==='purchases'){
+        await p.click('#desk-apps')
+        await p.click('#app-purchases')
+      }else await p.click('#nav-'+page)
       if(page==='purchases')await p.waitForSelector('#purchase-search')
     }
     return p
@@ -144,11 +169,12 @@ export async function verifyUi({origin,call,people,sessions,budget,balance,check
     }
     if(options.bill){
       for(const id of options.bill)await p.locator('#purchase-check-'+id).check()
-      await p.fill('#purchase-invoice-no',source.invoiceNo)
+      await p.fill('#purchase-invoice-no',options.invoiceNo??source.invoiceNo)
     }
+    if(options.form)await options.form(p)
     if(options.name)await p.setInputFiles('#purchase-file',{name:options.name,mimeType:'application/pdf',buffer:source.files[options.name]})
     await p.fill('#purchase-note',note)
-    if(options.shot)await photo(p,'web-'+options.shot,options.bill?'#purchase-invoice-no':'#purchase-note')
+    if(options.shot)await photo(p,'web-'+options.shot,options.focus??(options.bill?'#purchase-invoice-no':'#purchase-note'))
     const updated=await post(p,'purchases/'+r.id+'/actions',()=>p.click('#purchase-save'))
     assert.ok(updated.version>r.version)
     await p.close()
@@ -188,6 +214,11 @@ export async function verifyUi({origin,call,people,sessions,budget,balance,check
     return next
   }
   try{
+    if(stock){
+      await stock.run({open,photo,step,detail})
+      assert.deepEqual(errors,[])
+      return
+    }
     stage='H5 application'
     const m=await open('teacher','purchases',true)
     await m.tap('#purchase-new')

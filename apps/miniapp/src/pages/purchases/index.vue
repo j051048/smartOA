@@ -52,6 +52,9 @@ onPullDownRefresh(() => { void refresh().finally(() => uni.stopPullDownRefresh()
           <navigator v-if="board.canApply" id="purchase-new" class="launch" url="/pages/purchase-create/index">＋ 采购申请</navigator>
         </view>
         <view class="hint">按采购单查看预算、验收批次和核销进度</view>
+        <navigator id="purchase-stock" class="between stock" url="/pages/stock/index">
+          <text class="link">物资库存</text><text class="hint">领用 · 盘点 · 查流水 ›</text>
+        </navigator>
         <view class="modes">
           <button v-for="t in tabs" :key="t.key" :id="'purchase-filter-' + t.key" :class="{active:mode === t.key}" @tap="mode=t.key">
             {{ t.name }} <text>{{ t.n }}</text>
@@ -90,4 +93,6 @@ onPullDownRefresh(() => { void refresh().finally(() => uni.stopPullDownRefresh()
 @import '../../components/request-list.css';
 .header image { width: 78rpx; height: 78rpx; }
 .header .hint { margin-top: 10rpx; }
+.stock { margin-top: 20rpx; background: #ffffffca; padding: 14rpx 20rpx; border-radius: 16rpx; }
+.header .stock .hint { margin-top: 0; }
 </style>

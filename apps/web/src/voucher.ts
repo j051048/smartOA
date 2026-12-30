@@ -3,11 +3,13 @@ import { validEvidence, type Evidence, type levels } from './contract-review.ts'
 import { lineWarning, type DocumentReview, type Issue, type Result, type Source } from './finance-review.ts'
 import { basisLabel, formatAmount } from './reimbursement.ts'
 import { isDigitalInvoice } from '../../shared/scan-fill.ts'
+import { lineChanges, type Editable } from '../../shared/voucher-lines.ts'
 
 export const fields = {
   number: '单据编号', invoiceCode: '发票代码', date: '日期', buyer: '购买方', seller: '销售方',
   totalCents: '合计金额', netCents: '未税金额', taxCents: '税额',
   name: '品名', quantity: '数量', unitPrice: '单价', amountCents: '行金额', taxRate: '税率',
+  addLine: '新增明细', deleteLine: '删除明细',
 }
 export type Field = keyof typeof fields
 export type Change = { field: Field; lineIndex: number | null; value: string | null }
@@ -47,7 +49,7 @@ export function priceLocation(issue: Issue, result: Pick<Result, 'documents' | '
   const doc = result.documents.find(d => d.id === issue.attachmentId && d.state === 'ready')
   const index = Number(/^第 (\d+) 项「/.exec(issue.message)?.[1]) - 1
   const line = doc?.lines[index]
-  if (line?.box && issue.page === line.page && lineWarning(line, result)
+  if (line?.box?.length === 4 && issue.page === line.page && lineWarning(line, result)
     && issue.message.startsWith('第 ' + (index + 1) + ' 项「' + line.name + '」' + basisLabel(result.thresholdBasis) + ' '))
     return { id: issue.attachmentId, key: 'line-' + index }
 }
@@ -55,8 +57,22 @@ export function priceLocation(issue: Issue, result: Pick<Result, 'documents' | '
 export function layout(doc: DocumentReview, result: Pick<Result, 'history' | 'thresholdCents' | 'thresholdBasis' | 'claimAmountCents' | 'invoiceTotalCents' | 'receiptTotalCents'>) {
   const invoice = doc.kind === 'invoice'
   const original = new Map<string, string | null>()
+  // 修正记录从新到旧排列。回溯被删的行，避免后续项目误显示前一行的初始识别值。
+  let indices = doc.lines.map((_, i) => i)
   for (const edit of result.history ?? []) if (edit.attachmentId === doc.id) {
-    for (const change of edit.changes) original.set(keyOf(change.field, change.lineIndex), change.before)
+    const before = [...indices]
+    const deleted = edit.changes.filter(c => c.field === 'deleteLine' && c.lineIndex !== null)
+      .map(c => c.lineIndex!).sort((a,b) => a - b)
+    for (const index of deleted) before.splice(index, 0, -1)
+    const added = edit.changes.filter(c => c.field === 'addLine').length
+    indices = before.slice(0, before.length - added)
+    for (const change of edit.changes) {
+      if (change.lineIndex == null) original.set(change.field, change.before)
+      else {
+        const index = indices[change.lineIndex]
+        if (index >= 0 && doc.lines[index].page > 0) original.set(keyOf(change.field, index), change.before)
+      }
+    }
   }
   function spec(field: Field, index: number | null, raw: string | number | null | undefined): Spec {
     const key = keyOf(field, index)
@@ -119,19 +135,21 @@ function parse(item: Spec, raw: string, invoice: boolean) {
   return value
 }
 
-export function editBody(result: Result, doc: DocumentReview, items: Spec[], draft: Record<string, string>, reason: string): Body {
+export function editBody(result: Result, doc: DocumentReview, items: Spec[], draft: Record<string, string>, reason: string,
+  lines?: Editable[]): Body {
   if (result.canEdit !== true || !result.documents.includes(doc) || doc.state !== 'ready' ||
     !['invoice', 'receipt'].includes(doc.kind) || !Number.isSafeInteger(result.editVersion)
     || !result.sourceToken) throw new ApiError('当前版本不可修正，请重新读取。')
-  const changes = changedFields(doc, items, draft)
+  const changes = changedFields(doc, items, draft, lines)
   if (!changes.length) throw new ApiError('请修改至少一个字段后再重新核算。')
   if ([...reason.trim()].length > 500) throw new ApiError('修正依据不能超过 500 字。')
   return { baseVersion: result.editVersion, sourceToken: result.sourceToken, attachmentId: doc.id, reason: reason.trim(), changes }
 }
 
-export function changedFields(doc: DocumentReview, items: Spec[], draft: Record<string, string>): Change[] {
+export function changedFields(doc: DocumentReview, items: Spec[], draft: Record<string, string>, lines?: Editable[]): Change[] {
   const changes: Change[] = []
   for (const item of items) {
+    if (lines && item.index !== null) continue
     const raw = draft[item.key]
     if (raw === undefined || raw.trim() === item.value) continue
     const repeatedNumber = item.field === 'invoiceCode' && doc.kind === 'invoice' && isDigitalInvoice(draft.number ?? doc.number, raw)
@@ -139,6 +157,10 @@ export function changedFields(doc: DocumentReview, items: Spec[], draft: Record<
     const value = parse(item, repeatedNumber ? '' : raw, doc.kind === 'invoice')
     if (item.field.endsWith('Cents') && value === parse(item, item.value, false)) continue
     changes.push({ field: item.field, lineIndex: item.index, value })
+  }
+  if (lines) {
+    try { changes.push(...lineChanges(lines)) }
+    catch (err) { throw new ApiError(err instanceof Error ? err.message : '请核对明细。') }
   }
   if (changes.length > 500) throw new ApiError('每次最多修正 500 个字段。')
   return changes

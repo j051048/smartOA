@@ -2,12 +2,12 @@
   "openapi": "3.1.0",
   "info": {
     "title": "校园智慧办公 · 本地联调接口",
-    "version": "0.30.0",
+    "version": "0.37.0",
     "description": "本地示范学校的合成数据联调。除服务状态、登录和微信公开配置外均需 Bearer 会话。正式制度需超级管理员按校方依据确认后发布。JSON 金额使用人民币分。模型管理中的已用、预占及调用费用使用人民币元的十进制字符串，单价和月限额仍以分为单位。工作台日期、通知截止日、请假与返岗时段、日程、场馆预约时段及会议注明的本地时间按北京时间。创建与更新时间戳为 UTC。"
   },
   "servers": [{"url": "http://127.0.0.1:8080"}],
   "security": [{"bearerAuth": []}],
-  "tags": [{"name": "服务"},{"name": "会话"},{"name": "微信与业务消息"},{"name": "工作台"},{"name": "请假审批"},{"name": "报修维保"},{"name": "食堂安全"},{"name": "陪餐管理"},{"name": "事前采购与批次对账"},{"name": "智能体与积分"},{"name": "模型管理"},{"name": "组织与人员"},{"name": "材料校验"},{"name": "附件"},{"name": "报账"},{"name": "站内通知"},{"name": "行政通知"},{"name": "会议签到"},{"name": "场馆预约"},{"name": "风控管理"},{"name": "预算管理"}],
+  "tags": [{"name": "服务"},{"name": "会话"},{"name": "微信与业务消息"},{"name": "工作台"},{"name": "请假审批"},{"name": "报修维保"},{"name": "食堂安全"},{"name": "陪餐管理"},{"name": "事前采购与批次对账"},{"name": "差旅与借款冲销"},{"name": "智能体与积分"},{"name": "模型管理"},{"name": "组织与人员"},{"name": "材料校验"},{"name": "附件"},{"name": "报账"},{"name": "站内通知"},{"name": "行政通知"},{"name": "会议签到"},{"name": "场馆预约"},{"name": "风控管理"},{"name": "预算管理"}],
   "paths": {
     "/api/v1/admin/models": {
       "get": {
@@ -232,6 +232,9 @@
     "/api/v1/auth/modules": {"get":{"tags":["工作台"],"operationId":"getSchoolModules","summary":"读取当前学校的应用开关","responses":{"200":{"description":"读取当前学校的应用开关","content":{"application/json":{"schema":{"$ref":"#/components/schemas/SchoolModules"}}}},"400":{"$ref":"#/components/responses/BadRequest"},"401":{"$ref":"#/components/responses/Unauthorized"},"403":{"$ref":"#/components/responses/Forbidden"},"409":{"$ref":"#/components/responses/Conflict"}}}},
     "/api/v1/admin/modules": {"post":{"tags":["工作台"],"operationId":"publishSchoolModules","summary":"超级管理员按当前版本发布学校应用开关","requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/SchoolModules"}}}},"responses":{"200":{"description":"超级管理员按当前版本发布学校应用开关","content":{"application/json":{"schema":{"$ref":"#/components/schemas/SchoolModules"}}}},"400":{"$ref":"#/components/responses/BadRequest"},"401":{"$ref":"#/components/responses/Unauthorized"},"403":{"$ref":"#/components/responses/Forbidden"},"409":{"$ref":"#/components/responses/Conflict"}}}},
     "/api/v1/claims/{id}/archive-document": {"post":{"tags":["报账"],"operationId":"archiveDocument","summary":"核验归档状态、当版全部审批和访问权限，登记打印或财务标注导出请求","parameters":[{"$ref":"#/components/parameters/Id"}],"requestBody":{"required":true,"content":{"application/json":{"schema":{"type":"object","required":["kind"],"additionalProperties":false,"properties":{"kind":{"type":"string","enum":["print","annotated"]}}}}}},"responses":{"200":{"description":"核验归档状态、当版全部审批和访问权限，登记打印或财务标注导出请求","content":{"application/json":{"schema":{"$ref":"#/components/schemas/ArchiveDocument"}}}},"400":{"$ref":"#/components/responses/BadRequest"},"401":{"$ref":"#/components/responses/Unauthorized"},"403":{"$ref":"#/components/responses/Forbidden"},"409":{"$ref":"#/components/responses/Conflict"}}}},
+    "/api/v1/claims/{id}/archive-evidence": {"get":{"tags":["报账"],"operationId":"archiveInspect","summary":"财务核验终审快照，另列归档后付款、凭证和跟进","parameters":[{"$ref":"#/components/parameters/Id"}],"responses":{"200":{"description":"财务核验终审快照，另列归档后付款、凭证和跟进","content":{"application/json":{"schema":{"$ref":"#/components/schemas/ArchiveInfo"}}}},"401":{"$ref":"#/components/responses/Unauthorized"},"403":{"$ref":"#/components/responses/Forbidden"},"404":{"$ref":"#/components/responses/NotFound"},"409":{"$ref":"#/components/responses/Conflict"}}}},
+    "/api/v1/claims/{id}/archive-evidence/parts/{no}": {"get":{"tags":["报账"],"operationId":"archivePart","summary":"按档案内序号下载原件或读取归档标注底图","parameters":[{"$ref":"#/components/parameters/Id"},{"name":"no","in":"path","required":true,"schema":{"type":"integer","minimum":1}}],"responses":{"200":{"description":"按档案内序号下载原件或读取归档标注底图","content":{"application/octet-stream":{"schema":{"type":"string","format":"binary"}},"image/jpeg":{"schema":{"type":"string","format":"binary"}}}},"401":{"$ref":"#/components/responses/Unauthorized"},"403":{"$ref":"#/components/responses/Forbidden"},"404":{"$ref":"#/components/responses/NotFound"},"409":{"$ref":"#/components/responses/Conflict"}}}},
+    "/api/v1/claims/{id}/archive-evidence/package": {"get":{"tags":["报账"],"operationId":"archivePackage","summary":"下载整单电子档案和校验清单","parameters":[{"$ref":"#/components/parameters/Id"}],"responses":{"200":{"description":"下载整单电子档案和校验清单","content":{"application/zip":{"schema":{"type":"string","format":"binary"}}}},"401":{"$ref":"#/components/responses/Unauthorized"},"403":{"$ref":"#/components/responses/Forbidden"},"404":{"$ref":"#/components/responses/NotFound"},"409":{"$ref":"#/components/responses/Conflict"}}}},
     "/api/v1/claims/{id}/resubmissions": {
       "get": {
         "tags": ["报账"],
@@ -255,6 +258,7 @@
         "operationId": "getApprovalBrief",
         "summary": "按实际单据访问范围返回审核摘要，不含财务处置记录",
         "parameters": [
+          {"name":"compact","in":"query","schema":{"type":"boolean","default":false},"description":"看板使用，省略签收单页和明细"},
           {
             "$ref": "#/components/parameters/Id"
           }
@@ -486,7 +490,7 @@
         "tags": ["请假审批"],
         "operationId": "listLeaves",
         "summary": "查询可见请假记录",
-        "description": "教师可查询本人申请，部门负责人可查询所属部门有权审批的申请。按更新时间倒序，摘要不含事由和审批意见。",
+        "description": "教师可查询本人申请，审批岗位按可见范围查询。按更新时间倒序，摘要不含事由、审批意见和证明文件。",
         "responses": {
           "200": {"description": "查询可见请假记录", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/LeaveRows"}}}},
           "401": {"$ref": "#/components/responses/Unauthorized"},
@@ -497,7 +501,7 @@
         "tags": ["请假审批"],
         "operationId": "createLeave",
         "summary": "教师提交请假申请",
-        "description": "同一请求号重试须保持内容一致。提交时重新核验本人的请假时段及未完成个人日程，已存在请假冲突或未确认日程重叠时返回 409。",
+        "description": "同一请求号重试须保持内容一致。服务端复核时段、日程、证明、额度和审批路径。成功时按校历冻结计假工时，预占年度额度。存在请假冲突或未确认日程重叠时返回 409。",
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/LeaveCreate"}}}},
         "responses": {
           "200": {"description": "教师提交请假申请", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Leave"}}}},
@@ -513,7 +517,7 @@
         "tags": ["请假审批"],
         "operationId": "checkLeave",
         "summary": "试算请假时长和重叠时段",
-        "description": "按北京时间计算自然分钟，可跨天，起始含、结束不含，允许补录。本人待审批及生效假单重叠时阻止提交。重叠的个人日程仅提醒，教师确认后保留原日程。",
+        "description": "按北京时间计算，起始含、结束不含，允许补录。返回自然分钟和按校历试算的工作分钟、额度、证明要求及审批层级。本人待审批及生效假单重叠时阻止提交。重叠的个人日程仅提醒，教师确认后保留原日程。",
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/LeaveCheckInput"}}}},
         "responses": {
           "200": {"description": "试算请假时长和重叠时段", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/LeaveCheck"}}}},
@@ -524,12 +528,60 @@
         }
       }
     },
+    "/api/v1/leaves/policy": {
+      "get": {
+        "tags": ["请假审批"],
+        "operationId": "getLeavePolicy",
+        "summary": "读取学校年度假别规则和校历",
+        "description": "管理员与超级管理员可读。版本由全校共享。个人额度通过考勤统计查询。",
+        "parameters": [{"in": "query", "name": "year", "required": true, "schema": {"$ref": "#/components/schemas/LeaveYear"}}],
+        "responses": {
+          "200": {"description": "年度假别规则与工作日例外", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/LeavePolicy"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"}
+        }
+      },
+      "post": {
+        "tags": ["请假审批"],
+        "operationId": "saveLeavePolicy",
+        "summary": "更新一项年度假别规则、校历或个人额度",
+        "description": "管理员与超级管理员可操作。携带最新全校版本。修改校历和审批门槛不会重算已提交的申请，退回重提以最新制度为准。",
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/LeavePolicyChange"}}}},
+        "responses": {
+          "200": {"description": "更新后的年度规则与校历", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/LeavePolicy"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "409": {"$ref": "#/components/responses/Conflict"}
+        }
+      }
+    },
+    "/api/v1/leaves/attendance": {
+      "get": {
+        "tags": ["请假审批"],
+        "operationId": "getLeaveAttendance",
+        "summary": "查询请假考勤统计及年度可用额度",
+        "description": "教师查询本人，部门负责人和分管领导查看本部门，校领导及管理员查看全校。统计仅覆盖请假工时与销假进度，不含事由、证明原件和审批意见。",
+        "parameters": [
+          {"in": "query", "name": "year", "required": true, "schema": {"$ref": "#/components/schemas/LeaveYear"}},
+          {"in": "query", "name": "month", "required": true, "schema": {"$ref": "#/components/schemas/LeaveMonth"}},
+          {"in": "query", "name": "mine", "description": "多岗位教师可限定为本人。", "schema": {"type": "boolean", "default": false}}
+        ],
+        "responses": {
+          "200": {"description": "按人员、假别汇总", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/LeaveAttendance"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"}
+        }
+      }
+    },
     "/api/v1/leaves/{id}": {
       "get": {
         "tags": ["请假审批"],
         "operationId": "getLeave",
         "summary": "读取请假详情和版本记录",
-        "description": "仅本人和有权审批的所属部门负责人可见。按版本升序记录历次申请、审批意见及销假过程。",
+        "description": "仅申请人和具备该单权限的审批人可见。返回本版证明和审批路径，按版本升序记录历次申请、审批意见及销假过程。",
         "parameters": [{"$ref": "#/components/parameters/Id"}],
         "responses": {
           "200": {"description": "读取请假详情和版本记录", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Leave"}}}},
@@ -543,7 +595,7 @@
         "tags": ["请假审批"],
         "operationId": "actOnLeave",
         "summary": "审批、退回、重提、撤回或办理销假",
-        "description": "仅可执行当前 actions 中的操作，负责人不能自批。旧版本或时段冲突返回 409。重提保留单号。提前返岗经负责人确认销假后释放未休时段，晚返岗不延长原批复。",
+        "description": "仅可执行当前 actions 中的操作，不能自批。中间级同意后仍为 pending。终审后生效并写入个人日程。退回、撤回释放预占，重提保留单号。提前返岗经负责人确认销假后释放未休时段及额度，晚返岗不延长原批复。版本或时段冲突返回 409。",
         "parameters": [{"$ref": "#/components/parameters/Id"}],
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/LeaveAction"}}}},
         "responses": {
@@ -566,9 +618,15 @@
     "/api/v1/meals/{id}/cancel": {"post":{"tags":["陪餐管理"],"operationId":"cancelMeal","summary":"取消未执行的陪餐安排","parameters":[{"$ref":"#/components/parameters/Id"}],"requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/MealCancel"}}}},"responses":{"200":{"description":"取消未执行的陪餐安排","content":{"application/json":{"schema":{"$ref":"#/components/schemas/MealDetail"}}}},"400":{"$ref":"#/components/responses/BadRequest"},"401":{"$ref":"#/components/responses/Unauthorized"},"403":{"$ref":"#/components/responses/Forbidden"},"404":{"$ref":"#/components/responses/NotFound"},"409":{"$ref":"#/components/responses/Conflict"}}}},
     "/api/v1/meals/{id}/remind": {"post":{"tags":["陪餐管理"],"operationId":"remindMeal","summary":"催办本人以外的当日待填记录","parameters":[{"$ref":"#/components/parameters/Id"}],"requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/MealRemind"}}}},"responses":{"200":{"description":"催办本人以外的当日待填记录","content":{"application/json":{"schema":{"$ref":"#/components/schemas/MealDetail"}}}},"400":{"$ref":"#/components/responses/BadRequest"},"401":{"$ref":"#/components/responses/Unauthorized"},"403":{"$ref":"#/components/responses/Forbidden"},"404":{"$ref":"#/components/responses/NotFound"},"409":{"$ref":"#/components/responses/Conflict"}}}},
     "/api/v1/meals/{id}/submit": {"post":{"tags":["陪餐管理"],"operationId":"submitMeal","summary":"提交本人当日陪餐记录，异常同步转食安核实","parameters":[{"$ref":"#/components/parameters/Id"}],"requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/MealSubmit"}}}},"responses":{"200":{"description":"提交本人当日陪餐记录，异常同步转食安核实","content":{"application/json":{"schema":{"$ref":"#/components/schemas/MealDetail"}}}},"400":{"$ref":"#/components/responses/BadRequest"},"401":{"$ref":"#/components/responses/Unauthorized"},"403":{"$ref":"#/components/responses/Forbidden"},"404":{"$ref":"#/components/responses/NotFound"},"409":{"$ref":"#/components/responses/Conflict"}}}},
+    "/api/v1/travels": {"get":{"tags":["差旅与借款冲销"],"operationId":"getTravels","summary":"查询本校差旅标准及本人有权查看的差旅申请","responses":{"200":{"description":"查询本校差旅标准及本人有权查看的差旅申请","content":{"application/json":{"schema":{"$ref":"#/components/schemas/TravelBoard"}}}},"400":{"$ref":"#/components/responses/BadRequest"},"401":{"$ref":"#/components/responses/Unauthorized"},"403":{"$ref":"#/components/responses/Forbidden"},"404":{"$ref":"#/components/responses/NotFound"},"409":{"$ref":"#/components/responses/Conflict"}}},"post":{"tags":["差旅与借款冲销"],"operationId":"createTravel","summary":"按当前差旅标准申请出差并预占项目经费","requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/TravelApply"}}}},"responses":{"200":{"description":"按当前差旅标准申请出差并预占项目经费","content":{"application/json":{"schema":{"$ref":"#/components/schemas/TravelDetail"}}}},"400":{"$ref":"#/components/responses/BadRequest"},"401":{"$ref":"#/components/responses/Unauthorized"},"403":{"$ref":"#/components/responses/Forbidden"},"404":{"$ref":"#/components/responses/NotFound"},"409":{"$ref":"#/components/responses/Conflict"}}}},
+    "/api/v1/travels/policy": {"post":{"tags":["差旅与借款冲销"],"operationId":"saveTravelPolicy","summary":"财务按版本发布住宿、伙食、市内交通标准及借款上限，既有申请保留原标准","requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/TravelPolicyInput"}}}},"responses":{"200":{"description":"财务按版本发布住宿、伙食、市内交通标准及借款上限，既有申请保留原标准","content":{"application/json":{"schema":{"$ref":"#/components/schemas/TravelPolicy"}}}},"400":{"$ref":"#/components/responses/BadRequest"},"401":{"$ref":"#/components/responses/Unauthorized"},"403":{"$ref":"#/components/responses/Forbidden"},"404":{"$ref":"#/components/responses/NotFound"},"409":{"$ref":"#/components/responses/Conflict"}}}},
+    "/api/v1/travels/{id}": {"get":{"tags":["差旅与借款冲销"],"operationId":"getTravel","summary":"查看申请、实际行程、借款及归还记录和账务分录","parameters":[{"$ref":"#/components/parameters/Id"}],"responses":{"200":{"description":"查看申请、实际行程、借款及归还记录和账务分录","content":{"application/json":{"schema":{"$ref":"#/components/schemas/TravelDetail"}}}},"400":{"$ref":"#/components/responses/BadRequest"},"401":{"$ref":"#/components/responses/Unauthorized"},"403":{"$ref":"#/components/responses/Forbidden"},"404":{"$ref":"#/components/responses/NotFound"},"409":{"$ref":"#/components/responses/Conflict"}}}},
+    "/api/v1/travels/{id}/entries.xlsx": {"get":{"tags":["差旅与借款冲销"],"operationId":"exportTravelEntries","summary":"指定财务、出纳或校领导导出已入账的差旅凭证","parameters":[{"$ref":"#/components/parameters/Id"}],"responses":{"200":{"description":"指定财务、出纳或校领导导出已入账的差旅凭证","content":{"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":{"schema":{"type":"string","format":"binary"}}}},"400":{"$ref":"#/components/responses/BadRequest"},"401":{"$ref":"#/components/responses/Unauthorized"},"403":{"$ref":"#/components/responses/Forbidden"},"404":{"$ref":"#/components/responses/NotFound"},"409":{"$ref":"#/components/responses/Conflict"}}}},
+    "/api/v1/travels/{id}/actions": {"post":{"tags":["差旅与借款冲销"],"operationId":"travelAction","summary":"审批、支付借款、提交报账、办理补付或还款及冲销入账","parameters":[{"$ref":"#/components/parameters/Id"}],"requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/TravelInput"}}}},"responses":{"200":{"description":"审批、支付借款、提交报账、办理补付或还款及冲销入账","content":{"application/json":{"schema":{"$ref":"#/components/schemas/TravelDetail"}}}},"400":{"$ref":"#/components/responses/BadRequest"},"401":{"$ref":"#/components/responses/Unauthorized"},"403":{"$ref":"#/components/responses/Forbidden"},"404":{"$ref":"#/components/responses/NotFound"},"409":{"$ref":"#/components/responses/Conflict"}}}},
     "/api/v1/purchases": {"get":{"tags":["事前采购与批次对账"],"operationId":"getPurchases","summary":"查看权限范围内的采购、食堂及可办理事项","responses":{"200":{"description":"查看权限范围内的采购、食堂及可办理事项","content":{"application/json":{"schema":{"$ref":"#/components/schemas/PurchaseBoard"}}}},"400":{"$ref":"#/components/responses/BadRequest"},"401":{"$ref":"#/components/responses/Unauthorized"},"403":{"$ref":"#/components/responses/Forbidden"},"404":{"$ref":"#/components/responses/NotFound"},"409":{"$ref":"#/components/responses/Conflict"}}},"post":{"tags":["事前采购与批次对账"],"operationId":"createPurchase","summary":"提交采购申请并预占项目经费，同一请求号仅受理一次","requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/PurchaseApply"}}}},"responses":{"200":{"description":"提交采购申请并预占项目经费，同一请求号仅受理一次","content":{"application/json":{"schema":{"$ref":"#/components/schemas/PurchaseDetail"}}}},"400":{"$ref":"#/components/responses/BadRequest"},"401":{"$ref":"#/components/responses/Unauthorized"},"403":{"$ref":"#/components/responses/Forbidden"},"404":{"$ref":"#/components/responses/NotFound"},"409":{"$ref":"#/components/responses/Conflict"}}}},
     "/api/v1/purchases/{id}": {"get":{"tags":["事前采购与批次对账"],"operationId":"getPurchase","summary":"查看采购审批、合同审核、逐批验收、核销、报账和归档进度","parameters":[{"$ref":"#/components/parameters/Id"}],"responses":{"200":{"description":"查看采购审批、合同审核、逐批验收、核销、报账和归档进度","content":{"application/json":{"schema":{"$ref":"#/components/schemas/PurchaseDetail"}}}},"400":{"$ref":"#/components/responses/BadRequest"},"401":{"$ref":"#/components/responses/Unauthorized"},"403":{"$ref":"#/components/responses/Forbidden"},"404":{"$ref":"#/components/responses/NotFound"},"409":{"$ref":"#/components/responses/Conflict"}}}},
-    "/api/v1/purchases/{id}/actions": {"post":{"tags":["事前采购与批次对账"],"operationId":"purchaseAction","summary":"按当前版本和岗位办理采购、验收、对账或转报账","parameters":[{"$ref":"#/components/parameters/Id"}],"requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/PurchaseInput"}}}},"responses":{"200":{"description":"按当前版本和岗位办理采购、验收、对账或转报账","content":{"application/json":{"schema":{"$ref":"#/components/schemas/PurchaseDetail"}}}},"400":{"$ref":"#/components/responses/BadRequest"},"401":{"$ref":"#/components/responses/Unauthorized"},"403":{"$ref":"#/components/responses/Forbidden"},"404":{"$ref":"#/components/responses/NotFound"},"409":{"$ref":"#/components/responses/Conflict"}}}},
+    "/api/v1/purchases/{id}/actions": {"post":{"tags":["事前采购与批次对账"],"operationId":"purchaseAction","summary":"按当前版本办理采购、验收、批次分摊、红冲换票、库存或报账","parameters":[{"$ref":"#/components/parameters/Id"}],"requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/PurchaseInput"}}}},"responses":{"200":{"description":"按当前版本办理采购、验收、批次分摊、红冲换票、库存或报账","content":{"application/json":{"schema":{"$ref":"#/components/schemas/PurchaseDetail"}}}},"400":{"$ref":"#/components/responses/BadRequest"},"401":{"$ref":"#/components/responses/Unauthorized"},"403":{"$ref":"#/components/responses/Forbidden"},"404":{"$ref":"#/components/responses/NotFound"},"409":{"$ref":"#/components/responses/Conflict"}}}},
+    "/api/v1/purchases/stock": {"get":{"tags":["事前采购与批次对账"],"operationId":"getPurchaseStock","summary":"查看权限范围内的采购库存、出入库与盘点流水及可领用人员","responses":{"200":{"description":"查看权限范围内的采购库存、出入库与盘点流水及可领用人员","content":{"application/json":{"schema":{"$ref":"#/components/schemas/StockBoard"}}}},"400":{"$ref":"#/components/responses/BadRequest"},"401":{"$ref":"#/components/responses/Unauthorized"},"403":{"$ref":"#/components/responses/Forbidden"},"404":{"$ref":"#/components/responses/NotFound"},"409":{"$ref":"#/components/responses/Conflict"}}}},
     "/api/v1/agents": {"get":{"tags":["智能体与积分"],"operationId":"getAgentCenter","summary":"按当前岗位查看智能体和可用积分","responses":{"200":{"description":"按当前岗位查看智能体和可用积分","content":{"application/json":{"schema":{"$ref":"#/components/schemas/AgentCenter"}}}},"400":{"$ref":"#/components/responses/BadRequest"},"401":{"$ref":"#/components/responses/Unauthorized"},"403":{"$ref":"#/components/responses/Forbidden"},"404":{"$ref":"#/components/responses/NotFound"},"409":{"$ref":"#/components/responses/Conflict"}}}},
     "/api/v1/agents/runs": {"post":{"tags":["智能体与积分"],"operationId":"runAgent","summary":"确认单次价格并调用，本人同一请求号不重复扣分","requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/AgentInput"}}}},"responses":{"200":{"description":"确认单次价格并调用，本人同一请求号不重复扣分","content":{"application/json":{"schema":{"$ref":"#/components/schemas/AgentRun"}}}},"400":{"$ref":"#/components/responses/BadRequest"},"401":{"$ref":"#/components/responses/Unauthorized"},"403":{"$ref":"#/components/responses/Forbidden"},"404":{"$ref":"#/components/responses/NotFound"},"409":{"$ref":"#/components/responses/Conflict"}}}},
     "/api/v1/agents/runs/{id}": {"get":{"tags":["智能体与积分"],"operationId":"getAgentRun","summary":"读取本人调用结果与失败退还状态","parameters":[{"$ref":"#/components/parameters/Id"}],"responses":{"200":{"description":"读取本人调用结果与失败退还状态","content":{"application/json":{"schema":{"$ref":"#/components/schemas/AgentRun"}}}},"400":{"$ref":"#/components/responses/BadRequest"},"401":{"$ref":"#/components/responses/Unauthorized"},"403":{"$ref":"#/components/responses/Forbidden"},"404":{"$ref":"#/components/responses/NotFound"},"409":{"$ref":"#/components/responses/Conflict"}}}},
@@ -1318,6 +1376,8 @@
         }
       }
     },
+    "/api/v1/admin/approval-center/required": {"post":{"tags":["组织与人员"],"operationId":"saveRequiredStages","summary":"设置全校报账必经岗位，仅影响新提交及退回重提，启用规则不满足时拒绝","requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/SaveApprovalRequirement"}}}},"responses":{"200":{"description":"设置全校报账必经岗位，仅影响新提交及退回重提，启用规则不满足时拒绝","content":{"application/json":{"schema":{"$ref":"#/components/schemas/ApprovalCenter"}}}},"400":{"$ref":"#/components/responses/BadRequest"},"401":{"$ref":"#/components/responses/Unauthorized"},"403":{"$ref":"#/components/responses/Forbidden"},"409":{"$ref":"#/components/responses/Conflict"}}}},
+    "/api/v1/admin/material-policies/preview": {"post":{"tags":["材料校验"],"operationId":"previewMaterialPolicy","summary":"超级管理员预览制度变动和待办影响，在途单据按自身冻结版本比较，不更新任何单据","requestBody":{"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/PublishPolicy"}}}},"responses":{"200":{"description":"超级管理员预览制度变动和待办影响，在途单据按自身冻结版本比较，不更新任何单据","content":{"application/json":{"schema":{"$ref":"#/components/schemas/MaterialImpact"}}}},"400":{"$ref":"#/components/responses/BadRequest"},"401":{"$ref":"#/components/responses/Unauthorized"},"403":{"$ref":"#/components/responses/Forbidden"},"409":{"$ref":"#/components/responses/Conflict"}}}},
     "/api/v1/admin/material-policies": {
       "get": {
         "tags": ["材料校验"],
@@ -1353,7 +1413,7 @@
       "post": {
         "tags": ["附件"],
         "operationId": "uploadAttachment",
-        "summary": "上传报账凭证或报修照片",
+        "summary": "上传报账凭证、请假证明、现场照片或行政办公附件",
         "description": "经办人每次上传一个 file。校内维修员和外协维保员须有可报价或完工的有效工单方可上传照片。工单仅允许使用本人新上传的 JPG 或 PNG，不能与报账附件重复使用。",
         "requestBody": {
           "required": true,
@@ -1384,8 +1444,8 @@
       "get": {
         "tags": ["附件"],
         "operationId": "downloadAttachment",
-        "summary": "下载凭证原件",
-        "description": "按报账权限或当前工单及事件可见范围下载。关联报账的审批人可查阅来源报价与完工凭据。仅可查阅合同风险结论时无权下载该合同原件。找不到文件或不可见时返回 403，摘要不符时返回 409。",
+        "summary": "按业务权限下载附件原件",
+        "description": "按报账权限、请假单或当前工单及事件可见范围下载。通知附件限发布人及已打开正文的收件人，会议和纪要附件限发布人及参会人。反馈材料限任务发布人和当前责任人，接任者仅可查阅本次分派后的材料。考勤统计权限不授予证明访问权。关联报账的审批人可查阅来源报价与完工凭据。仅可查阅合同风险结论时无权下载该合同原件。找不到文件或不可见时返回 403，摘要不符时返回 409。",
         "parameters": [{"$ref": "#/components/parameters/Id"}],
         "responses": {
           "200": {
@@ -2086,6 +2146,84 @@
           "200": {"description": "查看本人参会详情", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/MeetingDetail"}}}},
           "401": {"$ref": "#/components/responses/Unauthorized"},
           "403": {"$ref": "#/components/responses/Forbidden"}
+        }
+      }
+    },
+    "/api/v1/meetings/{id}/minutes": {
+      "post": {
+        "tags": ["会议签到"],
+        "operationId": "publishMinutes",
+        "summary": "发布会议纪要和首批事项",
+        "description": "仅发布人可在会议开始后发布一次，允许只发布纪要。正文、附件和事项一起保存。责任人可从可用的校内人员中选取，获派事项不授予参会权限。",
+        "parameters": [{"$ref": "#/components/parameters/Id"}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/MinutesPublish"}}}},
+        "responses": {
+          "200": {"description": "发布会议纪要和首批事项", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HostedDetail"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "409": {"$ref": "#/components/responses/Conflict"}
+        }
+      }
+    },
+    "/api/v1/meetings/{id}/tasks": {
+      "post": {
+        "tags": ["会议签到"],
+        "operationId": "appendMinuteTasks",
+        "summary": "追加纪要事项",
+        "description": "仅会议发布人可在纪要发布后追加。同一请求号及相同内容可安全重试。",
+        "parameters": [{"$ref": "#/components/parameters/Id"}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/MinuteTaskBatch"}}}},
+        "responses": {
+          "200": {"description": "追加纪要事项", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/HostedDetail"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "409": {"$ref": "#/components/responses/Conflict"}
+        }
+      }
+    },
+    "/api/v1/meetings/tasks": {
+      "get": {
+        "tags": ["会议签到"],
+        "operationId": "listMeetingTasks",
+        "summary": "查询本人负责或督办的纪要事项",
+        "description": "只返回当前责任人或发布人可见的任务摘要。",
+        "responses": {
+          "200": {"description": "查询本人负责或督办的纪要事项", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/MeetingTasks"}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"}
+        }
+      }
+    },
+    "/api/v1/meetings/tasks/{id}": {
+      "get": {
+        "tags": ["会议签到"],
+        "operationId": "getMeetingTask",
+        "summary": "查看纪要事项、办理历史和反馈材料",
+        "description": "仅限当前责任人和会议发布人。改派后原责任人不再可查，接任者仅可见本次分派起的历史。",
+        "parameters": [{"$ref": "#/components/parameters/Id"}],
+        "responses": {
+          "200": {"description": "查看纪要事项、办理历史和反馈材料", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/MeetingTaskDetail"}}}},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"}
+        }
+      }
+    },
+    "/api/v1/meetings/tasks/{id}/actions": {
+      "post": {
+        "tags": ["会议签到"],
+        "operationId": "decideMeetingTask",
+        "summary": "反馈、催办、改派、验收或退回补充",
+        "description": "责任人提交反馈，发布人督办并验收。办理须使用最新版本号，每次成功操作后版本递增。同一事项每日手动催办一次。",
+        "parameters": [{"$ref": "#/components/parameters/Id"}],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TaskDecision"}}}},
+        "responses": {
+          "200": {"description": "反馈、催办、改派、验收或退回补充", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/MeetingTaskDetail"}}}},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "409": {"$ref": "#/components/responses/Conflict"}
         }
       }
     },
@@ -2972,7 +3110,11 @@
       "FinanceHandover": {"type":"object","required":["tasks","candidates"],"additionalProperties":false,"properties":{"tasks":{"type":"array","items":{"$ref":"#/components/schemas/FinanceHandoverTask"}},"candidates":{"type":"array","items":{"type":"object","required":["id","name","username","unitName"],"additionalProperties":false,"properties":{"id":{"type":"integer","minimum":1},"name":{"type":"string"},"username":{"type":"string"},"unitName":{"type":"string"}}}}}},
       "SubmitFinanceHandover": {"type":"object","required":["revisionId","version","toId","reason"],"additionalProperties":false,"properties":{"revisionId":{"type":"integer","minimum":1},"version":{"type":"string"},"toId":{"type":"integer","minimum":1},"reason":{"type":"string","minLength":1,"maxLength":200}}},
       "SchoolModules": {"type":"object","additionalProperties":false,"required":["version","food","meals","purchases","budgets"],"properties":{"version":{"type":"integer","minimum":1},"food":{"type":"boolean"},"meals":{"type":"boolean"},"purchases":{"type":"boolean"},"budgets":{"type":"boolean"}},"allOf":[{"if":{"properties":{"meals":{"const":true}}},"then":{"properties":{"food":{"const":true}}}},{"if":{"properties":{"purchases":{"const":true}}},"then":{"properties":{"budgets":{"const":true}}}}]},
-      "ArchiveDocument": {"type":"object","additionalProperties":false,"required":["school","claim"],"properties":{"school":{"type":"string"},"claim":{"$ref":"#/components/schemas/Claim"}}},
+      "ArchiveDocument": {"type":"object","additionalProperties":false,"required":["school","claim","evidenceVersion","sha256"],"properties":{"school":{"type":"string"},"claim":{"$ref":"#/components/schemas/Claim"},"evidenceVersion":{"type":"integer","enum":[0,1]},"sha256":{"type":"string","pattern":"^(|[0-9a-f]{64})$"}}},
+      "ArchivePart": {"type":"object","additionalProperties":false,"required":["no","kind","attachmentId","page","size","sha256","name","mediaType"],"properties":{"no":{"type":"integer"},"kind":{"enum":["original","page","reviews"]},"attachmentId":{"type":"integer"},"page":{"type":"integer"},"size":{"type":"integer"},"sha256":{"type":"string","pattern":"^(|[0-9a-f]{64})$"},"name":{"type":"string"},"mediaType":{"type":"string"}}},
+      "ArchivePayment": {"type":"object","additionalProperties":false,"required":["itemId","batchNo","state","amountCents","paidOn","bankRef","reverseOn","reverseReason","reverseRef","cashier","approver","hasReceipt","receiptName","receiptSha256","vouchers"],"properties":{"itemId":{"type":"integer"},"batchNo":{"type":"string"},"state":{"type":"string"},"amountCents":{"type":"integer"},"paidOn":{"type":"string"},"bankRef":{"type":"string"},"reverseOn":{"type":"string"},"reverseReason":{"type":"string"},"reverseRef":{"type":"string"},"cashier":{"type":"string"},"approver":{"type":"string"},"hasReceipt":{"type":"boolean"},"receiptName":{"type":"string"},"receiptSha256":{"type":"string","pattern":"^(|[0-9a-f]{64})$"},"vouchers":{"type":"array","items":{"$ref":"#/components/schemas/PaymentVoucher"}}}},
+      "ArchiveCheck": {"type":"object","additionalProperties":false,"required":["title","actor","decision","note","createdAt"],"properties":{"title":{"type":"string"},"actor":{"type":"string"},"decision":{"type":"string"},"note":{"type":"string"},"createdAt":{"type":"string"}}},
+      "ArchiveInfo": {"type":"object","additionalProperties":false,"required":["state","format","sha256","revisionId","archiveNo","school","claim","parts","reviews","payments","followups","followupDetails"],"properties":{"state":{"enum":["sealed","legacy","damaged"]},"format":{"type":"integer","enum":[0,1]},"sha256":{"type":"string","pattern":"^(|[0-9a-f]{64})$"},"revisionId":{"type":"integer"},"archiveNo":{"type":"string"},"school":{"type":"string"},"claim":{"oneOf":[{"$ref":"#/components/schemas/Claim"},{"type":"null"}]},"parts":{"type":"array","items":{"$ref":"#/components/schemas/ArchivePart"}},"reviews":{"type":["object","null"],"description":"V1 审核原文与结论，包含 originals、review、joint、contracts、clearance、policy、risk、band、marks、flow、missingPages 和预审记录"},"payments":{"type":"array","items":{"$ref":"#/components/schemas/ArchivePayment"}},"followups":{"type":"integer"},"followupDetails":{"type":"array","items":{"$ref":"#/components/schemas/ArchiveCheck"}}}},
       "ThresholdBasis": {"type":"string","enum":["unit_price","line_amount"]},
       "ResubmissionSummary": {
         "type": "object",
@@ -3074,7 +3216,7 @@
       },
       "MaterialPreviewInput": {"type":"object","additionalProperties":false,"required":["amountCents","attachmentIds","materialCodes"],"properties":{"amountCents":{"type":"integer","minimum":0,"maximum":99999999999},"attachmentIds":{"type":"array","items":{"$ref":"#/components/schemas/Id"},"maxItems":8,"uniqueItems":true,"minItems":1},"materialCodes":{"type":"array","items":{"type":"string","pattern":"^([a-z][a-z0-9_]{1,31})?$"},"maxItems":8,"minItems":1},"retryId":{"$ref":"#/components/schemas/Id"}}},
       "MaterialPreviewCorrection": {"type":"object","additionalProperties":false,"required":["version","reason","changes"],"properties":{"version":{"type":"integer","minimum":0},"reason":{"type":"string","minLength":1,"maxLength":500},"changes":{"type":"array","items":{"$ref":"#/components/schemas/VoucherChange"},"maxItems":500}}},
-      "MaterialPreviewEdit": {"type":"object","additionalProperties":false,"required":["version","attachmentId","actor","createdAt","reason","changes"],"properties":{"version":{"$ref":"#/components/schemas/Id"},"attachmentId":{"$ref":"#/components/schemas/Id"},"actor":{"type":"string"},"createdAt":{"type":"string","format":"date-time"},"reason":{"type":"string","minLength":1,"maxLength":500},"changes":{"type":"array","items":{"$ref":"#/components/schemas/VoucherDelta"},"maxItems":500}}},
+      "MaterialPreviewEdit": {"type":"object","additionalProperties":false,"required":["version","attachmentId","actor","createdAt","reason","changes"],"properties":{"version":{"$ref":"#/components/schemas/Id"},"attachmentId":{"$ref":"#/components/schemas/Id"},"actor":{"type":"string"},"createdAt":{"type":"string","format":"date-time"},"reason":{"type":"string","minLength":1,"maxLength":500},"changes":{"type":"array","items":{"$ref":"#/components/schemas/VoucherDelta"},"maxItems":3000}}},
       "ScanSuggestion": {"type":"object","additionalProperties":false,"required":["field","value","page","text"],"properties":{"field":{"enum":["amountCents","title","description","project","partyA","partyB","buyer","seller"]},"value":{"type":"string","minLength":1,"description":"金额使用整数分的十进制字符串，其他字段为可核对的文本"},"page":{"type":["integer","null"],"minimum":1,"maximum":30,"description":"原件页码从 1 开始。人工修正值为 null"},"text":{"type":"string","minLength":1}}},
       "MaterialPreviewItem": {"type":"object","additionalProperties":false,"required":["id","name","code","taskId","version","state","error","pages","voucher","contract","history","scan"],"properties":{"id":{"$ref":"#/components/schemas/Id"},"name":{"type":"string"},"code":{"type":"string","pattern":"^([a-z][a-z0-9_]{1,31})?$"},"taskId":{"type":"integer","minimum":0},"version":{"type":"integer","minimum":0},"state":{"enum":["running","failed","ready","skipped"]},"error":{"type":["string","null"]},"pages":{"type":"integer","minimum":0},"voucher":{"anyOf":[{"$ref":"#/components/schemas/DocumentReview"},{"type":"null"}]},"contract":{"anyOf":[{"$ref":"#/components/schemas/ContractAnalysis"},{"type":"null"}]},"history":{"type":"array","items":{"$ref":"#/components/schemas/MaterialPreviewEdit"}},"scan":{"type":"array","items":{"$ref":"#/components/schemas/ScanSuggestion"},"maxItems":3}}},
       "MaterialPreviewReport": {
@@ -3111,7 +3253,12 @@
       "SignCandidates": {"type":"object","additionalProperties":false,"required":["items"],"properties":{"items":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["id","name","unitName"],"properties":{"id":{"$ref":"#/components/schemas/Id"},"name":{"type":"string"},"unitName":{"type":"string"}}}}}},
       "AddSigner": {"type":"object","additionalProperties":false,"required":["stage","version","userId","reason"],"properties":{"stage":{"$ref":"#/components/schemas/Stage"},"version":{"type":"integer","minimum":0},"userId":{"$ref":"#/components/schemas/Id"},"reason":{"type":"string","minLength":1,"maxLength":200}}},
       "ClaimFlow": {"type":"object","additionalProperties":false,"required":["ruleName","ruleVersion","version","steps"],"properties":{"ruleName":{"type":"string"},"ruleVersion":{"type":"integer","minimum":0},"version":{"type":"integer","minimum":0},"steps":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["stage","name","kind","state","reason"],"properties":{"stage":{"$ref":"#/components/schemas/Stage"},"name":{"type":"string"},"kind":{"enum":["primary","co","added"]},"state":{"enum":["waiting","pending","approved","rejected","closed"]},"reason":{"type":"string"}}}}}},
-      "ApprovalCenter": {"type":"object","additionalProperties":false,"required":["now","routes","delegates","tasks","history","rules"],"properties":{"now":{"type":"string","pattern":"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}$"},"routes":{"type":"array","items":{"$ref":"#/components/schemas/ApprovalRoute"}},"delegates":{"type":"array","items":{"$ref":"#/components/schemas/TemporaryDelegate"}},"tasks":{"type":"array","items":{"$ref":"#/components/schemas/InFlightTask"}},"history":{"type":"array","items":{"$ref":"#/components/schemas/FlowChange"}},"rules":{"type":"array","items":{"$ref":"#/components/schemas/ApprovalRule"}}}},
+      "ImpactCounts": {"type":"object","additionalProperties":false,"required":["total","changed","unknown","unconfirmed","needsFiles"],"properties":{"total":{"type":"integer","minimum":0},"changed":{"type":"integer","minimum":0},"unknown":{"type":"integer","minimum":0},"unconfirmed":{"type":"integer","minimum":0},"needsFiles":{"type":"integer","minimum":0}}},
+      "MaterialChange": {"type":"object","additionalProperties":false,"required":["category","fromCents","toCents","before","after","drafts","returned","inReview"],"properties":{"category":{"$ref":"#/components/schemas/Category"},"fromCents":{"$ref":"#/components/schemas/AmountCents"},"toCents":{"$ref":"#/components/schemas/AmountCents"},"before":{"$ref":"#/components/schemas/Rule"},"after":{"$ref":"#/components/schemas/Rule"},"drafts":{"type":"integer","minimum":0},"returned":{"type":"integer","minimum":0},"inReview":{"type":"integer","minimum":0}}},
+      "MaterialImpact": {"type":"object","additionalProperties":false,"required":["baseVersion","nextVersion","previousFormal","formal","changes","drafts","returned","inReview"],"properties":{"baseVersion":{"type":"integer","minimum":1},"nextVersion":{"type":"integer","minimum":1},"previousFormal":{"type":"boolean"},"formal":{"type":"boolean"},"changes":{"type":"array","items":{"$ref":"#/components/schemas/MaterialChange"}},"drafts":{"$ref":"#/components/schemas/ImpactCounts"},"returned":{"$ref":"#/components/schemas/ImpactCounts"},"inReview":{"$ref":"#/components/schemas/ImpactCounts"}}},
+      "ApprovalRequirement": {"type":"object","additionalProperties":false,"required":["version","stages"],"properties":{"version":{"type":"integer","minimum":0},"stages":{"enum":[[1,2],[1,2,3],[1,2,4],[1,2,3,4]]}}},
+      "SaveApprovalRequirement": {"type":"object","additionalProperties":false,"required":["version","stages","reason"],"properties":{"version":{"type":"integer","minimum":0},"stages":{"enum":[[1,2],[1,2,3],[1,2,4],[1,2,3,4]]},"reason":{"type":"string","minLength":1,"maxLength":200,"pattern":"\\S"}}},
+      "ApprovalCenter": {"type":"object","additionalProperties":false,"required":["now","routes","delegates","tasks","history","rules","required"],"properties":{"now":{"type":"string","pattern":"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}$"},"routes":{"type":"array","items":{"$ref":"#/components/schemas/ApprovalRoute"}},"delegates":{"type":"array","items":{"$ref":"#/components/schemas/TemporaryDelegate"}},"tasks":{"type":"array","items":{"$ref":"#/components/schemas/InFlightTask"}},"history":{"type":"array","items":{"$ref":"#/components/schemas/FlowChange"}},"rules":{"type":"array","items":{"$ref":"#/components/schemas/ApprovalRule"}},"required":{"$ref":"#/components/schemas/ApprovalRequirement"}}},
       "SaveClaimDraft": {
         "type": "object",
         "additionalProperties": false,
@@ -3267,7 +3414,7 @@
         "type": "object",
         "additionalProperties": false,
         "required": ["id","module","objectId","kind","title","summary","createdAt","readAt","delivery","openable"],
-        "properties": {"id":{"$ref":"#/components/schemas/Id"},"module":{"type":"string","enum":["claim","leave","repair","booking","meeting","announcement","food","meal","purchase"]},"objectId":{"$ref":"#/components/schemas/Id"},"kind":{"type":"string","enum":["todo","progress"]},"title":{"type":"string"},"summary":{"type":"string"},"createdAt":{"type":"string","format":"date-time"},"readAt":{"type":["string","null"],"format":"date-time"},"delivery":{"type":"string","enum":["inbox","queued","sending","retry","sent","failed","skipped","unknown"]},"openable":{"type":"boolean"}}
+        "properties": {"id":{"$ref":"#/components/schemas/Id"},"module":{"type":"string","enum":["claim","leave","repair","booking","meeting","followup","announcement","food","meal","purchase","travel"]},"objectId":{"$ref":"#/components/schemas/Id"},"kind":{"type":"string","enum":["todo","progress"]},"title":{"type":"string"},"summary":{"type":"string"},"createdAt":{"type":"string","format":"date-time"},"readAt":{"type":["string","null"],"format":"date-time"},"delivery":{"type":"string","enum":["inbox","queued","sending","retry","sent","failed","skipped","unknown"]},"openable":{"type":"boolean"}}
       },
       "WxMessages": {
         "type": "object",
@@ -3279,7 +3426,7 @@
         "type": "object",
         "additionalProperties": false,
         "required": ["module","total","sent","failed"],
-        "properties": {"module":{"type":"string","enum":["claim","leave","repair","booking","meeting","announcement","food","meal","purchase"]},"total":{"type":"integer","minimum":0},"sent":{"type":"integer","minimum":0},"failed":{"type":"integer","minimum":0}}
+        "properties": {"module":{"type":"string","enum":["claim","leave","repair","booking","meeting","followup","announcement","food","meal","purchase","travel"]},"total":{"type":"integer","minimum":0},"sent":{"type":"integer","minimum":0},"failed":{"type":"integer","minimum":0}}
       },
       "WxOverview": {
         "type": "object",
@@ -3489,11 +3636,111 @@
         }
       },
       "MeetingNote": {"type": "string", "maxLength": 2000, "not": {"pattern": "\\u0000"}, "description": "会议说明，无说明时传空字符串。"},
+      "OfficeFileIds": {
+        "$ref": "#/components/schemas/AnnouncementIds", "maxItems": 5,
+        "description": "本人新上传且未绑定其他业务的附件编号。支持 PDF、JPG、PNG，每份不超过 5 MB。"
+      },
+      "OfficeFiles": {"type": "array", "maxItems": 5, "items": {"$ref": "#/components/schemas/Attachment"}},
+      "MinuteTaskInput": {
+        "type": "object", "additionalProperties": false, "required": ["title", "assigneeId", "due"],
+        "properties": {
+          "title": {"type": "string", "pattern": "\\S", "maxLength": 200},
+          "assigneeId": {"$ref": "#/components/schemas/Id"},
+          "due": {"$ref": "#/components/schemas/AnnouncementDue", "description": "布置或改派时不早于北京时间今天，含截止当日。"}
+        }
+      },
+      "MinutesPublish": {
+        "type": "object", "additionalProperties": false, "required": ["requestId", "body", "tasks"],
+        "properties": {
+          "requestId": {"$ref": "#/components/schemas/Publish/properties/requestId"},
+          "body": {"type": "string", "pattern": "\\S", "maxLength": 5000},
+          "attachmentIds": {"$ref": "#/components/schemas/OfficeFileIds"},
+          "tasks": {"type": "array", "uniqueItems": true, "maxItems": 30, "items": {"$ref": "#/components/schemas/MinuteTaskInput"}}
+        }
+      },
+      "MinuteTaskBatch": {
+        "type": "object", "additionalProperties": false, "required": ["requestId", "tasks"],
+        "properties": {
+          "requestId": {"$ref": "#/components/schemas/Publish/properties/requestId"},
+          "tasks": {"$ref": "#/components/schemas/MinutesPublish/properties/tasks", "minItems": 1}
+        }
+      },
+      "MeetingMinutes": {
+        "type": "object", "additionalProperties": false, "required": ["body", "files", "publishedAt"],
+        "properties": {
+          "body": {"$ref": "#/components/schemas/MinutesPublish/properties/body"},
+          "files": {"$ref": "#/components/schemas/OfficeFiles"},
+          "publishedAt": {"type": "string", "format": "date-time"}
+        }
+      },
+      "TaskAction": {"enum": ["feedback", "remind", "reassign", "accept", "return"]},
+      "TaskDecision": {
+        "type": "object", "additionalProperties": false, "required": ["requestId", "version", "action"],
+        "properties": {
+          "requestId": {"$ref": "#/components/schemas/Publish/properties/requestId"},
+          "version": {"type": "integer", "minimum": 1},
+          "action": {"$ref": "#/components/schemas/TaskAction"},
+          "note": {"type": "string", "maxLength": 1000},
+          "attachmentIds": {"$ref": "#/components/schemas/OfficeFileIds"},
+          "assigneeId": {"$ref": "#/components/schemas/Id"},
+          "due": {"$ref": "#/components/schemas/AnnouncementDue"}
+        },
+        "allOf": [
+          {"if": {"properties": {"action": {"enum": ["feedback", "return", "reassign"]}}}, "then": {"required": ["note"], "properties": {"note": {"pattern": "\\S"}}}},
+          {"if": {"properties": {"action": {"const": "reassign"}}}, "then": {"required": ["assigneeId", "due"]}, "else": {"properties": {"assigneeId": false, "due": false}}},
+          {"if": {"properties": {"action": {"const": "feedback"}}}, "else": {"properties": {"attachmentIds": false}}}
+        ]
+      },
+      "TaskEvent": {
+        "type": "object", "additionalProperties": false, "required": ["version", "action", "actor", "assignee", "due", "note", "files", "createdAt"],
+        "properties": {
+          "version": {"$ref": "#/components/schemas/TaskDecision/properties/version"},
+          "action": {"anyOf": [{"$ref": "#/components/schemas/TaskAction"}, {"enum": ["assign", "auto"]}]},
+          "actor": {"type": "string"}, "assignee": {"type": "string"},
+          "due": {"$ref": "#/components/schemas/AnnouncementDue"},
+          "note": {"type": "string"}, "files": {"$ref": "#/components/schemas/OfficeFiles"},
+          "createdAt": {"type": "string", "format": "date-time"}
+        }
+      },
+      "MeetingTaskBase": {
+        "type": "object",
+        "required": ["id", "meetingId", "meetingNo", "meetingTitle", "publisher", "title", "assigneeId", "assignee", "unitName", "due", "version", "state", "overdue", "remindCount", "lastRemindAt", "available", "todo", "mine", "actions", "createdAt", "updatedAt"],
+        "properties": {
+          "id": {"$ref": "#/components/schemas/Id"}, "meetingId": {"$ref": "#/components/schemas/Id"},
+          "meetingNo": {"$ref": "#/components/schemas/MeetingBase/properties/no"},
+          "meetingTitle": {"$ref": "#/components/schemas/AnnouncementTitle"},
+          "publisher": {"type": "string"}, "title": {"$ref": "#/components/schemas/MinuteTaskInput/properties/title"},
+          "assigneeId": {"$ref": "#/components/schemas/Id"}, "assignee": {"type": "string"}, "unitName": {"type": "string"},
+          "due": {"$ref": "#/components/schemas/AnnouncementDue"},
+          "version": {"$ref": "#/components/schemas/TaskDecision/properties/version"},
+          "state": {"enum": ["pending", "returned", "submitted", "accepted"], "description": "待落实、待补充、待验收、已验收。"},
+          "overdue": {"type": "boolean"}, "remindCount": {"type": "integer", "minimum": 0},
+          "lastRemindAt": {"type": ["string", "null"], "format": "date-time"},
+          "available": {"type": "boolean"}, "todo": {"type": "boolean"}, "mine": {"type": "boolean"},
+          "actions": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/components/schemas/TaskAction"}},
+          "createdAt": {"type": "string", "format": "date-time"}, "updatedAt": {"type": "string", "format": "date-time"}
+        }
+      },
+      "MeetingTask": {"$ref": "#/components/schemas/MeetingTaskBase", "unevaluatedProperties": false},
+      "MeetingTasks": {"type": "array", "items": {"$ref": "#/components/schemas/MeetingTask"}},
+      "MeetingTaskDetail": {
+        "$ref": "#/components/schemas/MeetingTaskBase", "unevaluatedProperties": false,
+        "required": ["events"], "properties": {"events": {"type": "array", "minItems": 1, "items": {"$ref": "#/components/schemas/TaskEvent"}}}
+      },
+      "MeetingExtra": {
+        "type": "object", "required": ["files", "minutes", "tasks"],
+        "properties": {
+          "files": {"$ref": "#/components/schemas/OfficeFiles"},
+          "minutes": {"anyOf": [{"type": "null"}, {"$ref": "#/components/schemas/MeetingMinutes"}]},
+          "tasks": {"$ref": "#/components/schemas/MeetingTasks", "description": "仅含本人有权查阅的纪要事项。"}
+        }
+      },
       "MeetingCreate": {
         "$ref": "#/components/schemas/MeetingFields", "unevaluatedProperties": false,
         "required": ["requestId", "note", "unitIds", "userIds", "recipientIds"],
         "not": {"required": ["venueId", "bookingId"]},
         "properties": {
+          "attachmentIds": {"$ref": "#/components/schemas/OfficeFileIds"},
           "venueId": {"$ref": "#/components/schemas/Id", "description": "按会议开始至结束时段直接占用场馆，与 bookingId 互斥。"},
           "bookingId": {"$ref": "#/components/schemas/Id", "description": "关联已批准的预约，会议须在预约时段内且参会人数不超过预约人数。"},
           "requestId": {"$ref": "#/components/schemas/Publish/properties/requestId"},
@@ -3544,7 +3791,7 @@
       "MeetingRow": {"$ref": "#/components/schemas/MeetingCommon", "unevaluatedProperties": false},
       "MeetingRows": {"type": "array", "items": {"$ref": "#/components/schemas/MeetingRow"}},
       "MeetingDetail": {
-        "$ref": "#/components/schemas/MeetingCommon", "unevaluatedProperties": false,
+        "allOf": [{"$ref": "#/components/schemas/MeetingCommon"}, {"$ref": "#/components/schemas/MeetingExtra"}], "unevaluatedProperties": false,
         "required": ["note"], "properties": {"note": {"$ref": "#/components/schemas/MeetingNote"}}
       },
       "Attendee": {
@@ -3578,7 +3825,7 @@
       "HostedRow": {"$ref": "#/components/schemas/HostedCommon", "unevaluatedProperties": false},
       "HostedRows": {"type": "array", "items": {"$ref": "#/components/schemas/HostedRow"}},
       "HostedDetail": {
-        "$ref": "#/components/schemas/HostedCommon", "unevaluatedProperties": false,
+        "allOf": [{"$ref": "#/components/schemas/HostedCommon"}, {"$ref": "#/components/schemas/MeetingExtra"}], "unevaluatedProperties": false,
         "required": ["note", "attendees", "bookingId"],
         "properties": {
           "bookingId": {"oneOf": [{"type": "null"}, {"$ref": "#/components/schemas/Id"}], "description": "关联的场馆预约 ID。文字地点或已取消占用时为 null。"},
@@ -3645,6 +3892,7 @@
         "type": "object", "additionalProperties": false,
         "required": ["requestId", "title", "body", "due", "unitIds", "userIds", "recipientIds"],
         "properties": {
+          "attachmentIds": {"$ref": "#/components/schemas/OfficeFileIds"},
           "requestId": {"type": "string", "pattern": "^[a-zA-Z0-9_-]{12,64}$"},
           "title": {"$ref": "#/components/schemas/AnnouncementTitle"},
           "body": {"$ref": "#/components/schemas/AnnouncementBody"},
@@ -3725,8 +3973,8 @@
       "InboxRows": {"type": "array", "items": {"$ref": "#/components/schemas/InboxRow"}},
       "InboxDetail": {
         "$ref": "#/components/schemas/InboxCommon", "unevaluatedProperties": false,
-        "required": ["body"],
-        "properties": {"body": {"$ref": "#/components/schemas/AnnouncementBody"}, "readAt": {"type": "string"}, "unread": {"const": false}}
+        "required": ["body", "files"],
+        "properties": {"body": {"$ref": "#/components/schemas/AnnouncementBody"}, "files": {"$ref": "#/components/schemas/OfficeFiles"}, "readAt": {"type": "string"}, "unread": {"const": false}}
       },
       "SentCommon": {
         "allOf": [{"$ref": "#/components/schemas/Announcement"}, {"$ref": "#/components/schemas/ReminderHistory"}],
@@ -3741,8 +3989,9 @@
       "SentRows": {"type": "array", "items": {"$ref": "#/components/schemas/SentRow"}},
       "SentDetail": {
         "$ref": "#/components/schemas/SentCommon", "unevaluatedProperties": false,
-        "required": ["body", "recipients"],
+        "required": ["body", "recipients", "files"],
         "properties": {
+          "files": {"$ref": "#/components/schemas/OfficeFiles"},
           "body": {"$ref": "#/components/schemas/AnnouncementBody"},
           "recipients": {"type": "array", "minItems": 1, "maxItems": 10000, "items": {"$ref": "#/components/schemas/Recipient"}}
         }
@@ -3760,7 +4009,126 @@
         "description": "北京时间 2000 至 2099 年的有效日期和时刻，YYYY-MM-DDTHH:mm，精确到分钟。"
       },
       "LeaveNo": {"type": "string", "pattern": "^QJ-[0-9A-F]{12}$"},
-      "LeaveKind": {"enum": ["事假","病假","其他"]},
+      "LeaveKind": {"enum": ["事假","病假","其他","年假","调休"]},
+      "LeaveYear": {"type": "integer", "minimum": 2000, "maximum": 2099},
+      "LeaveMonth": {"type": "integer", "minimum": 0, "maximum": 12, "description": "0 表示全年，其余为公历月份。"},
+      "LeaveStage": {"type": "integer", "enum": [1,3,4], "description": "1 部门负责人、3 分管领导、4 校领导。"},
+      "LeavePolicyVersion": {"type": "integer", "minimum": 1, "description": "全校校历、额度和假别规则共用的配置版本。"},
+      "LeaveLimit": {"type": ["integer","null"], "minimum": 0, "maximum": 175680, "description": "年度额度，单位为分钟。0 表示无可用额度，null 表示不限。"},
+      "LeaveThreshold": {"type": ["integer","null"], "minimum": 1, "maximum": 175680, "description": "达到该工作分钟数时触发，null 表示不启用。"},
+      "LeaveRule": {
+        "type": "object", "additionalProperties": false,
+        "required": ["kind","limitMinutes","proofMinutes","leaderMinutes","principalMinutes"],
+        "properties": {
+          "kind": {"$ref": "#/components/schemas/LeaveKind"},
+          "limitMinutes": {"$ref": "#/components/schemas/LeaveLimit"},
+          "proofMinutes": {"$ref": "#/components/schemas/LeaveThreshold"},
+          "leaderMinutes": {"$ref": "#/components/schemas/LeaveThreshold"},
+          "principalMinutes": {"$ref": "#/components/schemas/LeaveThreshold", "description": "校领导审批须同时设置分管领导审批，且门槛不得低于分管领导。"}
+        },
+        "if": {"properties": {"principalMinutes": {"type": "integer"}}},
+        "then": {"properties": {"leaderMinutes": {"type": "integer"}}}
+      },
+      "LeaveDay": {
+        "type": "object", "additionalProperties": false,
+        "required": ["date","working","name"],
+        "properties": {
+          "date": {"$ref": "#/components/schemas/ScheduleDate", "description": "须在所选年度内。"},
+          "working": {"type": "boolean", "description": "true 为上班，false 为放假。覆盖每周一至周五上班的默认安排。"},
+          "name": {"type": "string", "maxLength": 60, "pattern": "\\S"}
+        }
+      },
+      "LeavePolicy": {
+        "type": "object", "additionalProperties": false,
+        "required": ["year","version","rules","days"],
+        "properties": {
+          "year": {"$ref": "#/components/schemas/LeaveYear"},
+          "version": {"$ref": "#/components/schemas/LeavePolicyVersion"},
+          "rules": {"type": "array", "minItems": 5, "maxItems": 5, "items": {"$ref": "#/components/schemas/LeaveRule"}},
+          "days": {"type": "array", "maxItems": 366, "items": {"$ref": "#/components/schemas/LeaveDay"}}
+        }
+      },
+      "LeavePolicyChange": {
+        "type": "object", "additionalProperties": false,
+        "required": ["year","version"],
+        "properties": {
+          "year": {"$ref": "#/components/schemas/LeaveYear"},
+          "version": {"$ref": "#/components/schemas/LeavePolicyVersion"},
+          "rule": {"$ref": "#/components/schemas/LeaveRule"},
+          "day": {"$ref": "#/components/schemas/LeaveDay"},
+          "removeDate": {"$ref": "#/components/schemas/ScheduleDate", "description": "移除所选年度该日的例外安排。"},
+          "quota": {
+            "type": "object", "additionalProperties": false,
+            "required": ["userId","kind","limitMinutes"],
+            "properties": {
+              "userId": {"$ref": "#/components/schemas/Id"},
+              "kind": {"$ref": "#/components/schemas/LeaveKind"},
+              "limitMinutes": {"type": ["integer","null"], "minimum": 0, "maximum": 175680, "description": "个人年度额度。传 null 撤销个人配置，恢复学校默认额度。"}
+            }
+          }
+        },
+        "oneOf": [{"required": ["rule"]},{"required": ["day"]},{"required": ["removeDate"]},{"required": ["quota"]}]
+      },
+      "LeaveBalance": {
+        "type": "object", "additionalProperties": false,
+        "required": ["year","limitMinutes","heldMinutes","usedMinutes","remainingMinutes","requestedMinutes"],
+        "properties": {
+          "year": {"$ref": "#/components/schemas/LeaveYear"},
+          "limitMinutes": {"$ref": "#/components/schemas/LeaveLimit"},
+          "heldMinutes": {"type": "integer", "minimum": 0, "description": "待批占用。"},
+          "usedMinutes": {"type": "integer", "minimum": 0, "description": "已批准计假工时，包含已销假部分。"},
+          "remainingMinutes": {"$ref": "#/components/schemas/LeaveLimit", "description": "本次申请前可用，未设上限时为 null。"},
+          "requestedMinutes": {"type": "integer", "minimum": 0, "description": "本次申请在该年度的计假工时。"}
+        }
+      },
+      "LeaveEstimate": {
+        "type": "object", "additionalProperties": false,
+        "description": "按校历计算每日 08:00 至 12:00、14:00 至 18:00 与申请时段交集。跨年额度分年核对，证明和审批要求按起始年度规则计算。",
+        "required": ["workMinutes","workDays","skippedDays","proofRequired","stages","balances","issue","policyVersion"],
+        "properties": {
+          "workMinutes": {"type": "integer", "minimum": 0},
+          "workDays": {"type": "integer", "minimum": 0, "description": "有计假工时的日期数。"},
+          "skippedDays": {"type": "integer", "minimum": 0, "description": "申请时段内按校历跳过的休息日数。"},
+          "proofRequired": {"type": "boolean"},
+          "stages": {"type": "array", "items": {"$ref": "#/components/schemas/LeaveStage"}, "enum": [[1],[1,3],[1,3,4]]},
+          "balances": {"type": "array", "minItems": 1, "items": {"$ref": "#/components/schemas/LeaveBalance"}},
+          "issue": {"type": "string", "description": "存在额度或计假工时问题时提示原因。空字符串表示该项检查通过。"},
+          "policyVersion": {"$ref": "#/components/schemas/LeavePolicyVersion"}
+        }
+      },
+      "LeaveAttendanceEntry": {
+        "type": "object", "additionalProperties": false,
+        "description": "按人员和假别汇总所选期间的获批笔数、预占、已用及销假情况。年度额度和年度用量不受月份筛选影响。",
+        "required": ["userId","name","unitName","kind","count","heldMinutes","usedMinutes","closedMinutes","overdue","closing","limitMinutes","remainingMinutes","annualHeldMinutes","annualUsedMinutes","custom"],
+        "properties": {
+          "userId": {"$ref": "#/components/schemas/Id"},
+          "name": {"type": "string", "minLength": 1, "maxLength": 60},
+          "unitName": {"type": "string", "minLength": 1, "maxLength": 80},
+          "kind": {"$ref": "#/components/schemas/LeaveKind"},
+          "count": {"type": "integer", "minimum": 0},
+          "heldMinutes": {"type": "integer", "minimum": 0},
+          "usedMinutes": {"type": "integer", "minimum": 0},
+          "closedMinutes": {"type": "integer", "minimum": 0, "description": "已确认销假工时，包含在已用工时内。"},
+          "overdue": {"type": "integer", "minimum": 0, "description": "到期未申请销假笔数。"},
+          "closing": {"type": "integer", "minimum": 0, "description": "销假待确认笔数。"},
+          "limitMinutes": {"$ref": "#/components/schemas/LeaveLimit"},
+          "remainingMinutes": {"$ref": "#/components/schemas/LeaveLimit"},
+          "annualHeldMinutes": {"type": "integer", "minimum": 0},
+          "annualUsedMinutes": {"type": "integer", "minimum": 0},
+          "custom": {"type": "boolean", "description": "是否设置个人年度额度。"}
+        }
+      },
+      "LeaveAttendance": {
+        "type": "object", "additionalProperties": false,
+        "required": ["year","month","scope","entries","version"],
+        "properties": {
+          "year": {"$ref": "#/components/schemas/LeaveYear"},
+          "month": {"$ref": "#/components/schemas/LeaveMonth"},
+          "scope": {"enum": ["self","unit","school"]},
+          "entries": {"type": "array", "items": {"$ref": "#/components/schemas/LeaveAttendanceEntry"}},
+          "version": {"$ref": "#/components/schemas/LeavePolicyVersion"}
+        }
+      },
       "LeaveState": {"enum": ["pending","returned","approved","closing","closed","withdrawn"]},
       "LeaveActionName": {"enum": ["approve","return","resubmit","withdraw","report","confirm","sendBack"]},
       "LeaveReason": {"type": "string", "maxLength": 500, "pattern": "\\S", "not": {"pattern": "\\u0000"}},
@@ -3780,7 +4148,12 @@
         "properties": {
           "kind": {"$ref": "#/components/schemas/LeaveKind"},
           "reason": {"$ref": "#/components/schemas/LeaveReason"},
-          "acknowledge": {"type": "boolean", "description": "明确确认与原个人日程重叠。已存在的请假冲突不能据此跳过。"}
+          "acknowledge": {"type": "boolean", "description": "明确确认与原个人日程重叠。已存在的请假冲突不能据此跳过。"},
+          "proofIds": {
+            "type": "array", "maxItems": 5, "uniqueItems": true, "items": {"$ref": "#/components/schemas/Id"},
+            "description": "本人上传的证明文件编号。退回重提可保留当前证明，省略本字段则沿用。达到证明门槛必须至少有一份有效证明。"
+          },
+          "policyVersion": {"$ref": "#/components/schemas/LeavePolicyVersion", "description": "提交最近试算返回的版本。旧客户端可省略，服务端仍会重新核算。"}
         }
       },
       "LeaveCreate": {
@@ -3795,14 +4168,16 @@
         "$ref": "#/components/schemas/LeavePeriod",
         "type": "object", "unevaluatedProperties": false,
         "properties": {
-          "id": {"$ref": "#/components/schemas/Id", "description": "退回后重提传本人原假单编号。"}
+          "id": {"$ref": "#/components/schemas/Id", "description": "退回后重提传本人原假单编号。"},
+          "kind": {"$ref": "#/components/schemas/LeaveKind", "default": "事假"}
         }
       },
       "LeaveCheck": {
         "type": "object", "additionalProperties": false,
-        "required": ["minutes","now","conflicts","schedules"],
+        "required": ["minutes","now","conflicts","schedules","estimate"],
         "properties": {
           "minutes": {"type": "integer", "minimum": 1, "description": "自然分钟数，不扣除午休、周末。"},
+          "estimate": {"$ref": "#/components/schemas/LeaveEstimate"},
           "now": {"$ref": "#/components/schemas/LeaveTime"},
           "conflicts": {
             "type": "array", "description": "重叠的本人待审批、已批准、销假待确认及已销假有效时段，非空则不可提交。",
@@ -3880,7 +4255,7 @@
       "LeaveFields": {
         "$ref": "#/components/schemas/LeaveSnapshot",
         "type": "object",
-        "required": ["id","no","applicant","unitName","approver","state","minutes","mine","todo","actions","updatedAt"],
+        "required": ["id","no","applicant","unitName","approver","state","minutes","mine","todo","actions","updatedAt","stage","workMinutes","proofCount"],
         "properties": {
           "id": {"$ref": "#/components/schemas/Id"},
           "no": {"$ref": "#/components/schemas/LeaveNo"},
@@ -3889,6 +4264,9 @@
           "approver": {"type": "string", "minLength": 1, "maxLength": 60},
           "state": {"$ref": "#/components/schemas/LeaveState"},
           "minutes": {"type": "integer", "minimum": 1, "description": "本版申请时长，销假后仍按原申请时段计算。"},
+          "stage": {"$ref": "#/components/schemas/LeaveStage"},
+          "workMinutes": {"type": "integer", "minimum": 0, "description": "本版计假工时。提前返岗须待销假确认后调整。"},
+          "proofCount": {"type": "integer", "minimum": 0, "maximum": 5},
           "mine": {"type": "boolean"},
           "todo": {"type": "boolean"},
           "actions": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/components/schemas/LeaveActionName"}},
@@ -3916,9 +4294,20 @@
       "Leave": {
         "$ref": "#/components/schemas/LeaveFields",
         "type": "object", "unevaluatedProperties": false,
-        "required": ["reason","events","now"],
+        "required": ["reason","events","now","proofs","route"],
         "properties": {
           "reason": {"$ref": "#/components/schemas/LeaveReason"},
+          "proofs": {"type": "array", "maxItems": 5, "items": {"$ref": "#/components/schemas/Attachment"}},
+          "route": {
+            "type": "array", "maxItems": 3,
+            "items": {
+              "type": "object", "additionalProperties": false, "required": ["stage","name"],
+              "properties": {
+                "stage": {"$ref": "#/components/schemas/LeaveStage"},
+                "name": {"type": "string", "minLength": 1, "maxLength": 60}
+              }
+            }
+          },
           "events": {"type": "array", "minItems": 1, "items": {"$ref": "#/components/schemas/LeaveEvent"}},
           "now": {"$ref": "#/components/schemas/LeaveTime"}
         }
@@ -4220,17 +4609,36 @@
       "MealChange": {"type":"object","additionalProperties":false,"required":["actor","hall","summary","reason","createdAt"],"properties":{"actor":{"type":"string"},"hall":{"type":"string"},"summary":{"type":"string"},"reason":{"type":"string"},"createdAt":{"type":"string","format":"date-time"}}},
       "MealRoles": {"type":"object","additionalProperties":false,"required":["today","halls","people","version","duties","history"],"properties":{"today":{"type":"string","format":"date"},"halls":{"type":"array","items":{"$ref":"#/components/schemas/MealHall"}},"people":{"type":"array","items":{"$ref":"#/components/schemas/MealPerson"}},"version":{"$ref":"#/components/schemas/Id"},"duties":{"type":"array","items":{"$ref":"#/components/schemas/MealDuty"}},"history":{"type":"array","items":{"$ref":"#/components/schemas/MealChange"}}}},
       "MealRoleInput": {"oneOf":[{"type":"object","additionalProperties":false,"required":["version","hallId","userId","reason","action","duty"],"properties":{"version":{"$ref":"#/components/schemas/Id"},"hallId":{"$ref":"#/components/schemas/Id"},"userId":{"$ref":"#/components/schemas/Id"},"reason":{"type":"string","minLength":1,"maxLength":200,"pattern":"\\S"},"action":{"type":"string","enum":["grant"]},"duty":{"type":"string","enum":["inspect","fix","review","lead"]}}},{"type":"object","additionalProperties":false,"required":["version","hallId","userId","reason","action"],"properties":{"version":{"$ref":"#/components/schemas/Id"},"hallId":{"$ref":"#/components/schemas/Id"},"userId":{"$ref":"#/components/schemas/Id"},"reason":{"type":"string","minLength":1,"maxLength":200,"pattern":"\\S"},"action":{"type":"string","enum":["revoke","restore"]}}},{"type":"object","additionalProperties":false,"required":["version","hallId","userId","reason","action","targetId","start","end"],"properties":{"version":{"$ref":"#/components/schemas/Id"},"hallId":{"$ref":"#/components/schemas/Id"},"userId":{"$ref":"#/components/schemas/Id"},"reason":{"type":"string","minLength":1,"maxLength":200,"pattern":"\\S"},"action":{"type":"string","enum":["delegate"]},"targetId":{"$ref":"#/components/schemas/Id"},"start":{"type":"string","format":"date"},"end":{"type":"string","format":"date"}}},{"type":"object","additionalProperties":false,"required":["version","hallId","userId","reason","action","targetId"],"properties":{"version":{"$ref":"#/components/schemas/Id"},"hallId":{"$ref":"#/components/schemas/Id"},"userId":{"$ref":"#/components/schemas/Id"},"reason":{"type":"string","minLength":1,"maxLength":200,"pattern":"\\S"},"action":{"type":"string","enum":["replace"]},"targetId":{"$ref":"#/components/schemas/Id"}}}]},
+      "TravelState": {"type":"string","enum":["pending","finance","leader","advance","active","reviewing","returned","supplement","refund","verifyRefund","posting","closed","rejected","cancelled"]},
+      "TravelAction": {"type":"string","enum":["approve","reject","cancel","payAdvance","claim","payBalance","returnMoney","confirmRefund","denyRefund","post","cancelTrip"]},
+      "TravelPolicy": {"type":"object","additionalProperties":false,"required":["version","lodgingCents","mealCents","localCents","maxDays","advancePercent","note"],"properties":{"version":{"type":"integer","minimum":0,"maximum":2147483647},"lodgingCents":{"type":"integer","minimum":0,"maximum":99999999999},"mealCents":{"type":"integer","minimum":0,"maximum":99999999999},"localCents":{"type":"integer","minimum":0,"maximum":99999999999},"maxDays":{"type":"integer","minimum":0,"maximum":365},"advancePercent":{"type":"integer","minimum":0,"maximum":100},"note":{"type":"string"}},"description":"未发布标准时 version 与各项金额、天数均为 0，仅可查询。现有申请保持原审批标准。"},
+      "TravelPolicyInput": {"type":"object","additionalProperties":false,"required":["version","lodgingCents","mealCents","localCents","maxDays","advancePercent","note"],"properties":{"version":{"type":"integer","minimum":0,"maximum":2147483647},"lodgingCents":{"type":"integer","minimum":0,"maximum":99999999999},"mealCents":{"type":"integer","minimum":0,"maximum":99999999999},"localCents":{"type":"integer","minimum":0,"maximum":99999999999},"maxDays":{"type":"integer","minimum":1,"maximum":365},"advancePercent":{"type":"integer","minimum":0,"maximum":100},"note":{"type":"string","minLength":1,"maxLength":500,"pattern":"\\S"}}},
+      "TravelApply": {"type":"object","additionalProperties":false,"required":["origin","destination","start","end","reason","projectCode","budgetYear","amountCents","advanceCents","requestId","policyVersion","budgetVersion"],"properties":{"origin":{"type":"string","minLength":1,"maxLength":80,"pattern":"\\S"},"destination":{"type":"string","minLength":1,"maxLength":80,"pattern":"\\S"},"start":{"type":"string","format":"date"},"end":{"type":"string","format":"date"},"reason":{"type":"string","minLength":1,"maxLength":500,"pattern":"\\S"},"projectCode":{"$ref":"#/components/schemas/BudgetProjectCode"},"budgetYear":{"$ref":"#/components/schemas/BudgetYear"},"amountCents":{"$ref":"#/components/schemas/AmountCents"},"advanceCents":{"type":"integer","minimum":0,"maximum":99999999999},"requestId":{"type":"string","pattern":"^[A-Za-z0-9_-]{12,64}$"},"policyVersion":{"type":"integer","minimum":1,"maximum":2147483647},"budgetVersion":{"type":"integer","minimum":1,"maximum":2147483647}}},
+      "TravelRow": {"type":"object","additionalProperties":false,"required":["id","no","version","state","person","unit","origin","destination","start","end","reason","projectCode","budgetYear","amountCents","advanceCents","projectName","paidCents","heldCents","claimCents","offsetCents","supplementCents","refundCents","returnedCents","warning","mine","todo","task","claimId","claimNo","archiveNo","createdAt"],"properties":{"id":{"$ref":"#/components/schemas/Id"},"no":{"type":"string"},"version":{"type":"integer","minimum":1,"maximum":2147483647},"state":{"$ref":"#/components/schemas/TravelState"},"person":{"type":"string"},"unit":{"type":"string"},"origin":{"type":"string","minLength":1,"maxLength":80,"pattern":"\\S"},"destination":{"type":"string","minLength":1,"maxLength":80,"pattern":"\\S"},"start":{"type":"string","format":"date"},"end":{"type":"string","format":"date"},"reason":{"type":"string","minLength":1,"maxLength":500,"pattern":"\\S"},"projectCode":{"$ref":"#/components/schemas/BudgetProjectCode"},"budgetYear":{"$ref":"#/components/schemas/BudgetYear"},"amountCents":{"$ref":"#/components/schemas/AmountCents"},"advanceCents":{"type":"integer","minimum":0,"maximum":99999999999},"projectName":{"type":"string"},"paidCents":{"type":"integer","minimum":0,"maximum":99999999999,"description":"已支付借款，不含报销补付。"},"heldCents":{"type":"integer","minimum":0,"maximum":99999999999},"claimCents":{"type":"integer","minimum":0,"maximum":99999999999},"offsetCents":{"type":"integer","minimum":0,"maximum":99999999999},"supplementCents":{"type":"integer","minimum":0,"maximum":99999999999},"refundCents":{"type":"integer","minimum":0,"maximum":99999999999},"returnedCents":{"type":"integer","minimum":0,"maximum":99999999999},"warning":{"type":"boolean"},"mine":{"type":"boolean"},"todo":{"type":"boolean"},"task":{"type":"string"},"claimId":{"type":["integer","null"],"minimum":1},"claimNo":{"type":"string"},"archiveNo":{"type":"string"},"createdAt":{"type":"string","format":"date-time"}}},
+      "TravelBoard": {"type":"object","additionalProperties":false,"required":["today","canApply","canConfigure","policy","rows"],"properties":{"today":{"type":"string","format":"date"},"canApply":{"type":"boolean"},"canConfigure":{"type":"boolean"},"policy":{"$ref":"#/components/schemas/TravelPolicy"},"rows":{"type":"array","items":{"$ref":"#/components/schemas/TravelRow"}}}},
+      "TravelLeg": {"type":"object","additionalProperties":false,"required":["date","from","to","mode","amountCents"],"properties":{"date":{"type":"string","format":"date"},"from":{"type":"string","minLength":1,"maxLength":80,"pattern":"\\S"},"to":{"type":"string","minLength":1,"maxLength":80,"pattern":"\\S"},"mode":{"type":"string","minLength":1,"maxLength":20,"pattern":"\\S"},"amountCents":{"type":"integer","minimum":0,"maximum":99999999999}}},
+      "TravelExpense": {"type":"object","additionalProperties":false,"required":["legs","lodgingCents","mealCents","localCents"],"properties":{"legs":{"type":"array","items":{"$ref":"#/components/schemas/TravelLeg"},"minItems":2,"maxItems":20},"lodgingCents":{"type":"integer","minimum":0,"maximum":99999999999},"mealCents":{"type":"integer","minimum":0,"maximum":99999999999},"localCents":{"type":"integer","minimum":0,"maximum":99999999999}}},
+      "TravelMoney": {"type":"object","additionalProperties":false,"required":["kind","amountCents","date","reference","file","actor","confirmed"],"properties":{"kind":{"type":"string","enum":["advance","supplement","refund"]},"amountCents":{"$ref":"#/components/schemas/AmountCents"},"date":{"type":"string","format":"date"},"reference":{"type":"string"},"file":{"anyOf":[{"$ref":"#/components/schemas/PurchaseFile"},{"type":"null"}]},"actor":{"type":"string"},"confirmed":{"type":"boolean"}}},
+      "TravelEntry": {"type":"object","additionalProperties":false,"required":["no","date","debit","credit","amountCents","summary"],"properties":{"no":{"type":"string"},"date":{"type":"string","format":"date"},"debit":{"type":"string"},"credit":{"type":"string"},"amountCents":{"$ref":"#/components/schemas/AmountCents"},"summary":{"type":"string"}}},
+      "TravelDetail": {"type":"object","additionalProperties":false,"required":["id","no","version","state","person","unit","origin","destination","start","end","reason","projectCode","budgetYear","amountCents","advanceCents","projectName","paidCents","heldCents","claimCents","offsetCents","supplementCents","refundCents","returnedCents","warning","mine","todo","task","claimId","claimNo","archiveNo","createdAt","policy","actions","cashiers","head","finance","leader","cashier","expense","money","entries","history","canExport"],"properties":{"id":{"$ref":"#/components/schemas/Id"},"no":{"type":"string"},"version":{"type":"integer","minimum":1,"maximum":2147483647},"state":{"$ref":"#/components/schemas/TravelState"},"person":{"type":"string"},"unit":{"type":"string"},"origin":{"type":"string","minLength":1,"maxLength":80,"pattern":"\\S"},"destination":{"type":"string","minLength":1,"maxLength":80,"pattern":"\\S"},"start":{"type":"string","format":"date"},"end":{"type":"string","format":"date"},"reason":{"type":"string","minLength":1,"maxLength":500,"pattern":"\\S"},"projectCode":{"$ref":"#/components/schemas/BudgetProjectCode"},"budgetYear":{"$ref":"#/components/schemas/BudgetYear"},"amountCents":{"$ref":"#/components/schemas/AmountCents"},"advanceCents":{"type":"integer","minimum":0,"maximum":99999999999},"projectName":{"type":"string"},"paidCents":{"type":"integer","minimum":0,"maximum":99999999999,"description":"已支付借款，不含报销补付。"},"heldCents":{"type":"integer","minimum":0,"maximum":99999999999},"claimCents":{"type":"integer","minimum":0,"maximum":99999999999},"offsetCents":{"type":"integer","minimum":0,"maximum":99999999999},"supplementCents":{"type":"integer","minimum":0,"maximum":99999999999},"refundCents":{"type":"integer","minimum":0,"maximum":99999999999},"returnedCents":{"type":"integer","minimum":0,"maximum":99999999999},"warning":{"type":"boolean"},"mine":{"type":"boolean"},"todo":{"type":"boolean"},"task":{"type":"string"},"claimId":{"type":["integer","null"],"minimum":1},"claimNo":{"type":"string"},"archiveNo":{"type":"string"},"createdAt":{"type":"string","format":"date-time"},"policy":{"$ref":"#/components/schemas/TravelPolicy"},"actions":{"type":"array","items":{"$ref":"#/components/schemas/TravelAction"}},"cashiers":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["id","name"],"properties":{"id":{"$ref":"#/components/schemas/Id"},"name":{"type":"string"}}}},"head":{"type":"string"},"finance":{"type":"string"},"leader":{"type":"string"},"cashier":{"type":"string"},"expense":{"anyOf":[{"$ref":"#/components/schemas/TravelExpense"},{"type":"null"}]},"money":{"type":"array","items":{"$ref":"#/components/schemas/TravelMoney"}},"entries":{"type":"array","items":{"$ref":"#/components/schemas/TravelEntry"}},"history":{"type":"array","items":{"$ref":"#/components/schemas/PurchaseEvent"}},"canExport":{"type":"boolean"}}},
+      "TravelInput": {"description":"按最新版本办理。财务批准时必须指定独立出纳。行程首尾日期与申请相符，依次从出发地经过目的地再返回。报销总额由服务端按各段交通费和住宿、伙食、市内交通费用汇总。借款、补付及归还须上传各自的回单并登记流水，均按正数分填报。","oneOf":[{"type":"object","additionalProperties":false,"required":["action","version","note"],"properties":{"action":{"type":"string","enum":["approve"]},"version":{"type":"integer","minimum":1,"maximum":2147483647},"note":{"type":"string","minLength":1,"maxLength":500,"pattern":"\\S"},"cashierId":{"$ref":"#/components/schemas/Id"}}},{"type":"object","additionalProperties":false,"required":["action","version","note"],"properties":{"action":{"type":"string","enum":["reject","cancel","confirmRefund","denyRefund","cancelTrip"]},"version":{"type":"integer","minimum":1,"maximum":2147483647},"note":{"type":"string","minLength":1,"maxLength":500,"pattern":"\\S"}}},{"type":"object","additionalProperties":false,"required":["action","version","note","legs","lodgingCents","mealCents","localCents","ruleVersion","attachmentIds","materialCodes"],"properties":{"action":{"type":"string","enum":["claim"]},"version":{"type":"integer","minimum":1,"maximum":2147483647},"note":{"type":"string","minLength":1,"maxLength":500,"pattern":"\\S"},"legs":{"type":"array","items":{"$ref":"#/components/schemas/TravelLeg"},"minItems":2,"maxItems":20},"lodgingCents":{"type":"integer","minimum":0,"maximum":99999999999},"mealCents":{"type":"integer","minimum":0,"maximum":99999999999},"localCents":{"type":"integer","minimum":0,"maximum":99999999999},"ruleVersion":{"type":"integer","minimum":1,"maximum":2147483647},"attachmentIds":{"type":"array","items":{"$ref":"#/components/schemas/Id"},"minItems":1,"maxItems":8,"uniqueItems":true},"materialCodes":{"type":"array","items":{"$ref":"#/components/schemas/MaterialCode"},"minItems":1,"maxItems":8}}},{"type":"object","additionalProperties":false,"required":["action","version","note","amountCents","date","reference","uploadId"],"properties":{"action":{"type":"string","enum":["payAdvance","payBalance","returnMoney"]},"version":{"type":"integer","minimum":1,"maximum":2147483647},"note":{"type":"string","minLength":1,"maxLength":500,"pattern":"\\S"},"amountCents":{"$ref":"#/components/schemas/AmountCents"},"date":{"type":"string","format":"date"},"reference":{"type":"string","pattern":"^[A-Za-z0-9_/.-]{6,64}$"},"uploadId":{"$ref":"#/components/schemas/Id"}}},{"type":"object","additionalProperties":false,"required":["action","version","note","date","expenseAccount","bankAccount","advanceAccount"],"properties":{"action":{"type":"string","enum":["post"]},"version":{"type":"integer","minimum":1,"maximum":2147483647},"note":{"type":"string","minLength":1,"maxLength":500,"pattern":"\\S"},"date":{"type":"string","format":"date"},"expenseAccount":{"type":"string","minLength":1,"maxLength":40,"pattern":"\\S"},"bankAccount":{"type":"string","minLength":1,"maxLength":40,"pattern":"\\S"},"advanceAccount":{"type":"string","minLength":1,"maxLength":40,"pattern":"\\S"}}}]},
       "PurchaseBoard": {"type":"object","additionalProperties":false,"required":["today","canApply","halls","rows"],"properties":{"today":{"type":"string","format":"date"},"canApply":{"type":"boolean"},"halls":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["id","name"],"properties":{"id":{"$ref":"#/components/schemas/Id"},"name":{"type":"string"}}}},"rows":{"type":"array","items":{"$ref":"#/components/schemas/PurchaseRow"}}}},
       "PurchaseRow": {"type":"object","additionalProperties":false,"required":["id","no","title","supplier","person","unit","version","state","hallId","hall","budgetYear","projectCode","projectName","amountCents","heldCents","acceptedCents","claimingCents","spentCents","warning","mine","todo","task","createdAt"],"properties":{"id":{"$ref":"#/components/schemas/Id"},"no":{"type":"string"},"title":{"type":"string"},"supplier":{"type":"string"},"person":{"type":"string"},"unit":{"type":"string"},"version":{"$ref":"#/components/schemas/Id"},"state":{"type":"string","enum":["pending","contract","review","active","rejected","cancelled","closed"]},"hallId":{"anyOf":[{"$ref":"#/components/schemas/Id"},{"type":"null"}]},"hall":{"type":"string"},"budgetYear":{"$ref":"#/components/schemas/BudgetYear"},"projectCode":{"$ref":"#/components/schemas/BudgetProjectCode"},"projectName":{"type":"string"},"amountCents":{"$ref":"#/components/schemas/AmountCents"},"heldCents":{"$ref":"#/components/schemas/BudgetCents"},"acceptedCents":{"$ref":"#/components/schemas/BudgetCents"},"claimingCents":{"$ref":"#/components/schemas/BudgetCents"},"spentCents":{"$ref":"#/components/schemas/BudgetCents"},"warning":{"type":"boolean"},"mine":{"type":"boolean"},"todo":{"type":"boolean"},"task":{"type":"string"},"createdAt":{"type":"string","format":"date-time"}}},
       "PurchaseFile": {"type":"object","additionalProperties":false,"required":["id","name","size"],"properties":{"id":{"$ref":"#/components/schemas/Id"},"name":{"type":"string"},"size":{"type":"integer","minimum":12,"maximum":5242880}}},
       "PurchaseReview": {"type":"object","additionalProperties":false,"required":["state","lines","issues"],"properties":{"state":{"type":"string","enum":["running","ready","failed"]},"lines":{"type":"array","items":{"type":"string"}},"issues":{"type":"array","items":{"type":"string"}}}},
-      "PurchaseBatch": {"type":"object","additionalProperties":false,"required":["id","batchNo","date","items","amountCents","state","receipt","invoiceId","canAccept","review"],"properties":{"id":{"$ref":"#/components/schemas/Id"},"batchNo":{"type":"string"},"date":{"type":"string","format":"date"},"items":{"type":"string"},"amountCents":{"$ref":"#/components/schemas/AmountCents"},"state":{"type":"string","enum":["pending","returned","accepted","matched","claimed","settled"]},"receipt":{"$ref":"#/components/schemas/PurchaseFile"},"invoiceId":{"anyOf":[{"$ref":"#/components/schemas/Id"},{"type":"null"}]},"canAccept":{"type":"boolean"},"review":{"$ref":"#/components/schemas/PurchaseReview"}}},
-      "PurchaseInvoice": {"type":"object","additionalProperties":false,"required":["id","invoiceNo","amountCents","batchIds","state","file","review","claimId","claimNo","archiveNo","canVerify","canClaim"],"properties":{"id":{"$ref":"#/components/schemas/Id"},"invoiceNo":{"type":"string","pattern":"^([0-9]{8}|[0-9]{20})$"},"amountCents":{"$ref":"#/components/schemas/AmountCents"},"batchIds":{"type":"array","items":{"$ref":"#/components/schemas/Id"},"maxItems":6,"uniqueItems":true},"state":{"type":"string","enum":["pending","returned","verified","claimed","rejected","settled"]},"file":{"anyOf":[{"$ref":"#/components/schemas/PurchaseFile"},{"type":"null"}]},"review":{"$ref":"#/components/schemas/PurchaseReview"},"claimId":{"anyOf":[{"$ref":"#/components/schemas/Id"},{"type":"null"}]},"claimNo":{"type":"string"},"archiveNo":{"type":"string"},"canVerify":{"type":"boolean"},"canClaim":{"type":"boolean"}}},
+      "PurchaseBatch": {"type":"object","additionalProperties":false,"required":["id","batchNo","date","items","amountCents","state","receipt","invoiceId","canAccept","review","availableCents","settledCents","canStockIn"],"properties":{"id":{"$ref":"#/components/schemas/Id"},"batchNo":{"type":"string"},"date":{"type":"string","format":"date"},"items":{"type":"string"},"amountCents":{"$ref":"#/components/schemas/AmountCents"},"state":{"type":"string","enum":["pending","returned","accepted","matched","claimed","settled"]},"receipt":{"$ref":"#/components/schemas/PurchaseFile"},"invoiceId":{"anyOf":[{"$ref":"#/components/schemas/Id"},{"type":"null"}]},"canAccept":{"type":"boolean"},"review":{"$ref":"#/components/schemas/PurchaseReview"},"availableCents":{"$ref":"#/components/schemas/BudgetCents"},"settledCents":{"$ref":"#/components/schemas/BudgetCents"},"canStockIn":{"type":"boolean"}}},
+      "PurchaseAllocation": {"type":"object","additionalProperties":false,"required":["batchId","amountCents"],"properties":{"batchId":{"$ref":"#/components/schemas/Id"},"amountCents":{"$ref":"#/components/schemas/AmountCents"}}},
+      "PurchaseCredit": {"type":"object","additionalProperties":false,"required":["id","invoiceNo","amountCents","state","allocations","file","review","canVerify","replacementNo","replacementFile","replacementReview","note","opinion","createdAt"],"properties":{"id":{"$ref":"#/components/schemas/Id"},"invoiceNo":{"type":"string","pattern":"^([0-9]{8}|[0-9]{20})$"},"amountCents":{"$ref":"#/components/schemas/AmountCents"},"state":{"type":"string","enum":["pending","approved","denied"]},"allocations":{"type":"array","items":{"$ref":"#/components/schemas/PurchaseAllocation"},"minItems":1,"maxItems":6,"uniqueItems":true},"file":{"anyOf":[{"$ref":"#/components/schemas/PurchaseFile"},{"type":"null"}]},"review":{"$ref":"#/components/schemas/PurchaseReview"},"canVerify":{"type":"boolean"},"replacementNo":{"type":"string"},"replacementFile":{"anyOf":[{"$ref":"#/components/schemas/PurchaseFile"},{"type":"null"}]},"replacementReview":{"anyOf":[{"$ref":"#/components/schemas/PurchaseReview"},{"type":"null"}]},"note":{"type":"string"},"opinion":{"type":"string"},"createdAt":{"type":"string","format":"date-time"}}},
+      "StockLine": {"type":"object","additionalProperties":false,"required":["name","spec","unit","quantityMilli","amountCents"],"properties":{"name":{"type":"string","pattern":"\\S","maxLength":80},"spec":{"type":"string","maxLength":80},"unit":{"type":"string","pattern":"\\S","maxLength":16},"quantityMilli":{"type":"integer","minimum":1,"maximum":1000000000},"amountCents":{"$ref":"#/components/schemas/AmountCents"}}},
+      "StockRow": {"type":"object","additionalProperties":false,"required":["name","spec","unit","quantityMilli","amountCents","id","purchaseId","purchaseVersion","purchaseNo","batchId","batchNo","unitName","hall","supplier","balanceMilli","issuedMilli","adjustmentMilli","canManage","createdAt"],"properties":{"name":{"type":"string","pattern":"\\S","maxLength":80},"spec":{"type":"string","maxLength":80},"unit":{"type":"string","pattern":"\\S","maxLength":16},"quantityMilli":{"type":"integer","minimum":1,"maximum":1000000000},"amountCents":{"$ref":"#/components/schemas/AmountCents"},"id":{"$ref":"#/components/schemas/Id"},"purchaseId":{"$ref":"#/components/schemas/Id"},"purchaseVersion":{"$ref":"#/components/schemas/Id"},"purchaseNo":{"type":"string"},"batchId":{"$ref":"#/components/schemas/Id"},"batchNo":{"type":"string"},"unitName":{"type":"string"},"hall":{"type":"string"},"supplier":{"type":"string"},"balanceMilli":{"type":"integer","minimum":0,"maximum":1000000000},"issuedMilli":{"type":"integer","minimum":0},"adjustmentMilli":{"type":"integer"},"canManage":{"type":"boolean"},"createdAt":{"type":"string","format":"date-time"}}},
+      "StockMovement": {"type":"object","additionalProperties":false,"required":["id","stockId","action","beforeMilli","afterMilli","deltaMilli","recipient","actor","note","createdAt"],"properties":{"id":{"$ref":"#/components/schemas/Id"},"stockId":{"$ref":"#/components/schemas/Id"},"action":{"type":"string","enum":["stockIn","issue","count"]},"beforeMilli":{"type":"integer","minimum":0,"maximum":1000000000},"afterMilli":{"type":"integer","minimum":0,"maximum":1000000000},"deltaMilli":{"type":"integer"},"recipient":{"type":"string"},"actor":{"type":"string"},"note":{"type":"string"},"createdAt":{"type":"string","format":"date-time"}}},
+      "StockBoard": {"type":"object","additionalProperties":false,"required":["stocks","movements","recipients"],"properties":{"stocks":{"type":"array","items":{"$ref":"#/components/schemas/StockRow"}},"movements":{"type":"array","items":{"$ref":"#/components/schemas/StockMovement"}},"recipients":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["id","name","unitName"],"properties":{"id":{"$ref":"#/components/schemas/Id"},"name":{"type":"string"},"unitName":{"type":"string"}}}}}},
+      "PurchaseInvoice": {"type":"object","additionalProperties":false,"required":["id","invoiceNo","amountCents","batchIds","state","file","review","claimId","claimNo","archiveNo","canVerify","canClaim","canRed","netCents","allocations","credits"],"properties":{"id":{"$ref":"#/components/schemas/Id"},"invoiceNo":{"type":"string","pattern":"^([0-9]{8}|[0-9]{20})$"},"amountCents":{"$ref":"#/components/schemas/AmountCents"},"batchIds":{"type":"array","items":{"$ref":"#/components/schemas/Id"},"maxItems":6,"uniqueItems":true},"state":{"type":"string","enum":["pending","returned","verified","claimed","rejected","settled","reversed"]},"file":{"anyOf":[{"$ref":"#/components/schemas/PurchaseFile"},{"type":"null"}]},"review":{"$ref":"#/components/schemas/PurchaseReview"},"claimId":{"anyOf":[{"$ref":"#/components/schemas/Id"},{"type":"null"}]},"claimNo":{"type":"string"},"archiveNo":{"type":"string"},"canVerify":{"type":"boolean"},"canClaim":{"type":"boolean"},"canRed":{"type":"boolean"},"netCents":{"$ref":"#/components/schemas/BudgetCents"},"allocations":{"type":"array","items":{"$ref":"#/components/schemas/PurchaseAllocation"},"maxItems":6},"credits":{"type":"array","items":{"$ref":"#/components/schemas/PurchaseCredit"}}}},
       "PurchaseEvent": {"type":"object","additionalProperties":false,"required":["actor","action","note","createdAt"],"properties":{"actor":{"type":"string"},"action":{"type":"string"},"note":{"type":"string"},"createdAt":{"type":"string","format":"date-time"}}},
-      "PurchaseAction": {"type":"string","enum":["approve","reject","cancel","pass","return","close","contract","deliver","accept","refuse","invoice","verify","deny","claim"]},
-      "PurchaseDetail": {"type":"object","additionalProperties":false,"required":["id","no","title","supplier","person","unit","version","state","hallId","hall","budgetYear","projectCode","projectName","amountCents","heldCents","acceptedCents","claimingCents","spentCents","warning","mine","todo","task","createdAt","reason","contract","contractReview","actions","batches","invoices","history"],"properties":{"id":{"$ref":"#/components/schemas/Id"},"no":{"type":"string"},"title":{"type":"string"},"supplier":{"type":"string"},"person":{"type":"string"},"unit":{"type":"string"},"version":{"$ref":"#/components/schemas/Id"},"state":{"type":"string","enum":["pending","contract","review","active","rejected","cancelled","closed"]},"hallId":{"anyOf":[{"$ref":"#/components/schemas/Id"},{"type":"null"}]},"hall":{"type":"string"},"budgetYear":{"$ref":"#/components/schemas/BudgetYear"},"projectCode":{"$ref":"#/components/schemas/BudgetProjectCode"},"projectName":{"type":"string"},"amountCents":{"$ref":"#/components/schemas/AmountCents"},"heldCents":{"$ref":"#/components/schemas/BudgetCents"},"acceptedCents":{"$ref":"#/components/schemas/BudgetCents"},"claimingCents":{"$ref":"#/components/schemas/BudgetCents"},"spentCents":{"$ref":"#/components/schemas/BudgetCents"},"warning":{"type":"boolean"},"mine":{"type":"boolean"},"todo":{"type":"boolean"},"task":{"type":"string"},"createdAt":{"type":"string","format":"date-time"},"reason":{"type":"string"},"contract":{"anyOf":[{"$ref":"#/components/schemas/PurchaseFile"},{"type":"null"}]},"contractReview":{"anyOf":[{"$ref":"#/components/schemas/PurchaseReview"},{"type":"null"}]},"actions":{"type":"array","items":{"$ref":"#/components/schemas/PurchaseAction"},"uniqueItems":true},"batches":{"type":"array","items":{"$ref":"#/components/schemas/PurchaseBatch"}},"invoices":{"type":"array","items":{"$ref":"#/components/schemas/PurchaseInvoice"}},"history":{"type":"array","items":{"$ref":"#/components/schemas/PurchaseEvent"}}}},
+      "PurchaseAction": {"type":"string","enum":["approve","reject","cancel","pass","return","close","contract","deliver","accept","refuse","invoice","verify","deny","claim","red","redApprove","redDeny","stockIn","issue","count"]},
+      "PurchaseDetail": {"type":"object","additionalProperties":false,"required":["id","no","title","supplier","person","unit","version","state","hallId","hall","budgetYear","projectCode","projectName","amountCents","heldCents","acceptedCents","claimingCents","spentCents","warning","mine","todo","task","createdAt","reason","contract","contractReview","actions","batches","invoices","history","stocks","movements"],"properties":{"id":{"$ref":"#/components/schemas/Id"},"no":{"type":"string"},"title":{"type":"string"},"supplier":{"type":"string"},"person":{"type":"string"},"unit":{"type":"string"},"version":{"$ref":"#/components/schemas/Id"},"state":{"type":"string","enum":["pending","contract","review","active","rejected","cancelled","closed"]},"hallId":{"anyOf":[{"$ref":"#/components/schemas/Id"},{"type":"null"}]},"hall":{"type":"string"},"budgetYear":{"$ref":"#/components/schemas/BudgetYear"},"projectCode":{"$ref":"#/components/schemas/BudgetProjectCode"},"projectName":{"type":"string"},"amountCents":{"$ref":"#/components/schemas/AmountCents"},"heldCents":{"$ref":"#/components/schemas/BudgetCents"},"acceptedCents":{"$ref":"#/components/schemas/BudgetCents"},"claimingCents":{"$ref":"#/components/schemas/BudgetCents"},"spentCents":{"$ref":"#/components/schemas/BudgetCents"},"warning":{"type":"boolean"},"mine":{"type":"boolean"},"todo":{"type":"boolean"},"task":{"type":"string"},"createdAt":{"type":"string","format":"date-time"},"reason":{"type":"string"},"contract":{"anyOf":[{"$ref":"#/components/schemas/PurchaseFile"},{"type":"null"}]},"contractReview":{"anyOf":[{"$ref":"#/components/schemas/PurchaseReview"},{"type":"null"}]},"actions":{"type":"array","items":{"$ref":"#/components/schemas/PurchaseAction"},"uniqueItems":true},"batches":{"type":"array","items":{"$ref":"#/components/schemas/PurchaseBatch"}},"invoices":{"type":"array","items":{"$ref":"#/components/schemas/PurchaseInvoice"}},"history":{"type":"array","items":{"$ref":"#/components/schemas/PurchaseEvent"}},"stocks":{"type":"array","items":{"$ref":"#/components/schemas/StockRow"}},"movements":{"type":"array","items":{"$ref":"#/components/schemas/StockMovement"}}}},
       "PurchaseApply": {"type":"object","additionalProperties":false,"required":["requestId","title","reason","supplier","amountCents","budgetYear","budgetVersion","projectCode"],"properties":{"requestId":{"type":"string","pattern":"^[A-Za-z0-9_-]{12,64}$"},"title":{"type":"string","minLength":1,"maxLength":100,"pattern":"\\S"},"reason":{"type":"string","minLength":1,"maxLength":500,"pattern":"\\S"},"supplier":{"type":"string","minLength":1,"maxLength":120,"pattern":"\\S"},"amountCents":{"$ref":"#/components/schemas/AmountCents"},"hallId":{"$ref":"#/components/schemas/Id","description":"普通采购省略，食堂采购指定食堂。"},"budgetYear":{"$ref":"#/components/schemas/BudgetYear"},"budgetVersion":{"type":"integer","minimum":1,"maximum":2147483647},"projectCode":{"$ref":"#/components/schemas/BudgetProjectCode"}}},
-      "PurchaseInput": {"description":"使用详情中的版本及允许动作。到货日期不得晚于今天，发票金额应等于所选验收批次合计。转报账按当前采购制度自动带入原件，attachmentIds 与 materialCodes 仅填写额外材料，等长且整单最多八份。退回重提时 note 填补正说明。","oneOf":[{"type":"object","additionalProperties":false,"required":["version","action","note"],"properties":{"version":{"$ref":"#/components/schemas/Id"},"action":{"type":"string","enum":["approve","reject","cancel","pass","return","close"]},"note":{"type":"string","minLength":1,"maxLength":500,"pattern":"\\S"}}},{"type":"object","additionalProperties":false,"required":["version","action","note","uploadId"],"properties":{"version":{"$ref":"#/components/schemas/Id"},"action":{"const":"contract"},"note":{"type":"string","minLength":1,"maxLength":500,"pattern":"\\S"},"uploadId":{"$ref":"#/components/schemas/Id"}}},{"type":"object","additionalProperties":false,"required":["version","action","note","batchNo","date","items","amountCents","uploadId"],"properties":{"version":{"$ref":"#/components/schemas/Id"},"action":{"const":"deliver"},"note":{"type":"string","minLength":1,"maxLength":500,"pattern":"\\S"},"batchNo":{"type":"string","minLength":1,"maxLength":40,"pattern":"\\S"},"date":{"type":"string","format":"date"},"items":{"type":"string","minLength":1,"maxLength":300,"pattern":"\\S"},"amountCents":{"$ref":"#/components/schemas/AmountCents"},"uploadId":{"$ref":"#/components/schemas/Id"}}},{"type":"object","additionalProperties":false,"required":["version","action","note","batchId"],"properties":{"version":{"$ref":"#/components/schemas/Id"},"action":{"type":"string","enum":["accept","refuse"]},"note":{"type":"string","minLength":1,"maxLength":500,"pattern":"\\S"},"batchId":{"$ref":"#/components/schemas/Id"}}},{"type":"object","additionalProperties":false,"required":["version","action","note","invoiceNo","amountCents","batchIds","uploadId"],"properties":{"version":{"$ref":"#/components/schemas/Id"},"action":{"const":"invoice"},"note":{"type":"string","minLength":1,"maxLength":500,"pattern":"\\S"},"invoiceNo":{"type":"string","pattern":"^([0-9]{8}|[0-9]{20})$"},"amountCents":{"$ref":"#/components/schemas/AmountCents"},"batchIds":{"type":"array","items":{"$ref":"#/components/schemas/Id"},"minItems":1,"maxItems":6,"uniqueItems":true},"uploadId":{"$ref":"#/components/schemas/Id"}}},{"type":"object","additionalProperties":false,"required":["version","action","note","invoiceId"],"properties":{"version":{"$ref":"#/components/schemas/Id"},"action":{"type":"string","enum":["verify","deny"]},"note":{"type":"string","minLength":1,"maxLength":500,"pattern":"\\S"},"invoiceId":{"$ref":"#/components/schemas/Id"}}},{"type":"object","additionalProperties":false,"required":["version","action","note","invoiceId","ruleVersion","attachmentIds","materialCodes"],"properties":{"version":{"$ref":"#/components/schemas/Id"},"action":{"const":"claim"},"note":{"type":"string","minLength":1,"maxLength":500,"pattern":"\\S"},"invoiceId":{"$ref":"#/components/schemas/Id"},"ruleVersion":{"$ref":"#/components/schemas/Id"},"attachmentIds":{"type":"array","items":{"$ref":"#/components/schemas/Id"},"maxItems":7,"uniqueItems":true},"materialCodes":{"type":"array","items":{"$ref":"#/components/schemas/MaterialCode","not":{"const":"invoice"}},"maxItems":7}}}]},
+      "PurchaseInput": {"description":"使用采购单最新版本及允许动作。发票可传 batchIds 按整批可用余额开票，或传 allocations 按批分摊，合计须等于 amountCents。红冲登记按正数分填写冲减额，已核销发票须同时提供等额换开票。入库整批金额须相符，申领和盘点的数量单位为千分之一，盘点填写实存量。转报账按净额自动带入材料，attachmentIds 与 materialCodes 仅填写额外材料，等长且整单最多八份。退回重提时 note 填补正说明。","oneOf":[{"type":"object","additionalProperties":false,"required":["version","action","note"],"properties":{"version":{"$ref":"#/components/schemas/Id"},"action":{"type":"string","enum":["approve","reject","cancel","pass","return","close"]},"note":{"type":"string","minLength":1,"maxLength":500,"pattern":"\\S"}}},{"type":"object","additionalProperties":false,"required":["version","action","note","uploadId"],"properties":{"version":{"$ref":"#/components/schemas/Id"},"action":{"const":"contract"},"note":{"type":"string","minLength":1,"maxLength":500,"pattern":"\\S"},"uploadId":{"$ref":"#/components/schemas/Id"}}},{"type":"object","additionalProperties":false,"required":["version","action","note","batchNo","date","items","amountCents","uploadId"],"properties":{"version":{"$ref":"#/components/schemas/Id"},"action":{"const":"deliver"},"note":{"type":"string","minLength":1,"maxLength":500,"pattern":"\\S"},"batchNo":{"type":"string","minLength":1,"maxLength":40,"pattern":"\\S"},"date":{"type":"string","format":"date"},"items":{"type":"string","minLength":1,"maxLength":300,"pattern":"\\S"},"amountCents":{"$ref":"#/components/schemas/AmountCents"},"uploadId":{"$ref":"#/components/schemas/Id"}}},{"type":"object","additionalProperties":false,"required":["version","action","note","batchId"],"properties":{"version":{"$ref":"#/components/schemas/Id"},"action":{"type":"string","enum":["accept","refuse"]},"note":{"type":"string","minLength":1,"maxLength":500,"pattern":"\\S"},"batchId":{"$ref":"#/components/schemas/Id"}}},{"type":"object","additionalProperties":false,"required":["version","action","note","invoiceNo","amountCents","batchIds","uploadId"],"properties":{"version":{"$ref":"#/components/schemas/Id"},"action":{"const":"invoice"},"note":{"type":"string","minLength":1,"maxLength":500,"pattern":"\\S"},"invoiceNo":{"type":"string","pattern":"^([0-9]{8}|[0-9]{20})$"},"amountCents":{"$ref":"#/components/schemas/AmountCents"},"batchIds":{"type":"array","items":{"$ref":"#/components/schemas/Id"},"minItems":1,"maxItems":6,"uniqueItems":true},"uploadId":{"$ref":"#/components/schemas/Id"}}},{"type":"object","additionalProperties":false,"required":["version","action","note","invoiceId"],"properties":{"version":{"$ref":"#/components/schemas/Id"},"action":{"type":"string","enum":["verify","deny"]},"note":{"type":"string","minLength":1,"maxLength":500,"pattern":"\\S"},"invoiceId":{"$ref":"#/components/schemas/Id"}}},{"type":"object","additionalProperties":false,"required":["version","action","note","invoiceId","ruleVersion","attachmentIds","materialCodes"],"properties":{"version":{"$ref":"#/components/schemas/Id"},"action":{"const":"claim"},"note":{"type":"string","minLength":1,"maxLength":500,"pattern":"\\S"},"invoiceId":{"$ref":"#/components/schemas/Id"},"ruleVersion":{"$ref":"#/components/schemas/Id"},"attachmentIds":{"type":"array","items":{"$ref":"#/components/schemas/Id"},"maxItems":7,"uniqueItems":true},"materialCodes":{"type":"array","items":{"$ref":"#/components/schemas/MaterialCode","not":{"const":"invoice"}},"maxItems":7}}},{"type":"object","additionalProperties":false,"required":["version","action","note","invoiceNo","amountCents","allocations","uploadId"],"properties":{"version":{"$ref":"#/components/schemas/Id"},"action":{"const":"invoice"},"note":{"type":"string","minLength":1,"maxLength":500,"pattern":"\\S"},"invoiceNo":{"type":"string","pattern":"^([0-9]{8}|[0-9]{20})$"},"amountCents":{"$ref":"#/components/schemas/AmountCents"},"allocations":{"type":"array","items":{"$ref":"#/components/schemas/PurchaseAllocation"},"minItems":1,"maxItems":6,"uniqueItems":true},"uploadId":{"$ref":"#/components/schemas/Id"}}},{"type":"object","additionalProperties":false,"required":["version","action","note","invoiceId","invoiceNo","amountCents","allocations","uploadId"],"properties":{"version":{"$ref":"#/components/schemas/Id"},"action":{"const":"red"},"note":{"type":"string","minLength":1,"maxLength":500,"pattern":"\\S"},"invoiceId":{"$ref":"#/components/schemas/Id"},"invoiceNo":{"type":"string","pattern":"^([0-9]{8}|[0-9]{20})$"},"amountCents":{"$ref":"#/components/schemas/AmountCents"},"allocations":{"type":"array","items":{"$ref":"#/components/schemas/PurchaseAllocation"},"minItems":1,"maxItems":6,"uniqueItems":true},"uploadId":{"$ref":"#/components/schemas/Id"}}},{"type":"object","additionalProperties":false,"required":["version","action","note","invoiceId","invoiceNo","amountCents","allocations","uploadId","replacementNo","replacementUploadId"],"properties":{"version":{"$ref":"#/components/schemas/Id"},"action":{"const":"red"},"note":{"type":"string","minLength":1,"maxLength":500,"pattern":"\\S"},"invoiceId":{"$ref":"#/components/schemas/Id"},"invoiceNo":{"type":"string","pattern":"^([0-9]{8}|[0-9]{20})$"},"amountCents":{"$ref":"#/components/schemas/AmountCents"},"allocations":{"type":"array","items":{"$ref":"#/components/schemas/PurchaseAllocation"},"minItems":1,"maxItems":6,"uniqueItems":true},"uploadId":{"$ref":"#/components/schemas/Id"},"replacementNo":{"type":"string","pattern":"^([0-9]{8}|[0-9]{20})$"},"replacementUploadId":{"$ref":"#/components/schemas/Id"}}},{"type":"object","additionalProperties":false,"required":["version","action","note","creditId"],"properties":{"version":{"$ref":"#/components/schemas/Id"},"action":{"type":"string","enum":["redApprove","redDeny"]},"note":{"type":"string","minLength":1,"maxLength":500,"pattern":"\\S"},"creditId":{"$ref":"#/components/schemas/Id"}}},{"type":"object","additionalProperties":false,"required":["version","action","note","batchId","stockLines"],"properties":{"version":{"$ref":"#/components/schemas/Id"},"action":{"const":"stockIn"},"note":{"type":"string","minLength":1,"maxLength":500,"pattern":"\\S"},"batchId":{"$ref":"#/components/schemas/Id"},"stockLines":{"type":"array","items":{"$ref":"#/components/schemas/StockLine"},"minItems":1,"maxItems":30}}},{"type":"object","additionalProperties":false,"required":["version","action","note","stockId","quantityMilli","recipientId"],"properties":{"version":{"$ref":"#/components/schemas/Id"},"action":{"const":"issue"},"note":{"type":"string","minLength":1,"maxLength":500,"pattern":"\\S"},"stockId":{"$ref":"#/components/schemas/Id"},"quantityMilli":{"type":"integer","minimum":1,"maximum":1000000000},"recipientId":{"$ref":"#/components/schemas/Id"}}},{"type":"object","additionalProperties":false,"required":["version","action","note","stockId","quantityMilli"],"properties":{"version":{"$ref":"#/components/schemas/Id"},"action":{"const":"count"},"note":{"type":"string","minLength":1,"maxLength":500,"pattern":"\\S"},"stockId":{"$ref":"#/components/schemas/Id"},"quantityMilli":{"type":"integer","minimum":0,"maximum":1000000000}}}]},
       "AgentWallet": {"type":"object","additionalProperties":false,"required":["month","quota","bonus","charged","refunded","balance"],"properties":{"month":{"type":"string","pattern":"^\\d{4}-\\d{2}$"},"quota":{"type":"integer","minimum":0},"bonus":{"type":"integer","minimum":0},"charged":{"type":"integer","minimum":0},"refunded":{"type":"integer","minimum":0},"balance":{"type":"integer","minimum":0}}},
       "AgentInfo": {"type":"object","additionalProperties":false,"required":["code","name","description","price","enabled","allowed"],"properties":{"code":{"type":"string","enum":["guide","invoice","receipt","contract"]},"name":{"type":"string"},"description":{"type":"string"},"price":{"type":"integer","minimum":1,"maximum":10000},"enabled":{"type":"boolean"},"allowed":{"type":"boolean"}}},
       "AgentCenter": {"type":"object","additionalProperties":false,"required":["today","wallet","agents","canManage","canReport"],"properties":{"today":{"type":"string","format":"date"},"wallet":{"anyOf":[{"$ref":"#/components/schemas/AgentWallet"},{"type":"null"}]},"agents":{"type":"array","items":{"$ref":"#/components/schemas/AgentInfo"}},"canManage":{"type":"boolean"},"canReport":{"type":"boolean"}}},
@@ -4247,9 +4655,11 @@
       "Workbench": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["today", "pending", "mine", "tasks", "todayCount", "repairs", "leaves", "announcements", "meetings", "bookings", "food", "meals", "agentWallet", "purchases"],
+        "required": ["today", "pending", "mine", "tasks", "todayCount", "repairs", "leaves", "announcements", "meetings", "meetingTasks", "bookings", "food", "meals", "agentWallet", "purchases", "travels"],
         "properties": {
+          "meetingTasks": {"$ref": "#/components/schemas/MeetingTasks", "description": "当前须本人落实、补充或验收的纪要事项。"},
           "agentWallet": {"anyOf":[{"$ref":"#/components/schemas/AgentWallet"},{"type":"null"}]},
+          "travels": {"type":"array","items":{"$ref":"#/components/schemas/TravelRow"},"description":"本人申请或当前待我办理的差旅、借款、冲销事项。"},
           "purchases": {"type":"array","items":{"$ref":"#/components/schemas/PurchaseRow"},"description":"本人申请或当前待本人办理的采购，包含批次对账和经费汇总。"},
           "meals": {"type":"array","items":{"$ref":"#/components/schemas/MealShift"},"description":"仅本人当日未完成的陪餐任务。"},
           "food": {"type":"array","items":{"$ref":"#/components/schemas/FoodRow"},"description":"本人提交及当前需本人办理的食安事项，不含原文、照片或内部意见。"},
@@ -4926,7 +5336,9 @@
         "type": "object",
         "additionalProperties": false,
         "required": ["stage", "decision"],
+        "allOf": [{"if":{"required":["batch"],"properties":{"batch":{"const":true}}},"then":{"required":["version","opinion"],"properties":{"opinion":{"type":"string","pattern":"\\S"}}}}],
         "properties": {
+          "batch": {"type":"boolean","description":"按单独立事务办理，重新校验单人主审、流程版本及意见，批量同意还要求正式制度无待核事项和预算预警。"},
           "version": {"type":"integer","minimum":0},
           "stage": {"$ref": "#/components/schemas/Stage"},
           "decision": {"$ref": "#/components/schemas/Decision"},
@@ -5254,6 +5666,9 @@
       "BriefRow": {
         "type": "object",
         "additionalProperties": false,
+        "if": {"properties": {"page": {"const": 0}}},
+        "then": {"properties": {"line": {"const": 0}, "box": {"const": []}}},
+        "else": {"properties": {"line": {"minimum": 1}, "box": {"$ref": "#/components/schemas/VoucherBox"}}},
         "required": [
           "name",
           "quantity",
@@ -5300,8 +5715,7 @@
               "minimum": 0,
               "maximum": 1
             },
-            "minItems": 4,
-            "maxItems": 4
+            "description": "人工补录的签收明细无定位，页码与行号为 0，坐标为空数组。"
           }
         }
       },
@@ -5475,7 +5889,7 @@
         "required": ["group", "code", "level", "message", "attachments", "field"],
         "properties": {
           "group": {"type": "string", "enum": ["completeness", "amount", "date", "party"]},
-          "code": {"type": "string", "enum": ["joint_missing", "joint_kind", "joint_duplicate", "joint_incomplete", "joint_amount", "joint_limit", "joint_date", "joint_party", "joint_contract"]},
+          "code": {"type": "string", "enum": ["joint_missing", "joint_kind", "joint_duplicate", "joint_incomplete", "joint_amount", "joint_allocation", "joint_limit", "joint_date", "joint_party", "joint_contract"]},
           "level": {"type": "string", "enum": ["high", "medium", "manual"]},
           "message": {"type": "string", "minLength": 1},
           "attachments": {"type": "array", "items": {"$ref": "#/components/schemas/Id"}, "uniqueItems": true, "maxItems": 8, "description": "涉及的附件 ID。无对应附件的缺件提示可为空数组。"},
@@ -5498,7 +5912,7 @@
           "issues": {"type":"array","items":{"$ref":"#/components/schemas/ReviewIssue"},"description":"含单份凭证异常、金额和数量差异以及疑似重复等提示。"},
           "editVersion": {"type":"integer","format":"int64","minimum":0,"description":"当前报账修订内的财务修正版本，初始为 0。"},
           "sourceToken": {"$ref":"#/components/schemas/VoucherSourceToken"},
-          "canEdit": {"type":"boolean","description":"当前账号在本审批节点可否编辑。仅已识别的发票或签收单可改。"},
+          "canEdit": {"type":"boolean","description":"当前账号在本审批节点可否编辑。仅 ready 的发票或签收单可改，含可预览但无文字的指定类型票据。"},
           "history": {"type":"array","items":{"$ref":"#/components/schemas/VoucherEdit"},"description":"按修正版本倒序排列。"},
           "thresholdBasis": {"$ref":"#/components/schemas/ThresholdBasis"}
         }
@@ -5533,17 +5947,20 @@
       "ReviewLine": {
         "type": "object",
         "additionalProperties": false,
+        "if": {"properties": {"page": {"const": 0}}},
+        "then": {"properties": {"line": {"const": 0}, "confidence": {"const": 0}, "box": {"const": []}, "evidence": {"const": "人工补录（无原文定位）"}}},
+        "else": {"properties": {"line": {"minimum": 1}, "box": {"$ref": "#/components/schemas/VoucherBox"}}},
         "required": ["name", "quantity", "unitPriceCents", "amountCents", "page", "evidence", "confidence", "line", "box", "unitPrice", "taxCents", "taxRate"],
         "properties": {
           "name": {"type": "string"},
           "quantity": {"type": ["string", "null"]},
           "unitPriceCents": {"$ref": "#/components/schemas/ReviewCents"},
           "amountCents": {"$ref": "#/components/schemas/ReviewCents"},
-          "page": {"type": "integer", "minimum": 1, "maximum": 6},
-          "evidence": {"type": "string", "minLength": 1, "description": "明细对应的凭证原文。"},
+          "page": {"type": "integer", "minimum": 0, "maximum": 6, "description": "1 起的原文页码。仅人工补录行返回 0，此时不显示定位和置信度。"},
+          "evidence": {"type": "string", "minLength": 1, "description": "明细对应的凭证原文，人工补录时为固定提示。"},
           "confidence": {"$ref": "#/components/schemas/ReviewConfidence"},
-          "line": {"type": "integer", "minimum": 1, "description": "明细所在页的原文起始行，从 1 开始。"},
-          "box": {"$ref": "#/components/schemas/VoucherBox"},
+          "line": {"type": "integer", "minimum": 0, "description": "明细原文首行从 1 开始，人工补录为 0。"},
+          "box": {"type": "array", "items": {"type": "number"}, "description": "原文定位四坐标，人工补录返回空数组。"},
           "unitPrice": {"type": ["string", "null"], "description": "单价，单位为元，保留分以下精度。按分四舍五入得到 unitPriceCents。"},
           "taxCents": {"$ref": "#/components/schemas/ReviewCents", "description": "行税额，单位为分。"},
           "taxRate": {"type": ["string", "null"], "description": "税率百分数，13 表示 13%。"}
@@ -5620,14 +6037,14 @@
       },
       "VoucherField": {
         "type": "string",
-        "enum": ["number", "invoiceCode", "date", "buyer", "seller", "totalCents", "netCents", "taxCents", "name", "quantity", "unitPrice", "amountCents", "taxRate"],
+        "enum": ["number", "invoiceCode", "date", "buyer", "seller", "totalCents", "netCents", "taxCents", "name", "quantity", "unitPrice", "amountCents", "taxRate", "addLine", "deleteLine"],
         "description": "发票代码、购买方、销售方、未税金额、票面及行税额、税率为发票专用字段。"
       },
       "VoucherLineIndex": {
         "type": ["integer", "null"],
         "minimum": 0,
         "maximum": 499,
-        "description": "null 表示票头，整数是明细数组下标，从 0 开始。表格序号与原文页行从 1 开始。"
+        "description": "null 表示票头，整数是操作前的明细数组下标，从 0 开始。新增行从原始行数开始连续编号，删除不会改变同一次操作中其他行的下标。"
       },
       "VoucherChange": {
         "type": "object",
@@ -5639,12 +6056,12 @@
           "value": {
             "type": ["string", "null"], "minLength": 1, "maxLength": 120,
             "pattern": "^(?!.*[\\u0000-\\u001F\\u007F-\\u009F])(?=.*\\S).+$",
-            "description": "使用字符串提交新值，null 表示清空，品名不可清空。金额字段以整数分提交，unitPrice 为元，税率为百分数。"
+            "description": "使用字符串提交新值，null 表示清空。金额字段以整数分提交，unitPrice 为元，税率为百分数。addLine 提交品名并在相同下标提供行金额或数量和单价。deleteLine 必须传 null 且该下标不允许其他操作。"
           }
         },
         "if": {"properties": {"lineIndex": {"type": "null"}}},
         "then": {"properties": {"field": {"enum": ["number", "invoiceCode", "date", "buyer", "seller", "totalCents", "netCents", "taxCents"]}}},
-        "else": {"properties": {"field": {"enum": ["name", "quantity", "unitPrice", "amountCents", "taxRate", "taxCents"]}}},
+        "else": {"properties": {"field": {"enum": ["name", "quantity", "unitPrice", "amountCents", "taxRate", "taxCents", "addLine", "deleteLine"]}}},
         "allOf": [
           {
             "if": {"properties": {"field": {"enum": ["totalCents", "netCents", "taxCents", "amountCents"]}}},
@@ -5663,7 +6080,11 @@
             "then": {"properties": {"value": {"pattern": "^[1-9][0-9]{3}-[0-9]{2}-[0-9]{2}$", "format": "date"}}}
           },
           {
-            "if": {"properties": {"field": {"const": "name"}}},
+            "if": {"properties": {"field": {"const": "deleteLine"}}},
+            "then": {"properties": {"value": {"type": "null"}}}
+          },
+          {
+            "if": {"properties": {"field": {"enum": ["name", "addLine"]}}},
             "then": {"properties": {"value": {"type": "string"}}}
           },
           {
@@ -5701,7 +6122,7 @@
           "actor": {"type": "string", "minLength": 1},
           "createdAt": {"type": "string", "format": "date-time"},
           "reason": {"type": "string", "minLength": 1, "maxLength": 500},
-          "changes": {"type": "array", "items": {"$ref": "#/components/schemas/VoucherDelta"}, "minItems": 1, "maxItems": 500}
+          "changes": {"type": "array", "items": {"$ref": "#/components/schemas/VoucherDelta"}, "minItems": 1, "maxItems": 3000, "description": "包括自动计算值。删除一行最多保留六项原值。"}
         }
       },
       "LedgerExport": {

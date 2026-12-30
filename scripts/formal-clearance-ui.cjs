@@ -6,13 +6,14 @@ let browser,step='setup'
 async function main(){
  let body=''
  for await (const chunk of process.stdin) body+=chunk
- const {port,token,id,claimNo,reject,readOnly,late,handoverTo}=JSON.parse(body)
+ const {port,token,id,claimNo,reject,readOnly,late,handoverTo,policy}=JSON.parse(body)
  assert.ok(Number.isInteger(port)&&port>1024&&port<=65535&&![8080,5173,5174].includes(port))
  assert.ok(Number.isSafeInteger(id)&&id>0)
  const base='http://127.0.0.1:'+port,dist=path.resolve('apps/web/dist')
  const out='.local/verification/formal/'
  const root='/api/v1/claims/'+id
  const transfer='/api/v1/admin/approval-center/finance-handover'
+ const policies='/api/v1/admin/material-policies'
  browser=await chromium.launch({channel:'msedge',headless:true})
  const p=await browser.newPage({viewport:{width:1540,height:1130},serviceWorkers:'block'})
  p.setDefaultTimeout(14000)
@@ -22,7 +23,7 @@ async function main(){
    const r=route.request(),u=new URL(r.url())
    if(u.origin!==base||u.username||u.password)return route.abort()
    if(u.pathname.startsWith('/api/v1/')){
-     const allowed=handoverTo?[transfer]:[root+'/clearance',root+'/decisions']
+     const allowed=policy?[policies,policies+'/preview']:handoverTo?[transfer]:[root+'/clearance',root+'/decisions']
      if(r.method()!=='GET' && (readOnly || !(r.method()==='POST' && allowed.includes(u.pathname))))return route.abort()
      const response=await route.fetch({maxRedirects:0})
      if(!response.ok())error='HTTP '+response.status()+' '+u.pathname
@@ -40,6 +41,45 @@ async function main(){
  }
  step='open pending'
  await p.goto(base+'/')
+ if(policy){
+   step='policy batch and undo'
+   await p.click('#nav-policies')
+   const allPending=async operation=>{
+     await p.click('#policy-batch')
+     await p.selectOption('#batch-category','all')
+     await p.selectOption('#batch-status','pending')
+     assert.equal(await p.locator('.batch-choice').count(),5)
+     await p.check('#batch-select')
+     await p.selectOption('#batch-operation',operation)
+     if(operation==='set')await p.selectOption('#batch-material','minutes')
+     await p.waitForSelector('#batch-apply:enabled')
+     if(operation==='confirm')await shot('policy-batch','#batch-editor')
+     await p.click('#batch-apply')
+     await p.waitForSelector('#batch-editor',{state:'hidden'})
+   }
+   await allPending('set')
+   await p.click('#batch-undo')
+   await p.locator('.el-message').first().waitFor({state:'hidden'})
+   await allPending('confirm')
+   step='policy preview with active draft'
+   await p.click('#policy-preview')
+   await p.waitForSelector('#policy-impact')
+   assert.ok(Number(await p.locator('[data-impact="drafts"] b').innerText())>=1)
+   await p.locator('.el-message').first().waitFor({state:'hidden'})
+   await shot('policy-impact','#policy-impact')
+   await p.getByRole('button',{name:'返回编辑',exact:true}).click()
+   assert.match(await p.innerText('#policy-version'),new RegExp('V'+policy+'\\b'))
+   await p.click('#policy-publish')
+   await p.waitForSelector('#policy-impact')
+   const released=p.waitForResponse(r=>r.url()===base+policies && r.request().method()==='POST')
+   await p.getByRole('button',{name:'确认按正式制度发布',exact:true}).click()
+   const data=await (await released).json()
+   assert.equal(data.version,policy+1)
+   assert.ok(data.rules.every(r=>r.confirmed))
+   assert.ok(!error,error)
+   console.log('PASS Web bulk change and undo, confirm 5 bands, preview, cancel and publish once')
+   return
+ }
  if(handoverTo){
    step='archive finance handover'
    await p.click('#nav-approvals')

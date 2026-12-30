@@ -110,11 +110,23 @@ class DirectoryApi {
         ApprovalRouting.checkChanges(store,proposed);
         MealDuties.checkDirectory(store,proposed);
         PurchaseBook.checkDirectory(store,proposed);
+        TravelBook.checkDirectory(store,proposed);
         PaymentBook.checkDirectory(store,proposed);
+        if(AnnouncementRules.canManage(target) && !AnnouncementRules.canManage(proposed) && store.count("""
+            SELECT COUNT(*) FROM campus_meeting_task t JOIN campus_meeting m
+              ON m.school_id=t.school_id AND m.id=t.meeting_id
+            WHERE t.school_id=1 AND m.publisher_id=? AND t.state<>'accepted'
+            """,id)>0)
+            throw conflict("该管理员仍有会议任务待督办，请先办结再调整身份");
         if(store.count("""
-            SELECT COUNT(*) FROM campus_leave WHERE school_id=1 AND state IN ('pending','approved','closing')
-              AND ((approver_id=? AND (unit_id<>? OR ?=0)) OR (owner_id=? AND ?=0))
-            """,id,unit.id(),enabled && proposed.has("department_head"),id,enabled && proposed.has("teacher"))>0)
+            SELECT COUNT(*) FROM campus_leave l LEFT JOIN campus_leave_step s ON s.school_id=l.school_id
+                AND s.leave_id=l.id AND s.revision_no=l.revision_no
+            WHERE l.school_id=1 AND l.state IN ('pending','approved','closing')
+              AND ((l.owner_id=? AND ?=0) OR (COALESCE(s.user_id,l.approver_id)=? AND (
+                 (COALESCE(s.stage,1)=1 AND (l.unit_id<>? OR ?=0)) OR
+                 (l.state='pending' AND s.signed_by IS NULL AND ((s.stage=3 AND ?=0) OR (s.stage=4 AND ?=0))))))
+            """,id,enabled && proposed.has("teacher"),id,unit.id(),enabled && proposed.has("department_head"),
+                enabled && proposed.has("supervising_leader"),enabled && proposed.has("school_leader"))>0)
             throw conflict("该人员有在途请假或销假，请先办结再调整身份");
         if(target.repairWorker() && (!enabled || !roles.equals(target.roles()))) {
             int revoked=db.update("""

@@ -1,8 +1,16 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { canImport, candidates, fileIssue, proxyIssue, recipients, sameGroup, time } from '../src/approval-center.ts'
+import { canImport, candidates, fileIssue, missingStages, proxyIssue, recipients, sameGroup, time } from '../src/approval-center.ts'
 import { downloadStaffTemplate, setToken } from '../src/api.ts'
 import { checkUnit } from '../src/routing.ts'
+
+test('必经岗位对所有启用规则生效，停用规则不阻断，会签不能抵扣主审', () => {
+  const rule = { stages: [1, 2], coSigners: [{ stage: 2, userId: 3 }], enabled: true }
+  assert.deepEqual(missingStages(rule, [1, 2, 3, 4]), [3, 4])
+  assert.deepEqual(missingStages({ ...rule, enabled: false }, [1, 2, 4]), [])
+  assert.deepEqual(missingStages({ ...rule, stages: [1, 2, 4] }, [1, 2, 4]), [])
+  assert.deepEqual(missingStages({ ...rule, stages: [1, 2, 4] }, [1, 2, 3]), [3])
+})
 
 test('仅接受非空、5 MB 内的 xlsx，确认要求令牌和逐行预检全部通过', () => {
   const max = 5 * 1024 * 1024

@@ -13,7 +13,14 @@ import org.springframework.transaction.annotation.Transactional;
 class PilotData implements ApplicationRunner {
     // The document-engine pilot needs the normal working directory for local OCR models.
     // Keep its generated credentials strictly separate from the ordinary pilot.
-    private static final Path ACCOUNTS=Boolean.getBoolean("campus.isolated-formal")
+    private static String reviewFixture() {
+        if("unavailable".equals(FinanceWorker.VERSION)) throw new IllegalStateException("Missing local review fixture assets");
+        return "ocr-"+FinanceWorker.VERSION.substring(0,16);
+    }
+    private static final Path ACCOUNTS=Boolean.getBoolean("campus.isolated-review")
+        ? Path.of(".local","verification","review",reviewFixture(),
+            "pilot",".local","campus-accounts.txt")
+        : Boolean.getBoolean("campus.isolated-formal")
         ? Path.of(".local","verification","formal","pilot",".local","campus-accounts.txt")
         : Boolean.getBoolean("campus.isolated-previews")
         ? Path.of(".local","verification","previews","pilot",".local","campus-accounts.txt")

@@ -40,7 +40,9 @@ UNION ALL SELECT 'bad_owner_or_revision',COUNT(*) FROM campus_claim_revision c
        OR prior.state<>'rejected' OR prior.claim_no<>c.claim_no OR prior.submitter_id<>c.submitter_id)))
 UNION ALL SELECT 'bad_route',COUNT(*) FROM campus_claim_revision c
  LEFT JOIN campus_flow_snapshot s ON s.school_id=c.school_id AND s.revision_id=c.id
+ LEFT JOIN campus_flow_requirement req ON req.school_id=s.school_id AND req.version_no=s.required_version
  WHERE c.state<>'draft' AND (
+   (s.required_version>0 AND (req.version_no IS NULL OR NOT JSON_CONTAINS(s.stages_json, req.stages_json))) OR
    COALESCE(REPLACE(CAST(s.stages_json AS CHAR),' ',''),'[1,2,3,4]') NOT IN ('[1,2]','[1,2,3]','[1,2,4]','[1,2,3,4]')
    OR NOT (COALESCE(REPLACE(CAST(s.stages_json AS CHAR),' ',''),'[1,2,3,4]') <=>
      (SELECT CONCAT('[',GROUP_CONCAT(a.stage ORDER BY a.stage),']') FROM campus_assignment a
@@ -167,8 +169,6 @@ UNION ALL SELECT 'bad_invoice',COUNT(*) FROM campus_purchase_invoice i
  LEFT JOIN campus_claim_revision c ON c.school_id=l.school_id AND c.id=l.revision_id
  WHERE u.id IS NULL OR u.content_sha256<>i.file_hash OR u.owner_id<>p.owner_id OR v.id IS NULL OR v.upload_id<>u.id
    OR v.content_sha256<>u.content_sha256 OR v.material_code<>'invoice'
-   OR IF(i.state='returned',0,i.amount_cents)<>COALESCE((SELECT SUM(b.amount_cents) FROM campus_purchase_batch b
-       WHERE b.school_id=i.school_id AND b.purchase_id=i.purchase_id AND b.invoice_id=i.id AND b.status='accepted'),0)
    OR (i.state IN ('claimed','settled','rejected'))<>(i.current_claim IS NOT NULL)
    OR NOT (c.state <=> CASE i.state WHEN 'claimed' THEN 'in_review' WHEN 'settled' THEN 'approved'
       WHEN 'rejected' THEN 'rejected' ELSE NULL END)
@@ -177,7 +177,7 @@ UNION ALL SELECT 'bad_purchase_debit',COUNT(*) FROM campus_purchase_claim l
  JOIN campus_purchase p ON p.school_id=l.school_id AND p.id=l.purchase_id
  JOIN campus_claim_revision c ON c.school_id=l.school_id AND c.id=l.revision_id
  LEFT JOIN campus_budget_entry h ON h.school_id=c.school_id AND h.revision_id=c.id AND h.phase=1
- WHERE c.submitter_id<>p.owner_id OR c.unit_id<>p.unit_id OR c.category<>'procurement' OR c.amount_cents<>i.amount_cents
+ WHERE c.submitter_id<>p.owner_id OR c.unit_id<>p.unit_id OR c.category<>'procurement' OR c.amount_cents>i.amount_cents
     OR h.id IS NULL OR h.project_code<>p.project_code OR h.budget_year<>p.budget_year OR h.version_no<>p.budget_version
     OR (c.state<>'rejected' AND NOT (i.current_claim <=> c.id))
     OR NOT EXISTS(SELECT 1 FROM campus_attachment a WHERE a.school_id=c.school_id AND a.revision_id=c.id
@@ -194,6 +194,20 @@ UNION ALL SELECT 'bad_agent_ledger',COUNT(*) FROM campus_agent_month m
       AND ch.action_code='bonus' AND ch.scope_key=CAST(m.user_id AS CHAR)
       AND EXTRACT(YEAR_MONTH FROM ch.created_at+INTERVAL 8 HOUR)=EXTRACT(YEAR_MONTH FROM m.month_start)),0)
 '@
+Assert-CampusTravelJournal
+$proc=Get-CampusPurchaseCheck
+if(!$proc){
+    $proc=@'
+SELECT 'bad_proc_legacy',COUNT(*) FROM campus_purchase_invoice i
+ WHERE IF(i.state='returned',0,i.amount_cents)<>COALESCE((SELECT SUM(b.amount_cents) FROM campus_purchase_batch b
+       WHERE b.school_id=i.school_id AND b.purchase_id=i.purchase_id AND b.invoice_id=i.id AND b.status='accepted'),0)
+ OR EXISTS(SELECT 1 FROM campus_purchase_claim l JOIN campus_claim_revision r ON r.school_id=l.school_id AND r.id=l.revision_id
+       WHERE l.school_id=i.school_id AND l.invoice_id=i.id AND r.amount_cents<>i.amount_cents)
+'@
+}
+$sql+="`nUNION ALL "+$proc
+$evidence=Get-CampusArchiveCheck
+if($evidence){$sql+="`nUNION ALL "+$evidence}
 $rows=(Invoke-CampusSnapshotClient -Mode Read -Query $sql) -split '\r?\n'
 $counts=[ordered]@{}
 foreach ($line in $rows) {
@@ -204,4 +218,4 @@ if ($counts.Count -ne ([regex]::Matches($sql,"(?m)^(?:UNION ALL )?SELECT '")).Co
 $invalid=@($counts.Keys | Where-Object { $_.StartsWith('bad_') -and $counts[$_] -gt 0 })
 if ($invalid.Count) { throw ('Reconciliation failed: '+(($invalid | ForEach-Object { "$_=$($counts[$_])" }) -join ', ')) }
 $summary=($counts.Keys | Where-Object { !$_.StartsWith('bad_') } | ForEach-Object { "$_=$($counts[$_])" }) -join ', '
-Write-Output "PASS local archive, payment, procurement and credit ledger $port ($summary)"
+Write-Output "PASS local archive, payment, travel, procurement and credit ledger $port ($summary)"

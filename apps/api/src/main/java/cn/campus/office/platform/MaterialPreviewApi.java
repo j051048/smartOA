@@ -60,7 +60,8 @@ class MaterialPreviewApi {
                 else if(!t.code().equals("contract")) comparisons.add(new Issue("contract_type","warning",
                     "该凭证疑似合同，请核对原件。如清单含合同，请改选合同类别。",file.id(),null));
             } else if(!t.state().equals("skipped")) {
-                sources.add(new Source(file.id(),file.name(),t.code(),t.displayState(),t.error(),null,false,t.facts()));
+                sources.add(new Source(file.id(),file.name(),t.code(),t.displayState(),t.error(),null,false,t.facts(),
+                    HexFormat.of().formatHex(file.hash())));
             }
         }
         var result=evaluate(amount,context.risk().thresholdCents(),context.risk().thresholdBasis(),sources,comparisons);
@@ -96,10 +97,12 @@ class MaterialPreviewApi {
         String code=task.facts()==null?null:task.facts().invoiceCode();
         for(var other:earlier) {
             boolean copy=Arrays.equals(task.file().hash(),other.file().hash());
-            if(copy || number!=null && other.facts()!=null && number.equals(other.facts().invoiceNumber())
-                && (code==null || other.facts().invoiceCode()==null || code.equals(other.facts().invoiceCode()))) {
-                issues.add(new Issue(copy?"duplicate_file":"duplicate_invoice","warning",
-                    copy?"本单已上传相同原件，请移除重复材料。":"本单出现相同发票号码，请核对是否重复。",id,null));
+            boolean same=other.facts()!=null && sameInvoice(number,code,other.facts().invoiceNumber(),other.facts().invoiceCode());
+            boolean text=number!=null && other.facts()!=null && task.facts().textDigest()!=null
+                && task.facts().textDigest().equals(other.facts().textDigest());
+            if(copy || same || text) {
+                issues.add(new Issue(copy?"duplicate_file":same?"duplicate_invoice":"duplicate_text","warning",
+                    "与本单「"+other.file().name()+"」"+(copy?"原件相同":same?"发票号码相同":"识别文字一致")+"，请核对或移除重复项。",id,null));
                 break;
             }
         }
@@ -108,8 +111,11 @@ class MaterialPreviewApi {
             SELECT EXISTS(SELECT 1 FROM campus_claim_revision c
             JOIN campus_attachment a ON a.school_id=c.school_id AND a.revision_id=c.id
             LEFT JOIN campus_finance_review q ON q.school_id=a.school_id AND q.attachment_id=a.id AND q.state='ready'
+            """+RiskCenterReports.LATEST+"""
             WHERE c.school_id=1 AND c.submitter_id=? AND c.state IN ('in_review','approved')
-              AND (a.content_sha256=? OR (q.invoice_number=? AND (q.invoice_code IS NULL OR ? IS NULL OR q.invoice_code=?))))
+              AND (a.content_sha256=? OR (IF(e.version_no IS NULL,q.invoice_number,e.invoice_number)=?
+                AND (LENGTH(IF(e.version_no IS NULL,q.invoice_number,e.invoice_number))=20 OR IF(e.version_no IS NULL,q.invoice_code,e.invoice_code) IS NULL
+                     OR ? IS NULL OR IF(e.version_no IS NULL,q.invoice_code,e.invoice_code)=?))))
             """,user.id(),task.file().hash(),number,code,code)>0)
             issues.add(new Issue("own_duplicate","warning","本人在审或已归档报账中有相同原件或发票号码，请核对是否重复。",id,null));
     }

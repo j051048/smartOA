@@ -11,6 +11,8 @@ import { formatAmount } from './reimbursement'
 import { currentReviewError, reviewFailureNotice } from './risk-center'
 import { createReadGuard } from './scoped-read'
 import { editBody, fields, formatValue, layout, visibleHeader, type Body } from './voucher'
+import { lineEdited, lineFields, lineGroups, type Editable } from '../../shared/voucher-lines'
+import VoucherLines from './VoucherLines.vue'
 
 const props = defineProps<{
   doc: DocumentReview; result: Result; claim: Claim; active: boolean; assigned: boolean; saving: boolean
@@ -20,6 +22,7 @@ const model = computed(() => layout(props.doc, props.result))
 const attachmentName = (id: number) => props.claim.attachments.find(file => file.id === id)?.name ?? '附件 ' + id
 const editing = ref(false)
 const draft = ref<Record<string, string>>({})
+const lines = ref<Editable[]>([])
 const reason = ref('')
 const selected = ref('')
 const viewer = ref<InstanceType<typeof AnnotatedPage>>()
@@ -40,7 +43,8 @@ const selectedMark = computed(() => marks.value.find(m => m.key === selected.val
 const amount = (value: number | null) => value === null ? '待核对' : formatAmount(value)
 const source = (line: Source) => '第 ' + line.page + ' 页' + (line.line ? ' · 第 ' + line.line + ' 行' : '')
   + ' · 置信度 ' + (line.confidence * 100).toFixed(1) + '%'
-const changed = computed(() => model.value.items.filter(item => draft.value[item.key]?.trim() !== item.value))
+const changed = computed(() => model.value.header.filter(item => draft.value[item.key]?.trim() !== item.value).length
+  + lineGroups(lines.value).filter(row => row.some(lineEdited)).length)
 const ready = computed(() => !!recalculation.value && !!reason.value.trim() && !processing.value && !stale.value && !props.saving)
 const activeCode = computed(() => selectedMark.value?.finding.code)
 const hasMark = (code: string) => marks.value.some(m => m.finding.code === code)
@@ -67,7 +71,8 @@ function select(key: string) {
 }
 function reset(start = false) {
   editing.value = start
-  draft.value = start ? Object.fromEntries(model.value.items.map(item => [item.key, item.value])) : {}
+  draft.value = start ? Object.fromEntries(model.value.header.map(item => [item.key, item.value])) : {}
+  lines.value = start ? lineFields(props.doc) : []
   reason.value = ''
   stale.value = false
   notice.value = recalculation.value = undefined
@@ -75,7 +80,7 @@ function reset(start = false) {
 }
 async function canLeave(deciding = false) {
   if (processing.value) return false
-  if (!editing.value || (!changed.value.length && !reason.value.trim())) return true
+  if (!editing.value || (!changed.value && !reason.value.trim())) return true
   const hint = deciding ? '审批仅使用已保存的数据。继续审批会放弃本次字段修正和试算结果。' : '当前票据的字段和试算结果尚未保存。'
   return !!await ElMessageBox.confirm(hint, '放弃本次修正？',
     { confirmButtonText: '放弃修正', cancelButtonText: '继续核对', type: 'warning' }).catch(() => false)
@@ -85,7 +90,7 @@ async function cancel(reload = false) {
   reset()
   if (reload) emit('reload')
 }
-watch(draft, () => {
+watch([draft, lines], () => {
   recalculation.value = undefined
   if (!stale.value) notice.value = undefined
 }, { deep: true, flush: 'sync' })
@@ -96,7 +101,7 @@ async function calculate(save: boolean) {
   if (processing.value || props.saving || !permission.value || !editing.value || guard.released() || stale.value) return
   const current = target.value
   try {
-    const body = editBody(props.result, props.doc, model.value.items, draft.value, reason.value)
+    const body = editBody(props.result, props.doc, model.value.items, draft.value, reason.value, lines.value)
     if (save) {
       if (!ready.value || JSON.stringify(recalculation.value!.body.changes) !== JSON.stringify(body.changes)) return
       const ok = await ElMessageBox.confirm(
@@ -163,22 +168,9 @@ defineExpose({ canLeave, locateLine: (key: string) => { select(key); locate(key)
             <small v-if="item.original">初始识别 {{ item.original }}</small>
           </div>
         </div>
-        <template v-if="editing">
-          <div v-for="(row, i) in model.lines" :key="i" class="edit-row" :class="{ current: activeCode === 'line-' + i }">
-            <button class="voucher-locate" :data-locate="'line-' + i" :disabled="!hasMark('line-' + i)" @click="locate('line-' + i)">
-              <ScanLine :size="14" /> 第 {{ i + 1 }} 项 · {{ source(doc.lines[i]) }}
-            </button>
-            <div class="line-inputs">
-              <label v-for="item in row" :key="item.key">{{ item.label }}{{ item.unit ? '（' + item.unit + '）' : '' }}
-                <input :id="'voucher-' + item.key" v-model="draft[item.key]" :aria-label="'第 ' + (i + 1) + ' 项' + item.label"
-                  :inputmode="item.field === 'name' ? 'text' : 'decimal'" placeholder="未填写" :class="{ modified: draft[item.key] !== item.value }" />
-                <small v-if="draft[item.key] !== item.value">修正前 {{ item.shown }}</small>
-                <small v-if="item.original">初始识别 {{ item.original }}</small>
-              </label>
-            </div>
-            <p class="multiline raw">{{ doc.lines[i].evidence }}</p>
-          </div>
-        </template>
+        <VoucherLines v-if="editing" prefix="voucher" :doc="doc" :model="model" :fields="lines"
+          :active="activeCode" :header="draft" :disabled="!!processing || saving || stale"
+          @update="lines = $event" @locate="locate" />
         <div v-else-if="doc.lines.length" class="grid-scroll">
           <table aria-label="票据明细">
             <thead><tr><th>项目</th><th>数量</th><th>单价（元）</th><th>金额（元）</th></tr></thead>
@@ -186,7 +178,7 @@ defineExpose({ canLeave, locateLine: (key: string) => { select(key); locate(key)
               :class="{ 'over-limit': lineWarning(line, result), current: activeCode === 'line-' + i }">
               <tr>
                 <td><button class="voucher-locate" :data-locate="'line-' + i" :disabled="!hasMark('line-' + i)" @click="locate('line-' + i)">
-                  <ScanLine v-if="line.box" :size="14" />{{ i + 1 }}. {{ line.name }}</button></td>
+                  <ScanLine v-if="line.box?.length" :size="14" />{{ i + 1 }}. {{ line.name }}</button></td>
                 <td>{{ line.quantity ?? '待核对' }}</td>
                 <td><b v-if="result.thresholdBasis !== 'line_amount' && lineWarning(line, result)">单价预警 </b>{{ line.unitPrice ?? amount(line.unitPriceCents) }}</td>
                 <td><b v-if="result.thresholdBasis === 'line_amount' && lineWarning(line, result)">行合计预警 </b>{{ amount(line.amountCents) }}</td>
@@ -196,7 +188,8 @@ defineExpose({ canLeave, locateLine: (key: string) => { select(key); locate(key)
                 <template v-for="item in model.lines[i]" :key="item.key">
                   <small v-if="item.original">{{ item.label }}初始识别 {{ item.original }}</small>
                 </template>
-                <details class="review-evidence">
+                <small v-if="line.page === 0">人工补录 · 无原文定位</small>
+                <details v-else class="review-evidence">
                   <summary>明细原文 · {{ source(line) }}</summary>
                   <p class="multiline raw">{{ line.evidence }}</p>
                 </details>
@@ -225,8 +218,8 @@ defineExpose({ canLeave, locateLine: (key: string) => { select(key); locate(key)
   </div>
   <div v-if="editing" ref="feedback" class="correction">
     <div class="bar">
-      <strong>修正依据（必填） · 已改 {{ changed.length }} 处</strong>
-      <button v-if="changed.length" class="action-link" :disabled="!!processing || stale" @click="reset(true)">撤销本次修改</button>
+      <strong>修正依据（必填） · 已改 {{ changed }} 处</strong>
+      <button v-if="changed" class="action-link" :disabled="!!processing || stale" @click="reset(true)">撤销本次修改</button>
     </div>
     <textarea id="voucher-reason" v-model="reason" rows="2" maxlength="500" aria-label="修正依据"
       placeholder="请填写原件中的正确内容和修正依据，最多 500 字。" :disabled="!!processing || stale" />
@@ -239,8 +232,10 @@ defineExpose({ canLeave, locateLine: (key: string) => { select(key); locate(key)
       <div class="changes">
         <p v-for="(entry, i) in recalculation.body.changes" :key="i">
           <template v-if="entry.lineIndex !== null">第 {{ entry.lineIndex + 1 }} 项 · </template>
-          {{ fields[entry.field] }}　{{ model.items.find(f => f.field === entry.field && f.index === entry.lineIndex)?.shown }}
-          → <b>{{ formatValue(entry.field, entry.value) }}</b>
+          {{ fields[entry.field] }}　
+          <template v-if="entry.field === 'deleteLine'">{{ doc.lines[entry.lineIndex!]?.name }}</template>
+          <template v-else>{{ model.items.find(f => f.field === entry.field && f.index === entry.lineIndex)?.shown ?? '未填写' }}
+            → <b>{{ formatValue(entry.field, entry.value) }}</b></template>
         </p>
       </div>
       <div class="changes">
@@ -256,7 +251,7 @@ defineExpose({ canLeave, locateLine: (key: string) => { select(key); locate(key)
       <span>{{ recalculation ? '保存将保留历史并更新整单风险。' : '保存前请先重新核算。' }}</span>
       <div>
         <ElButton id="voucher-preview" plain type="primary" :loading="processing === 'preview'"
-          :disabled="!!processing || stale || !changed.length" @click="calculate(false)">重新核算</ElButton>
+          :disabled="!!processing || stale || !changed" @click="calculate(false)">重新核算</ElButton>
         <ElButton id="voucher-save" type="primary" :loading="processing === 'corrections'" :disabled="!ready"
           @click="calculate(true)">保存修正</ElButton>
       </div>
@@ -272,7 +267,7 @@ defineExpose({ canLeave, locateLine: (key: string) => { select(key); locate(key)
 .bar .action-link { padding: 4px 0; }
 small, .tip { color: var(--muted); font-size: 12px; display: block; margin: 4px 0; }
 fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
-.head, .line-inputs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin: 10px 0; }
+.head { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin: 10px 0; }
 .cell { background: #f2f7f8; padding: 9px 10px; border-radius: 6px; }
 .cell b { display: block; margin-top: 4px; font-weight: 600; }
 .cell[data-field=totalCents] { color: #106966; background: #e7f6f4; }
@@ -302,9 +297,7 @@ summary:hover { text-decoration: underline; }
 input, textarea { width: 100%; border: 1px solid #cadbdd; border-radius: 5px; padding: 7px; margin-top: 5px; }
 input.modified { background: #fff8ee; border-color: #d99d48; }
 textarea { resize: vertical; margin-bottom: 5px; }
-.edit-row, .correction { border-top: 1px solid var(--line); padding-top: 10px; margin-top: 12px; }
-.line-inputs { grid-template-columns: repeat(3, minmax(0, 1fr)); font-size: 12px; }
-.line-inputs label:first-child { grid-column: 1/-1; }
+.correction { border-top: 1px solid var(--line); padding-top: 10px; margin-top: 12px; }
 #voucher-result { border: 1px solid #c6dedb; padding: 12px 14px; margin-bottom: 10px; border-radius: 7px; background: #f5fbfa; }
 #voucher-result p { margin: 5px 0; font-size: 13px; }
 .changes { overflow: auto; max-height: 195px; margin-top: 6px; border-top: 1px solid #d9e8e5; }
@@ -314,6 +307,5 @@ textarea { resize: vertical; margin-bottom: 5px; }
   th, td { font-size: 12px; padding-inline: 4px; }
   th:first-child { min-width: 65px; }
   .over-limit b { display: block; }
-  .line-inputs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 </style>

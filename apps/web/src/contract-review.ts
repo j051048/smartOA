@@ -148,7 +148,8 @@ export function useContractReview(claim: Claim, finance: boolean, assigned: bool
 }
 
 // 页图只使用当前授权响应生成的临时 URL，翻页或退出立即释放。
-export function usePageImage(claimId: number, fileId: number, source: PageSource = false) {
+export type PageReader = (page:number, signal:AbortSignal)=>Promise<Blob>
+export function usePageImage(claimId: number, fileId: number, source: PageSource | PageReader = false) {
   const guard = createReadGuard()
   const url = ref('')
   const failure = ref('')
@@ -162,7 +163,8 @@ export function usePageImage(claimId: number, fileId: number, source: PageSource
     clear()
     failure.value = ''
     try {
-      const image = await documentPage(claimId, fileId, page, ticket.signal, source)
+      const image = typeof source === 'function' ? await source(page,ticket.signal)
+        : await documentPage(claimId, fileId, page, ticket.signal, source)
       if (guard.accepts(ticket)) url.value = URL.createObjectURL(image)
     } catch (err) {
       if (guard.accepts(ticket)) failure.value = errorText(err)

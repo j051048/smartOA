@@ -8,12 +8,13 @@ import { basisLabel, formatAmount } from './reimbursement'
 import PreviewDetail from './PreviewDetail.vue'
 import ScanFill from './ScanFill.vue'
 import type { ScanForm, ScanPatch, ScanSource } from '../../shared/scan-fill'
+import type { CorrectionItem } from '../../shared/correction-items'
 
 const props = defineProps<{ files: Material[]; amount: number | null; acceptsContracts: boolean; locked: boolean; scanForm: ScanForm }>()
 const emit = defineEmits<{ apply: [patch: ScanPatch] }>()
 const input = computed(() => previewInput(props.files, props.amount))
 const { report, refresh, busy, running, error } = usePreviews(() => input.value)
-const opened = shallowRef<{ item: Preview; report: Report; risk?: string; source?: ScanSource }>()
+const opened = shallowRef<{ item: Preview; report: Report; risk?: string; source?: ScanSource; requirement?: CorrectionItem }>()
 const detail = ref<InstanceType<typeof PreviewDetail>>()
 const labels = { invoice: '发票', receipt: '签收单', unknown: '类型待核对' }
 const amountText = (n: number) => '¥ ' + formatAmount(n)
@@ -39,6 +40,14 @@ function locate(source: ScanSource) {
   const item = report.value?.items.find(i => i.id === source.attachmentId && i.taskId === source.taskId)
   if (item?.state === 'ready' && report.value) opened.value = { item, report: report.value, source }
 }
+function locateCorrection(requirement: CorrectionItem) {
+  const file = props.files.find(f => f.id === requirement.attachmentId)
+  const item = file && report.value?.items.find(i => i.id === file.id && i.code === file.code)
+  if (opened.value || props.locked || !report.value || item?.state !== 'ready' || !item.taskId ||
+      (requirement.page && requirement.page > item.pages)) return false
+  opened.value = { item, report: report.value, requirement }
+  return true
+}
 function dismiss(reload: boolean) {
   opened.value = undefined
   if (reload) {
@@ -47,7 +56,7 @@ function dismiss(reload: boolean) {
   }
 }
 watch(() => JSON.stringify(input.value), () => { opened.value = undefined }, { flush: 'sync' })
-defineExpose({ canLeave: () => detail.value?.canLeave() ?? true, alertCount, running, report, opened })
+defineExpose({ canLeave: () => detail.value?.canLeave() ?? true, alertCount, running, report, opened, locateCorrection })
 </script>
 
 <template>
@@ -105,7 +114,7 @@ defineExpose({ canLeave: () => detail.value?.canLeave() ?? true, alertCount, run
       <p class="muted">提交后由财务独立复核。</p>
     </template>
     <PreviewDetail v-if="opened" ref="detail" :item="opened.item" :report="opened.report" :amount="amount ?? 0"
-      :risk="opened.risk" :source="opened.source" @dismiss="dismiss" />
+      :risk="opened.risk" :source="opened.source" :requirement="opened.requirement" @dismiss="dismiss" />
   </section>
 </template>
 

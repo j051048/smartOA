@@ -10,9 +10,12 @@ import { levels } from './contract-review'
 import { correction, previewLayout, warningLocation, type Preview, type Report } from './material-previews'
 import { formatAmount } from './reimbursement'
 import { visibleHeader } from './voucher'
+import VoucherLines from './VoucherLines.vue'
+import { lineEdited, lineFields } from '../../shared/voucher-lines'
 import { isDigitalInvoice, type ScanSource } from '../../shared/scan-fill'
+import type { CorrectionItem } from '../../shared/correction-items'
 
-const props = defineProps<{ item: Preview; report: Report; amount: number; risk?: string; source?: ScanSource }>()
+const props = defineProps<{ item: Preview; report: Report; amount: number; risk?: string; source?: ScanSource; requirement?: CorrectionItem }>()
 const emit = defineEmits<{ dismiss: [reload: boolean] }>()
 // Keep the original snapshot and base version intact while another upload finishes.
 const { item, report } = props
@@ -21,19 +24,21 @@ const contract = item.contract
 const banner = contract ? contractBanner(contract.findings) : item.voucher ? {
   text:voucherBanner(item.voucher.lines,report), tone:item.voucher.lines.some(l => lineAlert(l,report)) ? 'high' : 'manual',
 } : undefined
-const values = ref(Object.fromEntries((model?.items ?? []).map(f => [f.key, f.value])))
-const groups = computed(() => model ? [visibleHeader(model.header, values.value), ...model.lines] : [])
+const values = ref(Object.fromEntries((model?.header ?? []).map(f => [f.key, f.value])))
+const lines = ref(item.voucher && model ? lineFields(item.voucher) : [])
 const reason = ref('')
 const saving = ref(false)
 const stale = ref(false)
 const error = ref('')
-const edited = computed(() => !!model?.items.some(f => f.value !== values.value[f.key].trim()))
+const edited = computed(() => lines.value.some(lineEdited) || !!model?.header.some(f => f.value !== values.value[f.key].trim()))
 const dirty = computed(() => !!reason.value.trim() || edited.value)
 const confirmOnly = computed(() => model && !dirty.value)
 const digital = computed(() => item.voucher?.kind === 'invoice' && isDigitalInvoice(values.value.number, values.value.invoiceCode))
 const marks: Mark[] = contract ? contract.findings.flatMap(finding => finding.evidence.map((e, i) =>
   ({ key: finding.code + '-' + i, e, finding }))) : model?.marks ?? []
-const active = ref(props.source ? marks.find(m => m.e.page === props.source?.page && m.e.text === props.source.text)?.key ?? ''
+const linked = marks.find(m => m.e.page === props.requirement?.page && m.e.line === props.requirement.line)
+const active = ref(props.requirement ? linked?.key ?? '' :
+  props.source ? marks.find(m => m.e.page === props.source?.page && m.e.text === props.source.text)?.key ?? ''
   : props.risk ? marks.find(m => m.finding.code === props.risk)?.key ?? '' :
   warningLocation(item, report) || marks.find(m => m.finding.level === 'high')?.key
   || marks.find(m => m.finding.level === 'medium')?.key || marks[0]?.key || '')
@@ -59,6 +64,7 @@ async function select(key: string) {
   row?.scrollIntoView({ block: 'nearest' })
 }
 function focusRisk() {
+  if (props.requirement?.page) viewer.value?.locate(props.requirement.page)
   if (props.source?.page) viewer.value?.locate(props.source.page)
   if (props.risk) list.value?.querySelector<HTMLElement>('.focused')?.scrollIntoView({ block: 'nearest' })
 }
@@ -81,7 +87,7 @@ async function save() {
   error.value = ''
   saving.value = true
   try {
-    const body = correction(item, model, values.value, confirmOnly.value ? '已对照原件核对，未修改票据字段。' : reason.value)
+    const body = correction(item, model, values.value, confirmOnly.value ? '已对照原件核对，未修改票据字段。' : reason.value, lines.value)
     const result = await request<{ ok: boolean }>('material-previews/' + item.taskId + '/corrections', body)
     if (!result.ok) throw new ApiError('保存结果未确认，请刷新。')
     if (disposed) return
@@ -106,6 +112,12 @@ async function save() {
         <AnnotatedPage ref="viewer" :preview-task="item.taskId" :file-id="item.id" :pages="item.pages"
           :banner="banner" :items="marks" :active="active" :voucher="!contract" @select="select" />
         <section ref="list" class="values">
+          <p v-if="requirement" id="preview-requirement" class="note">
+            补正 {{ requirement.index }} · {{ requirement.text }}
+            <template v-if="requirement.page"><br />第 {{ requirement.page }} 页第 {{ requirement.line }} 行
+              {{ linked ? ' · ' + linked.e.text : ' · 未找到对应标注，请核对此页原文' }}
+            </template>
+          </p>
           <p v-if="source" class="note">扫描填单依据 · {{ source.page ? '第 ' + source.page + ' 页' : '请核对原件' }}
             <br />{{ source.text }}</p>
           <p v-for="(issue,i) in issues" :key="i" :class="issue.level === 'warning' ? 'warn' : 'note'">{{ issue.message }}</p>
@@ -129,23 +141,21 @@ async function save() {
             <h3>{{ digital ? '数电发票' : item.voucher?.kind === 'invoice' ? '发票' : '签收单' }}字段核对</h3>
             <p v-if="digital">20 位发票号码已包含完整编号，无需另填发票代码。</p>
             <p v-else>点击定位标记可对照原件，金额以元填写。</p>
-            <fieldset v-for="(group,i) in groups" :key="i" :disabled="saving || stale" :class="{ focused: i && active === 'line-' + (i-1) }">
-              <legend v-if="i">
-                <button v-if="marks.some(m => m.key === 'line-' + (i-1))" class="locate" :data-preview-locate="'line-' + (i-1)"
-                  @click="locate('line-' + (i-1))"><ScanLine :size="15" />第 {{ i }} 项 · 原文定位</button>
-                <span v-else>第 {{ i }} 项</span>
-              </legend>
-              <div v-for="f in group" :key="f.key" :class="{ wide: ['buyer','seller','name'].includes(f.field),
-                focused: !i && mark?.finding.code === f.field }">
-                <button v-if="!i && marks.some(m => m.finding.code === f.field)" class="locate" :data-preview-locate="f.field"
+            <fieldset :disabled="saving || stale">
+              <div v-for="f in visibleHeader(model.header, values)" :key="f.key" :class="{ wide: ['buyer','seller'].includes(f.field),
+                focused: mark?.finding.code === f.field }">
+                <button v-if="marks.some(m => m.finding.code === f.field)" class="locate" :data-preview-locate="f.field"
                   @click="locate(f.field)"><ScanLine :size="15" />{{ f.label }}</button>
                 <span v-else>{{ f.label }}</span><small v-if="f.unit">（{{ f.unit }}）</small>
                 <small v-if="f.field === 'invoiceCode'"> 仅旧版票面有代码时填写</small>
-                <input v-model="values[f.key]" :data-preview-field="f.key" :aria-label="(i ? '第 ' + i + ' 项' : '') + f.label"
+                <input v-model="values[f.key]" :data-preview-field="f.key" :aria-label="f.label"
                   :placeholder="f.field === 'date' ? 'YYYY-MM-DD' : '待核对'" maxlength="120" :class="{ modified: f.value !== values[f.key] }" />
                 <small v-if="f.original">原识别　{{ f.original }}</small>
               </div>
             </fieldset>
+            <VoucherLines v-if="item.voucher" prefix="preview" :doc="item.voucher" :fields="lines"
+              :header="values" :model="model" :active="active" :disabled="saving || stale"
+              @update="lines = $event" @locate="locate" />
             <p v-if="mark" class="note">第 {{ mark.e.page }} 页 · 第 {{ mark.e.line }} 行　{{ mark.e.text }}</p>
           </template>
           <p v-else class="note">未识别出票据类型。请核对原件及分类，可补充说明或换件重审。</p>

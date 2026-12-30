@@ -2,11 +2,13 @@
 import { computed, ref } from 'vue'
 import { onShow, onPullDownRefresh } from '@dcloudio/uni-app'
 import { currentUser, errorText, listLeaves, requireUser } from '@/api'
-import { duration, leaveLabel, leaveMatches, rangeLabel, type LeaveRow } from '@/leaves'
+import { duration, leaveLabel, leaveMatches, leaveReviewer, leaveStages, rangeLabel, workingTime, type LeaveRow } from '@/leaves'
 import { openLeave } from '@/routing'
+import LeaveAttendance from '@/components/LeaveAttendance.vue'
 
 const teacher = currentUser()?.roles.includes('teacher')
-const head = currentUser()?.roles.includes('department_head')
+const reviewer = leaveReviewer(currentUser()?.roles ?? [])
+const revision = ref(0)
 const rows = ref<LeaveRow[]>([])
 const busy = ref(false)
 const error = ref('')
@@ -18,7 +20,7 @@ function matches(row: LeaveRow, filter: Mode) {
 }
 const tabs = computed(() => {
   const items: { key: Mode; name: string }[] = [{ key: 'all', name: '全部' }, { key: 'todo', name: '待处理' }]
-  if (teacher && head) items.push({ key: 'mine', name: '我的' })
+  if (teacher && reviewer) items.push({ key: 'mine', name: '我的' })
   items.push({ key: 'closed', name: '已销假' })
   return items.map(tab => ({ ...tab, count: rows.value.filter(row => matches(row, tab.key)).length }))
 })
@@ -29,7 +31,8 @@ async function refresh() {
   const id = ++generation
   rows.value = []
   error.value = ''
-  if (!teacher && !head) { error.value = '当前账号没有请假权限。'; return }
+  if (!teacher && !reviewer) { error.value = '当前账号没有请假权限。'; return }
+  revision.value++
   busy.value = true
   try {
     const list = await listLeaves()
@@ -60,6 +63,7 @@ onPullDownRefresh(async () => {
         </button>
       </view>
     </view>
+    <LeaveAttendance v-if="teacher" :revision="revision" />
     <view class="row search">
       <image src="/static/desk-search.png" />
       <input id="leave-search" v-model="query" maxlength="120" placeholder="搜索单号、假别、姓名或日期" confirm-type="search" />
@@ -72,7 +76,7 @@ onPullDownRefresh(async () => {
     </view>
     <view v-else-if="!visible.length" class="card empty">
       <view class="heading">{{ query ? '没有匹配的申请' : mode === 'todo' ? '暂无待处理事项' : '暂无请假记录' }}</view>
-      <view v-if="!rows.length" class="hint">{{ teacher ? '发起请假后，可在此查看审批进度和办理销假。' : '本部门的请假与销假申请会显示在这里。' }}</view>
+      <view v-if="!rows.length" class="hint">{{ teacher ? '发起请假后，可在此查看审批进度和办理销假。' : '需要你办理的申请会显示在这里。' }}</view>
       <button v-else class="link actions" @tap="mode = 'all'; query = ''">查看全部</button>
     </view>
     <button v-for="item in visible" :key="item.id" class="card ticket" :data-leave-id="item.id" hover-class="pressed" @tap="openLeave(item.id)">
@@ -83,7 +87,8 @@ onPullDownRefresh(async () => {
       <view class="row">
         <view class="summary">
           <view>{{ rangeLabel(item, true) }}</view>
-          <view class="address">{{ item.unitName }} · {{ duration(item.minutes) }}</view>
+          <view class="address">{{ item.unitName }} · {{ item.workMinutes == null ? duration(item.minutes) : '计假 ' + workingTime(item.workMinutes) }}</view>
+          <view v-if="item.state === 'pending'" class="hint wrap">{{ leaveStages[item.stage] || '审批人' }} · {{ item.approver }}</view>
         </view>
         <view class="chevron" />
       </view>

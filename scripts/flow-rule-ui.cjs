@@ -1,4 +1,4 @@
-// Only the synthetic approval-check fixture may publish one rule and simulate it.
+// Synthetic approval-check fixture only. Each run permits one explicit configuration write.
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict')
 process.chdir(path.resolve(__dirname,'..'))
 const runtime=path.join(process.env.USERPROFILE||'','.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright')
@@ -10,7 +10,7 @@ let browser,step='isolated fixture',failure=''
 
 async function main(){
   assert.ok(Number.isInteger(port)&&port>1024&&port<=65535&&![5173,5174,8080,15173,15174,18180,18181].includes(port))
-  const {tokens,unitId,ownerId,coId,name}=JSON.parse(fs.readFileSync(0,'utf8').replace(/^\uFEFF/,''))
+  const {tokens,unitId,ownerId,coId,name,required}=JSON.parse(fs.readFileSync(0,'utf8').replace(/^\uFEFF/,''))
   assert.ok(tokens.root&&typeof name==='string'&&name.trim()===name&&name.length>0&&name.length<=40)
   for(const id of [unitId,ownerId,coId])assert.ok(Number.isSafeInteger(id)&&id>0)
   assert.notEqual(ownerId,coId)
@@ -63,6 +63,46 @@ async function main(){
   const root=await result('GET','/api/v1/auth/me',()=>p.goto(origin+'/'))
   assert.ok(root.roles.includes('super_admin'))
   const initial=await result('GET',center,()=>p.click('#nav-approvals'))
+  if(required!==undefined){
+    step='publish required stages'
+    assert.ok(Number.isInteger(required)&&required>0)
+    assert.deepEqual(initial.required,{version:required,stages:[1,2,4]})
+    const old=initial.rules.find(r=>r.unitId===unitId&&r.name===name&&!r.enabled)
+    assert.ok(old)
+    await p.click('#approvals-required:enabled')
+    assert.equal(await p.isChecked('#required-stage-4'),true)
+    await p.check('#required-stage-3')
+    assert.equal(await p.isDisabled('#required-save'),true)
+    const value={version:required,stages:[1,2,3,4],reason:'补齐分管和校领导必经审批'}
+    await p.fill('#required-reason',value.reason)
+    await p.click('#required-save:enabled')
+    allowedPost={path:center+'/required',value}
+    const updated=await result('POST',allowedPost.path,()=>p.click('.el-message-box__btns .el-button--primary'))
+    assert.deepEqual(updated.required,{version:required+1,stages:value.stages})
+    await p.waitForFunction(()=>document.querySelector('#required-reason')?.value==='')
+    assert.equal(await p.isDisabled('#required-save'),true)
+    await p.locator('.el-message,.el-message-box').first().waitFor({state:'hidden'})
+    await p.locator('.approval-center').screenshot({path:out+'/required-stages.png',animations:'disabled'})
+
+    step='edit disabled short rule and enforce mandatory stages'
+    await p.click('#approvals-rules:enabled')
+    await p.selectOption('#approval-unit',String(unitId))
+    await p.click('[data-rule="'+old.id+'"] .rule-edit')
+    await p.check('#rule-enabled')
+    await p.fill('#rule-reason','重新启用前核对必经岗位')
+    assert.equal(await p.isDisabled('#rule-save'),true)
+    await p.check('#rule-stage-3')
+    assert.equal(await p.isDisabled('#rule-save'),true)
+    await p.check('#rule-stage-4')
+    for(const stage of value.stages) {
+      assert.equal(await p.isChecked('#rule-stage-'+stage),true)
+      assert.equal(await p.isDisabled('#rule-stage-'+stage),true)
+    }
+    assert.equal(await p.isEnabled('#rule-save'),true)
+    assert.ok(!failure)
+    console.log('PASS Web updates required stages and enforces every primary station on reactivation')
+    return
+  }
   assert.ok(!initial.rules.some(r=>r.unitId===unitId&&r.name===name))
   await p.click('#approvals-rules:enabled')
   await p.selectOption('#approval-unit',String(unitId))
@@ -103,6 +143,16 @@ async function main(){
   assert.equal(await p.locator('input[type=password]').count(),0)
   assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1))
   await p.locator('.approval-center').screenshot({path:out+'/flow-rule.png',animations:'disabled'})
+  step='required roles conflict preview'
+  await p.click('#approvals-required:enabled')
+  await p.check('#required-stage-4')
+  await p.fill('#required-reason','校领导审批须独立通过')
+  assert.ok((await p.innerText('#required-impact')).includes(name))
+  assert.equal(await p.isDisabled('#required-save'),true)
+  await p.locator('.approval-center').screenshot({path:out+'/required-impact.png',animations:'disabled'})
+  await p.click('#required-reset')
+  assert.equal(await p.isChecked('#required-stage-4'),false)
+  assert.equal(await p.inputValue('#required-reason'),'')
   assert.ok(!failure)
   console.log('PASS Web approval rule publish, department countersign and inclusive lower bound preview',saved.id)
 }

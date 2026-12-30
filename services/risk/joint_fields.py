@@ -9,7 +9,7 @@ from datetime import date
 import re
 
 from .contract_agent import SCHOOL, _compact
-from .finance_fields import MAX_CENTS, MIN_SCORE, NUM, Row, _box, _money
+from .finance_fields import MAX_CENTS, MIN_SCORE, NUM, Row, _box, _layout_rows, _money, _rows, invoice_conflict
 from .recognize import RecognitionError
 
 
@@ -23,6 +23,9 @@ TITLES = {
 }
 HEADING = {k: re.compile(rf"[\u3400-\u9fffA-Za-z0-9()·-]{{0,48}}?(?:{v})(?:\([^()]{{1,20}}\)|[ABC])?")
            for k, v in TITLES.items()}
+# A stamp can obscure the end of "电子发票". Require the intact subtype and
+# a complete 20-digit labelled number on the same row for this OCR fallback.
+STAMPED_INVOICE = re.compile(r"(?:电子|数电)发[\u3400-\u9fffA-Za-z]{0,5}\((?:增值税)?(?:普通|专用)发票\)")
 REFERENCE = re.compile(r"提供|附上|开具|须|应当|包含|提交|上传|参见|依据|见附件|签署|同意|签订|复核|支付|查验|审议|作废|红字|清单如下")
 DATE_KEYS = {
     "invoice": "开票日期 填开日期 填开时间",
@@ -158,6 +161,19 @@ def _source(field, row):
     return {"field": field, "text": row.raw, **row.location()}
 
 
+def _invoice_parties(pages):
+    # Joint verification binds a quote to its *whole original line*. Use the
+    # voucher reader's two-column interpretation only for matching the names.
+    for page in pages:
+        for part in _layout_rows(page):
+            if not part.reading:
+                continue
+            line = page["lines"][part.line - 1]
+            default = 1 if page["method"] == "text" else 0
+            yield Row(part.page, line["text"], float(line.get("confidence", default)), part.line,
+                      _box(line.get("box")), reading=part.reading)
+
+
 def extract(pages):
     """Return at most one source per unambiguous field, scoped to this original."""
     rows, headings, notices = [], {}, []
@@ -176,7 +192,8 @@ def extract(pages):
             # Digital invoices often print the number on the title's baseline.
             # Keep the complete original row as evidence for the material kind.
             title = re.sub(r"发票号码:?[0-9]{20}$", "", heading)
-            if title != heading and HEADING["invoice"].fullmatch(title):
+            if title != heading and (HEADING["invoice"].fullmatch(title)
+                                     or page["method"] == "ocr" and STAMPED_INVOICE.fullmatch(title)):
                 headings.setdefault("invoice", row)
             for kind, pattern in HEADING.items():
                 if pattern.fullmatch(heading) or any(pattern.fullmatch(part) for part in re.split("[和与及、+]", heading)):
@@ -189,6 +206,12 @@ def extract(pages):
     kind, title = next(iter(headings.items()))
     result["kind"] = kind
     result["evidence"].append(_source("kind", title))
+    if kind == "invoice":
+        conflict = invoice_conflict(row for page in pages for row in _rows(page))
+        if conflict:
+            notices.append(conflict[1])
+            return result
+        rows.extend(_invoice_parties(pages))
     options, result["limit"] = _read(kind, rows, notices)
     for field, label in DISPLAY.items():
         values = options[field]

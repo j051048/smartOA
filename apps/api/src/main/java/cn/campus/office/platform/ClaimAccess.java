@@ -39,6 +39,7 @@ class ClaimAccess {
         LEFT JOIN campus_archive ar ON ar.school_id=c.school_id AND ar.revision_id=c.id
         LEFT JOIN campus_submission newer ON newer.school_id=c.school_id AND newer.previous_id=c.id
         LEFT JOIN campus_purchase_claim pc ON pc.school_id=c.school_id AND pc.revision_id=c.id
+        LEFT JOIN campus_travel_claim tc ON tc.school_id=c.school_id AND tc.revision_id=c.id
         """;
     private static final String BASE=JOINS+" WHERE c.school_id=1 AND ";
     private static final String BASE_WITH_RULES=JOINS+"""
@@ -85,14 +86,14 @@ class ClaimAccess {
         if(actor.has("super_admin") || actor.has("administrator")) return List.of();
         return jdbc.query("""
             SELECT c.id,c.claim_no,c.revision_no,s.submitter_name,s.unit_name,c.category,c.amount_cents,
-                   s.title,c.state,c.current_stage,c.created_at,c.submitter_id,ar.archive_no,pc.purchase_id
+                   s.title,c.state,c.current_stage,c.created_at,c.submitter_id,ar.archive_no,pc.purchase_id,tc.travel_id
             """+BASE+"newer.revision_id IS NULL AND ("+OWN+" OR "+PENDING+") ORDER BY c.id DESC",args(actor),(r,n)->{
                 boolean mine=r.getLong("submitter_id")==actor.id();
                 String state=r.getString("archive_no")!=null?"archived":r.getString("state");
                 return new DeskClaim(r.getLong("id"),r.getString("claim_no"),r.getInt("revision_no"),
                     r.getString("submitter_name"),r.getString("unit_name"),r.getString("category"),
                     r.getLong("amount_cents"),r.getString("title"),state,r.getInt("current_stage"),
-                    timestamp(r,"created_at"),!mine,mine && "rejected".equals(state) && r.getObject("purchase_id")==null);
+                    timestamp(r,"created_at"),!mine,mine && "rejected".equals(state) && r.getObject("purchase_id")==null && r.getObject("travel_id")==null);
             });
     }
     static Map<String,Object> args(Account actor) {
@@ -119,6 +120,20 @@ class ClaimAccess {
     }
     Claim get(Account actor,long id) {
         return list(actor,"detail",id).stream().findFirst().orElseThrow(OfficeError::forbidden);
+    }
+
+    // Reprint must not decode a historical policy or reconstruct a route using a later engine.
+    record ArchiveKey(long id,String claimNo,int revision,long amountCents,String archiveNo,String archivedAt) {}
+    ArchiveKey archive(Account actor,long id,boolean financeOnly) {
+        if(financeOnly) requireFinance(actor);
+        var params=args(actor);
+        params.put("id",id);
+        var key=jdbc.query("""
+            SELECT c.id,c.claim_no,c.revision_no,c.amount_cents,ar.archive_no,ar.archived_at
+            """+BASE+"c.id=:id AND "+VIEW,params,(r,n)->new ArchiveKey(r.getLong(1),r.getString(2),r.getInt(3),
+                r.getLong(4),r.getString(5),timestamp(r,"archived_at"))).stream().findFirst().orElseThrow(OfficeError::forbidden);
+        if(key.archiveNo()==null || key.archivedAt()==null) throw OfficeError.conflict("仅已归档的报账单可查阅电子档案");
+        return key;
     }
 
     List<Resubmissions.Comparison> resubmissions(Account actor,Claim claim) {
@@ -160,8 +175,11 @@ class ClaimAccess {
     }
     // Resolve the role actually assigned to this revision, including dual-role users.
     // Additional roles do not turn a personal or departmental preview into a finance assignment.
-    Claim finance(Account actor,long id) {
+    private static void requireFinance(Account actor) {
         if(!actor.has("finance") || actor.has("super_admin") || actor.has("administrator")) throw forbidden();
+    }
+    Claim finance(Account actor,long id) {
+        requireFinance(actor);
         return get(new Account(actor.id(),actor.username(),actor.name(),actor.unitId(),actor.unitName(),
             List.of("finance"),actor.enabled()),id);
     }
@@ -222,7 +240,7 @@ class ClaimAccess {
         }
         var byId=new LinkedHashMap<Long,Claim>();
         var versions=new HashMap<Integer,MaterialRules>();
-        var claims=jdbc.query("SELECT c.*,s.title,s.description,s.submitter_name,s.unit_name,ar.archive_no,ar.archived_at,pc.purchase_id,"
+        var claims=jdbc.query("SELECT c.*,s.title,s.description,s.submitter_name,s.unit_name,ar.archive_no,ar.archived_at,pc.purchase_id,tc.travel_id,"
             +"wr.id AS repair_id,wr.repair_no,wr.place AS repair_place,wr.quote_version,wr.source_description,"
             +"bh.budget_year,bh.version_no AS budget_version,bh.project_code,bp.name AS project_name,bh.warning AS budget_warning,"
             +"COALESCE(bt.available_after_cents,bh.available_after_cents) AS budget_after,"
@@ -238,7 +256,7 @@ class ClaimAccess {
                 r.getString("title"),r.getString("description"),state,r.getInt("current_stage"),timestamp(r,"created_at"),
                 timestamp(r,"archived_at"),r.getString("archive_no"),r.getBoolean("allowed"),
                 actor.has("teacher") && actor.id()==r.getLong("submitter_id") && state.equals("rejected") && r.getObject("newer_id")==null
-                    && r.getObject("purchase_id")==null,
+                    && r.getObject("purchase_id")==null && r.getObject("travel_id")==null,
                 new ArrayList<>(),new ArrayList<>(),version,versions.get(version).name(),funding(r),
                 r.getObject("repair_id")==null?null:new RepairOrders.Source(r.getLong("repair_id"),r.getString("repair_no"),
                     r.getString("repair_place"),r.getLong("amount_cents"),r.getInt("quote_version"),

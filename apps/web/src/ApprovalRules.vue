@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ElButton, ElMessageBox } from 'element-plus'
 import { Plus, Route as RouteIcon, X } from '@lucide/vue'
 import { errorText, request } from './api'
-import { candidates, coCandidates, identity, ruleConflict, ruleRange, signerKinds, stages,
+import { candidates, coCandidates, identity, missingStages, ruleConflict, ruleRange, signerKinds, stages,
   type Center, type Commit, type Route, type Rule, type RulePreview, type Stage } from './approval-center'
 import { approvers, roles, type Unit, type User } from './office'
 import { categories, formatAmount, toCents, type Category } from './reimbursement'
@@ -12,6 +12,7 @@ import { createReadGuard } from './scoped-read'
 const props = defineProps<{ unit: Unit; route: Route; users: User[]; person: (id: number) => string; center: Center; commit: Commit }>()
 const categoriesWithDefault = { ...categories, '*': '所有类别' }
 const role = (stage: Stage) => roles[approvers[stage - 1]]
+const required = computed(() => props.center.required.stages)
 const rules = computed(() => props.center.rules.filter(r => r.unitId === props.unit.id)
   .sort((a, b) => Number(b.enabled) - Number(a.enabled) || Number(a.category === '*') - Number(b.category === '*')
     || a.category.localeCompare(b.category) || a.minCents - b.minCents))
@@ -73,6 +74,8 @@ const issue = computed(() => {
   const overlap = ruleConflict(rule, rules.value)
   if (overlap) return '与已启用的「' + overlap.name + '」金额区间重叠，请调整区间或先停用一条规则。'
   if (rule.enabled) {
+    const missing = missingStages(rule, required.value)
+    if (missing.length) return '启用前请补选学校必经岗位（' + missing.map(role).join('、') + '）。'
     for (const co of rule.coSigners) {
       if (rule.stages.some(s => props.route.approvers[s - 1] === co.userId)
         || !candidates(props.users, rule.unitId, co.stage).some(u => u.id === co.userId))
@@ -144,12 +147,12 @@ async function simulate() {
     </div>
     <div>
       <h3>审批顺序与会签</h3>
-      <p class="hint">前两岗必经，后两岗可独立选择。每个岗位须主审与会签人全部通过，任一人退回即结束本轮。每条规则最多增加 8 人会签。</p>
+      <p class="hint">全校必经岗位为{{ required.map(role).join('、') }}。每个岗位须主审与会签人全部通过，任一人退回即结束本轮。每条规则最多增加 8 人会签。</p>
     </div>
     <div class="lanes">
       <div v-for="lane in lanes" :key="lane.stage" class="lane" :class="{ active: lane.active }">
         <label class="check"><input :id="'rule-stage-' + lane.stage" v-model="form.rule.stages" type="checkbox" :value="lane.stage"
-          :disabled="lane.stage < 3 || !!lane.signed.length" />{{ role(lane.stage) }}<small v-if="lane.stage < 3">必经</small></label>
+          :disabled="(lane.active && required.includes(lane.stage)) || !!lane.signed.length" />{{ role(lane.stage) }}<small v-if="required.includes(lane.stage)">必经</small></label>
         <template v-if="lane.active">
           <p>主审 · {{ lane.primary ? person(lane.primary) : '自动匹配' }}</p>
           <div v-for="co in lane.signed" :key="co.userId" class="signer">

@@ -7,6 +7,7 @@ import { strict as assert } from 'node:assert'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createServer } from 'node:net'
+import { reviewFixture } from './review-fixture.mjs'
 
 process.chdir(fileURLToPath(new URL('../',import.meta.url)))
 const apiBuild=process.env.CAMPUS_QA_BUILD==='release'?'.local/verification/release/target'
@@ -20,9 +21,10 @@ const {compiledClient,sampleBudget,compiledClaimPhoto}=await import('../apps/min
 const advice=process.argv.includes('--advice')
 const scan=process.argv.includes('--scan')
 const formal=process.argv.includes('--formal')
-const dir='.local/verification/'+(formal?'formal':'previews'), pilot=dir+'/pilot'
+const webReview=formal && process.argv.includes('--web-review')
+const dir='.local/verification/'+(webReview?reviewFixture():formal?'formal':'previews'), pilot=dir+'/pilot'
 const cfg=JSON.parse(readFileSync(pilot+'/.local/mysql-local.json','utf8'))
-assert.equal(cfg.port,formal?13356:13346)
+assert.equal(cfg.port,webReview?13406:formal?13356:13346)
 const origin='http://127.0.0.1:'+port+'/api/v1/'
 const tokens={}, passwords=new Map()
 // Each offline guide replay gets an independent pilot teacher. Never reset live hourly usage.
@@ -85,6 +87,10 @@ const ready=async input=>{
   throw Error('Timed out waiting for material previews')
 }
 const schemaCases=[]
+const policy='admin/risk-policies'
+const currentRisk=async()=>(await raw('root',policy))[0]
+const publishRisk=(p,thresholdCents)=>raw('root',policy,{baseVersion:p.version,thresholdCents,reason:'隔离测试规则更新',
+  paymentDays:p.paymentDays,warrantyMonths:p.warrantyMonths,checks:p.checks})
 async function edges(){
   const file=async name=>(await api.uploadAttachment(name)).id
   const one=(upload,code='voucher')=>({attachmentIds:[upload],materialCodes:[code],amountCents:200000})
@@ -119,12 +125,8 @@ async function edges(){
   assert.equal(update.page,null)
   assert.match(update.text,/修正/)
   console.log('PASS same task on concurrent starts, one of two edits, automatic contract detection and changed classification')
-  const policy='admin/risk-policies'
-  const current=async()=>(await raw('root',policy))[0]
-  const publish=(p,thresholdCents)=>raw('root',policy,{baseVersion:p.version,thresholdCents,reason:'隔离测试规则更新',
-    paymentDays:p.paymentDays,warrantyMonths:p.warrantyMonths,checks:p.checks})
-  const prior=await current()
-  const next=await publish(prior,prior.thresholdCents+1)
+  const prior=await currentRisk()
+  const next=await publishRisk(prior,prior.thresholdCents+1)
   try{
     await raw('teacher',edit,{...change,version:1},409)
     const after=await ready(probe)
@@ -132,7 +134,7 @@ async function edges(){
     assert.notEqual(after.items[0].taskId,task.taskId)
     assert.equal(after.items[0].history.length,0)
     assert.ok(!after.issues.some(i=>i.code==='unit_price_at_or_above_limit'))
-  }finally{ await publish(await current(),prior.thresholdCents) }
+  }finally{ await publishRisk(await currentRisk(),prior.thresholdCents) }
   const incomplete=await ready(one(await file('uncertain.pdf'),'receipt'))
   assert.equal(incomplete.items[0].voucher.totalCents,null)
   assert.ok(incomplete.issues.some(i=>i.code==='missing_total'))
@@ -301,12 +303,42 @@ async function verify(){
   assert.ok(done.state==='archived' && done.budget.state==='spent')
   const sheet=await raw('teacher',claim+'/archive-document',{kind:'print'})
   assert.ok(sheet.school && sheet.claim.archiveNo===done.archiveNo)
+  const archive=claim+'/archive-evidence'
+  const evidence=await raw('finance',archive)
+  assert.equal(evidence.state,'sealed')
+  assert.equal(sheet.evidenceVersion,1)
+  assert.equal(sheet.sha256,evidence.sha256)
+  assert.deepEqual(sheet.claim,evidence.claim)
+  assert.equal(evidence.reviews.policy.version,done.ruleVersion)
+  assert.equal(evidence.reviews.originals.length,done.attachments.length)
+  assert.equal(evidence.parts.filter(p=>p.kind==='original').length,done.attachments.length)
+  assert.ok(evidence.reviews.marks.length && !evidence.reviews.missingPages.length)
+  const first=evidence.parts.find(p=>p.kind==='original')
+  await raw('teacher',archive,undefined,403)
+  await raw('teacher',archive+'/parts/'+first.no,undefined,403)
+  await raw('other',archive+'/package',undefined,403)
+  await raw('finance',archive+'/parts/0',undefined,404)
+  const source=await raw('finance',archive+'/parts/'+first.no)
+  assert.equal((await import('node:crypto')).createHash('sha256').update(source).digest('hex'),first.sha256)
+  schemaCases.push(['ArchiveInfo',evidence])
+  if(process.argv.includes('--phone')){
+    const prior=await currentRisk()
+    const next=await publishRisk(prior,prior.thresholdCents+1)
+    try{
+      assert.notEqual(next.version,evidence.reviews.risk.version)
+      const historical=await raw('finance',archive)
+      assert.equal(historical.sha256,sheet.sha256)
+      assert.deepEqual(historical.reviews,evidence.reviews)
+      assert.deepEqual(await raw('teacher',claim+'/archive-document',{kind:'print'}),sheet)
+    }finally{ await publishRisk(await currentRisk(),prior.thresholdCents) }
+    console.log('PASS republished risk policy cannot rewrite frozen marks, OCR, opinion history or approval sheet')
+  }
   await raw('teacher',claim+'/archive-document',{kind:'annotated'},403)
   await raw('other',claim+'/archive-document',{kind:'print'},403)
   await raw('finance',claim+'/archive-document',{kind:'invalid'},400)
   if(process.argv.includes('--phone')){
     execFileSync(process.execPath,['scripts/archived-evidence-ui.cjs'],{input:JSON.stringify({port,id:claimId,
-      token:tokens.finance,archiveNo:done.archiveNo,claimNo:done.claimNo}),stdio:['pipe','inherit','inherit'],windowsHide:true})
+      token:tokens.finance,archiveNo:done.archiveNo,claimNo:done.claimNo,sha256:sheet.sha256}),stdio:['pipe','inherit','inherit'],windowsHide:true})
   }
   const joint=await raw('finance',claim+'/joint-review')
   console.log('PASS new sources only, cached raw facts, finance correction, mandatory contract disposition, joint status',joint.status,'archive',done.archiveNo)
@@ -338,14 +370,17 @@ async function main(){
     Object.assign(env,{CAMPUS_AI_ENABLED:'1',CAMPUS_AI_LEGACY_DEFAULT:'1',CAMPUS_AI_REQUESTS_PER_MINUTE:'180',CAMPUS_AI_TIMEOUT_SECONDS:'2',CAMPUS_AI_CHAT_MODEL:'advice-fixture-'+key().slice(0,8)})
   }
   const child=spawn(resolve('.local/jdk-25.0.5.1+2/bin/java.exe'),[
-    formal?'-Dcampus.isolated-formal=true':'-Dcampus.isolated-previews=true',...launcher,'--spring.profiles.active=local','--server.address=127.0.0.1',
+    webReview?'-Dcampus.isolated-review=true':formal?'-Dcampus.isolated-formal=true':'-Dcampus.isolated-previews=true',...launcher,'--spring.profiles.active=local','--server.address=127.0.0.1',
     '--server.port='+port,'--campus.risk.port=18010',
     '--spring.datasource.url=jdbc:mysql://127.0.0.1:'+cfg.port+'/campus_office?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&sslMode=REQUIRED'
   ],{windowsHide:true,env,stdio:['ignore',log,log]})
   try{
     await setup(child)
-    if(formal) await (await import('./formal-clearance-check.mjs')).verifyFormal({api,raw,ready,key,sampleBudget,port,tokens,dir})
-    else if(process.argv.includes('--desk')) await (await import('./desk-upgrade-ui.mjs')).verifyDesk({raw,port,tokens,files})
+    if(webReview) await (await import('./desk-upgrade-ui.mjs')).verifyDesk({
+      raw,port,tokens,files,api,ready,dir,sampleBudget,webReview:true})
+    else if(formal) await (await import('./formal-clearance-check.mjs')).verifyFormal({api,raw,ready,key,sampleBudget,port,tokens,dir})
+    else if(['--desk','--multi','--mobile'].some(flag=>process.argv.includes(flag))) await (await import('./desk-upgrade-ui.mjs')).verifyDesk({
+      raw,port,tokens,files,multi:process.argv.includes('--multi'),api,ready,dir,experience:process.argv.includes('--mobile'),sampleBudget})
     else if(process.argv.includes('--sentences')) await (await import('./sentence-fill-check.mjs')).verifySentences({api,raw,key})
     else if(process.argv.includes('--edges')) await edges()
     else await verify()

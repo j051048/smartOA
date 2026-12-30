@@ -134,16 +134,19 @@ public final class SchoolRuntime implements SmartInitializingSingleton {
 
     static void verifySchema(OfficeStore store,String code) {
         require(store.count("SELECT DATABASE() = ?", "campus_"+code)==1 &&
-            store.count("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_type='BASE TABLE' AND engine='InnoDB'")>=109 &&
+            store.count("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_type='BASE TABLE' AND engine='InnoDB'")>=112 &&
             store.count("SELECT COUNT(*) FROM information_schema.views WHERE table_schema=DATABASE()")>=7,
             "Apply all school schema migrations before starting. "+SchoolSchema.pendingSummary(store)+SchoolSchema.GUIDANCE);
         // Query every area that has gained tables or views during the latest releases.
-        for(String name:List.of("campus_flow_rule","campus_flow_snapshot","campus_material_preview","campus_material_release",
+        for(String name:List.of("campus_archive_evidence","campus_archive_part","campus_flow_rule","campus_flow_snapshot","campus_flow_requirement","campus_material_preview","campus_material_release",
             "campus_food_routed","campus_agent_run","campus_purchase_current","campus_budget_journal","campus_school_modules",
             "campus_finance_handover","campus_finance_responsibility","campus_maintenance_run",
             "campus_pay_batch","campus_pay_item","campus_pay_event","campus_pay_reference","campus_pay_receipt","campus_pay_voucher"))
             store.db.queryForList("SELECT 1 FROM "+name+" LIMIT 0");
         store.db.queryForList("SELECT amount_cents FROM campus_pay_reference LIMIT 0");
+        store.db.queryForList("SELECT evidence_version FROM campus_archive LIMIT 0");
+        store.db.queryForList("SELECT required_version FROM campus_flow_snapshot LIMIT 0");
+        store.db.queryForList("SELECT version_no,stages_json FROM campus_flow_requirement LIMIT 0");
         store.db.queryForList("SELECT slot,kind,reason,signed FROM campus_flow_assignment LIMIT 0");
     }
 

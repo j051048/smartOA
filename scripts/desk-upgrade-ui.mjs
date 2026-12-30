@@ -9,8 +9,10 @@ const runtime=path.join(process.env.USERPROFILE||'','.cache/codex-runtimes/codex
 const {chromium}=require(existsSync(runtime)?runtime:'playwright')
 const output='.local/verification/desk-upgrade'
 const apiPath='/api/v1/'
-export async function verifyDesk({raw,port,tokens,files}){
+export async function verifyDesk({raw,port,tokens,files,multi,api,ready,dir,experience=false,sampleBudget,webReview=false,leavePilot,meetingPilot}){
   assert.ok(Number.isInteger(port)&&port>1024&&port<=65535&&![5173,5174,8080].includes(port))
+  const officePilot=leavePilot||meetingPilot
+  if(officePilot) assert.equal(port,18080)
   mkdirSync(output,{recursive:true})
   const browser=await chromium.launch({channel:'msedge',headless:true})
   const errors=[]
@@ -28,7 +30,7 @@ export async function verifyDesk({raw,port,tokens,files}){
       const req=route.request(), u=new URL(req.url()), business=u.pathname.startsWith(apiPath)
       if(u.origin!==url || u.username || u.password) return route.abort()
       if(!business) {
-        if(process.env.CAMPUS_QA_BUILD!=='release') return route.continue()
+        if(!officePilot && process.env.CAMPUS_QA_BUILD!=='release') return route.continue()
         const root=path.resolve(mobile?'apps/miniapp/dist/build/h5':'apps/web/dist')
         const file=path.resolve(root,u.pathname==='/'?'index.html':u.pathname.slice(1))
         if(!file.startsWith(root+path.sep)||!existsSync(file)) return route.abort()
@@ -36,13 +38,25 @@ export async function verifyDesk({raw,port,tokens,files}){
       }
       const endpoint=u.pathname.slice(apiPath.length)
       if(endpoint==='auth/login')return route.fulfill({json:{user,token:tokens[role]}})
-      if(req.method()!=='GET' && !(role==='teacher' && req.method()==='POST' &&
-        /^(?:reimbursements\/precheck|attachments|material-previews|claim-drafts(?:\/\d+(?:\/submit)?)?)$/.test(endpoint))){
+      const edit=multi && req.method()==='POST' && (role==='teacher' && /^material-previews\/\d+\/corrections$/.test(endpoint) ||
+        role==='finance' && /^claims\/\d+\/review\/(preview|corrections)$/.test(endpoint))
+      const returnRequest=(experience && role==='finance' || webReview && ['finance','leader','principal'].includes(role))
+        && req.method()==='POST' && /^claims\/\d+\/decisions$/.test(endpoint)
+      const write=meetingPilot ? req.method()==='POST' && (
+        role==='admin' && /^(?:attachments|announcements|meetings|meetings\/\d+\/minutes|meetings\/tasks\/\d+\/actions)$/.test(endpoint) ||
+        role==='teacher' && /^(?:attachments|meetings\/tasks\/\d+\/actions|announcements\/\d+\/(?:open|ack))$/.test(endpoint)
+      ) : leavePilot ? req.method()==='POST' && (
+        role==='teacher' && /^(?:attachments|leaves(?:\/check|\/\d+\/actions)?)$/.test(endpoint) ||
+        ['head','leader','principal'].includes(role) && /^leaves\/\d+\/actions$/.test(endpoint) ||
+        role==='admin' && endpoint==='leaves/policy'
+      ) : edit || returnRequest || role==='teacher' && req.method()==='POST' &&
+        /^(?:reimbursements\/precheck|attachments|material-previews|claim-drafts(?:\/\d+(?:\/submit)?)?)$/.test(endpoint)
+      if(req.method()!=='GET' && !write){
         errors.push('unexpected '+endpoint);return route.abort()
       }
       try {
         const response=await route.fetch({url:'http://127.0.0.1:'+port+u.pathname+u.search,maxRedirects:0})
-        if(!response.ok())errors.push(response.status()+' '+endpoint)
+        if(!response.ok() && !(webReview && role==='leader' && returnRequest && response.status()===409))errors.push(response.status()+' '+endpoint)
         await route.fulfill({response})
       }catch{await route.abort().catch(()=>{})}
     })
@@ -63,9 +77,10 @@ export async function verifyDesk({raw,port,tokens,files}){
     assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),name+' overflow')
     await p.screenshot({path:output+'/'+name+'.png',animations:'disabled'})
   }
-  async function post(p,pattern,action){
+  async function post(p,pattern,action,inspect){
     const [r]=await Promise.all([p.waitForResponse(r=>r.request().method()==='POST' && pattern.test(new URL(r.url()).pathname)),action()])
     assert.equal(r.status(),200)
+    if(inspect)inspect(r.request().postDataJSON())
     return r.json()
   }
   // OCR can finish before or after the initial photo autosave. Wait for the snapshot carrying the edit.
@@ -80,6 +95,30 @@ export async function verifyDesk({raw,port,tokens,files}){
   }
   const progress=async (p,mobile=false)=>Number((await p.innerText(mobile?'#desk-stat-progress .number':'#desk-count-progress b')).trim())
   try{
+    if(officePilot){
+      step=meetingPilot?'meeting tasks':'leave attendance'
+      await officePilot({page,post,photo})
+      assert.deepEqual(errors,[])
+      return
+    }
+    if(webReview){
+      step='web review'
+      await (await import('./web-review-check.mjs')).verifyWeb({raw,page,post,photo,autoSave,api,ready,sampleBudget})
+      assert.deepEqual(errors,[])
+      return
+    }
+    if(experience){
+      step='mobile experience'
+      await (await import('./mobile-experience-check.mjs')).verifyMobile({raw,page,post,photo,api,ready,sampleBudget,tokens})
+      assert.deepEqual(errors,[])
+      return
+    }
+    if(multi) {
+      step='multi invoice'
+      await (await import('./multi-invoice-check.mjs')).verifyMulti({raw,page,photo,post,autoSave,api,ready,files,dir})
+      assert.deepEqual(errors,[])
+      return
+    }
     const m=await page(true)
     step='mobile directory'
     assert.equal(await m.locator('.shortcuts .tile').count(),8)
@@ -247,7 +286,15 @@ export async function verifyDesk({raw,port,tokens,files}){
     step='web invoice from home'
     await home.click('#home-scan')
     await home.waitForSelector('#draft-file',{state:'attached'})
-    await post(home,/\/attachments$/,()=>home.setInputFiles('#draft-file',{name:'invoice.png',mimeType:'image/png',buffer:readFileSync(files['invoice.png'])}))
+    // Generate a fresh original each run. Reusing the static archived invoice must suppress autofill.
+    const fixture=await browser.newPage({viewport:{width:1500,height:940}})
+    await fixture.setContent('<style>body{margin:40px 72px;font:36px/1.8 "Microsoft YaHei";color:#172631}</style>'+
+      '<h2>电子发票（普通发票）</h2>发票号码：2690001'+Date.now()+'<br>购买方：示范实验学校<br>销售方：教学设备测试中心<br>'+
+      '项目名称　 数量　 单价　　 金额　　 税率　 税额<br>展示台　　 2　　 1000.00　 2000.00　 0%　　0.00<br>'+
+      '合计 ￥2000.00 ￥0.00<br>价税合计（小写）￥2000.00<br>合成样张 · 无效凭据')
+    const png=await fixture.screenshot()
+    await fixture.close()
+    await post(home,/\/attachments$/,()=>home.setInputFiles('#draft-file',{name:'invoice.png',mimeType:'image/png',buffer:png}))
     await home.waitForSelector('#draft-auto-summary',{timeout:85000})
     await home.click('#scan-manual')
     await home.waitForSelector('#draft-steps[data-step="2"]')

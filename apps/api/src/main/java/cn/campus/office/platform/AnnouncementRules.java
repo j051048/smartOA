@@ -10,11 +10,17 @@ final class AnnouncementRules {
     static LocalDate today() { return LocalDate.now(ZONE); }
 
     static boolean eligible(Account a) {
-        return a.enabled() && !a.repairWorker() && !a.has("super_admin") && !a.has("administrator")
-            && (a.has("teacher") || !Collections.disjoint(a.roles(),OfficeStore.STEPS));
+        return eligible(a.enabled(),a.roles());
+    }
+    static boolean eligible(boolean enabled,List<String> roles) {
+        return enabled && Collections.disjoint(roles,List.of("repairer","vendor","super_admin","administrator"))
+            && (roles.contains("teacher") || !Collections.disjoint(roles,OfficeStore.STEPS));
     }
     static void manager(Account a) {
-        if(!a.enabled() || !(a.has("administrator") || a.has("super_admin"))) throw forbidden();
+        if(!canManage(a)) throw forbidden();
+    }
+    static boolean canManage(Account a) {
+        return a.enabled() && (a.has("administrator") || a.has("super_admin"));
     }
     static String requestId(Fields f) {
         String id=f.text("requestId",64);

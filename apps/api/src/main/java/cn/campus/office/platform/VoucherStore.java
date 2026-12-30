@@ -71,7 +71,7 @@ class VoucherStore {
     record Original(long attachment,byte[] digest,String name,byte[] bytes,String engine,Facts facts) {}
     Original original(long id,long upload) {
         var source=store.db.query("""
-            SELECT t.id,t.content_sha256,f.file_name,f.payload,q.engine_version,COALESCE(e.effective_json,q.result_json)
+            SELECT t.id,t.content_sha256,f.file_name,f.payload,q.engine_version,COALESCE(e.effective_json,q.result_json),e.version_no
               FROM campus_attachment t
               JOIN campus_upload f ON f.school_id=t.school_id AND f.object_key=t.object_key AND f.content_sha256=t.content_sha256
               JOIN campus_finance_review q ON q.school_id=t.school_id AND q.attachment_id=t.id AND q.revision_id=t.revision_id
@@ -81,10 +81,14 @@ class VoucherStore {
               WHERE t.school_id=1 AND t.revision_id=? AND f.id=? AND t.material_code<>'contract'
                 AND (q.engine_version=? OR e.version_no IS NOT NULL)
               ORDER BY e.version_no DESC LIMIT 1
-            """,(r,n)->new Original(r.getLong(1),r.getBytes(2),r.getString(3),r.getBytes(4),r.getString(5),
-                mapper.readValue(r.getString(6),Facts.class)),id,upload,FinanceWorker.VERSION)
+            """,(r,n)->{
+                Facts facts=mapper.readValue(r.getString(6),Facts.class);
+                if(facts==null || !(r.getObject(7)==null?facts.valid():facts.validEdited()))
+                    throw conflict("票据原件或原文位置校验失败");
+                return new Original(r.getLong(1),r.getBytes(2),r.getString(3),r.getBytes(4),r.getString(5),facts);
+            },id,upload,FinanceWorker.VERSION)
             .stream().findFirst().orElseThrow(OfficeError::forbidden);
-        if(!source.facts.valid() || !Arrays.equals(OfficeStore.digest(source.bytes),source.digest))
+        if(!Arrays.equals(OfficeStore.digest(source.bytes),source.digest))
             throw conflict("票据原件或原文位置校验失败");
         AttachmentsApi.mediaType(source.name,source.bytes);
         return source;

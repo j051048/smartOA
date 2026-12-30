@@ -15,7 +15,8 @@ final class ScanFields {
         if(task.raw().contract()!=null) return contract(task.raw());
         var facts=task.facts();
         if(facts==null || !"invoice".equals(facts.kind()) || !Set.of("voucher","invoice").contains(task.code())
-            || facts.issues().stream().anyMatch(n->Set.of("mixed_documents","kind_mismatch","abnormal_invoice").contains(n.code())))
+            || facts.issues().stream().anyMatch(n->Set.of("mixed_documents","kind_mismatch","abnormal_invoice",
+                "multiple_invoices","duplicate_invoice_copy").contains(n.code())))
             return List.of();
         var original=task.raw().voucher();
         var result=new ArrayList<Suggestion>();
@@ -30,14 +31,16 @@ final class ScanFields {
         }
         // The generated reason is deliberately limited to actual items on this invoice.
         // No inferred teaching purpose, guessed budget or contract amount.
-        for(int i=0;i<facts.lines().size();i++) {
-            var line=facts.lines().get(i);
+        for(var line:facts.lines()) {
             String item=line.name().strip().replaceFirst("^\\*[^*]+\\*","").strip();
-            boolean edited=!line.name().equals(original.lines().get(i).name());
+            // A deletion shifts list indices. Match the retained OCR location and quote.
+            boolean edited=line.manual() || original.lines().stream().noneMatch(raw->
+                raw.page()==line.page() && raw.line()==line.line() && raw.box().equals(line.box()) &&
+                raw.evidence().equals(line.evidence()) && raw.name().equals(line.name()));
             if(item.isBlank() || item.length()>90 || !edited && line.confidence()<MIN_SCORE) continue;
             String subject=item+(facts.lines().size()>1?"等":"");
             Integer page=edited?null:line.page();
-            String quote=edited?"经办人已修正品名，请核对修正记录":line.evidence();
+            String quote=line.manual()?"经办人已补录品名，请核对修正记录":edited?"经办人已修正品名，请核对修正记录":line.evidence();
             result.add(new Suggestion("title",subject+"费用报账",page,quote));
             result.add(new Suggestion("description","报销"+subject+"费用",page,quote));
             break;

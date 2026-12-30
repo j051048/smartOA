@@ -4,7 +4,7 @@ import { onHide, onLoad, onShow, onUnload } from '@dcloudio/uni-app'
 import { checkAvailability, errorText, listBookings, listVenues } from '@/api'
 import { manager, audience, publishNotice, publishMeeting } from '@/admin-api'
 import { addMinutes, meetingTimes, recipients, windowIssue, type Kind, type Roster, type Selection } from '@/admin-publishing'
-import { requestId } from '@/office'
+import { requestId, type Attachment } from '@/office'
 import { period } from '@/meetings'
 import { slotIssue, type Venue, type BookingRow } from '@/venues'
 import type { SentenceFields } from '@/sentence-fill'
@@ -12,12 +12,14 @@ import LeaveStamp from '@/components/LeaveStamp.vue'
 import SentenceFill from '@/components/SentenceFill.vue'
 import AdminAudience from '@/components/AdminAudience.vue'
 import CampusButton from '@/components/CampusButton.vue'
+import Attachments from '@/components/Attachments.vue'
 
 const kind = ref<Kind>('notice'), meeting = computed(() => kind.value === 'meeting')
 const owner = manager()?.id
 const roster = ref<Roster>(), scope = ref<Selection>({ unitIds: [], userIds: [] })
 const people = computed(() => recipients(roster.value?.users || [], scope.value))
 const title = ref(''), body = ref(''), due = ref(''), textPlace = ref('')
+const files = ref<Attachment[]>([]), uploading = ref(false)
 const times = ref(meetingTimes(''))
 const rooms = ref<Venue[]>([]), bookings = ref<BookingRow[]>([])
 const modes = ['填写地点', '占用场馆', '关联预约']
@@ -82,7 +84,7 @@ async function refresh() {
   finally { busy.value = false }
 }
 async function review() {
-  if (!roster.value || busy.value || !validOwner()) return
+  if (!roster.value || busy.value || uploading.value || !validOwner()) return
   error.value = warning.value = ''
   const count = people.value.length
   if (!title.value.trim()) { error.value = meeting.value ? '请填写会议主题。' : '请填写通知标题。'; return }
@@ -117,10 +119,11 @@ async function review() {
   top()
 }
 async function send() {
-  if (!preview.value || busy.value || !validOwner()) return
+  if (!preview.value || busy.value || uploading.value || !validOwner()) return
   busy.value = true
   error.value = ''
-  const base = { title: title.value.trim(), ...scope.value, recipientIds: people.value.map(u => u.id) }
+  const base = { title: title.value.trim(), ...scope.value, recipientIds: people.value.map(u => u.id),
+    attachmentIds: files.value.map(f => f.id) }
   const agenda = { ...base, place: place.value || '', note: body.value.trim(), ...times.value,
     ...(mode.value === 1 ? { venueId: room.value?.id } : mode.value === 2 ? { bookingId: booking.value?.id } : {}) }
   const memo = { ...base, body: body.value.trim(), due: due.value }
@@ -208,13 +211,18 @@ onShow(() => {
         <view v-if="body" class="wrap summary">{{ body }}</view>
         <view v-if="warning" class="notice warning">{{ warning }}</view>
       </view>
+      <view v-if="!preview || files.length" class="card">
+        <Attachments :files="files" :editable="!preview" :disabled="busy" :capacity="5"
+          :heading="meeting ? '会议材料' : '通知附件'" file-hint="选填，最多 5 份。"
+          @change="files = $event" @busy="uploading = $event" />
+      </view>
       <AdminAudience v-model="scope" :roster="roster" :frozen="preview || busy" />
     </template>
     <view v-if="error" class="error">{{ error }}</view>
     <view v-if="!roster && busy" class="empty hint">读取可选人员…</view>
     <view class="actions">
-      <CampusButton v-if="roster" :loading="busy" @click="preview ? send() : review()">{{ preview ? '确认发布' : '预览与核对' }}</CampusButton>
-      <button v-if="owner" class="link modify" :disabled="busy" @tap="editOrRefresh">{{ preview ? '返回修改' : meeting ? '刷新名单与场地' : '刷新名单' }}</button>
+      <CampusButton v-if="roster" :loading="busy" :disabled="uploading" @click="preview ? send() : review()">{{ preview ? '确认发布' : '预览与核对' }}</CampusButton>
+      <button v-if="owner" class="link modify" :disabled="busy || uploading" @tap="editOrRefresh">{{ preview ? '返回修改' : meeting ? '刷新名单与场地' : '刷新名单' }}</button>
     </view>
   </view>
 </template>

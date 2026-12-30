@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ProcessingResult from '@/components/ProcessingResult.vue'
+import { repairReceipt } from '@/processing-result'
 import { computed, ref } from 'vue'
 import { onLoad, onPullDownRefresh, onShow } from '@dcloudio/uni-app'
 import Attachments from '@/components/Attachments.vue'
@@ -15,6 +17,7 @@ import { deliveryIssue, deliveryLabels } from '../../../../shared/repair-service
 
 const eventLabels = { ...actionLabels, create: '提交报修', submit: '提交报账' }
 const item = ref<Repair>()
+const receiptVersion = ref<number>()
 const creating = ref(false)
 const title = ref('')
 const place = ref('')
@@ -109,6 +112,7 @@ function changed(next: Repair, action: RepairAction) {
     return
   }
   item.value = next
+  receiptVersion.value = next.version
   uni.pageScrollTo({ scrollTop: 0, duration: 180 })
   uni.showToast({ title: '已提交', icon: 'success' })
 }
@@ -179,6 +183,7 @@ onPullDownRefresh(async () => {
     </view>
     <view v-else-if="!item" class="hint empty">正在读取工单…</view>
     <template v-else>
+      <ProcessingResult v-if="receiptVersion===item.version" :result="repairReceipt(item)" :number="item.no" />
       <view class="card summary" id="repair-summary">
         <view class="between">
           <view class="row">

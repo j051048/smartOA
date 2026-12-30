@@ -16,10 +16,30 @@ import { canSeeOriginal, needsReview, type ContractReport } from '@/contracts'
 import { categoryLabels, formatCents } from '@/domain'
 import { fundingLabels } from '@/budget'
 import { clearanceMode, localTime, stages, statusText, type Claim, type Decision } from '@/office'
-import { confirmAction, openClaims } from '@/routing'
+import { confirmAction, openClaims, takeSubmission } from '@/routing'
+import ProcessingResult from '@/components/ProcessingResult.vue'
+import CorrectionComposer from '@/components/CorrectionComposer.vue'
+import { claimReceipt, type ClaimAction } from '@/processing-result'
+import { returnOpinion, type Position } from '@/correction-items'
 
 const claim = ref<Claim>()
 const opinion = ref('')
+const corrections = ref<{ text:string; file:number; position?:Position }[]>([])
+const composing = ref(false)
+const returnedText = computed(()=>returnOpinion(corrections.value,opinion.value))
+const hasCorrections = computed(()=>composing.value || corrections.value.length>0)
+const lastAction = ref<ClaimAction>()
+const receipt = computed(()=>{
+  const c=claim.value
+  if (!c || c.canDecide && lastAction.value!=='added') return
+  if (!lastAction.value && !c.canResubmit && c.state!=='in_review') return
+  return claimReceipt(c, stages, lastAction.value)
+})
+function resetOpinion() {
+  opinion.value=''
+  corrections.value=[]
+  composing.value=false
+}
 const error = ref('')
 const decisionError = ref('')
 const busy = ref(false)
@@ -205,7 +225,8 @@ async function resume() {
     if (!sessionBeforeHide || sessionBeforeHide !== currentUser()) {
       claim.value = contracts.value = undefined
       resetClearance()
-      opinion.value = ''
+      resetOpinion()
+      lastAction.value=undefined
     }
     await refresh(true)
   } finally {
@@ -218,7 +239,8 @@ onUnload(() => {
   pause()
   resetClearance()
   sessionBeforeHide = claim.value = contracts.value = undefined
-  opinion.value = ''
+  resetOpinion()
+  lastAction.value=undefined
 })
 onShow(() => {
   if (!hidden) return
@@ -242,7 +264,10 @@ async function refresh(preserve = false) {
     const latest = await getClaim(id)
     if (preserve && (!mode.value || mode.value !== clearanceMode(latest,currentUser()) || claim.value?.revision !== latest.revision))
       resetClearance()
-    if (claim.value?.stage !== latest.stage || !latest.canDecide) opinion.value = ''
+    if (claim.value?.stage !== latest.stage || !latest.canDecide) resetOpinion()
+    if (claim.value && (claim.value.stage!==latest.stage || claim.value.state!==latest.state ||
+      claim.value.flow?.version!==latest.flow?.version || claim.value.canDecide!==latest.canDecide)) lastAction.value=undefined
+    if (lastAction.value==='submitted' && (latest.submitterId!==currentUser()?.id || latest.state!=='in_review')) lastAction.value=undefined
     claim.value = latest
     revisionKey.value++
     if (preserve) await Promise.all([checkContracts(),checkClearance()])
@@ -283,6 +308,7 @@ async function sign(body: SignRequest, person: Signer) {
     toggleSign(false)
     void checkClearance()
     void checkContracts()
+    lastAction.value='added'
     uni.showToast({ title: '已加签，你仍需审批', icon: 'none' })
   } catch (e) {
     if (!hidden && claim.value === item) signError.value = errorText(e) + ' 请刷新后核对进度。'
@@ -293,8 +319,16 @@ async function act(decision: Decision) {
   const item = claim.value
   if (!item?.canDecide || locked.value || editing.value || adding.value) return
   decisionError.value = ''
-  const reason = opinion.value.trim()
   const returning = decision === 'rejected'
+  const reason = returning ? returnedText.value : opinion.value.trim()
+  if (composing.value || (!returning && corrections.value.length)) {
+    decisionError.value = '请完成补正要求，或移除后再同意。'
+    return
+  }
+  if (reason.length>500) {
+    decisionError.value='补正要求与审批意见合计超过 500 字，请精简后再提交。'
+    return
+  }
   if (!returning && approvalBlocked.value) return
   if (returning && !reason) {
     decisionError.value = '请填写退回原因，让经办人知道如何修改。'
@@ -314,7 +348,9 @@ async function act(decision: Decision) {
     resetClearance()
     void checkClearance()
     void checkContracts()
-    opinion.value = ''
+    resetOpinion()
+    lastAction.value=decision
+    uni.pageScrollTo({scrollTop:0,duration:160})
     const waiting = !returning && claim.value.state === 'in_review' && claim.value.stage === item.stage
     uni.showToast({ title: returning ? '已退回' : waiting ? '已同意，等待其他人签署' : '已审批通过', icon: waiting ? 'none' : 'success' })
   } catch (e) {
@@ -329,7 +365,11 @@ async function act(decision: Decision) {
   }
 }
 
-onLoad(query => { id = Number(query?.id); void refresh() })
+onLoad(query => {
+  id = Number(query?.id)
+  if(takeSubmission(id)) lastAction.value='submitted'
+  void refresh()
+})
 onPullDownRefresh(async () => {
   try { await refresh() } finally { uni.stopPullDownRefresh() }
 })
@@ -343,6 +383,9 @@ onPullDownRefresh(async () => {
     </view>
     <view v-else-if="!claim" class="hint empty">正在读取单据…</view>
     <template v-else>
+      <ProcessingResult v-if="receipt" :result="receipt" :number="claim.claimNo"
+        :another="lastAction==='approved' || lastAction==='rejected'" @more="openClaims('pending')" />
+      <navigator v-if="claim.canResubmit" id="claim-resubmit" class="fix actions" :url="'/pages/precheck/index?previousId=' + claim.id" open-type="redirect" hover-class="pressed">补件并重新提交</navigator>
       <view class="card">
         <view class="between">
           <text class="state" :class="claim.state">{{ statusText(claim) }}</text>
@@ -420,17 +463,19 @@ onPullDownRefresh(async () => {
         <label class="field">
           <textarea v-model="opinion" maxlength="500" :disabled="processing" placeholder="退回时请说明补件要求，最多 500 字" />
         </label>
+        <CorrectionComposer v-if="mode==='review'" :claim="claim" :finance="finance" :contracts="contracts"
+          :items="corrections" :length="returnedText.length" :disabled="locked || editing || adding"
+          @change="corrections=$event" @editing="composing=$event" />
         <view v-if="decisionError" class="error">{{ decisionError }}</view>
         <view class="row actions">
-          <button class="return" :disabled="locked || editing || adding" hover-class="pressed" @tap="act('rejected')">退回补件</button>
+          <button class="return" :disabled="locked || editing || adding || composing" hover-class="pressed" @tap="act('rejected')">退回补件</button>
           <view class="approve">
-            <CampusButton type="primary" size="large" block :round="false" :disabled="locked || editing || adding || approvalBlocked" @click="act('approved')">
+            <CampusButton type="primary" size="large" block :round="false" :disabled="locked || editing || adding || approvalBlocked || hasCorrections" @click="act('approved')">
               {{ agreement?.archive ? '同意并归档' : '同意' }}
             </CampusButton>
           </view>
         </view>
       </view>
-      <navigator v-if="claim.canResubmit" id="claim-resubmit" class="fix actions" :url="'/pages/precheck/index?previousId=' + claim.id" open-type="redirect" hover-class="pressed">补件并重新提交</navigator>
       <button class="back link" hover-class="pressed" @tap="returnToList">查看报账列表</button>
     </template>
   </view>
@@ -443,7 +488,7 @@ onPullDownRefresh(async () => {
 .record { margin-top: 24rpx; padding-top: 24rpx; border-top: 1px solid var(--line); }
 .tip { margin-top: 14rpx; }
 .policy { margin-bottom: 18rpx; }
-.fix { padding: 24rpx; background: var(--brand); text-align: center; color: white; font-size: 31rpx; border-radius: 18rpx; font-weight: 650; }
+.fix { margin:0 0 20rpx; padding: 24rpx; background: var(--brand); text-align: center; color: white; font-size: 31rpx; border-radius: 18rpx; font-weight: 650; }
 .back { padding: 34rpx; text-align: center; }
 .approve { flex: 1; }
 .return { flex: 1; color: #a54a24; border: 1px solid #c9926d; border-radius: 14rpx; text-align: center; padding: 22rpx; margin-right: 20rpx; }

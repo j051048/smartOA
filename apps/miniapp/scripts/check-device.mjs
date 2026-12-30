@@ -159,7 +159,7 @@ function click(kind) {
   const handler = tag?.match(/bindtap="\{\{(\w+)}}"/)?.[1]
   assert.ok(handler)
   render(props, [])[handler]()
-  assert.equal(selection.count, 1)
+  assert.equal(selection.count, kind === 'camera' ? 1 : (props.capacity ?? 8) - props.files.length)
   return selection
 }
 const tick = () => new Promise(resolve => setImmediate(resolve))
@@ -183,6 +183,21 @@ for (const kind of ['camera', 'image', 'pdf']) {
   assert.equal(staged.size, 0)
 }
 props.rules = [{ code: 'receipt', label: '签收单', min: 1, max: 2 }]
+for (const kind of ['pdf','image']) {
+  const paths = [1,2,3].map(n => 'wxfile://tmp/invoice-' + n + (kind === 'pdf' ? '.pdf' : '.jpg'))
+  const opts = click(kind)
+  opts.success({ tempFiles: paths.map(path => ({ path, tempFilePath: path, name: path.split('/').pop(), size: 100 })) })
+  for (const [i,path] of paths.entries()) {
+    await tick()
+    assert.equal(changed, undefined)
+    const upload = take('/attachments')
+    assert.equal(upload.filePath, path)
+    if (i === 1) upload.fail({errMsg:'uploadFile:fail timeout'})
+    else upload.success({statusCode:200,data:JSON.stringify({...sample,id:10+i})})
+  }
+  await tick()
+  assert.deepEqual(Array.from(changed,file=>file.id),[10,12])
+}
 selection = changed = undefined
 exposed.completeMaterial('receipt')
 selection.success({ tempFiles: [{ path: 'wxfile://tmp/receipt.pdf', name: '签收单.pdf', size: 120 }] })
@@ -200,9 +215,37 @@ assert.equal(staged.size, 0)
 assert.equal(changed, undefined)
 click('camera').fail({ errMsg: 'chooseMedia:fail cancel' })
 click('image').success({ tempFiles: [{ tempFilePath: 'large.jpg', size: 5242881 }] })
+await tick()
 click('pdf').success({ tempFiles: [{ path: 'wrong.zip', name: 'wrong.zip', size: 10 }] })
 assert.equal(changed, undefined)
 assert.equal(calls.length, 0)
+// A returned leave keeps the original proof. Respect its remaining slots and preview via the signed-in API.
+Object.assign(props,{capacity:5, heading:'证明材料', rules:[], files:[sample]})
+const extra = click('pdf')
+assert.equal(extra.count,4)
+extra.success({tempFiles:[{name:'返岗证明.pdf',path:'wxfile://tmp/proof.pdf',size:120}]})
+await tick()
+take('/attachments').success({statusCode:200,data:JSON.stringify({...sample,id:8})})
+await tick()
+assert.deepEqual(Array.from(changed,f=>f.id),[7,8])
+Object.assign(props,{editable:false, files:changed})
+let opened
+vendor.index.openDocument = options => { opened = options }
+const preview = template.match(/<button[^>]*class="row info[^>]*bindtap="\{\{file\.(\w+)}}"/)?.[1]
+assert.ok(preview)
+const rows = Object.values(render(props,[])).find(Array.isArray)
+const view = rows[0][preview]()
+take('/attachments/7').success({statusCode:200,tempFilePath:'wxfile://tmp/leave'})
+await view
+assert.equal(opened.filePath,'wxfile://tmp/leave')
+assert.equal(opened.fileType,'pdf')
+assert.equal(opened.showMenu,false)
+opened = undefined
+const denied = rows[1][preview]()
+take('/attachments/8').success({statusCode:403})
+await denied
+assert.equal(opened,undefined)
+console.log('PASS retained leave proof, upload capacity, authorized PDF preview and denied download')
 const expired = api.downloadAttachment(7)
 take('/attachments/7').success({ statusCode: 401 })
 await assert.rejects(expired, { status: 401 })

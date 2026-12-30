@@ -194,6 +194,10 @@ def _native_lines(page, textpage):
         left, bottom, right, top = textpage.get_charbox(index, loose=True)
         if not all(math.isfinite(v) for v in (left, bottom, right, top)):
             return []
+        # Some electronic invoices repeat footer text wholly outside the visible page.
+        # Exclude only well-formed, disjoint glyphs. Never feed hidden text into evidence.
+        if left < right and bottom < top and (right <= x0 or left >= x1 or top <= y0 or bottom >= y1):
+            continue
         left, right = max(x0, left), min(x1, right)
         top, bottom = min(y1, top), max(y0, bottom)
         if right <= left or top <= bottom:

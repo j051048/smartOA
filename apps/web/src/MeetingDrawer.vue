@@ -9,6 +9,9 @@ import { targets } from './announcements'
 import { phases, statuses, until, validate, type Detail, type Draft, type MeetingAudience } from './meetings'
 import AudiencePicker from './AudiencePicker.vue'
 import AttendanceRoster from './AttendanceRoster.vue'
+import MeetingMinutes from './MeetingMinutes.vue'
+import OfficeFiles from './OfficeFiles.vue'
+import type { OfficeFile } from '../../shared/meeting-tasks'
 import MeetingCode from './MeetingCode.vue'
 import VenueAvailability from './VenueAvailability.vue'
 import SentenceFill from './SentenceFill.vue'
@@ -16,7 +19,9 @@ import { meetingTimes, type SentenceFields } from '../../miniapp/src/sentence-fi
 import { canLink, validateLink, validSlot, type VenueCatalog, type BookingRow, type SlotCheck, type Range } from './venues'
 
 const props = defineProps<{ admin: boolean }>()
-const emit = defineEmits<{ changed: []; booking:[id:number] }>()
+const emit = defineEmits<{ changed: []; booking:[id:number]; task:[id:number] }>()
+const minutes = ref<InstanceType<typeof MeetingMinutes>>()
+const files = ref<OfficeFile[]>([])
 const open = ref(false), loading = ref(false), busy = ref(false), preview = ref(false), showingCode = ref(false)
 const error = ref(''), holder = ref<HTMLElement>()
 const audience = shallowRef<MeetingAudience>()
@@ -95,7 +100,8 @@ function applySentence({ title, venueId, place, start, end, opens, closes }: Sen
 }
 async function canLeave() {
   if (busy.value) return false
-  if (!open.value || currentId || (mode.value==='text' && JSON.stringify(draft) === JSON.stringify(emptyDraft()))) return true
+  if (currentId) return minutes.value?.canLeave() ?? true
+  if (!open.value || (!files.value.length && mode.value==='text' && JSON.stringify(draft) === JSON.stringify(emptyDraft()))) return true
   return !!await ElMessageBox.confirm('关闭后将丢失尚未发布的内容。', '放弃这场会议？', {
     confirmButtonText: '放弃修改', cancelButtonText: '继续填写', type: 'warning',
   }).catch(() => false)
@@ -114,7 +120,7 @@ function scheduleUpdate() {
   const at = value.phase === 'upcoming' ? value.opens : value.closes
   const limit = value.phase === 'open' ? 15000 : 60000
   timer = window.setTimeout(() => {
-    if (busy.value || loading.value || document.hidden || showingCode.value) scheduleUpdate()
+    if (busy.value || loading.value || document.hidden || showingCode.value || minutes.value?.editing) scheduleUpdate()
     else void load(true)
   }, Math.min(limit, Math.max(1000, until(value.now, at) + 200)))
 }
@@ -127,7 +133,7 @@ function update(data: Detail, notify: boolean) {
   scheduleUpdate()
 }
 async function load(silent = false) {
-  if (busy.value || !open.value) return
+  if (busy.value || !open.value || minutes.value?.editing) return
   const ticket = guard.begin()
   loading.value = !silent
   error.value = ''
@@ -141,11 +147,16 @@ async function load(silent = false) {
     } else if (currentId) {
       const path = 'meetings/' + currentId + (props.admin ? '/attendance' : '')
       const data = await request<Detail>(path, undefined, undefined, ticket.signal)
-      if (guard.accepts(ticket)) update(data, !silent)
+      if (guard.accepts(ticket) && !minutes.value?.editing) update(data, !silent)
     }
   } catch (e) {
-    if (guard.accepts(ticket)) { detail.value = undefined; error.value = errorText(e) }
-  } finally { if (guard.accepts(ticket)) loading.value = false }
+    if (guard.accepts(ticket) && !minutes.value?.editing) { detail.value = undefined; error.value = errorText(e) }
+  } finally {
+    if (guard.accepts(ticket)) {
+      loading.value = false
+      if (minutes.value?.editing) scheduleUpdate()
+    }
+  }
 }
 async function show(id?: number) {
   if ((!props.admin && !id) || !await canLeave()) return
@@ -158,6 +169,7 @@ async function show(id?: number) {
   venueError.value=overlap.value=''
   reading.value=false
   Object.assign(draft, emptyDraft())
+  files.value = []
   detail.value = undefined
   audience.value = undefined
   preview.value = false
@@ -202,6 +214,7 @@ async function save() {
       ...draft, title: draft.title.trim(), note: draft.note.trim(), place: form.value.place.trim(),
       ...(mode.value==='venue'?{venueId:roomId.value}:mode.value==='booking'?{bookingId:bookingId.value}:{}),
       requestId, recipientIds: selected.value.map(u => u.id),
+      attachmentIds: files.value.map(f => f.id),
     })
     if (guard.released()) return
     preview.value = false
@@ -253,7 +266,7 @@ defineExpose({ show, canLeave })
       <template v-else-if="detail || preview">
         <header v-if="detail">
           <span class="tag" :class="{in_review:detail.phase === 'open'}">{{ phases[detail.phase] }}</span>
-          <button id="meeting-refresh" class="text-link" :disabled="loading || busy" @click="load()">
+          <button id="meeting-refresh" class="text-link" :disabled="loading || busy || minutes?.editing" @click="load()">
             <RefreshCw :size="15" :class="{spin:loading}" />刷新
           </button>
         </header>
@@ -268,6 +281,9 @@ defineExpose({ show, canLeave })
           <p class="hint">均为北京时间。会议开始当分钟内签到算准时，下一分钟起算迟到，截止时未签到算缺席。</p>
           <p v-if="item.note" class="multiline">{{ item.note.trim() }}</p>
         </article>
+        <OfficeFiles label="会议材料" :model-value="detail ? detail.files : files" />
+        <MeetingMinutes v-if="detail" :key="detail.id" ref="minutes" :detail="detail" :loading="loading" v-model:busy="busy"
+          @task="emit('task',$event)" @updated="update($event,true)" />
         <template v-if="detail && 'attendees' in detail">
           <button v-if="detail.bookingId" id="meeting-linked-booking" class="text-link" @click="emit('booking',detail.bookingId)">
             查看关联场馆预约
@@ -333,6 +349,7 @@ defineExpose({ show, canLeave })
         </div>
         <p class="hint">按北京时间填写。签到应在会议开始前或开始时开放，在会议结束前或结束时截止。</p>
         <label>会议说明（选填）<textarea id="meeting-note" v-model="draft.note" rows="3" maxlength="2000" placeholder="填写议程、准备材料或参会提示" /></label>
+        <OfficeFiles label="会议材料" picker="meeting-files" v-model="files" v-model:busy="busy" />
         <AudiencePicker meeting :audience="audience" v-model:unit-ids="draft.unitIds" v-model:user-ids="draft.userIds" />
       </form>
       <button v-else class="text-link" @click="load()"><RefreshCw :size="15"/>重新加载</button>

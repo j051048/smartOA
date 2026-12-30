@@ -24,8 +24,24 @@ class RiskCenterReports {
 
     record Input(long id,String claimNo,long amount,long threshold,RiskPolicies.Basis basis) {}
     record Trial(long attachment,long upload,Facts facts) {}
+
+    // Treat unreadable worker output as unavailable. Never invent coordinates from a new OCR run.
+    static Facts facts(ObjectMapper mapper,String json,boolean edited) {
+        if(json==null) return null;
+        try {
+            var value=mapper.readValue(json,Facts.class);
+            return value!=null && (edited?value.validEdited():value.valid())?value:null;
+        } catch(tools.jackson.core.JacksonException invalid) { return null; }
+    }
+    static Analysis analysis(ObjectMapper mapper,String json,int pages) {
+        if(json==null) return null;
+        try {
+            var value=mapper.readValue(json,Analysis.class);
+            return value!=null && value.valid(pages)?value:null;
+        } catch(tools.jackson.core.JacksonException | NullPointerException invalid) { return null; }
+    }
     // A saved correction only belongs to this submission's source. Never put it into the shared OCR cache.
-    private static final String LATEST="""
+    static final String LATEST="""
         LEFT JOIN campus_voucher_edit e ON e.school_id=q.school_id AND e.attachment_id=q.attachment_id
           AND e.revision_id=q.revision_id AND e.engine_version=q.engine_version AND e.content_sha256=q.content_sha256
           AND e.version_no=(SELECT MAX(x.version_no) FROM campus_voucher_edit x
@@ -42,7 +58,7 @@ class RiskCenterReports {
         jdbc.query("""
             SELECT f.id,f.file_name,t.material_code,q.state,q.error_code,COALESCE(e.created_at,q.updated_at),
                    q.cached,COALESCE(e.effective_json,q.result_json),q.engine_version,t.revision_id,e.version_no,
-                   JSON_UNQUOTE(JSON_EXTRACT(j.source_json,'$.fields.kind'))
+                   JSON_UNQUOTE(JSON_EXTRACT(j.source_json,'$.fields.kind')),HEX(t.content_sha256)
             FROM campus_attachment t JOIN campus_upload f ON f.school_id=t.school_id AND f.object_key=t.object_key
             LEFT JOIN campus_finance_review q ON q.school_id=t.school_id AND q.attachment_id=t.id
                 AND q.revision_id=t.revision_id AND q.content_sha256=t.content_sha256 AND q.material_code=t.material_code
@@ -58,9 +74,10 @@ class RiskCenterReports {
                 var time=rs.getTimestamp(6);
                 Facts facts=null;
                 if("ready".equals(state)) {
-                    try { facts=trial!=null && trial.upload==rs.getLong(1)?trial.facts:mapper.readValue(rs.getString(8),Facts.class); }
-                    catch(tools.jackson.core.JacksonException invalid) { state="failed"; }
-                    if(facts==null || !facts.valid()) { state="failed"; facts=null; }
+                    facts=trial!=null && trial.upload==rs.getLong(1)
+                        ?(trial.facts!=null && trial.facts.validEdited()?trial.facts:null)
+                        :facts(mapper,rs.getString(8),rs.getObject(11)!=null);
+                    if(facts==null) state="failed";
                     // A generic checklist may contain approvals and minutes as well as bills.
                     // Exclude only positive supplemental identification, never mixed or corrected tickets.
                     else if(facts.kind().equals("unknown") && rs.getObject(11)==null
@@ -71,8 +88,9 @@ class RiskCenterReports {
                 }
                 sources.computeIfAbsent(rs.getLong(10),k->new ArrayList<>()).add(
                     new Source(rs.getLong(1),rs.getString(2),rs.getString(3),state,rs.getString(5),
-                        time==null?null:time.toInstant(),rs.getBoolean(7),facts));
+                        time==null?null:time.toInstant(),rs.getBoolean(7),facts,rs.getString(13)));
             });
+        var portions=PurchasePortions.load(jdbc,ids);
         var comparisons=duplicates(ids,trial);
         // Two distinct numbers suffice to decide whether there is an incomplete OTHER claim.
         var incomplete=jdbc.queryForList("""
@@ -92,7 +110,7 @@ class RiskCenterReports {
                 issues.add(new Issue("history_incomplete","manual_review",
                     "部分历史或在审凭证尚未完成识别，已比对原件，号码和文字查重范围有限。",null,null));
             results.put(input.id,FinanceReview.evaluate(input.amount,input.threshold,input.basis,
-                sources.getOrDefault(input.id,List.of()),issues));
+                sources.getOrDefault(input.id,List.of()),issues,portions.getOrDefault(input.id,Map.of())));
         }
         return results;
     }
@@ -118,7 +136,7 @@ class RiskCenterReports {
             )
             SELECT u.id,c.id=h.id AS same_revision,t.content_sha256=o.content_sha256 AS same_bytes,
                    q.invoice_number IS NOT NULL AND q.invoice_number=p.invoice_number AND
-                   (q.invoice_code IS NULL OR p.invoice_code IS NULL OR q.invoice_code=p.invoice_code) AS same_invoice,c.id
+                   (LENGTH(q.invoice_number)=20 OR q.invoice_code IS NULL OR p.invoice_code IS NULL OR q.invoice_code=p.invoice_code) AS same_invoice,c.id
               FROM campus_claim_revision c
               JOIN campus_attachment t ON t.school_id=c.school_id AND t.revision_id=c.id
               JOIN campus_upload u ON u.school_id=t.school_id AND u.object_key=t.object_key
@@ -130,7 +148,18 @@ class RiskCenterReports {
              WHERE c.school_id=1 AND c.id IN (:ids) AND (
                   t.content_sha256=o.content_sha256 OR q.text_digest=p.text_digest OR (
                   q.invoice_number=p.invoice_number AND
-                  (q.invoice_code IS NULL OR p.invoice_code IS NULL OR q.invoice_code=p.invoice_code)))
+                  (LENGTH(q.invoice_number)=20 OR q.invoice_code IS NULL OR p.invoice_code IS NULL OR q.invoice_code=p.invoice_code)))
+             AND NOT (c.id<>h.id AND t.object_key=o.object_key AND t.content_sha256=o.content_sha256
+               AND q.invoice_number IS NULL AND p.invoice_number IS NULL
+               AND EXISTS (
+                 SELECT 1 FROM campus_purchase_claim x JOIN campus_purchase_claim y
+                   ON y.school_id=x.school_id AND y.purchase_id=x.purchase_id AND y.invoice_id<>x.invoice_id
+                 JOIN campus_purchase_batch b ON b.school_id=x.school_id AND b.purchase_id=x.purchase_id
+                   AND b.receipt_id=u.id AND b.status='accepted'
+                 JOIN campus_purchase_allocation a ON a.school_id=x.school_id AND a.invoice_id=x.invoice_id AND a.batch_id=b.id
+                 JOIN campus_purchase_allocation z ON z.school_id=y.school_id AND z.invoice_id=y.invoice_id AND z.batch_id=b.id
+                 WHERE x.school_id=c.school_id AND x.revision_id=c.id AND y.revision_id=h.id
+               ))
              ORDER BY t.id,h.id,o.id
             """,params,rs->{
             var where=rs.getBoolean(2)?"本单其他附件":"同校其他在审或已归档报账";
@@ -167,10 +196,12 @@ class RiskCenterReports {
                 var review=reviewed==null?null:new Review(rs.getString("reviewer_name"),reviewed.toInstant().toString(),
                     rs.getString("summary"),rs.getBoolean("manual"),
                     mapper.readValue(rs.getString("decisions"),new TypeReference<List<Decision>>(){}));
-                var analysis=state.equals("ready")?mapper.readValue(rs.getString("analysis"),Analysis.class):null;
+                String error=rs.getString("error_code");
+                var analysis=state.equals("ready")?analysis(mapper,rs.getString("analysis"),rs.getInt("pages")):null;
+                if(state.equals("ready") && analysis==null) { state="failed"; error="invalid_evidence"; }
                 docs.computeIfAbsent(rs.getLong("revision_id"),k->new ArrayList<>()).add(
                     new Document(rs.getLong(1),rs.getString(2),rs.getLong("task"),rs.getInt("attempt_count"),state,
-                        state.equals("failed")?ContractReview.failure(rs.getString("error_code")):null,
+                        state.equals("failed")?ContractReview.failure(error):null,
                         rs.getBoolean("cached"),rs.getString("engine"),rs.getInt("pages"),analysis,review));
             });
         return docs;

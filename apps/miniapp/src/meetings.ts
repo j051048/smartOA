@@ -1,3 +1,5 @@
+import type { MeetingExtra } from '../../shared/meeting-tasks'
+
 export type Attendance = 'pending' | 'present' | 'late' | 'absent'
 export interface MeetingRow {
   id: number
@@ -16,7 +18,7 @@ export interface MeetingRow {
   status: Attendance
   signedAt: string | null
 }
-export interface MeetingDetail extends MeetingRow { note: string }
+export interface MeetingDetail extends MeetingRow, MeetingExtra { note: string }
 export const filters = [
   { key: 'all', label: '全部' },
   { key: 'pending', label: '待签到' },

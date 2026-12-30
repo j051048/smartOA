@@ -197,10 +197,20 @@ async function supplement(first) {
   await p.waitForSelector('#claim-step-1.active')
   await p.waitForSelector('#claim-rejection')
   assert.ok((await p.innerText('#claim-rejection')).includes(opinion))
+  await p.tap('#correction-split')
+  await p.tap('#correction-reply-1')
+  await p.fill('#correction-note-1 textarea','已补传采购凭证')
+  await p.tap('#correction-save-1')
+  await p.waitForSelector('#correction-1 .reply:has-text("已补传采购凭证")')
   const fileId=first.attachments[0].id
   await p.waitForSelector(draftFile(fileId))
   await p.tap('#claim-next')
   await p.waitForSelector('#claim-step-2.active')
+  await p.waitForFunction(()=>Array.from(document.querySelectorAll('#claim-resubmission-note textarea'))
+    .some(field=>field.offsetWidth>0 && field.value.includes('已补传采购凭证')))
+  await p.tap('#correction-expand')
+  await p.waitForSelector('#correction-1')
+  await p.tap('#correction-expand')
   if(first.budget){
     const project=p.locator('.budget-option[data-project-code="'+first.budget.projectCode+'"]')
     await project.waitFor()
@@ -225,6 +235,7 @@ async function supplement(first) {
   step='H5 automatic supplement save'
   assert.equal(sync.status(),200)
   const saved=await sync.json()
+  assert.match(saved.resubmissionNote,/已补传采购凭证/)
   await p.waitForSelector('#draft-saved')
   await photo(p,'h5-supplement')
   assert.equal(saved.previousId,first.id)

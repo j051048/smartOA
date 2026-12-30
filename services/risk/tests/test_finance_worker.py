@@ -20,6 +20,23 @@ def test_blank_page_is_never_a_silent_success():
     assert any(i["code"] == "empty_page" and i["page"] == 2 for i in result["issues"])
 
 
+def test_typed_empty_scan_is_a_manual_shell_without_invented_evidence():
+    source = {"engine": "PaddleOCR", "pages": [page(""), page(" ", 2)]}
+    for kind in ("invoice", "receipt"):
+        result = analyse(source, kind)
+        assert result["kind"] == kind and result["pages"] == 2
+        assert result["engine"] == source["engine"]
+        assert result["lines"] == result["evidence"] == []
+        assert result["totalCents"] is result["textDigest"] is None
+        assert {"no_text", "missing_total", "missing_rows"} <= {n["code"] for n in result["issues"]}
+    for kind in ("voucher", "contract", "custom"):
+        assert analyse(source, kind) == {"error": "no_text"}
+    source["pages"] = [page("合同")]
+    assert analyse(source, "invoice")["kind"] == "unknown"
+    source["pages"] = [page("签收单")]
+    assert analyse(source, "invoice")["kind"] == "receipt"
+
+
 def test_classification_and_cache_retain_evidence_not_full_document():
     body = "签收单\n单据编号：TEST-123456789\n展示台 数量：1 单价：1000.00 金额：1000.00\n合计金额：1000.00元"
     result = read(body)

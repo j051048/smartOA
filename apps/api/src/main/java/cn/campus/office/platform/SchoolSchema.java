@@ -21,7 +21,7 @@ final class SchoolSchema {
                 result.add(new Entry(Integer.parseInt(name.substring(0,3)),name,hash,"applied"));
             }
             result.sort(Comparator.comparingInt(Entry::version));
-            if(result.size()<39) throw new IllegalStateException("Incomplete SQL resources.");
+            if(result.size()<41) throw new IllegalStateException("Incomplete SQL resources.");
             for(int i=0;i<result.size();i++) if(result.get(i).version()!=i+1)
                 throw new IllegalStateException("SQL versions must be contiguous.");
             return List.copyOf(result);

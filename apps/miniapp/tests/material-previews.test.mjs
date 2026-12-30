@@ -5,6 +5,7 @@ import { runInNewContext } from 'node:vm'
 import ts from 'typescript'
 import * as vue from 'vue'
 import * as previews from '../src/material-previews.ts'
+import { appendLine, editCell, toggleLine } from '../../shared/voucher-lines.ts'
 import * as scan from '../../shared/scan-fill.ts'
 import { pageMarks } from '../src/contracts.ts'
 
@@ -67,6 +68,7 @@ function panel(api){
     '../../../shared/scan-fill':scan,
     '@/api':{ ...api, errorText:e=>e.message } }
   runInNewContext(outputText, {
+    defineExpose(methods) { Object.assign(app, methods) },
     exports:app, require:name=>modules[name], defineProps:()=>props, defineEmits:()=>(event,payload)=>{
       if(event==='scan') app.patches.push(payload)
     },
@@ -75,6 +77,51 @@ function panel(api){
   return app
 }
 const report = i => ({ items:[i], issues:[] })
+
+test('补正定位仅匹配同件同页同一行，找不到行则打开指定页，换件后禁用旧标注', async () => {
+  const app = panel({previewMaterials: () => report(item)})
+  await app.timer()
+  assert.equal(app.locateCorrection(5,2,12), true)
+  assert.equal(app.scanView.value.initial.line, 12)
+  assert.equal(app.scanView.value.initial.page, 2)
+  assert.ok(app.scanView.value.initial.code)
+  assert.equal(app.locateCorrection(5,1,12), true)
+  assert.deepEqual(app.scanView.value.initial, {page:1})
+  assert.equal(app.locateCorrection(5,3,12), false)
+  assert.equal(app.locateCorrection(7,2,12), false)
+  app.props.files = [{id:7, code:'invoice'}]
+  assert.equal(app.locateCorrection(5,2,12), false)
+  app.cleanup()
+})
+
+test('预审删除、补行和重算复用财务协议，改动需依据，补录行不能定位',async()=>{
+  const records=[]
+  const app=panel({previewMaterials:()=>report(item), correctMaterial:(_,body)=>records.push(body)})
+  await app.timer()
+  app.edit(item)
+  app.fields.value=toggleLine(app.fields.value,0)
+  assert.equal(app.modified.value,true)
+  app.fields.value=appendLine(app.fields.value,true)
+  for(const [key,text] of Object.entries({name:'办公耗材',quantity:'3',unitPrice:'0.335',taxRate:'5'})){
+    const f=app.fields.value.find(f=>f.id===key+'-1')
+    app.fields.value=editCell(app.fields.value,f,text)
+  }
+  await app.save()
+  assert.equal(records.length,0)
+  app.reason.value='对照原件补录'
+  await app.save()
+  assert.deepEqual(records[0].changes,[
+    {field:'deleteLine',lineIndex:0,value:null}, {field:'addLine',lineIndex:1,value:'办公耗材'},
+    {field:'quantity',lineIndex:1,value:'3'}, {field:'unitPrice',lineIndex:1,value:'0.335'},
+    {field:'amountCents',lineIndex:1,value:'101'}, {field:'taxRate',lineIndex:1,value:'5'},
+    {field:'taxCents',lineIndex:1,value:'5'},
+  ])
+  const manual={...voucher.lines[0],page:0,line:0,box:[],confidence:0,evidence:'人工补录（无原文定位）'}
+  const original=previews.original({...item,voucher:{...voucher,lines:[manual,...voucher.lines]}})
+  assert.deepEqual(original.analysis.findings.map(m=>m.code),['0','2'])
+  assert.equal(pageMarks(original,0).length,0)
+  app.cleanup()
+})
 
 test('数电票只显示号码，核对无误可直接留痕，改动仍须填写依据，传统票保留代码', async () => {
   const number = '12345678123456789012'
@@ -107,6 +154,23 @@ const scanned = { ...item, scan: [
   { field:'title', value:'发票标题', page:2, text:'教学用品 3 x 3.70' },
   { field:'description', value:'教学用品采购', page:2, text:'教学用品 3 x 3.70' },
 ] }
+
+test('合并前跨端校验版本，金额相同也需重新核对，已有事由不被替换', async () => {
+  const first = { ...scanned, voucher:{...voucher,number:'26880000000012345678'} }
+  const second = { ...scanned, id:7, taskId:32, voucher:{...voucher,number:'26880000000112345678'} }
+  let version = 0
+  const app = panel({previewMaterials:()=>({items:[first,{...second,version}],invoiceTotalCents:2220,issues:[]})})
+  app.props.files.push({id:7, code:'invoice'})
+  await app.timer()
+  assert.notEqual(app.plan.value.batch.tickets[0].caption.slice(4),app.plan.value.batch.tickets[1].caption.slice(4))
+  version++
+  await app.applyScan(true)
+  assert.equal(app.patches.length,0)
+  assert.match(app.scanHint.value,/重新核对/)
+  await app.applyScan(true)
+  assert.deepEqual(app.patches,[{amount:'22.20'}])
+  app.cleanup()
+})
 
 test('相同字段不重复展示，低置信度在原文详情保留，金额预警直接可见', async () => {
   const issues = ['low_confidence', 'incomplete_row', 'missing_rows', 'high_price'].map(code => ({

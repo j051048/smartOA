@@ -1,7 +1,7 @@
 #requires -Version 7.2
 # Local offline rehearsal. Only fresh dedicated school fixtures on 13386.
 [CmdletBinding()]
-param([switch]$GrantsOnly,[switch]$RcUpgrades,[switch]$ApprovalOnly,[switch]$PaymentOnly)
+param([switch]$GrantsOnly,[switch]$RcUpgrades,[switch]$ApprovalOnly,[switch]$PaymentOnly,[switch]$ArchiveOnly,[switch]$PurchaseOnly,[switch]$TravelOnly)
 $ErrorActionPreference='Stop'
 $base=Split-Path $PSScriptRoot -Parent
 $launcher=Join-Path $PSScriptRoot 'mysql.ps1'
@@ -88,9 +88,9 @@ function Test-Run([string]$Mode,[string]$Baseline,[string]$Failure,[int]$Applied
         }
     }finally{if(!$proc.HasExited){$proc.Kill($true)}}
 }
-function New-PaymentArchive {
-    # A legacy two-stage claim with a budget spend. No payment rows exist in schema 038.
-    $null=Invoke-IsolatedSql @'
+function New-PaymentArchive([switch]$Evidence) {
+    # Use the same two-stage budget spend for the legacy migration and a fresh archive.
+    $sql=@'
 INSERT INTO campus_org_unit(id,school_id,code,name) VALUES(1,1,'QA','QA');
 INSERT INTO campus_user(id,school_id,home_unit_id,staff_code,display_name) VALUES
  (1,1,1,'A','A'),(2,1,1,'B','B'),(3,1,1,'C','C'),(4,1,1,'D','D'),(5,1,1,'E','E');
@@ -108,7 +108,6 @@ INSERT INTO campus_flow_snapshot(school_id,revision_id,version_no,rule_name,stag
  VALUES(1,1,1,'QA',JSON_ARRAY(1,2),JSON_ARRAY());
 INSERT INTO campus_assignment(school_id,revision_id,stage,user_id,actor_name) VALUES(1,1,1,5,'E'),(1,1,2,2,'B');
 INSERT INTO campus_approval_record(school_id,revision_id,stage,actor_id,decision) VALUES(1,1,1,5,'approved'),(1,1,2,2,'approved');
-INSERT INTO campus_archive(school_id,revision_id,claim_no,archive_no) VALUES(1,1,'B-PAY','D-PAY');
 INSERT INTO campus_budget_plan(school_id,budget_year,version_no,limit_cents,warning_percent,reason,actor_id,actor_name)
  VALUES(1,2026,1,50000,90,'QA',2,'B');
 INSERT INTO campus_budget_unit VALUES(1,2026,1,1,'QA',50000);
@@ -116,11 +115,59 @@ INSERT INTO campus_budget_project VALUES(1,2026,1,1,'QA','QA',50000,0,0);
 INSERT INTO campus_budget_entry(school_id,revision_id,phase,kind,budget_year,version_no,project_code,actor_id,actor_name,available_after_cents,warning)
  VALUES(1,1,1,'hold',2026,1,'QA',1,'A',37655,0),(1,1,2,'spend',2026,1,'QA',2,'B',37655,0);
 '@
+    if(!$Evidence){
+        $null=Invoke-IsolatedSql ($sql+"`nINSERT INTO campus_archive(school_id,revision_id,claim_no,archive_no) VALUES(1,1,'B-PAY','D-PAY');")
+        return
+    }
+    $snapshot=@'
+INSERT INTO campus_archive(school_id,revision_id,claim_no,archive_no,evidence_version) VALUES(1,1,'B-PAY','D-PAY',1);
+SET @p1=UNHEX('00FF1080');
+SET @ocr=CAST('{"ocr":"合计123.45","box":[1,2,3,4],"review":"财务已复核"}' AS BINARY);
+SET @p2=SUBSTRING(@ocr,1,9), @p3=SUBSTRING(@ocr,10);
+SET @m=CONVERT(JSON_OBJECT('format',1,'revisionId',1,'archiveNo','D-PAY',
+ 'claim',JSON_OBJECT('id',1,'claimNo','B-PAY','archiveNo','D-PAY','state','archived','amountCents',12345),
+ 'parts',JSON_ARRAY(
+ JSON_OBJECT('no',1,'kind','original','size',OCTET_LENGTH(@p1),'sha256',LOWER(SHA2(@p1,256))),
+ JSON_OBJECT('no',2,'kind','reviews','name','reviews.json','size',OCTET_LENGTH(@p2),'sha256',LOWER(SHA2(@p2,256))),
+ JSON_OBJECT('no',3,'kind','reviews','name','reviews.json','size',OCTET_LENGTH(@p3),'sha256',LOWER(SHA2(@p3,256))))) USING utf8mb4);
+INSERT INTO campus_archive_evidence(school_id,revision_id,manifest,sha256,part_count)
+ VALUES(1,1,@m,UNHEX(SHA2(@m,256)),3);
+INSERT INTO campus_archive_part(school_id,revision_id,part_no,payload,sha256)
+ VALUES(1,1,1,@p1,UNHEX(SHA2(@p1,256))),(1,1,2,@p2,UNHEX(SHA2(@p2,256))),(1,1,3,@p3,UNHEX(SHA2(@p3,256)));
+'@
+    $null=Invoke-IsolatedSql ("START TRANSACTION;`n"+$sql+"`n"+$snapshot+"`nCOMMIT;")
 }
-function Test-PaymentJournal {
+function Test-ArchiveIntegrity([string]$Checks) {
+    $bad=@(
+        @('bad_evidence', "UPDATE campus_archive SET evidence_version=0"),
+        @('bad_evidence', "UPDATE campus_archive SET archive_no='wrong'"),
+        @('bad_evidence', "UPDATE campus_claim_revision SET amount_cents=12346 WHERE id=1"),
+        @('bad_evidence', "UPDATE campus_archive_evidence SET sha256=UNHEX(SHA2('wrong',256))"),
+        @('bad_evidence', "DELETE FROM campus_archive_part WHERE part_no=1"),
+        @('bad_evidence_parts', "UPDATE campus_archive_part SET payload='wrong' WHERE part_no=1"),
+        @('bad_evidence_index', "UPDATE campus_archive_part SET payload='ABCD',sha256=UNHEX(SHA2('ABCD',256)) WHERE part_no=1")
+    )
+    foreach($case in $bad){
+        $rows=Invoke-IsolatedSql "START TRANSACTION; $($case[1]); $Checks; ROLLBACK;"
+        if($rows -notmatch "$($case[0])`t1"){throw "Archive mismatch missed in $($case[0])."}
+    }
+    Write-Host 'PASS legacy downgrade, changed archive number, damaged manifest, missing, damaged and re-hashed parts rejected'
+}
+function Assert-DamagedBackupRejected {
+    $blocked=$false
+    try{$null=& $backup -Action backup -Directory $folder}catch{
+        if($_.Exception.Message -notlike '*school and original checks*'){throw}
+        $blocked=$true
+    }
+    if(!$blocked){throw 'Damaged content accepted by backup.'}
+}
+function Test-PaymentJournal([switch]$Evidence,[switch]$WithTravel) {
     $source=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'reconcile-archives.ps1'))
     $checks=[regex]::Match($source,"(?s)SELECT 'claims',.*?(?=\r?\n'@)").Value
     if(!$checks -or $checks.Contains(';') -or !$checks.Contains('bad_payment_book')){throw 'Expected one aggregate payment query.'}
+    $archiveCheck=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'archive-integrity.sql')).Trim()
+    if($Evidence){Test-ArchiveIntegrity $archiveCheck}
+    $checks+="`nUNION ALL "+$archiveCheck
     $null=Invoke-IsolatedSql @'
 INSERT INTO campus_pay_batch(id,school_id,batch_no,unit_id,creator_id,cashier_id,approver_id,decision_by,request_id,request_hash,total_cents,state,decided_at)
  VALUES(1,1,'B1',1,2,3,4,4,'R1',UNHEX(SHA2('R1',256)),12345,'approved',UTC_TIMESTAMP(3)),
@@ -164,21 +211,124 @@ INSERT INTO campus_pay_voucher(id,school_id,item_id,voucher_no,entry_date,direct
     foreach($k in $settings.Keys){$old[$k]=[Environment]::GetEnvironmentVariable($k);[Environment]::SetEnvironmentVariable($k,$settings[$k])}
     try{
         $saved=& $backup -Action backup -Directory $folder
+        $expectedLedger=2
+        if($WithTravel){
+            $expectedLedger+=2
+            $null=Invoke-IsolatedSql "UPDATE campus_travel_entry SET amount_cents=15001 WHERE kind='refund';"
+            Assert-DamagedBackupRejected
+            $null=Invoke-IsolatedSql "UPDATE campus_travel_entry SET amount_cents=15000 WHERE kind='refund';"
+        }
+        if($Evidence){
+            $null=Invoke-IsolatedSql "UPDATE campus_archive_part SET payload='damaged' WHERE part_no=1;"
+            Assert-DamagedBackupRejected
+            $null=Invoke-IsolatedSql "UPDATE campus_archive_part SET payload=UNHEX('00FF1080') WHERE part_no=1;"
+        }
         $rows=Invoke-IsolatedSql "UPDATE campus_pay_receipt SET payload='damaged' WHERE item_id=1; $checks;"
         if($rows -notmatch "bad_payment_book`t1"){throw 'Damaged receipt missed by reconciliation.'}
-        $blocked=$false
-        try{$null=& $backup -Action backup -Directory $folder}catch{
-            if($_.Exception.Message -notlike '*school and original checks*'){throw}
-            $blocked=$true
-        }
-        if(!$blocked){throw 'Damaged receipt accepted by backup.'}
+        Assert-DamagedBackupRejected
         $env:CAMPUS_SCHOOL_BACKUP_PASSWORD=$null
         $restored=& $backup -Action restore -Directory $folder -BackupId $saved.id
         if($restored.hash -cne $saved.hash -or $restored.counts.paymentItems -ne 2 -or
            $restored.counts.paymentReceipts -ne 2 -or $restored.counts.paymentVouchers -ne 3 -or
-           $restored.counts.archives -ne 1 -or $restored.counts.ledger -ne 2){throw 'Payment evidence recovery failed.'}
+           $restored.counts.archives -ne 1 -or $restored.counts.ledger -ne $expectedLedger){throw 'Payment evidence recovery failed.'}
+        if($WithTravel){
+            if($restored.counts.uploads -ne 3){throw 'Travel receipt count mismatch.'}
+            Write-Host 'PASS corrupt travel voucher blocked, encrypted restore includes both travel receipts and budget movements'
+        }
+        if($Evidence){
+            if($saved.counts.evidenceRecords -ne 1 -or $saved.counts.evidenceParts -ne 3 -or
+               $restored.counts.evidenceRecords -ne 1 -or $restored.counts.evidenceParts -ne 3){
+                throw 'Archived binary and OCR evidence recovery failed.'
+            }
+            Write-Host 'PASS damaged evidence blocked by backup, manifest, binary and OCR annotation bytes preserved across restore'
+        }
         Write-Host 'PASS damaged original blocked by reconciliation and backup, isolated restore hash matched, 2 receipts and 3 vouchers'
     }finally{foreach($k in $old.Keys){[Environment]::SetEnvironmentVariable($k,$old[$k])}}
+}
+function New-PurchaseLegacy {
+    New-PaymentArchive
+    $null=Invoke-IsolatedSql @'
+INSERT INTO campus_risk_policy(school_id,version_no,threshold_cents,contract_json,reason,publisher_name)
+ VALUES(1,1,100,JSON_OBJECT(),'QA','QA');
+INSERT INTO campus_purchase(id,school_id,purchase_no,owner_id,unit_id,head_id,finance_id,request_id,request_hash,
+ title,supplier,reason,amount_cents,held_cents,budget_year,budget_version,project_code,warning,state)
+ VALUES(1,1,'P-QA',1,1,2,3,'QA',UNHEX(SHA2('P-QA',256)),'QA','QA','QA',10000,10000,2026,1,'QA',0,'active');
+INSERT INTO campus_upload(id,school_id,owner_id,object_key,file_name,media_type,file_size,content_sha256,payload)
+ VALUES(11,1,1,'BLUE','B.pdf','application/pdf',1,UNHEX(SHA2('B',256)),'B'),
+ (12,1,1,'ONE','A.pdf','application/pdf',1,UNHEX(SHA2('A',256)),'A'),
+ (13,1,1,'TWO','C.pdf','application/pdf',1,UNHEX(SHA2('C',256)),'C');
+INSERT INTO campus_material_preview(id,school_id,owner_id,upload_id,content_sha256,material_code,rule_version_id,risk_version,engine_version)
+ SELECT id,1,1,id,content_sha256,IF(id=11,'invoice','receipt'),1,1,'QA' FROM campus_upload WHERE id BETWEEN 11 AND 13;
+INSERT INTO campus_purchase_invoice(id,school_id,purchase_id,invoice_no,amount_cents,upload_id,file_hash,preview_id,state)
+ VALUES(1,1,1,'00123456',10000,11,UNHEX(SHA2('B',256)),11,'verified');
+INSERT INTO campus_purchase_batch(id,school_id,purchase_id,batch_no,batch_key,service_day,items,amount_cents,
+ receipt_id,receipt_preview,receipt_hash,status,invoice_id)
+ SELECT id,1,1,object_key,content_sha256,'2026-01-01','QA',IF(id=12,2222,7778),id,id,content_sha256,'accepted',1
+ FROM campus_upload WHERE id IN (12,13);
+'@
+}
+function Test-PurchaseMigration {
+    $checks=[IO.File]::ReadAllText("$PSScriptRoot/purchase-integrity.sql").Trim()
+    $summary=Invoke-IsolatedSql "SELECT GROUP_CONCAT(applied_cents ORDER BY batch_id),(SELECT active_no FROM campus_purchase_paper),(SELECT COUNT(*) FROM campus_stock_item) FROM campus_purchase_share;"
+    if($summary -ne "2222,7778`t00123456`t0"){throw 'Legacy purchase amounts, invoice or stock altered.'}
+    $result=(Invoke-IsolatedSql $checks) -split '\r?\n'
+    if($result.Count -ne 8 -or ($result -notmatch '^bad_proc\w*\t0$')){throw 'Legacy purchase reconciliation failed.'}
+    $damaged=Invoke-IsolatedSql @"
+START TRANSACTION;
+UPDATE campus_purchase_allocation SET amount_cents=2223 WHERE batch_id=12;
+UPDATE campus_purchase_paper SET active=0 WHERE upload_id=11;
+INSERT INTO campus_stock_item(school_id,purchase_id,batch_id,position_no,item_name,specification,unit,quantity_milli,amount_cents)
+ VALUES(1,1,12,1,'QA','QA','m',1000,2222);
+$checks;
+ROLLBACK;
+"@
+    foreach($flag in 'allocation','batch','paper','stock'){
+        if($damaged -notmatch "bad_proc_${flag}\t1\b"){throw "Expected integrity error for $flag"}
+    }
+    Write-Host 'PASS legacy consolidated invoice, exact batch allocation, no fabricated inventory and damaged rows detected'
+}
+
+function Test-TravelJournal {
+    $checks=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'travel-integrity.sql')).Trim()
+    if((Invoke-IsolatedSql 'SELECT COUNT(*) FROM campus_travel;') -ne 0){throw 'Unexpected trip on upgrade.'}
+    # A cancelled trip has real money, two receipts and two ledger entries, without a reimbursement.
+    $null=Invoke-IsolatedSql @'
+INSERT INTO campus_travel_policy(school_id,version_no,lodging_cents,meal_cents,local_cents,max_days,advance_percent,note,actor_id)
+ VALUES(1,1,35000,10000,8000,15,80,'QA',3);
+INSERT INTO campus_travel(id,school_id,travel_no,owner_id,unit_id,head_id,finance_id,principal_id,cashier_id,request_id,
+ request_hash,policy_version,origin,destination,start_day,end_day,reason,amount_cents,advance_cents,held_cents,
+ budget_year,budget_version,project_code,warning,abandoned,state,version_no)
+ VALUES(1,1,'CL-QA',1,1,2,3,4,5,'QA',UNHEX(SHA2('QA',256)),1,'A','B','2026-01-10','2026-01-11','QA',
+ 20000,15000,0,2026,1,'QA',0,1,'closed',9);
+INSERT INTO campus_travel_fund(school_id,travel_id,kind,amount_cents,actor_id,available_after_cents)
+ VALUES(1,1,'hold',20000,1,17655),(1,1,'release',20000,5,37655);
+INSERT INTO campus_travel_event(school_id,travel_id,version_no,actor_id,action_label,note)
+ VALUES(1,1,1,1,'申请','QA'),(1,1,2,2,'部门审批通过','QA'),(1,1,3,3,'财务核准并指定出纳','QA'),
+ (1,1,4,4,'校领导批准借款','QA'),(1,1,5,5,'放款','QA'),(1,1,6,1,'取消','QA'),
+ (1,1,7,1,'归还','QA'),(1,1,8,5,'确认','QA'),(1,1,9,3,'记账','QA');
+INSERT INTO campus_upload(id,school_id,owner_id,object_key,file_name,media_type,file_size,content_sha256,payload)
+ VALUES(31,1,5,'TA','TA.pdf','application/pdf',2,UNHEX(SHA2('TA',256)),'TA'),
+ (32,1,1,'TR','TR.pdf','application/pdf',2,UNHEX(SHA2('TR',256)),'TR');
+INSERT INTO campus_travel_money(school_id,travel_id,kind,amount_cents,bank_ref,bank_day,upload_id,file_hash,actor_id,state)
+ VALUES(1,1,'advance',15000,'BANK-TA','2026-01-05',31,UNHEX(SHA2('TA',256)),5,'confirmed'),
+ (1,1,'refund',15000,'BANK-TR','2026-01-06',32,UNHEX(SHA2('TR',256)),1,'confirmed');
+INSERT INTO campus_travel_entry(school_id,travel_id,kind,voucher_no,entry_date,amount_cents,debit_code,credit_code,summary,actor_id)
+ VALUES(1,1,'advance','TA','2026-01-06',15000,'A','B','QA',3),(1,1,'refund','TR','2026-01-06',15000,'B','A','QA',3);
+'@
+    $clean=Invoke-IsolatedSql $checks
+    if($clean -match "bad_travel_\w+`t[1-9]" -or $clean -notmatch "bad_travel_entries`t0"){throw 'Valid travel rejected.'}
+    $probes=@{
+        hold="UPDATE campus_travel_fund SET amount_cents=19999 WHERE kind='release'"
+        receipt="UPDATE campus_upload SET payload='XX' WHERE id=32"
+        cash="UPDATE campus_travel_money SET amount_cents=14999 WHERE kind='refund'"
+        entries="UPDATE campus_travel_entry SET amount_cents=15001 WHERE kind='advance'"
+        posting="UPDATE campus_travel_entry SET actor_id=5 WHERE kind='refund'"
+    }
+    foreach($k in $probes.Keys) {
+        $result=Invoke-IsolatedSql "START TRANSACTION; $($probes[$k]); $checks; ROLLBACK;"
+        if($result -notmatch "bad_travel_$k`t1"){throw "Undetected travel mismatch in $k."}
+    }
+    Write-Host 'PASS travel advance and full refund, 1 cent drift in hold, refund and entry, altered receipt and wrong poster'
 }
 function Test-MigrationScenario([int]$Version,[switch]$DenyAlter){
     $schoolId=[guid]::NewGuid().ToString('N')
@@ -216,7 +366,11 @@ function Test-MigrationScenario([int]$Version,[switch]$DenyAlter){
             Test-Run 'activate'
             Test-Run 'activate' '' 'fresh app'
             Test-Run 'audit'
-            foreach($table in 'campus_audit','campus_model_policy','campus_archive','campus_approval_record','campus_budget_entry','campus_flow_snapshot',
+            foreach($table in 'campus_audit','campus_model_policy','campus_archive','campus_approval_record','campus_budget_entry','campus_flow_snapshot','campus_flow_requirement',
+                             'campus_travel_entry','campus_travel_policy','campus_travel_fund','campus_travel_event','campus_travel_claim',
+                             'campus_purchase_allocation','campus_purchase_credit_part','campus_stock_item','campus_stock_move',
+                             'campus_meeting_minutes','campus_minute_request','campus_meeting_event','campus_office_file',
+                             'campus_archive_evidence','campus_archive_part','campus_leave_work','campus_leave_policy','campus_leave_file',
                              'campus_pay_event','campus_pay_reference','campus_pay_receipt','campus_pay_voucher'){
                 $null=Invoke-IsolatedSql "SELECT * FROM $table; INSERT INTO $table SELECT * FROM $table WHERE FALSE;" school_service $service
                 Invoke-IsolatedSql "UPDATE $table SET school_id=school_id WHERE FALSE;" school_service $service -Denied
@@ -283,7 +437,9 @@ INSERT INTO campus_model_call(school_id,actor_id,attempt,scene,provider_slot,pro
 VALUES(1,1,1,'probe','a','QA','sample',2,'2026-01-01',120,360,20400,137,11,'OK',UTC_TIMESTAMP(3));
 '@
             }
-            if($Version -eq 38){New-PaymentArchive}
+            if($Version -in 38,40){New-PaymentArchive}
+            if($Version -eq 43){New-PurchaseLegacy}
+            if($Version -eq 44){New-PaymentArchive -Evidence}
             Test-Run 'apply' '' 'untracked schema'
             $prefix='{0:D3}' -f $Version
             if($Version -eq 32){Test-Run 'apply' '034' 'table or view set'}
@@ -299,6 +455,11 @@ VALUES(1,1,1,'probe','a','QA','sample',2,'2026-01-01',120,360,20400,137,11,'OK',
         }
         Test-Run 'check'
         Test-Run 'apply' '' '' 0
+        if($Version -eq 43){Test-PurchaseMigration}
+        if($Version -eq 44){
+            Test-TravelJournal
+            Test-PaymentJournal -Evidence -WithTravel
+        }
         if($Version -eq 36){
             $count=Invoke-IsolatedSql "SELECT COUNT(*) FROM campus_model_call WHERE scene='probe' AND cost_units=20400 AND input_tokens=137 AND output_tokens=11;"
             if($count -ne 1 -or (Invoke-IsolatedSql "SELECT COUNT(*) FROM campus_quality_charge;") -ne 0){throw 'Existing probe reclassified.'}
@@ -354,6 +515,29 @@ INSERT INTO campus_archive(school_id,revision_id,claim_no,archive_no) VALUES(1,2
             $null=Invoke-IsolatedSql "ALTER TABLE campus_quality_sample DROP INDEX uq_sample;"
             Test-Run 'check' '' 'quality index drift'
         }
+        if($Version -in 39,40){
+            $null=Invoke-IsolatedSql ([IO.File]::ReadAllText($files[39].FullName))
+            Test-Run 'check'
+            $null=Invoke-IsolatedSql "ALTER TABLE campus_flow_snapshot ALTER COLUMN required_version SET DEFAULT 1;"
+            Test-Run 'check' '' 'required stage schema drift'
+            $null=Invoke-IsolatedSql "ALTER TABLE campus_flow_snapshot ALTER COLUMN required_version SET DEFAULT 0;"
+            Write-Host 'PASS required stages upgrade, replay and rejection of snapshot default drift'
+        }
+        if($Version -in 40,41){
+            $null=Invoke-IsolatedSql ([IO.File]::ReadAllText($files[40].FullName))
+            Test-Run 'check'
+            $null=Invoke-IsolatedSql "ALTER TABLE campus_archive ALTER COLUMN evidence_version SET DEFAULT 1;"
+            Test-Run 'check' '' 'archive evidence schema drift'
+            $null=Invoke-IsolatedSql "ALTER TABLE campus_archive ALTER COLUMN evidence_version SET DEFAULT 0;"
+            if($Version -eq 40){
+                $legacy=Invoke-IsolatedSql "SELECT evidence_version,(SELECT COUNT(*) FROM campus_archive_evidence),(SELECT COUNT(*) FROM campus_archive_part) FROM campus_archive WHERE archive_no='D-PAY';"
+                if($legacy -ne "0`t0`t0"){throw 'Legacy archive was backfilled.'}
+                Write-Host 'PASS 040 archive preserved without a fabricated snapshot, replay and default drift check'
+            }else{
+                New-PaymentArchive -Evidence
+                Test-PaymentJournal -Evidence
+            }
+        }
         if($Version -eq 39){
             $null=Invoke-IsolatedSql ([IO.File]::ReadAllText($files[38].FullName))
             Test-Run 'check'
@@ -382,8 +566,25 @@ INSERT INTO campus_archive(school_id,revision_id,claim_no,archive_no) VALUES(1,2
         Write-Host "PASS migration from $Version, verified history and no-op rerun"
     }finally {& $launcher -Action stop -SchoolTest $schoolId}
 }
-if(@($GrantsOnly,$RcUpgrades,$ApprovalOnly,$PaymentOnly | Where-Object { $_ }).Count -gt 1){
+if(@($GrantsOnly,$RcUpgrades,$ApprovalOnly,$PaymentOnly,$ArchiveOnly,$PurchaseOnly,$TravelOnly | Where-Object { $_ }).Count -gt 1){
     throw 'Choose only one subset.'
+}
+if($TravelOnly){
+    Test-MigrationScenario 44
+    return
+}
+if($PurchaseOnly){
+    Test-MigrationScenario 43
+    return
+}
+if($ArchiveOnly){
+    Test-MigrationScenario 40
+    Test-MigrationScenario 41
+    Test-MigrationScenario 42
+    Test-MigrationScenario 43
+    Test-MigrationScenario 44
+    Test-MigrationScenario 45
+    return
 }
 if($PaymentOnly){
     Test-MigrationScenario 38
@@ -392,6 +593,8 @@ if($PaymentOnly){
 }
 if($ApprovalOnly){
     Test-MigrationScenario 37
+    Test-MigrationScenario 39
+    Test-MigrationScenario 40
     return
 }
 if($RcUpgrades){
@@ -400,6 +603,12 @@ if($RcUpgrades){
     Test-MigrationScenario 37
     Test-MigrationScenario 38
     Test-MigrationScenario 39
+    Test-MigrationScenario 40
+    Test-MigrationScenario 41
+    Test-MigrationScenario 42
+    Test-MigrationScenario 43
+    Test-MigrationScenario 44
+    Test-MigrationScenario 45
     return
 }
 Test-MigrationScenario 0
@@ -411,4 +620,10 @@ Test-MigrationScenario 36
 Test-MigrationScenario 37
 Test-MigrationScenario 38
 Test-MigrationScenario 39
+Test-MigrationScenario 40
+Test-MigrationScenario 41
+Test-MigrationScenario 42
+Test-MigrationScenario 43
+Test-MigrationScenario 44
+Test-MigrationScenario 45
 Test-MigrationScenario 32 -DenyAlter

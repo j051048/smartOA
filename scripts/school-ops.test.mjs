@@ -72,9 +72,9 @@ test('migrate 透传动作、旧校基线和只读安全参数', () => {
   const plan = buildPlan([...base, '--baseline=035'])
   assert.deepEqual(plan.dockerArgs.slice(-3), [image, 'plan', '--baseline=035'])
   assert.ok(plan.dockerArgs.includes('--read-only'))
-  assert.equal(buildPlan([...base, '--baseline=039']).dockerArgs.at(-1), '--baseline=039')
-  assert.throws(() => buildPlan([...base, '--baseline=040']), /--baseline 只接受 032\.\.039/)
-  assert.throws(() => buildPlan([...base, '--baseline=020']), /--baseline 只接受 032\.\.039/)
+  assert.equal(buildPlan([...base, '--baseline=045']).dockerArgs.at(-1), '--baseline=045')
+  assert.throws(() => buildPlan([...base, '--baseline=046']), /--baseline 只接受 032\.\.045/)
+  assert.throws(() => buildPlan([...base, '--baseline=020']), /--baseline 只接受 032\.\.045/)
   assert.throws(() => buildPlan(['migrate', 'apply', '--image', image, '--env-file', env, '--network', 'campus-net', '--ca-file', ca, '--confirm', 'demo_school', '--baseline']), /缺少值/)
 })
 

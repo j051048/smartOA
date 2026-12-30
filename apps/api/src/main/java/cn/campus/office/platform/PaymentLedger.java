@@ -19,7 +19,11 @@ final class PaymentLedger {
                a.archived_at,h.project_code,r.amount_cents,r.state='approved' AND a.claim_no=r.claim_no archived,
                h.id IS NOT NULL AND e.kind='spend' AND e.budget_year=h.budget_year AND e.version_no=h.version_no
                  AND e.project_code=h.project_code AND j.unit_id=r.unit_id funded,
-               w.notified_sources IS NOT NULL late_risk,
+               w.notified_sources IS NOT NULL late_risk,trip.state travel_state,
+               (SELECT SUM(IF(m.kind='refund',-CAST(m.amount_cents AS SIGNED),CAST(m.amount_cents AS SIGNED)))
+                FROM campus_travel_money m WHERE m.school_id=r.school_id AND m.travel_id=trip.id AND m.state='confirmed') travel_paid,
+               (SELECT SUM(q.amount_cents) FROM campus_travel_entry q WHERE q.school_id=r.school_id AND q.travel_id=trip.id
+                 AND q.kind IN ('offset','supplement')) travel_booked,
                i.state,i.active_revision,i.amount_cents attempted,p.amount_cents payment,x.amount_cents reversal,
                v.amount_cents positive,z.amount_cents negative,
                (i.amount_cents<>r.amount_cents OR b.unit_id<>r.unit_id
@@ -45,6 +49,8 @@ final class PaymentLedger {
         LEFT JOIN campus_budget_project j ON j.school_id=h.school_id AND j.budget_year=h.budget_year
             AND j.version_no=h.version_no AND j.project_code=h.project_code
         LEFT JOIN campus_finance_watch w ON w.school_id=r.school_id AND w.revision_id=r.id
+        LEFT JOIN campus_travel_claim link ON link.school_id=r.school_id AND link.revision_id=r.id
+        LEFT JOIN campus_travel trip ON trip.school_id=link.school_id AND trip.id=link.travel_id
         LEFT JOIN campus_pay_item i ON i.school_id=r.school_id AND i.revision_id=r.id
         LEFT JOIN campus_pay_batch b ON b.school_id=i.school_id AND b.id=i.batch_id
         LEFT JOIN campus_pay_reference p ON p.school_id=i.school_id AND p.item_id=i.id AND p.kind='payment'
@@ -74,6 +80,17 @@ final class PaymentLedger {
             } else if(r.getBoolean("late_risk")) {
                 issue="有新增识别结果，请财务先跟进";
                 if(status.equals("waiting")) status="blocked";
+            }
+            if(r.getString("travel_state")!=null) {
+                paid=r.getLong("travel_paid");
+                booked=r.getLong("travel_booked");
+                boolean closed="closed".equals(r.getString("travel_state"));
+                if(!funded || broken || attempt>0 || closed && (paid!=amount || booked!=amount) || !closed && booked!=0) {
+                    status="mismatch"; issue="差旅冲销与付款数据不一致，请核对";
+                } else {
+                    status=closed?"posted":"blocked";
+                    if(issue.isEmpty()&&!closed)issue="请在差旅与借款中核销，勿重复支付";
+                }
             }
             claims.put(id,new Claim(id,r.getString("claim_no"),r.getString("archive_no"),r.getString("title"),r.getLong("unit_id"),
                 r.getString("unit_name"),r.getLong("submitter_id"),r.getString("submitter_name"),

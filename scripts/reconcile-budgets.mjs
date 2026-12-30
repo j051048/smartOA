@@ -20,7 +20,7 @@ export async function reconcileBudgets(call) {
   let projects=0
   for(const year of years) {
     const plan=await read('budgets?year='+year)
-    const projectMap=new Map(),phases=new Map()
+    const projectMap=new Map(),phases=new Map(),reservations=new Map()
     for(const unit of plan.units)for(const p of unit.projects){
       assert.ok(!projectMap.has(p.code),'duplicate project code')
       projectMap.set(p.code,{unitId:unit.unitId,heldCents:0,spentCents:0})
@@ -44,8 +44,13 @@ export async function reconcileBudgets(call) {
         assert.ok(Number.isSafeInteger(row.availableAfterCents)&&row.availableAfterCents>=0)
         assert.ok(['hold','release','spend'].includes(row.kind))
         p.heldCents+=row.kind==='hold'?n:-n
-        if(row.claimNo.startsWith('CG-')) {
-          assert.notEqual(row.kind,'spend','purchase reservation cannot debit directly')
+        // Applications transfer funds to claim revisions and can regain them on a return.
+        if(/^(CG|CL)-/.test(row.claimNo)) {
+          assert.notEqual(row.kind,'spend','application reservation cannot debit directly')
+          const fund=reservations.get(row.claimNo)??{projectCode:row.projectCode,held:0}
+          assert.equal(fund.projectCode,row.projectCode,'application project changed')
+          fund.held+=row.kind==='hold'?n:-n
+          reservations.set(row.claimNo,fund)
           continue
         }
         const key=row.claimNo+'/'+row.revision
@@ -64,6 +69,7 @@ export async function reconcileBudgets(call) {
       }
     }
     for(const v of phases.values())assert.ok(v.hold,'missing reservation')
+    for(const fund of reservations.values())assert.ok(fund.held>=0,'application released more than held')
     for(const u of plan.units) {
       for(const p of u.projects)match(p.balance,[projectMap.get(p.code)])
       match(u.balance,u.projects.map(p=>p.balance))

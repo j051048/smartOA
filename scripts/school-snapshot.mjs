@@ -3,7 +3,7 @@
 import {createCipheriv, createDecipheriv, createHash, randomBytes} from 'node:crypto'
 import {spawn} from 'node:child_process'
 import {once} from 'node:events'
-import {createReadStream, createWriteStream, openSync, readSync, closeSync, statSync, renameSync, appendFileSync} from 'node:fs'
+import {createReadStream, createWriteStream, openSync, readSync, closeSync, statSync, renameSync, appendFileSync, readFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {mysqlConnection,school} from './school-backup-plan.mjs'
 import {pipeline} from 'node:stream/promises'
@@ -88,6 +88,38 @@ async function check(empty=false){
     "((table_type='BASE TABLE' AND table_name IN ('campus_finance_handover','campus_maintenance_run','campus_flow_rule','campus_flow_snapshot')) "+
     "OR (table_type='VIEW' AND table_name IN ('campus_finance_responsibility','campus_flow_assignment')))")==='6'
   const schemaVersion=await migrationVersion()
+  if(schemaVersion>=45){
+    const sql=readFileSync(new URL('./travel-integrity.sql',import.meta.url),'utf8').trim()
+    assert.ok(!sql.includes(';'))
+    const problems=(await read(sql)).split(/\r?\n/)
+    assert.ok(problems.length===8 && problems.every(row=>/^bad_travel_\w+\t0$/.test(row)), 'Travel reconciliation failed')
+  }
+  if(schemaVersion>=44){
+    const sql=readFileSync(new URL('./purchase-integrity.sql',import.meta.url),'utf8').trim()
+    assert.ok(!sql.includes(';'))
+    const problems=(await read(sql)).split(/\r?\n/)
+    assert.ok(problems.length===8 && problems.every(row=>/^bad_proc\w*\t0$/.test(row)), 'Purchase or stock reconciliation failed')
+  }
+  const evidenceSchema=await read("SELECT (SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() "+
+    "AND table_type='BASE TABLE' AND table_name IN ('campus_archive_evidence','campus_archive_part'))+"+
+    "(SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='campus_archive' AND column_name='evidence_version')")
+  assert.ok(evidenceSchema==='3' || (evidenceSchema==='0' && (!schemaVersion || schemaVersion<41)))
+  let evidenceRecords=0,evidenceParts=0
+  if(evidenceSchema==='3'){
+    const sql=readFileSync(new URL('./archive-integrity.sql',import.meta.url),'utf8').trim()
+    assert.ok(!sql.includes(';'))
+    const problems=(await read(sql)).split(/\r?\n/)
+    assert.ok(problems.length===4 && problems.every(row=>/^bad_evidence\w*\t0$/.test(row)))
+    const sizes=await read("SELECT (SELECT COUNT(*) FROM campus_archive_evidence),(SELECT COUNT(*) FROM campus_archive_part)")
+    ;[evidenceRecords,evidenceParts]=sizes.split('\t').map(Number)
+  }
+  const routeVersioned=await read("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND "+
+    "((table_name='campus_flow_requirement' AND column_name IN ('school_id','version_no','stages_json')) OR "+
+    "(table_name='campus_flow_snapshot' AND column_name='required_version'))")==='4'
+  if(schemaVersion>=40) assert.ok(routeVersioned)
+  if(routeVersioned) assert.equal(await read("SELECT COUNT(*) FROM campus_flow_snapshot s LEFT JOIN campus_flow_requirement r "+
+    "ON r.school_id=s.school_id AND r.version_no=s.required_version WHERE s.required_version>0 AND "+
+    "(r.version_no IS NULL OR NOT JSON_CONTAINS(s.stages_json,r.stages_json))"),'0')
   const paymentTables=Number(await read("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND "+
     "table_type='BASE TABLE' AND table_name IN ('campus_pay_batch','campus_pay_item','campus_pay_reference',"+
     "'campus_pay_receipt','campus_pay_voucher','campus_pay_event')"))
@@ -103,7 +135,8 @@ async function check(empty=false){
   const original=restoring && code==='schooltest' && uploads===1
     ? await read('SELECT LOWER(HEX(content_sha256)) FROM campus_upload LIMIT 1'):undefined
   return {objects:+objects,uploads,bytes,attachments,archives,ledger,purchases,agents,modules,original,
-    paymentItems,paymentReceipts,paymentVouchers,deliverySchema:deliverySchema && paymentTables===6,migrationVersion:schemaVersion}
+    paymentItems,paymentReceipts,paymentVouchers,evidenceRecords,evidenceParts,
+    deliverySchema:deliverySchema && routeVersioned && paymentTables===6 && evidenceSchema==='3',migrationVersion:schemaVersion}
 }
 
 // Preserve the original view SQL and security mode, while allowing a fresh server to own views.

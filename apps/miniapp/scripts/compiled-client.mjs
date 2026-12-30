@@ -54,12 +54,17 @@ export async function sampleBudget(api, amountCents) {
 // 上传和鉴权仍由调用方提供的 compiledClient().api 处理。
 export async function compiledClaimPhoto(api, path, size) {
   assert.match(path, /\.(png|jpe?g)$/i)
+  return (await compiledAttachments(api, [{path, size}], 'camera'))[0]
+}
+
+export async function compiledAttachments(api, picks, kind = 'pdf') {
   const component = new URL('components/Attachments.js', build)
   const template = readFileSync(new URL('Attachments.wxml', component), 'utf8')
-  const button = template.match(/<button[^>]*id="attachment-camera"[^>]*>/)?.[0]
+  const button = template.match(new RegExp('<button[^>]*id="attachment-' + kind + '"[^>]*>'))?.[0]
   const action = button?.match(/bindtap="\{\{(\w+)}}"/)?.[1]
   assert.ok(action, '找不到拍照上传按钮')
-  let compiled, upload, changed, error
+  let compiled, changed, error
+  const uploads = []
   const vendor = {
     wx$1: {}, // No chooseMedia in this legacy camera fixture.
     defineComponent: v => v, _export_sfc: v => v, watch() {}, onUnmounted() {},
@@ -67,7 +72,12 @@ export async function compiledClaimPhoto(api, path, size) {
     e: (...items) => Object.assign({}, ...items), f: (rows, fn) => rows.map(fn), unref: v => v,
     o: handler => handler, t: String,
     index: {
+      chooseMessageFile({count, success}) {
+        assert.ok(picks.length <= count)
+        success({tempFiles:picks.map(p=>({...p, name:basename(p.path)}))})
+      },
       chooseImage({count, sourceType, sizeType, success}) {
+        const [{path,size}]=picks
         assert.equal(count, 1)
         assert.deepEqual([...sourceType], ['camera'])
         assert.deepEqual([...sizeType], ['compressed'])
@@ -78,9 +88,11 @@ export async function compiledClaimPhoto(api, path, size) {
   const imports = {
     '../common/vendor.js': vendor, '../office.js': {},
     '../api.js': {
+      currentUser: api.currentUser,
       uploadAttachment(selected) {
-        assert.equal(selected, path)
-        upload = api.uploadAttachment(selected)
+        assert.equal(selected, picks[uploads.length].path)
+        const upload = api.uploadAttachment(selected)
+        uploads.push(upload)
         return upload
       },
       errorText(reason) { error = reason; return '模拟上传失败' },
@@ -93,12 +105,15 @@ export async function compiledClaimPhoto(api, path, size) {
   const props = { editable: true, files: [], rules: [] }
   const render = compiled.setup(props, { expose() {}, emit(name, items) { if (name === 'change') changed = items } })
   render(props, [])[action]()
-  assert.ok(upload, '未触发附件上传')
-  const attachment = await upload
-  await new Promise(resolve => setImmediate(resolve))
-  if (error) throw error
-  assert.equal(changed?.[0]?.id, attachment.id)
-  return attachment
+  for(let i=0;i<picks.length;i++){
+    assert.ok(uploads[i], '未触发附件上传')
+    const attachment = await uploads[i]
+    await new Promise(resolve => setImmediate(resolve))
+    if (error) throw error
+    if(i<picks.length-1) assert.equal(changed,undefined)
+    else assert.equal(changed?.[i]?.id, attachment.id)
+  }
+  return Array.from(changed)
 }
 
 export function compiledClient(readUpload, onDownload) {

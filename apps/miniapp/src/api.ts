@@ -10,11 +10,15 @@ import type { PreviewInput, PreviewReport, PreviewCorrection } from './material-
 import type { Provider, Repair, RepairCreate, RepairDraft, RepairInput, RepairRow } from './repairs'
 import type { FoodBoard, FoodDetail, FoodInput, FoodCreate } from '../../shared/food'
 import type { MealBoard, MealDetail, MealSubmit } from '../../shared/meals'
-import type { PurchaseBoard, PurchaseDetail, PurchaseApply, PurchaseInput } from '../../shared/purchases'
+import type { PurchaseBoard, PurchaseDetail, PurchaseApply, PurchaseInput, StockBoard } from '../../shared/purchases'
+import type { TravelBoard, TravelDetail, TravelApply } from '../../shared/travel'
+import type { TravelInput } from './travel'
 import type { AgentCenter, AgentDimension, AgentInput, AgentRun, AgentUsage } from '../../shared/agents'
 import type { Leave, LeaveRow, LeaveCheck, LeaveRequest, LeaveInput } from './leaves'
+import type { Attendance } from '../../shared/leave-attendance'
 import type { InboxDetail, InboxRow } from './announcements'
 import type { MeetingRow, MeetingDetail } from './meetings'
+import type { MeetingTask, MeetingTaskDetail, TaskDecision } from '../../shared/meeting-tasks'
 import type { Kind, Messages, RepairLanding, SubscriptionRequest, WxConfig, WxMessage, WxStatus } from './wechat'
 import type { Availability, VenueCatalog, SlotInput, SlotCheck, BookingInput, BookingDecision, BookingRow, Booking } from './venues'
 
@@ -170,8 +174,23 @@ export function getAgentUsage(filters: { from?: string; to?: string; group?: Age
   return request<AgentUsage>('/agents/usage' + (query ? '?' + query : ''))
 }
 
+export function getTravels() {
+  return request<TravelBoard>('/travels')
+}
+export function getTravel(id: number) {
+  return request<TravelDetail>('/travels/' + id)
+}
+export function createTravel(data: TravelApply) {
+  return request<TravelDetail>('/travels', data)
+}
+export function travelAction(id: number, data: TravelInput) {
+  return request<TravelDetail>('/travels/' + id + '/actions', data)
+}
 export function getPurchases() {
   return request<PurchaseBoard>('/purchases')
+}
+export function getPurchaseStock() {
+  return request<StockBoard>('/purchases/stock')
 }
 export function getPurchase(id: number) {
   return request<PurchaseDetail>('/purchases/' + id)
@@ -233,6 +252,15 @@ export function bookingAction(id: number, input: BookingDecision) {
 export function listMeetings() {
   return request<MeetingRow[]>('/meetings/mine')
 }
+export function listMeetingTasks() {
+  return request<MeetingTask[]>('/meetings/tasks')
+}
+export function getMeetingTask(id: number) {
+  return request<MeetingTaskDetail>('/meetings/tasks/' + id)
+}
+export function decideMeetingTask(id: number, decision: TaskDecision) {
+  return request<MeetingTaskDetail>('/meetings/tasks/' + id + '/actions', decision)
+}
 export function getMeeting(id: number) {
   return request<MeetingDetail>('/meetings/' + id)
 }
@@ -246,8 +274,17 @@ export function listLeaves() {
 export function getLeave(id: number) {
   return request<Leave>('/leaves/' + id)
 }
-export function checkLeave(period: { start: string; end: string; id?: number }) {
+export function checkLeave(period: { start: string; end: string; id?: number; kind?: Leave['kind'] }) {
   return request<LeaveCheck>('/leaves/check', period)
+}
+export async function ownAttendance(year: number, month: number) {
+  const owner = currentUser()?.id
+  const result = await request<Attendance>('/leaves/attendance?year=' + year + '&month=' + month + '&mine=true')
+  if (!owner || result.scope !== 'self' || result.year !== year || result.month !== month ||
+      !Array.isArray(result.entries) || result.entries.some(row => row.userId !== owner)) {
+    throw new Error('无法确认个人考勤范围，请重新查询。')
+  }
+  return result
 }
 export function createLeave(data: LeaveRequest) {
   return request<Leave>('/leaves', data)
@@ -376,7 +413,7 @@ export function download(path: string) {
         if (!tempFilePath) return reject(new Error('未获取到文件，请重试。'))
         resolve(tempFilePath)
       },
-      fail: () => reject(new Error('凭证下载失败，请检查网络后重试。')),
+      fail: () => reject(new Error('文件下载失败，请检查网络后重试。')),
     })
   })
 }

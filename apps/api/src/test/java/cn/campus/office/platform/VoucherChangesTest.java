@@ -25,6 +25,7 @@ class VoucherChangesTest {
     @Test void recomputeDecimalLineAndTaxWithoutChangingEvidence() {
         var raw=facts("invoice");
         var wrong=apply(raw,List.of(new Field("quantity",0,"3"),new Field("taxRate",0,"6"),
+            new Field("amountCents",0,"20000"),new Field("taxCents",0,"2600"),
             new Field("totalCents",null,"20100"))).facts();
         assertTrue(codes(wrong).containsAll(Set.of("line_amount_mismatch","tax_sum_mismatch","line_tax_mismatch")));
         assertTrue(wrong.issues().stream().anyMatch(n->n.code().equals("line_amount_mismatch")
@@ -38,6 +39,76 @@ class VoucherChangesTest {
         assertEquals(raw.evidence(),fixed.facts().evidence());
         assertEquals("20100",fixed.changes().getLast().before());
         assertEquals(22600,raw.totalCents());
+    }
+    @Test void deriveAtFullPrecisionBeforeRoundingAndKeepDocumentTotalsIndependent() {
+        var raw=facts("invoice");
+        var applied=apply(raw,List.of(new Field("taxRate",0,"10"),new Field("quantity",0,"3"),
+            new Field("unitPrice",0,"0.015")));
+        var row=applied.facts().lines().getFirst();
+        assertEquals(2,row.unitPriceCents());
+        assertEquals(5,row.amountCents()); // 3 * 0.015 = 0.045 yuan
+        assertEquals(1,row.taxCents()); // 0.5 fen
+        assertEquals(raw.totalCents(),applied.facts().totalCents());
+        assertTrue(applied.changes().contains(new Delta("amountCents",0,"20000","5")));
+        assertTrue(applied.changes().contains(new Delta("taxCents",0,"2600","1")));
+        assertTrue(codes(applied.facts()).containsAll(Set.of("lines_total_mismatch","lines_tax_mismatch")));
+        var override=apply(applied.facts(),List.of(new Field("amountCents",0,"74"),
+            new Field("quantity",0,"2"))).facts();
+        assertEquals(74,override.lines().getFirst().amountCents());
+        assertEquals(7,override.lines().getFirst().taxCents());
+        assertTrue(codes(override).contains("line_amount_mismatch"));
+    }
+    @Test void emptyDocumentMayBeFilledButNeverProducesOcrEvidence() {
+        var mapper=new tools.jackson.databind.ObjectMapper();
+        for(String kind:List.of("invoice","receipt")) {
+            var empty=new Facts(kind,null,null,null,List.of(),List.of(),List.of(
+                new Note("missing_rows","未识别明细",null),new Note("no_text","无文字",null)),
+                "OCR",2,null,null,null,null,null,null);
+            var applied=apply(empty,List.of(new Field("unitPrice",0,"1000"),new Field("addLine",0,"耗材"),
+                new Field("quantity",0,"2"),new Field("totalCents",null,"200000")));
+            var edited=mapper.readValue(mapper.writeValueAsString(applied.facts()),Facts.class);
+            assertEquals(applied.facts(),edited);
+            assertTrue(edited.validEdited());
+            assertFalse(edited.valid());
+            assertFalse(new PreflightEngine.Extraction(edited,null,2,"OCR",null).valid(kind,new byte[32]));
+            assertEquals(200000L,edited.lines().getFirst().amountCents());
+            assertNull(edited.lines().getFirst().taxCents());
+            assertNull(edited.lines().getFirst().sourcePage());
+            assertTrue(edited.lines().getFirst().box().isEmpty());
+            assertTrue(edited.evidence().isEmpty());
+            assertTrue(codes(edited).containsAll(Set.of("manual_lines","no_text")));
+            assertFalse(codes(edited).contains("missing_rows"));
+            var result=evaluate(200000,100000,List.of(new Source(1,"a",kind,"ready",null,null,false,edited)),List.of());
+            assertTrue(result.issues().stream().anyMatch(i->i.code().equals("unit_price_at_or_above_limit") && i.page()==null));
+            var cleared=apply(edited,List.of(new Field("deleteLine",0,null)));
+            assertTrue(cleared.facts().lines().isEmpty());
+            assertTrue(codes(cleared.facts()).contains("missing_rows"));
+            assertFalse(codes(cleared.facts()).contains("manual_lines"));
+            assertTrue(cleared.changes().contains(new Delta("deleteLine",0,"耗材",null)));
+            assertTrue(cleared.changes().contains(new Delta("amountCents",0,"200000",null)));
+        }
+    }
+    @Test void useBaseIndicesAndValidateEveryOperationBeforePersisting() {
+        var original=facts("receipt");
+        var two=apply(original,List.of(new Field("addLine",1,"笔"),new Field("quantity",1,"3"),
+            new Field("unitPrice",1,"2.55"))).facts();
+        var updated=apply(two,List.of(new Field("amountCents",2,"123"),new Field("addLine",2,"尺"),
+            new Field("quantity",1,"4"),new Field("deleteLine",0,null))).facts();
+        assertEquals(List.of("笔","尺"),updated.lines().stream().map(Line::name).toList());
+        assertEquals(List.of(1020L,123L),updated.lines().stream().map(Line::amountCents).toList());
+        assertTrue(codes(updated).contains("missing_quantity"));
+        assertTrue(updated.issues().stream().allMatch(n->n.page()==null || n.page()>0));
+        assertEquals(2,two.lines().size());
+        var add=new Field("addLine",1,"标签");
+        var remove=new Field("deleteLine",0,null);
+        var amount=new Field("amountCents",1,"20");
+        for(var invalid:List.of(List.of(add),List.of(remove,new Field("quantity",0,"1")),
+            List.of(new Field("deleteLine",0,"1")),List.of(new Field("deleteLine",1,null)),
+            List.of(new Field("addLine",0,"冲突")),List.of(new Field("addLine",1,null),amount),
+            List.of(new Field("addLine",2,"间隔"),new Field("amountCents",2,"10")),
+            List.of(add,amount,new Field("name",1,"冲突")),List.of(add,amount,new Field("taxRate",1,"3")),
+            List.of(new Field("quantity",0,"9999999999999999"),new Field("unitPrice",0,"9999999999.99"))))
+            assertThrows(OfficeError.class,()->apply(original,invalid));
     }
     @Test void roundingAndEmptyAmountAreNotZero() {
         var value=apply(facts("receipt"),List.of(new Field("unitPrice",0,"0.005"),new Field("amountCents",0,"1"),

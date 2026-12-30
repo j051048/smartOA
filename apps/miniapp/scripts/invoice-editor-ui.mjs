@@ -31,6 +31,10 @@ function api(path, req) {
   if (path === 'budgets/options') return { required: false, projects: [], version: 0, year: 2026,
     unitId: user.unitId, unitName: user.unitName, warningPercent: 80 }
   if (path === 'claims/42') return claim
+  if (path === 'claims/42/brief') return { id: 42, revision: 1, waiting: false, late: false, formal: true,
+    pendingChecks: 1, materialGaps: 0, discrepancies: 0, needsVerification: false, contracts: 0, high: 0, medium: 0,
+    manual: 0, contractsPending: 0, receipts: 1, pendingReceipts: 1, incompleteReceipts: 1, overLimit: 0,
+    thresholdCents: 100000, thresholdBasis: 'unit_price', receiptPages: [] }
   if (path === 'claims/42/resubmissions') return { items: [] }
   assert.equal(req.method(), 'POST', path)
   if (path === 'attachments') return files[uploaded++]
@@ -115,6 +119,17 @@ try {
   await p.tap('#preview-edit-1')
   assert.equal(await p.inputValue('#preview-number input'), number)
   assert.equal(await p.locator('#preview-invoiceCode').count(), 0)
+  await p.tap('#preview-add-line')
+  await p.fill('#preview-name-0 input', '设备安装')
+  await p.fill('#preview-quantity-0 input', '3')
+  await p.fill('#preview-unitPrice-0 input', '825.0825')
+  await p.fill('#preview-taxRate-0 input', '1')
+  await p.waitForFunction(() => document.querySelector('#preview-taxCents-0 input')?.value === '24.75')
+  assert.equal(await p.inputValue('#preview-amountCents-0 input'), '2475.25')
+  assert.equal(await p.inputValue('#preview-taxCents-0 input'), '24.75')
+  assert.equal(await p.inputValue('#preview-totalCents input'), '2500.00')
+  await noOverflow()
+  await p.tap('#preview-delete-line-0')
   await p.tap('#preview-save')
   await p.waitForSelector('#preview-editor', { state: 'hidden' })
   assert.ok(corrected)
@@ -136,7 +151,27 @@ try {
   await p.getByText('提交', { exact: true }).last().tap()
   await p.waitForURL(/pages\/detail\/index\?id=42/)
   assert.equal(submitted, 1)
+  await p.waitForSelector('#processing-result')
+  assert.match(await p.innerText('#result-handler'), /部门负责人/)
+  await p.goBack()
+  await p.waitForSelector('#desk-submit')
+  draft = undefined
+  await p.setViewportSize({ width: 320, height: 640 })
+  await noOverflow()
+  await p.tap('#desk-submit')
+  await p.tap('#claim-next')
+  await p.waitForSelector('#claim-step-2.active')
+  await p.fill('#claim-description textarea', '期末教研活动耗材。用于实验演示')
+  await p.locator('#claim-description textarea').blur()
+  await p.waitForFunction(() => document.querySelector('#claim-title input')?.value === '期末教研活动耗材')
+  await p.fill('#claim-title input', '教师自定标题')
+  await p.fill('#claim-description textarea', '补充了教研用途')
+  await p.locator('#claim-description textarea').blur()
+  assert.equal(await p.inputValue('#claim-title input'), '教师自定标题')
+  await noOverflow()
+  assert.equal(submitted, 1)
   assert.deepEqual(errors, [])
+  console.log('PASS result role fallback, 320px home, suggested title and manual edit retained')
   console.log('PASS H5 invoice auto-fill, digital invoice check, no-edit confirmation, policy reminder, missing receipt and submission (mock API)')
 } catch (error) {
   if (errors.length) console.error(errors)

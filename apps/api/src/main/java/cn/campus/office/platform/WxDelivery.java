@@ -43,7 +43,7 @@ class WxDelivery {
 
     private String target(Task task) {
         // Credentials may have been withdrawn during access token refresh.
-        if(("repair".equals(task.module) || "food".equals(task.module) || "meal".equals(task.module) || "purchase".equals(task.module))
+        if(("repair".equals(task.module) || "food".equals(task.module) || "meal".equals(task.module) || "purchase".equals(task.module) || "travel".equals(task.module) || "followup".equals(task.module))
             && !events.visible(store.user(task.user),task.module,task.objectId,task.eventKey,task.kind)) return null;
         return store.db.query("""
             SELECT b.open_id FROM campus_wx_binding b JOIN campus_wx_message m ON m.binding_id=b.id

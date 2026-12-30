@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { computed, ref, watch, type Component } from 'vue'
 import { ArrowLeft, ArrowRight, CalendarCheck, CalendarClock, CalendarDays, CheckCheck, ChevronRight, ClipboardCheck, FilePenLine, Inbox, Landmark, Megaphone, RefreshCw, ScanLine, Search, Undo2, Wrench } from '@lucide/vue'
-import { findRows, ongoing, preview, queues, type DeskRow, type Workbench } from './desk'
+import { findRows, ongoing, preview, priorityQueues, type DeskRow, type Workbench } from './desk'
 import DeskCalendar from './DeskCalendar.vue'
 import { permissions, roles, type User } from './office'
-import { ShoppingBasket, Soup, Utensils } from '@lucide/vue'
+import { Luggage, ShoppingBasket, Soup, Utensils } from '@lucide/vue'
 import { foodAccess } from './food'
 import partners from '../../miniapp/src/static/desk-partners.png'
 
@@ -33,24 +33,26 @@ const kinds = progress.value ? [
   { key: '', name: '全部' },
   ...(teacher ? [{ key: 'application', name: '报账' }, { key: 'leave', name: '请假' }, { key: 'repair', name: '报修' }] : []),
   ...(business ? [{ key: 'booking', name: '场馆预约' }] : []),
-  ...(teacher ? [{ key: 'purchase', name: '采购' }] : []),
+  ...(teacher ? [{ key: 'purchase', name: '采购' }, { key:'travel', name:'差旅' }] : []),
   ...foodFilter,
 ] : [
   { key: '', name: '全部' },
   ...(business ? [{ key: 'meeting', name: '会议签到' }] : []),
+  ...(admin || business ? [{ key:'followup', name:admin ? '会议督办' : '会议待办' }] : []),
   ...(business ? [{ key: 'announcement', name: '通知回执' }] : []),
   ...(admin || business ? [{ key: 'booking', name: '场馆预约' }] : []),
   ...(leaves ? [{ key: 'leave', name: '请假与销假' }] : []),
   ...(repairs ? [{ key: 'repair', name: '报修工单' }] : []),
   ...(hasFood ? [{ key: 'meal', name: '陪餐记录' }] : []),
+  ...(hasFood ? [{ key:'travel', name:'差旅与借款' }] : []),
   ...(hasFood ? [{ key: 'purchase', name: '采购与对账' }] : []),
   ...foodFilter,
   ...(reviewer ? [{ key: 'approval', name: '待我审批' }] : []),
   ...(teacher ? [{ key: 'return', name: '退回补件' }] : []),
   { key: 'task', name: '个人日程' },
 ]
-const icon = { task: CalendarCheck, return: Undo2, approval: ClipboardCheck, application: FilePenLine, repair: Wrench, leave: CalendarClock, announcement: Megaphone, meeting: ScanLine, booking: Landmark, food: Soup, meal: Utensils, purchase: ShoppingBasket }
-const lists = computed(() => queues(props.data))
+const icon = { task: CalendarCheck, return: Undo2, approval: ClipboardCheck, application: FilePenLine, repair: Wrench, leave: CalendarClock, announcement: Megaphone, meeting: ScanLine, followup: CheckCheck, booking: Landmark, food: Soup, meal: Utensils, travel: Luggage, purchase: ShoppingBasket }
+const lists = computed(() => priorityQueues(props.data))
 const todo = computed(() => lists.value.todo.length)
 const active = computed(() => ongoing(lists.value.mine))
 const source = computed(() => progress.value ? active.value : lists.value[view.value])
@@ -108,6 +110,9 @@ defineExpose({ canLeave: () => calendar.value?.canLeave() ?? true, refreshCalend
       <section class="panel shortcuts" aria-label="常用服务">
         <div class="bar">
           <h2>常用服务</h2>
+          <button id="desk-search-records" @click="emit('service','search')">
+            <Search :size="15" />跨业务搜索
+          </button>
           <button id="desk-refresh" :disabled="loading" @click="refresh">
             <RefreshCw :size="14" :class="{spin: loading}" />刷新
           </button>
@@ -156,12 +161,14 @@ defineExpose({ canLeave: () => calendar.value?.canLeave() ?? true, refreshCalend
         </div>
         <button v-for="row in rows" v-else :key="row.key" class="desk-row" :data-row="row.key" @click="emit('open', row)">
           <span class="tile" :class="row.kind"><component :is="icon[row.kind]" :size="19" /></span>
-          <span class="row-info"><strong>{{ row.title }}</strong><small>{{ row.subtitle }}</small></span>
+          <span class="row-info"><strong>{{ row.title }}</strong><small><b v-if="row.priority && row.priority !== row.label" class="urgency">{{ row.priority }} · </b>{{ row.subtitle }}</small></span>
           <span class="desk-tag" :class="row.kind === 'repair' ? row.item.overdue ? 'return' : 'repair'
             : row.kind === 'food' || row.kind === 'meal' ? row.item.overdue ? 'return' : 'food'
+            : row.kind === 'travel' ? ['returned','rejected'].includes(row.item.state) ? 'return' : 'purchase'
             : row.kind === 'purchase' ? row.item.state === 'rejected' ? 'return' : 'purchase'
             : row.kind === 'announcement' ? row.item.overdue ? 'return' : 'announcement'
             : row.kind === 'meeting' ? 'meeting'
+            : row.kind === 'followup' ? row.item.overdue || row.item.state==='returned' ? 'return' : 'meeting'
             : row.kind === 'booking' ? row.item.state === 'returned' ? 'return' : 'booking'
             : row.kind === 'leave' ? row.item.state === 'returned' ? 'return' : 'leave'
             : row.kind === 'task' ? row.label === '已过期' ? 'return' : 'task'
@@ -214,6 +221,8 @@ defineExpose({ canLeave: () => calendar.value?.canLeave() ?? true, refreshCalend
 .stats button#home-scan svg { display:block;color:inherit;margin:0;flex-shrink:0 }
 .shortcuts { padding:16px 23px 12px; }
 .shortcuts h2 { margin-right:auto; }
+#desk-search-records { color:var(--teal); font-weight:600; }
+.urgency { color:#b1541d; font-weight:600; }
 #desk-apps { color:var(--teal); font-weight:600; padding-left:12px; }
 #desk-apps:hover { text-decoration:underline; text-underline-offset:4px; }
 .bar { justify-content:space-between; gap:12px; }
@@ -224,7 +233,7 @@ defineExpose({ canLeave: () => calendar.value?.canLeave() ?? true, refreshCalend
 .services button:hover { background:#f5faf8; color:var(--teal); }
 .tile,.empty-icon { width:48px; height:48px; display:grid; place-items:center; border-radius:15px; background:#e1f5e9; color:#087963; flex:none; }
 .approval,.leave { color:#386fd7; background:#e9f0ff; }
-.repair,.purchase { color:#b55a17; background:#fff0de; }
+.repair,.purchase,.travel { color:#b55a17; background:#fff0de; }
 .announcement { color:#6c51ac; background:#f1eaff; }
 .return { color:#d85143; background:#ffede8; }
 .task,.meeting { color:#7359cc; background:#f0ecff; }
@@ -293,6 +302,10 @@ defineExpose({ canLeave: () => calendar.value?.canLeave() ?? true, refreshCalend
   .stats:has(#desk-count-agents,#home-scan) button, .stats:has(#desk-count-agents,#home-scan) button + button { padding:1px; font-size:12px; }
 }
 @media(max-width:600px) {
+  .shortcuts .bar { gap:8px; flex-wrap:wrap; }
+  .shortcuts .bar h2 { font-size:15px; }
+  .shortcuts .bar button { font-size:12px; gap:3px; }
+  #desk-apps { padding-left:0; }
   .shortcuts { padding:14px 8px 9px; }
   .shortcuts .bar { padding-inline:8px; }
   .services { margin-top:3px; }

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { ElButton } from 'element-plus'
-import { ArrowLeft, ArrowRight, ChevronRight, ClipboardCheck, Plus, RefreshCw, Search, ShoppingBasket, Soup } from '@lucide/vue'
+import { ArrowLeft, ArrowRight, ChevronRight, ClipboardCheck, Plus, RefreshCw, Search, ShoppingBasket, Soup, Boxes } from '@lucide/vue'
 import type { PurchaseBoard } from '../../shared/purchases'
 import { errorText, request } from './api'
 import { createReadGuard } from './scoped-read'
@@ -9,16 +9,18 @@ import { localTime, type User } from './office'
 import { formatAmount } from './reimbursement'
 import { matches, purchaseStates } from './purchases'
 import PurchaseDrawer from './PurchaseDrawer.vue'
+import InventoryLedger from './InventoryLedger.vue'
 import he from '../../miniapp/src/static/desk-he.png'
 
 const props=defineProps<{user:User;mine:boolean;focusId?:number}>()
 const emit=defineEmits<{opened:[];changed:[];claim:[id:number]}>()
 const drawer=ref<InstanceType<typeof PurchaseDrawer>>()
+const ledger=ref<InstanceType<typeof InventoryLedger>>()
 const board=shallowRef<PurchaseBoard>()
 const guard=createReadGuard()
 const busy=ref(false),failure=ref('')
 const query=ref(''),state=ref(''),page=ref(1)
-const scope=ref<'all'|'todo'|'food'>('all')
+const scope=ref<'all'|'todo'|'food'|'stock'>('all')
 const hall=ref(0)
 const all=computed(()=>(board.value?.rows ?? []).filter(r=>!props.mine||r.mine))
 const tabs=computed(()=>[
@@ -43,11 +45,11 @@ async function read(silent=false) {
     if (guard.accepts(ticket)) { board.value=undefined; failure.value=errorText(e) }
   } finally { if (guard.accepts(ticket)) busy.value=false }
 }
-function changed() { emit('changed'); void read(true) }
+function changed() { emit('changed'); void read(true); ledger.value?.refresh() }
 function focus(id?:number) {
   if(id && drawer.value){ void drawer.value.show(id); emit('opened') }
 }
-function sync(){ if(!drawer.value?.open) void read(true) }
+function sync(){ if(!drawer.value?.open) { void read(true); ledger.value?.refresh(true) } }
 watch(()=>props.focusId,focus)
 onMounted(()=>{ void read(); focus(props.focusId) })
 onScopeDispose(guard.cancel)
@@ -57,10 +59,14 @@ defineExpose({sync,canLeave:()=>drawer.value?.canLeave()??true})
 <template>
   <header v-if="!mine" class="purchase-intro">
     <img v-if="scope==='food'" :src="he" alt="众小合" width="68" height="68" />
-    <span v-else class="intro-icon"><ShoppingBasket :size="27"/></span>
-    <div>
+    <span v-else class="intro-icon"><component :is="scope==='stock'?Boxes:ShoppingBasket" :size="27"/></span>
+    <div v-if="scope==='stock'">
+      <h1>物资库存台账</h1>
+      <p>按采购批次追踪物资。新批次从采购详情登记入库，已入库物资可直接办理领用和盘点。</p>
+    </div>
+    <div v-else>
       <h1>{{ scope==='food'?'食堂批次对账':'采购与对账' }}</h1>
-      <p>{{ scope==='food'?'按食堂登记到货、核对签收批次与发票。报账归档后查看核销结果。':'申请时预占项目额度，合同审核后按批验收。对账通过可转报账，归档后扣减。' }}</p>
+      <p>{{ scope==='food'?'按食堂登记到货、核对签收批次与发票。报账归档后查看核销结果。':'按批验收入库，支持合票、分次开票和红字冲销。核对通过后可转报账。' }}</p>
     </div>
   </header>
   <section class="panel data-panel">
@@ -70,11 +76,16 @@ defineExpose({sync,canLeave:()=>drawer.value?.canLeave()??true})
           @click="scope=tab.key; state=''; hall=0">
           <component :is="tab.icon" :size="16"/>{{tab.label}}<span>{{tab.count}}</span>
         </button>
+        <button v-if="!mine" id="purchase-tab-stock" :aria-pressed="scope==='stock'" @click="scope='stock'">
+          <Boxes :size="16"/>库存台账
+        </button>
       </div>
       <ElButton v-if="board?.canApply" id="purchase-create" type="primary" @click="drawer?.show(undefined,hall)">
         <Plus :size="17"/>新建采购申请
       </ElButton>
     </div>
+    <InventoryLedger v-if="scope==='stock'" ref="ledger" @open="(id,row,action)=>drawer?.showStock(id,row,action)"/>
+    <template v-else>
     <div class="filters">
       <label class="search-box"><Search :size="16"/><input id="purchase-search" v-model="query" type="search"
         maxlength="100" aria-label="搜索采购" placeholder="单号、供应商、部门或经费项目" /></label>
@@ -122,6 +133,7 @@ defineExpose({sync,canLeave:()=>drawer.value?.canLeave()??true})
         </div>
       </div>
     </div>
+    </template>
   </section>
   <PurchaseDrawer :board="board" ref="drawer" :user="user" @claim="emit('claim',$event)" @changed="changed"/>
 </template>

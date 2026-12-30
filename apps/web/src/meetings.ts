@@ -1,4 +1,5 @@
 import type { Audience } from './announcements'
+import type { MeetingExtra } from '../../shared/meeting-tasks'
 import { validMoment } from './leaves.ts'
 
 export type MeetingAudience = Audience & { now: string }
@@ -17,7 +18,7 @@ type RecordTime = { status: Status; signedAt: string | null }
 export type MeetingRow = Base & RecordTime
 export type HostedRow = Base & Record<Status | 'total', number>
 export type Attendee = RecordTime & { id: number; name: string; unitName: string }
-export type Detail = { note: string } & (MeetingRow | (HostedRow & { attendees: Attendee[]; bookingId:number|null }))
+export type Detail = MeetingExtra & { note: string } & (MeetingRow | (HostedRow & { attendees: Attendee[]; bookingId:number|null }))
 export type MeetingCode = { code: string; now: string; expiresAt: string }
 
 export function validate(draft: Draft, now: string, count: number) {

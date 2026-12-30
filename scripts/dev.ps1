@@ -1,6 +1,6 @@
 #requires -Version 7.2
 [CmdletBinding()]
-param([ValidateSet('start','stop','status')][string]$Action='start')
+param([ValidateSet('start','stop','status')][string]$Action='start',[switch]$KeepDatabase)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $stateDir = Join-Path $root '.local/run'
@@ -38,7 +38,7 @@ function Stop-CampusProcess($spec) {
 if ($Action -eq 'stop') {
     [array]::Reverse($plans)
     foreach ($spec in $plans) { Stop-CampusProcess $spec }
-    & $databaseScript stop
+    if (!$KeepDatabase) { & $databaseScript stop }
     return
 }
 & $databaseScript $Action

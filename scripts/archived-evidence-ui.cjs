@@ -4,7 +4,7 @@ const runtime=path.join(process.env.USERPROFILE,'.cache/codex-runtimes/codex-pri
 const {chromium}=require(fs.existsSync(runtime)?runtime:'playwright')
 let browser,phase='setup',error=''
 async function run() {
-  const {port,id,token,archiveNo,claimNo}=JSON.parse(fs.readFileSync(0,'utf8'))
+  const {port,id,token,archiveNo,claimNo,sha256}=JSON.parse(fs.readFileSync(0,'utf8'))
   assert.ok(Number.isInteger(port) && port>1024 && port<=65535 && ![8080,5173,5174].includes(port))
   assert.ok(Number.isSafeInteger(id) && id>0 && /^DA-[A-Z0-9-]+$/.test(archiveNo))
   const home='http://127.0.0.1:'+port,dist=path.resolve('apps/web/dist'),out='.local/verification/previews/'
@@ -53,6 +53,46 @@ async function run() {
   assert.ok(pdf.startsWith('%PDF-1.4'))
   const pages=(pdf.match(/\/Type \/Page\b/g)||[]).length
   assert.ok(pages>=3)
+  phase='frozen evidence and ZIP'
+  await p.click('#archive-verify')
+  await p.waitForSelector('#archive-integrity[data-state="sealed"]')
+  assert.equal(await p.innerText('#archive-fingerprint'),sha256)
+  await p.locator('#archive-originals summary').click()
+  await p.getByText('查看标注',{exact:true}).first().click()
+  await p.locator('#archive-page img').first().evaluate(img=>img.decode())
+  await p.locator('#archive-page').scrollIntoViewIfNeeded()
+  await p.screenshot({path:out+'archive-highlight.png'})
+  await p.locator('#archive-originals summary').click()
+  await p.locator('#archive-reviews summary').first().click()
+  await p.locator('#archive-payments').waitFor()
+  await p.locator('#archive-integrity').evaluate(e=>e.scrollIntoView({block:'start'}))
+  await p.screenshot({path:out+'archive-snapshot.png'})
+  const [bundle]=await Promise.all([p.waitForEvent('download'),p.click('#archive-package')])
+  await bundle.saveAs(out+'archive.zip')
+  const {execFileSync}=require('node:child_process')
+  execFileSync('python',['-B','scripts/verify-archive.py',out+'archive.zip','--sha256',sha256],
+    {windowsHide:true,stdio:'inherit'})
+  phase='offline portable index'
+  // Serve only the in-memory, already verified synthetic HTML and JPEGs. No API, cookies or session.
+  const entries=JSON.parse(execFileSync('python',['-B','-c',
+    'import base64,json,sys,zipfile;z=zipfile.ZipFile(sys.argv[1]);print(json.dumps({k:base64.b64encode(z.read(k)).decode() for k in z.namelist() if k=="index.html" or k.startswith("pages/")}))',
+    out+'archive.zip'],{windowsHide:true,maxBuffer:16*1024*1024}))
+  const viewer=await browser.newPage({viewport:{width:1140,height:960},serviceWorkers:'block'})
+  await viewer.route('**/*',route=>{
+    const u=new URL(route.request().url()),name=u.pathname.slice(1)
+    if(u.origin!==home || !Object.hasOwn(entries,name))return route.abort()
+    return route.fulfill({contentType:name.endsWith('.jpg')?'image/jpeg':'text/html;charset=utf-8',body:Buffer.from(entries[name],'base64')})
+  })
+  await viewer.goto(home+'/index.html')
+  assert.ok((await viewer.innerText('body')).includes(archiveNo))
+  assert.ok((await viewer.innerText('body')).includes('合同复核'))
+  assert.ok((await viewer.innerText('body')).includes('票据修正'))
+  assert.equal(await viewer.locator('figure img').count(),pages)
+  assert.ok(await viewer.locator('figure i').count()>0)
+  await viewer.locator('figure img').evaluateAll(images=>Promise.all(images.map(img=>img.decode())))
+  await viewer.screenshot({path:out+'archive-offline.png'})
+  await viewer.close()
+  console.log('PASS sealed OCR, annotations, finance review panel, download and independent ZIP verification')
   phase='authenticated link'
   await p.goto(home+'/?verify=1#archive/'+id+'/'+archiveNo)
   await p.waitForSelector('#archive-print')

@@ -108,7 +108,7 @@ class WxEventsTest {
     private static LeaveService.Request leave(String state,int version,boolean returned) {
         var start=LocalDateTime.of(2030,1,1,8,0);
         var flow=new LeaveFlow(state,new LeaveFlow.Interval(start,start.plusHours(8)),null,returned);
-        return new LeaveService.Request(10,"QJ",version,1,1,10,2,"申请人","部门","审批人","事假",flow,"","",0);
+        return new LeaveService.Request(10,"QJ",version,1,1,10,2,"申请人","部门","审批人","事假",flow,"","",0,1,null,0);
     }
 
     @Test void leaveAndReturnReportsDoNotReactivateOlderPrompts() {

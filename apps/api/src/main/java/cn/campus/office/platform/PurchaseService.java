@@ -21,8 +21,11 @@ class PurchaseService {
     private final ApprovalRouting routing;
     private final ObjectMapper mapper;
     private final PurchaseFiles files;
-    PurchaseService(PurchaseBook book,PurchaseFiles files,BudgetService budgets,ApprovalRouting routing,
+    private final PurchaseStock stock;
+    private final PurchaseMatching matching;
+    PurchaseService(PurchaseStock stock,PurchaseMatching matching,PurchaseBook book,PurchaseFiles files,BudgetService budgets,ApprovalRouting routing,
                     ObjectMapper mapper,PurchaseSettlement settlement) {
+        this.stock=stock; this.matching=matching;
         this.book=book; db=book.db; store=book.store; this.files=files; this.budgets=budgets;
         this.routing=routing; this.mapper=mapper; this.settlement=settlement;
     }
@@ -75,7 +78,7 @@ class PurchaseService {
         var f=new Fields(body);
         String action=f.text("action",16),note=f.text("note",500);
         if(row.version()!=f.id("version")) throw conflict("采购已更新，请刷新后再操作");
-        if(!order.actions(actor).contains(action)) throw forbidden();
+        if(!book.actions(order,actor).contains(action)) throw forbidden();
         Long upload=null;
         String label;
         switch(action) {
@@ -140,36 +143,15 @@ class PurchaseService {
                 label=(accepted?"验收通过 ":"验收退回 ")+db.queryForObject(
                     "SELECT batch_no FROM campus_purchase_batch WHERE school_id=1 AND id=?",String.class,batch);
             }
-            case "invoice" -> {
-                f.only("version","action","note","invoiceNo","amountCents","uploadId","batchIds");
+            case "stockIn","issue","count" -> label=stock.act(actor,order,f,action,note);
+            case "red" -> {
                 upload=f.id("uploadId");
-                String number=f.text("invoiceNo",20);
-                if(!number.matches("[0-9]{8}|[0-9]{20}")) throw invalid("请填写 8 位或 20 位发票号码");
-                var ids=f.list("batchIds",6).stream().map(Fields::positive).toList();
-                long amount=Budgets.number(f,"amountCents",1,MAX_CENTS);
-                if(new HashSet<>(ids).size()!=ids.size()) throw invalid("请勿重复选择批次");
-                long total=0;
-                for(long batch:ids) total+=store.count("""
-                    SELECT COALESCE(SUM(amount_cents),0) FROM campus_purchase_batch
-                    WHERE school_id=1 AND id=? AND purchase_id=? AND status='accepted' AND invoice_id IS NULL
-                    """,batch,id);
-                if(total!=amount || amount>row.heldCents()) throw conflict("所选可用验收批次金额之和必须等于发票金额");
-                settlement.check(amount,ids.size());
-                var source=files.bind(actor,upload,"invoice");
-                files.noPriorClaim(source.hash(),number);
-                if(store.count("""
-                    SELECT COUNT(*) FROM campus_purchase_invoice WHERE school_id=1 AND (active_no=? OR active_hash=?)
-                    """,number,source.hash())>0) throw conflict("发票号码或原件已登记，请核对原单");
-                db.update("""
-                    INSERT INTO campus_purchase_invoice(school_id,purchase_id,invoice_no,amount_cents,upload_id,file_hash,preview_id)
-                    VALUES(1,?,?,?,?,?,?)
-                    """,id,number,amount,upload,source.hash(),source.task());
-                long invoice=store.insertedId();
-                for(long batch:ids) if(db.update("""
-                    UPDATE campus_purchase_batch SET invoice_id=? WHERE school_id=1 AND id=?
-                      AND purchase_id=? AND status='accepted' AND invoice_id IS NULL
-                    """,invoice,batch,id)!=1) throw conflict("批次已对账或尚未验收");
-                label="发票登记 "+number;
+                label=matching.request(actor,order,f,note);
+            }
+            case "redApprove","redDeny" -> label=matching.review(actor,order,f,action.equals("redApprove"),note);
+            case "invoice" -> {
+                upload=f.id("uploadId");
+                label=matching.invoice(actor,order,f);
             }
             case "verify","deny" -> {
                 f.only("version","action","note","invoiceId");
@@ -186,7 +168,10 @@ class PurchaseService {
                         return r.getString(1);
                     },id,bill).stream().findFirst().orElseThrow(()->conflict("发票已处理或不属于该采购"));
                 db.update("UPDATE campus_purchase_invoice SET state=? WHERE school_id=1 AND id=?",verify?"verified":"returned",bill);
-                if(!verify) db.update("UPDATE campus_purchase_batch SET invoice_id=NULL WHERE school_id=1 AND purchase_id=? AND invoice_id=?",id,bill);
+                if(!verify) {
+                    db.update("UPDATE campus_purchase_paper SET active=0 WHERE school_id=1 AND invoice_id=? AND kind='blue'",bill);
+                    db.update("UPDATE campus_purchase_batch SET invoice_id=NULL WHERE school_id=1 AND purchase_id=? AND invoice_id=?",id,bill);
+                }
                 label=(verify?"对账通过 ":"对账退回 ")+number;
             }
             case "claim" -> label=settlement.post(actor,order,f,note);

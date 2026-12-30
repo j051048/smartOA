@@ -52,11 +52,12 @@ def analyse(document: dict, declared: str) -> dict:
     texts = ["\n".join(line["text"] for line in page["lines"]) for page in pages]
     if any(len(text) > 40000 for text in texts):
         return {"error": "document_too_large"}
-    if not any(text.strip() for text in texts):
+    blank = not any(text.strip() for text in texts)
+    if blank and declared not in ("invoice", "receipt"):
         return {"error": "no_text"}
     result = extract(pages, declared)
     for page, text in zip(pages, texts):
-        if not text.strip():
+        if not blank and not text.strip():
             result["issues"].append({"code": "empty_page", "page": page["page"],
                                      "message": "此页未识别到文字，请对照原件核实。"})
     content = _normalize("\n".join(texts))

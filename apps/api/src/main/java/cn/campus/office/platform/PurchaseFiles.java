@@ -39,6 +39,7 @@ class PurchaseFiles {
         var hash=store.db.queryForList("""
             SELECT content_sha256 FROM campus_upload WHERE school_id=1 AND owner_id=? AND id=? FOR UPDATE
             """,byte[].class,actor.id(),id).stream().findFirst().orElseThrow(OfficeError::forbidden);
+        SitePhotos.ensureNotFood(store,id);
         if(store.count("SELECT COUNT(*) FROM campus_purchase_event WHERE school_id=1 AND upload_id=?",id)>0 ||
             store.count("SELECT COUNT(*) FROM campus_claim_draft_file WHERE upload_id=?",id)>0 ||
             store.count("""
@@ -49,7 +50,7 @@ class PurchaseFiles {
             SELECT COUNT(*) FROM campus_purchase p JOIN campus_upload u ON u.school_id=p.school_id AND u.id=p.contract_id
             WHERE p.school_id=1 AND p.state IN ('review','active','closed') AND u.content_sha256=?
             """,hash)>0 || store.count("SELECT COUNT(*) FROM campus_purchase_batch WHERE school_id=1 AND active_receipt=?",hash)>0
-            || store.count("SELECT COUNT(*) FROM campus_purchase_invoice WHERE school_id=1 AND active_hash=?",hash)>0)
+            || store.count("SELECT COUNT(*) FROM campus_purchase_paper WHERE school_id=1 AND active_hash=?",hash)>0)
             throw conflict("这份原件已用于采购合同、签收或发票登记");
         var task=previews.start(actor,id,code,previews.current(),null);
         return new Source(task.id(),hash);
@@ -66,7 +67,29 @@ class PurchaseFiles {
     Inspection receipt(long task,String supplier,long cents) {
         return inspect(task,supplier,cents,null,true,"receipt");
     }
+    Inspection bill(long task,String supplier,long cents,String number,boolean red,boolean visible) {
+        return inspect(task,supplier,cents,number,visible,"invoice",red);
+    }
     private Inspection inspect(long task,String supplier,long cents,String number,boolean visible,String code) {
+        return inspect(task,supplier,cents,number,visible,code,false);
+    }
+    static void checkDirection(FinanceReview.Facts v,long cents,boolean red,List<String> notes) {
+        boolean marked=v.issues().stream().anyMatch(i->"credit_invoice".equals(i.code()));
+        boolean abnormal=v.issues().stream().anyMatch(i->"abnormal_invoice".equals(i.code()));
+        if(v.issues().stream().anyMatch(i->"void_invoice".equals(i.code()))) notes.add("票面含作废标记，请退回。");
+        for(var e:v.evidence()) if("红字金额".equals(e.field())) {
+            marked=true;
+            try {
+                var value=Normalizer.normalize(e.value(),Normalizer.Form.NFKC).replace(",","").strip();
+                if(new java.math.BigDecimal(value).movePointRight(2).longValueExact()!=cents)
+                    notes.add("红票价税合计与本次冲销金额不符。");
+            } catch(ArithmeticException | NumberFormatException bad) { notes.add("红字金额格式异常，请核实原票。"); }
+        }
+        if(!red && (abnormal || marked)) notes.add("原件含红字或作废标记，不能作为蓝票登记。");
+        if(red && !marked && (abnormal || v.totalCents()!=null))
+            notes.add("未核实红字标记或负数合计，请勿用正数蓝票冲销。");
+    }
+    private Inspection inspect(long task,String supplier,long cents,String number,boolean visible,String code,boolean red) {
         boolean contract=code.equals("contract");
         return store.db.queryForObject("""
             SELECT state,error_code,result_json,risk_version FROM campus_material_preview WHERE school_id=1 AND id=?
@@ -81,7 +104,7 @@ class PurchaseFiles {
                 return new Inspection(new Review(state,List.of(),notes),false);
             }
             var doc=mapper.readValue(r.getString(3),PreflightEngine.Extraction.class);
-            var result=AgentResult.document(code,doc,risks.version(r.getInt(4)));
+            var result=AgentResult.document(code,doc,risks.version(r.getInt(4)),red);
             boolean mismatch=false;
             if(contract) {
                 var c=doc.contract();
@@ -101,12 +124,14 @@ class PurchaseFiles {
             } else {
                 var v=doc.voucher();
                 if(v!=null) {
+                    checkDirection(v,cents,red,notes);
                     if(different(v.number(),number)) notes.add("发票号码与登记不一致。");
                     if(v.totalCents()!=null && v.totalCents()!=cents) notes.add("发票合计与所选批次总额不一致。");
                     if(different(v.seller(),supplier)) notes.add("销售方与采购供应商不一致。");
                     if("receipt".equals(v.kind())) notes.add("原件为签收单，请更换发票。");
                     mismatch=!notes.isEmpty();
-                    if(v.number()==null || v.totalCents()==null || v.seller()==null)
+                    boolean signed=red && v.evidence().stream().anyMatch(e->"红字金额".equals(e.field()));
+                    if(v.number()==null || (v.totalCents()==null && !signed) || v.seller()==null)
                         notes.add("部分字段未识别，请对照发票原件人工核实。");
                 }
             }

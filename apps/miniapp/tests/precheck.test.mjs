@@ -10,12 +10,13 @@ import * as budget from '../src/budget.ts'
 import * as repairs from '../src/repairs.ts'
 import * as scan from '../../shared/scan-fill.ts'
 import * as previews from '../src/material-previews.ts'
+import * as replies from '../src/correction-replies.ts'
 
 // 运行页面的实际表单逻辑，手动触发防抖定时器，控制响应返回顺序。
 function form(api, draft) {
   const script = readFileSync(new URL('../src/pages/precheck/index.vue', import.meta.url), 'utf8')
     .split('<script setup lang="ts">')[1].split('</script>')[0]
-  const { outputText } = ts.transpileModule(script + '\nexport { amount, category, result, checking, files, updateFiles, submit, error, chooseProject, estimate, budgetIssue, refreshBudget, project, storeDraft, repair, loadError, title, description, syncDraft, reload, conflict, cloud, rejection, resubmissionNote, applyScan, scanMessage, scanForm, fileRules, step, showFiles, continueForm, review, dirty, autoBusy, saveError, recognize, previewEpoch, autoFill, automatic, undoScan, advance, guide, attachments, primaryLabel }', {
+  const { outputText } = ts.transpileModule(script + '\nexport { amount, category, result, checking, files, updateFiles, submit, error, chooseProject, estimate, budgetIssue, refreshBudget, project, storeDraft, repair, loadError, title, description, syncDraft, reload, conflict, cloud, rejection, resubmissionNote, applyScan, scanMessage, scanForm, fileRules, step, showFiles, continueForm, review, dirty, autoBusy, saveError, recognize, previewEpoch, autoFill, automatic, undoScan, advance, guide, attachments, primaryLabel, previews, locateCorrection, replaceCorrection, fillTitle, applySentence, amountChanged }', {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
   })
   const page = { user: { id: 1, roles: ['teacher'] } }
@@ -27,10 +28,12 @@ function form(api, draft) {
     '@/budget': budget,
     '@/repairs': repairs,
     '@/material-previews': previews,
+    '@/correction-replies': replies,
     '../../../../shared/scan-fill': scan,
     '@/api': { listClaimDrafts: () => [], getBudgetOptions: () => ({ required: false }), ...api, errorText: err => err.message, requireUser: () => page.user, currentUser: () => page.user },
     '@/draft': { readDraft: () => draft, discardDraft() { page.discarded = true }, saveDraft(d) { page.saved = d } },
-    '@/routing': { confirmAction: (_, text) => { page.confirmation = text; return true }, openDetail(id) { page.opened = id } },
+    '@/routing': { confirmAction: (_, text) => { page.confirmation = text; return page.agree ?? true },
+      openDetail(id, replace, result) { page.opened = id; page.resultCard = [replace, result] } },
   }
   runInNewContext(outputText, {
     exports: page, require: name => modules[name], uni: { setNavigationBarTitle() {}, pageScrollTo({selector}){page.anchor=selector} },
@@ -138,6 +141,13 @@ test('未核定档无须先填标题事由，保存指定版本并提醒一次�
   assert.equal(page.step.value, 2)
   confirmed = true
   await page.advance()
+  assert.equal(page.primaryLabel.value, '填写报账事由')
+  await page.advance()
+  assert.equal(page.anchor, '#claim-description')
+  page.description.value = '核对后补充用途'
+  page.fillTitle()
+  assert.equal(page.title.value, page.description.value)
+  page.title.value = ''
   assert.equal(page.primaryLabel.value, '填写报账标题')
   await page.advance()
   assert.equal(page.anchor, '#claim-title')
@@ -302,6 +312,65 @@ const draft = {
   attachments: [{ id: 5, name: '凭证.pdf', size: 100, code: voucher.code, label: voucher.label }],
 }
 const selection = { budgetYear: 2026, budgetVersion: 1, projectCode: 'KY' }
+
+test('填事由可带出标题，已手填或主动清空不再回填', async () => {
+  const page = form({ precheck: () => policy })
+  await page.load({})
+  page.description.value = '教研活动耗材。用于公开课'
+  page.fillTitle()
+  assert.equal(page.title.value, '教研活动耗材')
+  page.description.value = '语文备课资料'
+  page.fillTitle()
+  assert.equal(page.title.value, '语文备课资料')
+  page.title.value = '我的标题'
+  page.fillTitle()
+  assert.equal(page.title.value, '我的标题')
+  page.title.value = ''
+  page.fillTitle()
+  assert.equal(page.title.value, '')
+})
+
+test('退回换件后只看上版原件，沿用原件才跳至预审页行，切换身份后失效', async () => {
+  const page = form({
+    getClaim: () => ({ ...draft, state: 'rejected', canResubmit: true, submitterId: 1, records: [], resubmissionNote: '【回复1】上轮说明' }),
+    precheck: () => policy,
+  })
+  await page.load({ previousId: 12 })
+  assert.equal(page.resubmissionNote.value, '')
+  const actions = []
+  page.attachments.value = { previewPrevious: id => actions.push(['previous', id]), replaceMaterial: id => actions.push(['replace', id]) }
+  page.previews.value = { locateCorrection: (...coords) => { actions.push(['preview', ...coords]); return true } }
+  const hint = { attachmentId: 5, page: 2, line: 22 }
+  page.locateCorrection(hint)
+  page.replaceCorrection(5)
+  page.updateFiles([{ ...draft.attachments[0], id: 9 }])
+  page.locateCorrection(hint)
+  page.locateCorrection({ attachmentId: 9 })
+  page.user = { id: 6, roles: ['teacher'] }
+  page.locateCorrection(hint)
+  assert.deepEqual(actions, [['preview',5,2,22], ['replace',5], ['previous',5]])
+})
+
+test('补正采纳新金额前确认，取消保留整单，接受后重算且提示金额变化', async () => {
+  const page = form({
+    getClaim: () => ({ ...draft, state: 'rejected', canResubmit: true, submitterId: 1, records: [] }),
+    precheck: () => policy,
+  })
+  await page.load({ previousId: 12 })
+  await page.timer()
+  page.agree = false
+  await page.applyScan({ amount: '7.00', title: '新标题' })
+  assert.match(page.confirmation, /5\.00.*7\.00/)
+  assert.equal(page.title.value, draft.title)
+  assert.equal(page.amountChanged.value, false)
+  await page.applySentence({ amount: '8.00', title: '第二标题' })
+  assert.match(page.confirmation, /5\.00.*8\.00/)
+  assert.equal(page.title.value, draft.title)
+  page.agree = true
+  await page.applyScan({ amount: '6.00' })
+  assert.equal(page.amount.value, '6.00')
+  assert.equal(page.amountChanged.value, true)
+})
 function options(version = 1, availableCents = 700) {
   const balance = { limitCents: 1000, heldCents: 100, spentCents: 900 - availableCents, availableCents }
   return { year: 2026, version, required: true, warningPercent: 80,
@@ -486,6 +555,7 @@ test('扫描金额不放宽正式制度与退回补正，预分类不适用时�
   assert.equal(submits[0].amountCents,203)
   assert.equal(submits[0].previousId,12)
   assert.equal(submits[0].resubmissionNote,'补充发票')
+  assert.deepEqual(page.resultCard, [true, 'submitted'])
 })
 
 test('未确认档可云存，正式补件必填说明，改说明后升版再提交', async () => {

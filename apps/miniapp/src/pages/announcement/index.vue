@@ -6,6 +6,7 @@ import { receiptStatus, type InboxDetail } from '@/announcements'
 import { refreshBadge } from '@/deskBadge'
 import { localTime } from '@/office'
 import { confirmAction } from '@/routing'
+import Attachments from '@/components/Attachments.vue'
 
 let id = 0
 const detail = ref<InboxDetail>()
@@ -74,6 +75,9 @@ onPullDownRefresh(async () => {
         <view class="address">{{ detail.unitName }} · {{ detail.publisher }}</view>
         <view class="address">{{ localTime(detail.createdAt) }} 发布</view>
         <view class="body"><text id="announcement-body" class="wrap" user-select>{{ detail.body }}</text></view>
+      </view>
+      <view v-if="detail.files?.length" class="card">
+        <Attachments :files="detail.files" heading="通知附件" />
       </view>
       <view class="card">
         <view class="between">

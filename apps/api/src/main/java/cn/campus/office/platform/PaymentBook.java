@@ -147,20 +147,24 @@ class PaymentBook {
         return groups(actor,id).stream().findFirst().orElseThrow(OfficeError::missing);
     }
 
+    List<Voucher> vouchers(Long revisionId) {
+        return store.db.query("""
+            SELECT v.*,u.display_name,o.voucher_no original_no FROM campus_pay_voucher v
+            JOIN campus_user u ON u.school_id=v.school_id AND u.id=v.actor_id
+            JOIN campus_pay_item i ON i.school_id=v.school_id AND i.id=v.item_id
+            LEFT JOIN campus_pay_voucher o ON o.school_id=v.school_id AND o.id=v.original_id AND o.item_id=i.id
+            WHERE v.school_id=1 AND (? IS NULL OR i.revision_id=?) ORDER BY v.id DESC
+            """,(r,n)->new Voucher(r.getLong("id"),r.getLong("item_id"),r.getString("voucher_no"),r.getString("entry_date"),
+                r.getInt("direction"),r.getLong("amount_cents"),r.getString("debit_code"),r.getString("credit_code"),
+                r.getString("summary"),r.getString("display_name"),text(r,"original_no")),revisionId,revisionId);
+    }
     Center center(Account actor) {
         boolean finance=actor.has("finance");
         var visible=new LinkedHashMap<Long,Batch>();
         for(var g:groups(actor,null)) if(g.visible(actor)) visible.put(g.batch.id,g.batch);
         var cashiers=finance?store.accounts(null).stream().filter(a->a.id()!=actor.id() && Routing.qualified(a,2,0))
             .map(a->new Cashier(a.id(),a.name())).toList():List.<Cashier>of();
-        List<Voucher> vouchers=finance?store.db.query("""
-            SELECT v.*,u.display_name,o.voucher_no original_no FROM campus_pay_voucher v
-            JOIN campus_user u ON u.school_id=v.school_id AND u.id=v.actor_id
-            LEFT JOIN campus_pay_voucher o ON o.school_id=v.school_id AND o.id=v.original_id
-            WHERE v.school_id=1 ORDER BY v.id DESC
-            """,(r,n)->new Voucher(r.getLong("id"),r.getLong("item_id"),r.getString("voucher_no"),r.getString("entry_date"),
-                r.getInt("direction"),r.getLong("amount_cents"),r.getString("debit_code"),r.getString("credit_code"),
-                r.getString("summary"),r.getString("display_name"),text(r,"original_no"))):List.of();
+        List<Voucher> vouchers=finance?vouchers(null):List.of();
         var events=store.db.query("""
             SELECT e.batch_id,e.item_id,u.display_name,e.action,e.note,e.created_at FROM campus_pay_event e
             JOIN campus_user u ON u.school_id=e.school_id AND u.id=e.actor_id

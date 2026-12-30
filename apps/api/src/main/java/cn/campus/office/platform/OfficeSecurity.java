@@ -47,7 +47,7 @@ class OfficeSecurity {
             .addFilterBefore(bearer,AnonymousAuthenticationFilter.class)
             .exceptionHandling(e->e
                 .authenticationEntryPoint((req,resp,ex)->{
-                    boolean business=req.getRequestURI().matches("/api/v1/(auth|admin|agents|ai|purchases|attachments|material-previews|claim-drafts|claims|notifications|messages|risk|payments|budgets|reimbursements|workbench|schedules|repairs|food|meals|leaves|announcements|meetings|venues|bookings)(/.*)?");
+                    boolean business=req.getRequestURI().matches("/api/v1/(auth|admin|agents|ai|travels|purchases|attachments|material-previews|claim-drafts|claims|notifications|messages|risk|payments|budgets|reimbursements|workbench|schedules|repairs|food|meals|leaves|announcements|meetings|venues|bookings)(/.*)?");
                     error(resp,business?401:403,business?"请登录或重新登录":"无权访问");
                 })
                 .accessDeniedHandler((req,resp,ex)->error(resp,403,"无权访问")))
@@ -56,7 +56,8 @@ class OfficeSecurity {
                     "/api/v1/auth/repair-official/callback").permitAll()
                 .requestMatchers(HttpMethod.POST,"/api/v1/auth/login","/api/v1/auth/wechat/login").permitAll()
                 .requestMatchers("/api/v1/messages","/api/v1/messages/**").authenticated()
-                .requestMatchers("/api/v1/admin/onboarding","/api/v1/admin/maintenance","/api/v1/admin/runtime-health",
+                .requestMatchers("/api/v1/admin/material-policies","/api/v1/admin/material-policies/**",
+                    "/api/v1/admin/onboarding","/api/v1/admin/maintenance","/api/v1/admin/runtime-health",
                     "/api/v1/admin/models","/api/v1/admin/models/**","/api/v1/admin/modules","/api/v1/admin/agents","/api/v1/admin/approval-center","/api/v1/admin/approval-center/**","/api/v1/admin/staff-import/**")
                     .access((identity,ctx)->new AuthorizationDecision(
                         identity.get().getPrincipal() instanceof Ticket ticket && ticket.user().has("super_admin")))
@@ -73,7 +74,7 @@ class OfficeSecurity {
                         && !ticket.user().has("administrator")))
                 .requestMatchers(HttpMethod.POST,"/api/v1/reimbursements/precheck","/api/v1/ai/advice","/api/v1/ai/advice/feedback")
                     .access((identity,ctx)->new AuthorizationDecision(officeUser(identity.get().getPrincipal())))
-                .requestMatchers("/api/v1/purchases","/api/v1/purchases/**","/api/v1/agents","/api/v1/agents/**","/api/v1/risk/current","/api/v1/risk/center","/api/v1/risk/records/**",
+                .requestMatchers("/api/v1/travels","/api/v1/travels/**","/api/v1/purchases","/api/v1/purchases/**","/api/v1/agents","/api/v1/agents/**","/api/v1/risk/current","/api/v1/risk/center","/api/v1/risk/records/**",
                     "/api/v1/admin/**","/api/v1/claims","/api/v1/claims/**","/api/v1/leaves","/api/v1/leaves/**",
                     "/api/v1/payments","/api/v1/payments/**",
                     "/api/v1/budgets","/api/v1/budgets/options","/api/v1/budgets/ledger",

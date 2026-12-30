@@ -5,6 +5,7 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.ObjectMapper;
 import cn.campus.office.platform.OfficeStore.Account;
+import cn.campus.office.reimbursement.ApprovalRound;
 import static cn.campus.office.reimbursement.MaterialPolicy.*;
 import static cn.campus.office.platform.OfficeError.*;
 
@@ -17,6 +18,66 @@ class FlowRules {
     FlowRules(OfficeStore store,ApprovalRouting routing,ObjectMapper mapper) {
         this.store=store; this.routing=routing; this.mapper=mapper;
     }
+    private static boolean validStages(List<Integer> stages) {
+        return stages.containsAll(List.of(1,2)) && stages.getFirst()==1 && stages.getLast()<=4
+            && stages.equals(stages.stream().distinct().sorted().toList());
+    }
+    static List<Integer> parseStages(Fields f) {
+        var stages=f.list("stages",4).stream().map(x->{
+            long stage=Fields.positive(x);
+            if(stage>4) throw invalid("审批岗位无效");
+            return (int)stage;
+        }).toList();
+        if(!validStages(stages)) throw invalid("部门与财务必须审批，请按岗位顺序选择，不能重复");
+        return stages;
+    }
+
+    /** Only primary stages count. Extra signatures and delegated roles cannot fill a missing stage. */
+    record Required(int version,List<Integer> stages) {
+        static final Required ORIGINAL=new Required(0,List.of(1,2));
+        static Required read(ObjectMapper mapper,int version,String json) {
+            if(version==0) return ORIGINAL;
+            if(json==null) throw conflict("找不到本单的必经岗位版本，请联系管理员");
+            var stages=List.of(mapper.readValue(json,Integer[].class));
+            if(!validStages(stages)) throw conflict("必经岗位配置异常，请联系管理员");
+            return new Required(version,stages);
+        }
+        String names() {
+            return String.join("、",stages.stream().map(i->ApprovalRound.steps().get(i-1)).toList());
+        }
+        void check(List<Integer> primary) {
+            if(!validStages(primary) || !primary.containsAll(stages))
+                throw conflict("审批路径不满足学校必经岗位（"+names()+"），请联系管理员调整规则");
+        }
+        void checkEnabled(List<Rule> rules) {
+            var invalid=rules.stream().filter(r->r.enabled && !r.stages.containsAll(stages)).toList();
+            if(invalid.isEmpty()) return;
+            String examples=String.join("、",invalid.stream().limit(8).map(r->"#"+r.id+"「"+r.name+"」").toList());
+            throw conflict("有 "+invalid.size()+" 条启用规则缺少必经岗位，请先调整或停用。"+examples+(invalid.size()>8?"等":""));
+        }
+    }
+    Required required() {
+        return store.db.query("""
+            SELECT version_no,stages_json FROM campus_flow_requirement WHERE school_id=1 ORDER BY version_no DESC LIMIT 1
+            """,(r,n)->Required.read(mapper,r.getInt(1),r.getString(2))).stream().findFirst().orElse(Required.ORIGINAL);
+    }
+    // The school's exclusive directory lock serializes this with rule saves and submissions.
+    void saveRequired(Account actor,Map<String,Object> body) {
+        var f=new Fields(body).only("version","stages","reason");
+        String reason=f.text("reason",200);
+        var previous=required();
+        if(previous.version!=Budgets.number(f,"version",0,Integer.MAX_VALUE-1))
+            throw conflict("学校必经岗位已更新，请刷新后重试");
+        var next=new Required(previous.version+1,parseStages(f));
+        if(previous.stages.equals(next.stages)) throw invalid("必经岗位未变化");
+        next.checkEnabled(all());
+        store.db.update("INSERT INTO campus_flow_requirement(school_id,version_no,stages_json) VALUES(1,?,?)",
+            next.version,mapper.writeValueAsString(next.stages));
+        ApprovalRouting.record(store,actor,"调整必经岗位","V"+previous.version+" "+previous.names()+" → V"+next.version+" "+next.names(),
+            reason,"required",next.version);
+        store.audit(actor.id(),"flow_required",next.version);
+    }
+
     record Co(int stage,long userId) {}
     record Rule(long id,int version,long unitId,String name,boolean enabled,String category,
                 long minCents,Long maxCents,List<Integer> stages,List<Co> coSigners) {
@@ -37,13 +98,7 @@ class FlowRules {
             long min=Budgets.number(f,"minCents",0,MAX_CENTS);
             if(!f.data().containsKey("maxCents")) throw invalid("请确认金额上限");
             Long max=f.data().get("maxCents")==null?null:Budgets.number(f,"maxCents",Math.max(2,min+1),MAX_CENTS+1);
-            var stages=f.list("stages",4).stream().map(x->{
-                long stage=Fields.positive(x);
-                if(stage>4) throw invalid("审批岗位无效");
-                return (int)stage;
-            }).toList();
-            if(!stages.containsAll(List.of(1,2)) || !stages.equals(stages.stream().distinct().sorted().toList()))
-                throw invalid("部门与财务必须审批，请按岗位顺序选择，不能重复");
+            var stages=parseStages(f);
             if(!(f.data().get("coSigners") instanceof List<?> entries) || entries.size()>8)
                 throw invalid("额外会签人最多 8 名");
             var co=new ArrayList<Co>();
@@ -60,7 +115,7 @@ class FlowRules {
     }
     record Step(int stage,long userId,String name,String kind) {}
     record Preview(String ruleName,List<Step> steps) {}
-    record Plan(Rule rule,List<Step> steps) {}
+    record Plan(Rule rule,List<Step> steps,Required required) {}
 
     private static final String SELECT="""
         SELECT id,version_no,unit_id,name,enabled,category,min_cents,max_cents,stages_json,co_json
@@ -94,7 +149,7 @@ class FlowRules {
         checkFixed(rule,route.approvers());
         if(rule.enabled) {
             for(var co:rule.coSigners) routing.candidate(co.userId,co.stage,rule.unitId);
-            plan(new Account(0,"","",rule.unitId,"",List.of("teacher"),true),store.accounts(null),route.approvers(),rule);
+            plan(new Account(0,"","",rule.unitId,"",List.of("teacher"),true),store.accounts(null),route.approvers(),rule,required());
             for(var row:rows) if(rule.overlaps(row)) throw conflict("金额区间与「"+row.name+"」重叠，请调整金额或停用旧规则");
         }
         String stages=mapper.writeValueAsString(rule.stages),co=mapper.writeValueAsString(rule.coSigners);
@@ -119,9 +174,10 @@ class FlowRules {
     Plan resolve(Account owner,String category,long cents) {
         var rules=read(" AND unit_id=? AND enabled=1 AND category IN ('*',?) AND min_cents<=? AND (max_cents IS NULL OR max_cents>?)",
             owner.unitId(),category,cents,cents);
-        return plan(owner,store.accounts(null),routing.route(owner.unitId()).approvers(),match(rules,owner.unitId(),category,cents));
+        return plan(owner,store.accounts(null),routing.route(owner.unitId()).approvers(),match(rules,owner.unitId(),category,cents),required());
     }
-    static Plan plan(Account owner,List<Account> staff,List<Long> fixed,Rule rule) {
+    static Plan plan(Account owner,List<Account> staff,List<Long> fixed,Rule rule,Required required) {
+        required.check(rule.stages);
         var reserved=new HashMap<Long,Account>();
         for(var co:rule.coSigners) {
             var person=staff.stream().filter(p->p.id()==co.userId && p.id()!=owner.id() && Routing.qualified(p,co.stage,owner.unitId()))
@@ -136,7 +192,7 @@ class FlowRules {
             for(var co:rule.coSigners) if(co.stage==stage)
                 steps.add(new Step(stage,co.userId,reserved.get(co.userId).name(),"co"));
         }
-        return new Plan(rule,steps);
+        return new Plan(rule,steps,required);
     }
     Preview preview(Map<String,Object> body) {
         var f=new Fields(body).only("ownerId","amountCents","category");
@@ -149,9 +205,10 @@ class FlowRules {
     void freeze(long id,Plan plan) {
         var r=plan.rule;
         store.db.update("""
-            INSERT INTO campus_flow_snapshot(school_id,revision_id,rule_id,version_no,rule_name,stages_json,co_json)
-            VALUES(1,?,?,?,?,?,?)
-            """,id,r.id==0?null:r.id,r.version,r.name,mapper.writeValueAsString(r.stages),mapper.writeValueAsString(r.coSigners));
+            INSERT INTO campus_flow_snapshot(school_id,revision_id,rule_id,version_no,rule_name,stages_json,co_json,required_version)
+            VALUES(1,?,?,?,?,?,?,?)
+            """,id,r.id==0?null:r.id,r.version,r.name,mapper.writeValueAsString(r.stages),mapper.writeValueAsString(r.coSigners),
+            plan.required.version);
         int slot=0;
         for(var step:plan.steps) {
             slot=step.kind.equals("primary")?0:slot+1;

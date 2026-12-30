@@ -9,7 +9,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class FinanceReviewTest {
     private Source doc(long id,String kind,String qty,Long price,Long total) {
         var line=new Line("展示台",qty,price,total,1,"测试行",0.98,1,List.of(0d,0d,1d,1d),null,null,null);
-        var facts=new Facts(kind,"12345678",null,total,List.of(line),List.of(),List.of(),"OCR",1,null,null,null,null,null,null);
+        var facts=new Facts(kind,id==1?"12345678":"22345678",null,total,List.of(line),List.of(),List.of(),"OCR",1,null,null,null,null,null,null);
         return new Source(id,"test.png","voucher","ready",null,Instant.EPOCH,false,facts);
     }
     private Set<String> codes(Result result) {
@@ -52,6 +52,21 @@ class FinanceReviewTest {
     @Test void oneCentMismatchAndDifferentQuantity() {
         var result=evaluate(200,100000,List.of(doc(1,"invoice","2",100L,200L),doc(2,"receipt","1",199L,199L)),List.of());
         assertEquals(Set.of("quantity_mismatch","receipt_amount_mismatch","document_amount_mismatch"),codes(result));
+    }
+    @Test void collisionsSuspendOnlyAffectedTotalsAndDistinguishCodes() {
+        var one=doc(1,"invoice","1",125L,125L);
+        var duplicate=new Source(3,"copy.pdf","voucher","ready",null,Instant.EPOCH,false,one.facts());
+        var receipt=doc(2,"receipt","1",125L,125L);
+        var result=evaluate(125,100000,List.of(one,duplicate,receipt),List.of());
+        assertNull(result.invoiceTotalCents());
+        assertEquals(125,result.receiptTotalCents());
+        assertTrue(codes(result).contains("duplicate_invoice"));
+        var a=new Source(4,"a","receipt","ready",null,Instant.EPOCH,false,receipt.facts(),"abc");
+        var b=new Source(5,"b","receipt","ready",null,Instant.EPOCH,false,receipt.facts(),"abc");
+        assertNull(evaluate(125,100000,List.of(a,b),List.of()).receiptTotalCents());
+        assertFalse(sameInvoice("12345678","1111111111","12345678","2222222222"));
+        assertTrue(sameInvoice("12345678",null,"12345678","2222222222"));
+        assertTrue(sameInvoice("12345678901234567890","1111111111","12345678901234567890",null));
     }
     @Test void noPartialSumOnOcrFailureAndNoSilentSuccess() {
         var failed=new Source(3,"x.pdf","voucher","failed","timeout",Instant.EPOCH,false,null);

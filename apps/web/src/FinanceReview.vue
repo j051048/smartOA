@@ -80,7 +80,7 @@ async function report() {
   catch (err) { ElMessage.error(errorText(err)) }
   finally { exporting.value = false }
 }
-defineExpose({ submitting, editing, canLeave })
+defineExpose({ submitting, editing, canLeave, result })
 onMounted(() => void load())
 </script>
 

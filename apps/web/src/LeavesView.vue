@@ -4,11 +4,11 @@ import { ElButton } from 'element-plus'
 import { ArrowLeft, ArrowRight, CalendarClock, ChevronRight, ClipboardCheck, Plus, RefreshCw, Search } from '@lucide/vue'
 import { useCaseList } from './use-case-list'
 import { permissions, localTime, type User } from './office'
-import { states, keywords, title, label, interval, duration, type LeaveRow } from './leaves'
+import { states, keywords, title, label, interval, workLabel, type LeaveRow } from './leaves'
 import LeaveDrawer from './LeaveDrawer.vue'
 
 const props = defineProps<{ user: User; mine: boolean; focusId?: number }>()
-const emit = defineEmits<{ opened: []; changed: []; day: [date: string] }>()
+const emit = defineEmits<{ opened: []; changed: []; day: [date: string]; attendance: [] }>()
 const teacher = permissions(props.user).teacher
 const editor = ref<InstanceType<typeof LeaveDrawer>>()
 const { loading, failure, filter, keyword, state, page, scope, visible, pages, rows, read } =
@@ -37,7 +37,10 @@ defineExpose({
           <component :is="t.icon" :size="16" />{{ t.label }}<span>{{ t.count }}</span>
         </button>
       </div>
-      <ElButton v-if="teacher" id="leave-create" type="primary" @click="editor?.show()"><Plus :size="17" />发起请假</ElButton>
+      <div class="row-actions">
+        <button class="text-link" @click="emit('attendance')">考勤统计与额度 <ChevronRight :size="15"/></button>
+        <ElButton v-if="teacher" id="leave-create" type="primary" @click="editor?.show()"><Plus :size="17" />发起请假</ElButton>
+      </div>
     </div>
     <div class="filters">
       <label class="search-box"><Search :size="16"/><input id="leave-search" v-model="keyword" type="search" maxlength="100" placeholder="搜索单号、姓名、假别或日期" /></label>
@@ -53,7 +56,7 @@ defineExpose({
       <h3>{{ scope.length ? '没有匹配的假单' : '暂无请假记录' }}</h3>
       <p v-if="scope.length">可切换到全部假单或调整筛选条件。</p>
       <p v-else-if="teacher">点击「发起请假」，选择假别和时间，填写请假事由。</p>
-      <p v-else>本部门需要你审批的请假和销假会显示在这里。</p>
+      <p v-else>需要你审批的请假和销假会显示在这里。</p>
     </div>
     <div v-else>
       <button v-for="row in rows" :key="row.id" class="case-row" :data-leave-id="row.id" @click="editor?.show(row.id)">
@@ -63,7 +66,7 @@ defineExpose({
           <small>{{ row.no }} · 第 {{ row.revision }} 版</small>
         </span>
         <span class="names">{{ interval(row.start,row.end) }}
-          <small>{{ duration(row.minutes) }} · {{ row.mine ? '审批人 ' + row.approver : row.unitName }}</small>
+          <small>{{ workLabel(row) }} · {{ row.mine ? '审批人 ' + row.approver : row.unitName }}{{ row.proofCount ? ' · ' + row.proofCount + ' 份证明' : '' }}</small>
         </span>
         <span class="state">
           <span class="tag" :class="{ in_review:row.todo, neutral:row.state === 'withdrawn', rejected:row.state === 'returned' }">{{ label(row) }}</span>

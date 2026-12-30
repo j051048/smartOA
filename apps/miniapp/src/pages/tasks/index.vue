@@ -1,18 +1,20 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { onPullDownRefresh, onShow } from '@dcloudio/uni-app'
-import { errorText, getWorkbench, listClaims, requireUser } from '@/api'
+import { computed, ref, shallowRef, watch } from 'vue'
+import { onHide, onPullDownRefresh, onShow, onUnload } from '@dcloudio/uni-app'
+import * as api from '@/api'
+import { currentUser, errorText, getWorkbench, listClaims, requireUser } from '@/api'
 import { categoryLabels, formatCents } from '@/domain'
 import { availableScopes, canReview, localTime, statusText, type Claim, type Scope } from '@/office'
 import { consumeFilter, openDetail, openSchedule } from '@/routing'
 import { getModules } from '@/school-modules'
 import { foodAccess } from '@/desk-services'
-import { chinaDay, matches, mine, tasks, type Entry } from '@/workbench'
+import { chinaDay, matches, mine, priorityTasks, type Entry } from '@/workbench'
 import { isInProgress } from '../../../../shared/desk-progress'
 import DeskEntry from '@/components/DeskEntry.vue'
 import { updateBadge, refreshBadge } from '@/deskBadge'
+import { group, groups, loadHistory, mergeResults, sources } from './search'
 
-type ListScope = Scope | 'todo'
+type ListScope = Scope | 'todo' | 'search'
 const tabs = ref<{ scope: ListScope; label: string }[]>([])
 const scope = ref<ListScope>('todo')
 const applicationFilter = ref<'all' | 'progress' | 'rejected'>('all')
@@ -26,7 +28,46 @@ const teacher = ref(false)
 const food = ref(false)
 const allowFeedback = ref(false)
 const canBook = ref(false)
-let sequence = 0
+let sequence = 0, owner = 0
+let jobs: ReturnType<typeof sources> = []
+const todo = shallowRef<Entry[]>([]), own = shallowRef<Entry[]>([])
+const phase = ref<'idle'|'loading'|'ready'|'partial'>('idle')
+const failures = ref<string[]>([])
+const category = ref<keyof typeof groups | ''>('')
+const limit = ref(25)
+const history = shallowRef<Entry[]>([])
+const combined = computed(() => scope.value === 'search' ? mergeResults(todo.value, own.value, history.value) : [])
+const choices = computed(() => [...new Set(combined.value.map(group))].map(key => ({ key, title: groups[key] })))
+const hits = computed(() => search.value.trim() || category.value
+  ? combined.value.filter(row => (!category.value || category.value === group(row)) && matches(row, search.value)) : [])
+const shown = computed(() => hits.value.slice(0,limit.value))
+const visible = computed(() => scope.value === 'search' ? hits.value.length : unified.value ? results.value.length : filtered.value.length)
+
+async function supplement() {
+  if (scope.value !== 'search' || busy.value || error.value || phase.value !== 'idle' ||
+      !(search.value.trim() || category.value) || !jobs.length) return
+  const id = sequence
+  phase.value = 'loading'
+  const data = await loadHistory(jobs, () => id === sequence && currentUser()?.id === owner)
+  if (!data || id !== sequence || currentUser()?.id !== owner) return
+  history.value = data.entries
+  failures.value = data.failures
+  phase.value = data.failures.length ? 'partial' : 'ready'
+}
+watch([search,category], () => { limit.value = 25; void supplement() })
+
+function clearRows() {
+  rows.value = []; entries.value = []; history.value = []
+  jobs = []; todo.value = []; own.value = []
+  phase.value = 'idle'
+  failures.value = []
+}
+function hide() {
+  ++sequence
+  clearRows()
+}
+onHide(hide)
+onUnload(hide)
 
 const unified = computed(() => scope.value === 'todo' || scope.value === 'mine')
 const results = computed(() => entries.value.filter(row => {
@@ -44,6 +85,7 @@ function change(scopeValue: ListScope) {
   if (scopeValue === scope.value) return
   scope.value = scopeValue
   search.value = ''
+  category.value = ''
   applicationFilter.value = 'all'
   void refresh()
 }
@@ -51,43 +93,57 @@ function change(scopeValue: ListScope) {
 async function refresh() {
   if (!tabs.value.length) return
   const id = ++sequence
+  const user = requireUser()
+  if (!user || user.id !== owner) return
   busy.value = true
   error.value = ''
-  rows.value = []
-  entries.value = []
+  clearRows()
   try {
-    if (scope.value === 'todo' || scope.value === 'mine') {
+    if (scope.value === 'todo' || scope.value === 'mine' || scope.value === 'search') {
       const [desk,config] = await Promise.all([getWorkbench(),getModules()])
-      if(id===sequence) allowFeedback.value=config.food
-      if (id !== sequence) return
-      entries.value = scope.value === 'mine' ? mine(desk) : tasks(desk)
+      if (id !== sequence || currentUser()?.id !== owner) return
+      allowFeedback.value = config.food
+      if (scope.value === 'search') {
+        todo.value = priorityTasks(desk)
+        own.value = mine(desk)
+        jobs = sources(user, config, desk.today, api)
+      } else entries.value = scope.value === 'mine' ? mine(desk) : priorityTasks(desk)
       updateBadge(desk)
     } else {
       void refreshBadge()
       const data = await listClaims(scope.value)
-      if (id === sequence) rows.value = data
+      if (id === sequence && currentUser()?.id === owner) rows.value = data
     }
   } catch (e) {
     if (id === sequence) error.value = errorText(e)
   } finally {
-    if (id === sequence) busy.value = false
+    if (id === sequence) {
+      busy.value = false
+      void supplement()
+    }
   }
 }
 onShow(() => {
   const user = requireUser()
-  if (!user) return
+  if (!user) { hide(); return }
+  if (owner !== user.id) {
+    scope.value = 'todo'; search.value = ''; applicationFilter.value = 'all'; category.value = ''
+  }
+  owner = user.id
   teacher.value = user.roles.includes('teacher')
   food.value = foodAccess(user)
   canBook.value = teacher.value || canReview(user)
   tabs.value = [{ scope: 'todo', label: '待办' }, ...availableScopes(user).map(t =>
     t.scope === 'mine' ? { ...t, label: '我的申请' } : t)]
   if (!teacher.value && (canBook.value || food.value)) tabs.value.splice(1, 0, { scope: 'mine', label: '我的申请' })
+  tabs.value.push({scope:'search', label:'跨业务搜索'})
   const requested = consumeFilter()
   focus.value = requested === 'search'
   if (requested) {
     search.value = ''
     applicationFilter.value = requested === 'rejected' || requested === 'progress' ? requested : 'all'
-    scope.value = requested === 'rejected' || requested === 'progress' ? 'mine' : requested === 'search' ? 'todo' : requested
+    category.value = ''
+    scope.value = requested === 'rejected' || requested === 'progress' ? 'mine' : requested
   }
   if (!tabs.value.some(tab => tab.scope === scope.value)) {
     scope.value = 'todo'
@@ -102,14 +158,23 @@ onPullDownRefresh(async () => {
 <template>
   <view class="sheet">
     <template v-if="tabs.length">
-      <view class="tabs">
+      <view class="tabs" :class="{ many: tabs.length > 5 }">
         <button v-for="tab in tabs" :id="'scope-' + tab.scope" :key="tab.scope" :class="{ selected: scope === tab.scope }" hover-class="pressed" @tap="change(tab.scope)">
           {{ tab.label }}
         </button>
       </view>
-      <view class="row search">
-        <input v-model="search" :focus="focus" :placeholder="scope === 'todo' ? '搜索待办事项、单号或日程' : '搜索事由、编号或经办人'" confirm-type="search" maxlength="100" @blur="focus = false" />
+      <view id="task-search" class="row search">
+        <input v-model="search" :focus="focus" :placeholder="scope === 'search' ? '搜标题、单号、人员或状态' : scope === 'todo' ? '搜索待办事项、单号或日程' : '搜索事由、编号或经办人'" confirm-type="search" maxlength="100" @blur="focus = false" />
         <button v-if="search" class="link" @tap="search = ''">清空</button>
+      </view>
+      <view v-if="scope === 'search'" id="search-status" :data-phase="phase" class="hint scope-note">
+        <view>仅查有权查看的业务记录。日程含个人待办及前后 30 天安排。</view>
+        <view v-if="phase === 'loading'">正在补充历史事项…</view>
+        <view v-if="phase === 'partial'" class="partial">{{ failures.join('、') }}部分记录未加载，请刷新重试。</view>
+        <view v-if="choices.length || category" class="row filters types">
+          <button :class="{ chosen: !category }" @tap="category = ''">全部</button>
+          <button v-for="item in choices" :key="item.key" :class="{ chosen: category === item.key }" @tap="category = item.key">{{ item.title }}</button>
+        </view>
       </view>
       <view v-if="scope === 'mine'" class="row filters">
         <button id="applications-all" :class="{ chosen: applicationFilter === 'all' }" @tap="applicationFilter = 'all'">全部</button>
@@ -118,10 +183,15 @@ onPullDownRefresh(async () => {
           :class="{ chosen: applicationFilter === 'rejected' }" @tap="applicationFilter = 'rejected'">待补件</button>
       </view>
       <view class="between caption">
-        <text class="hint">{{ busy ? '正在更新…' : error ? '读取失败' : '共 ' + (unified ? results.length : filtered.length) + ' 项' }}</text>
+        <text class="hint">{{ busy ? '正在更新…' : error ? '读取失败' : scope === 'search' && !search.trim() && !category ? '按业务或关键词查找' : '共 ' + visible + ' 项' }}</text>
         <button class="link" :disabled="busy" hover-class="pressed" @tap="refresh">刷新</button>
       </view>
       <view v-if="error" class="card error">{{ error }}</view>
+      <view v-else-if="scope === 'search'" id="search-results" class="card todo-list">
+        <view v-if="!shown.length" class="empty hint">{{ busy || phase === 'loading' ? '正在搜索…' : !search.trim() && !category ? '输入关键词，可用空格组合搜索' : '当前范围没有匹配的记录' }}</view>
+        <DeskEntry v-for="entry in shown" :key="entry.kind + entry.item.id" :row="entry" search-result />
+        <button v-if="hits.length > limit" class="link add" @tap="limit += 25">显示更多</button>
+      </view>
       <template v-else-if="unified">
         <view class="card todo-list">
           <view class="empty hint" v-if="busy || !results.length">{{ busy ? '更新中…' : search ? '没有匹配的记录' : scope === 'todo' ? '暂无待办事项' : applicationFilter === 'rejected' ? '暂无待补件单据' : applicationFilter === 'progress' ? '暂无进行中的申请' : '暂无申请' }}</view>
@@ -167,7 +237,13 @@ onPullDownRefresh(async () => {
 .launch .add { width: 50%; }
 .tabs { display: flex; flex-wrap: wrap; align-items: center; padding: 8rpx; background: #e3ecec; border-radius: 22rpx; }
 .tabs button { flex: 1; padding: 15rpx 0; min-width: 110rpx; text-align: center; border-radius: 16rpx; font-size: 25rpx; color: var(--muted); }
+.tabs.many button { flex-basis: 32%; }
 .tabs .selected { background: #fff; color: var(--brand); font-weight: 650; }
+#scope-search { min-width: 155rpx; }
+.scope-note { padding: 16rpx 8rpx 0; line-height: 1.6; }
+.partial { color: #92410d; }
+.types { flex-wrap: wrap; gap: 10rpx; }
+.filters.types button { padding: 9rpx 17rpx; font-size: 24rpx; }
 .search { background: white; border-radius: 20rpx; padding: 0 24rpx; margin-top: 24rpx; }
 .search input { flex: 1; min-width: 0; height: 88rpx; }
 .filters { gap: 15rpx; margin-top: 24rpx; }

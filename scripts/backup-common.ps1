@@ -142,6 +142,46 @@ function Unprotect-CampusBackup([string]$Id,[byte[]]$Cipher) {
     } catch { throw 'Backup authentication failed. Check the backup ID, Windows profile and file integrity.' }
 }
 
+function Get-CampusArchiveCheck {
+    $probe=@'
+SELECT (SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_type='BASE TABLE'
+ AND table_name IN ('campus_archive_evidence','campus_archive_part'))+
+ (SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE()
+ AND table_name='campus_archive' AND column_name='evidence_version')
+'@
+    $objects=Invoke-CampusSnapshotClient -Mode Read -Query $probe
+    if($objects -eq '0'){return} # A pre-041 pilot or recovery.
+    if($objects -ne '3'){throw 'Incomplete archive evidence schema.'}
+    return [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'archive-integrity.sql')).Trim()
+}
+
+function Get-CampusPurchaseCheck {
+    $probe=@'
+SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE()
+ AND table_name IN ('campus_purchase_allocation','campus_purchase_credit','campus_purchase_credit_part',
+                    'campus_purchase_paper','campus_stock_item','campus_stock_move','campus_purchase_share')
+'@
+    $objects=Invoke-CampusSnapshotClient -Mode Read -Query $probe
+    if($objects -eq '0'){return}
+    if($objects -ne '7'){throw 'Incomplete purchase and stock schema.'}
+    return [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'purchase-integrity.sql')).Trim()
+}
+
+function Assert-CampusTravelJournal {
+    $probe=@'
+SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE()
+ AND table_name IN ('campus_travel','campus_travel_claim','campus_travel_policy','campus_travel_event',
+                    'campus_travel_fund','campus_travel_money','campus_travel_entry')
+'@
+    $objects=Invoke-CampusSnapshotClient -Mode Read -Query $probe
+    if($objects -eq '0'){return}
+    if($objects -ne '7'){throw 'Incomplete travel schema.'}
+    $sql=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'travel-integrity.sql')).Trim()
+    $checks=(Invoke-CampusSnapshotClient -Mode Read -Query $sql) -split '\r?\n'
+    $errors=@($checks -notmatch '^bad_travel_\w+\t0$')
+    if($checks.Count -ne 8 -or $errors.Count){throw ('Travel reconciliation failed: '+($errors -join ', '))}
+}
+
 function Get-CampusSnapshotCounts {
     # Read only aggregates. Check the actual attachment payload and every claim-to-upload link.
     $sql = @'
@@ -184,6 +224,17 @@ SELECT (SELECT COUNT(*) FROM campus_pay_item),(SELECT COUNT(*) FROM campus_pay_r
 '@
         $payments=(Invoke-CampusSnapshotClient -Mode Read -Query $check).Split([char]9)
         if ($payments.Count -ne 4 -or $payments[3] -ne '0') {throw 'Payment receipt check failed.'}
+    }
+    Assert-CampusTravelJournal
+    $proc=Get-CampusPurchaseCheck
+    if($proc){
+        $errors=(Invoke-CampusSnapshotClient -Mode Read -Query $proc) -split '\r?\n'
+        if($errors.Count -ne 8 -or ($errors -notmatch '^bad_proc\w*\t0$')){throw 'Purchase or stock reconciliation failed.'}
+    }
+    $evidence=Get-CampusArchiveCheck
+    if($evidence){
+        $errors=(Invoke-CampusSnapshotClient -Mode Read -Query $evidence) -split '\r?\n'
+        if($errors.Count -ne 4 -or ($errors -notmatch '^bad_evidence\w*\t0$')){throw 'Archive evidence check failed.'}
     }
     return [ordered]@{
         Tables=[int]$v[0]; Views=[int]$v[1]; Uploads=[int]$v[3]; UploadBytes=[long]$v[4]; Attachments=[int]$v[7]

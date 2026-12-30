@@ -28,7 +28,8 @@ class ApprovalCenterApi {
 
     record Delegate(long id,long unitId,int stage,long userId,long agentId,String start,String end,String reason,String status) {}
     record Change(long id,String action,String actor,String detail,String reason,String at) {}
-    record Center(String now,List<ApprovalRouting.Route> routes,List<Delegate> delegates,List<FlowTasks.Task> tasks,List<Change> history,List<FlowRules.Rule> rules) {}
+    record Center(String now,List<ApprovalRouting.Route> routes,List<Delegate> delegates,List<FlowTasks.Task> tasks,
+                  List<Change> history,List<FlowRules.Rule> rules,FlowRules.Required required) {}
     static String local(Timestamp time) { return MINUTE.format(time.toInstant().atZone(AnnouncementRules.ZONE)); }
     static Timestamp parse(String time) {
         if(time.length()!=16) throw invalid("请按北京时间填写起止日期和时分");
@@ -60,11 +61,17 @@ class ApprovalCenterApi {
             SELECT id,action_label,actor_name,detail,reason,created_at FROM campus_flow_history
             WHERE school_id=1 ORDER BY id DESC LIMIT 100
             """,(r,n)->new Change(r.getLong(1),r.getString(2),r.getString(3),r.getString(4),r.getString(5),local(r.getTimestamp(6))));
-        return new Center(local(now()),routing.routes(),delegates,flow.tasks(),history,rules.all());
+        return new Center(local(now()),routing.routes(),delegates,flow.tasks(),history,rules.all(),rules.required());
     }
     @GetMapping @Transactional(readOnly=true)
     public Center get(@AuthenticationPrincipal Ticket ticket) {
         if(!ticket.user().has("super_admin")) throw forbidden();
+        return center();
+    }
+
+    @PostMapping("/required") @Transactional
+    public Center required(@AuthenticationPrincipal Ticket ticket,@RequestBody Map<String,Object> data) {
+        rules.saveRequired(admin(ticket),data);
         return center();
     }
 

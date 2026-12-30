@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import { ChevronLeft, ChevronRight, ZoomIn, ZoomOut } from '@lucide/vue'
-import { boxStyle, levels, usePageImage, type Evidence } from './contract-review'
+import { boxStyle, levels, usePageImage, type Evidence, type PageReader } from './contract-review'
 
 export type Mark = {
   key: string
@@ -9,15 +9,15 @@ export type Mark = {
   finding: { code: string; title: string; level: keyof typeof levels }
 }
 const props = defineProps<{
-  banner?: { text: string; tone: string }; receipt?: boolean
+  banner?: { text: string; tone: string }; receipt?: boolean; readFrozenPage?: PageReader
   claimId?: number; previewTask?: number; fileId: number; pages: number; active: string; items: Mark[]; voucher?: boolean; joint?: boolean
 }>()
 const mode = props.joint ? 'joint' : props.voucher ? 'voucher' : 'contract'
 const label = { joint: '材料', voucher: '票据', contract: '合同' }[mode]
-const action = mode === 'contract' ? '查看说明和建议' : '核对提取字段'
+const action = props.readFrozenPage ? '查看归档原文' : mode === 'contract' ? '查看说明和建议' : '核对提取字段'
 const emit = defineEmits<{ select: [key: string] }>()
 const { url, failure, show } = usePageImage(props.claimId ?? 0, props.fileId,
-  props.previewTask !== undefined ? { previewTask: props.previewTask } : props.receipt ? 'receipt' : props.joint ? 'joint' : props.voucher)
+  props.readFrozenPage ?? (props.previewTask !== undefined ? { previewTask: props.previewTask } : props.receipt ? 'receipt' : props.joint ? 'joint' : props.voucher))
 // A cross-document jump can mount this viewer directly on page two or later.
 const page = ref(props.items.find(m => m.key === props.active)?.e.page ?? 1)
 const zoom = ref(100)
@@ -88,10 +88,11 @@ defineExpose({ locate })
     </div>
     <p v-if="selected" class="caption" aria-live="polite">
       <strong>{{ selected.finding.title }}</strong> · 第 {{ selected.e.line }} 行
-      <button class="action-link" @click="emit('select', active)">{{ action }}</button>
+      <span v-if="readFrozenPage"> · {{ selected.e.text }}</span>
+      <button v-else class="action-link" @click="emit('select', active)">{{ action }}</button>
       <span v-if="marks.filter(m => m.e.line === selected?.e.line).length > 1"> · 再点标注切换同一行的{{ mode === 'contract' ? '风险' : '字段' }}</span>
     </p>
-    <p v-else class="caption">{{ !marks.length ? '本页无定位标注，请对照原件人工核验。' : mode === 'contract' ? '点击标注框查看对应风险、原文和建议。' : '点击标注框查看对应的字段或明细。' }}</p>
+    <p v-else class="caption">{{ !marks.length ? '本页无定位标注，请对照原件人工核验。' : readFrozenPage ? '点击标注框查看归档时的原文。' : mode === 'contract' ? '点击标注框查看对应风险、原文和建议。' : '点击标注框查看对应的字段或明细。' }}</p>
   </aside>
 </template>
 

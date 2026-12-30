@@ -1,4 +1,10 @@
-export const leaveKinds = ['事假', '病假', '其他'] as const
+import { attendanceKinds, leaveStages, type LeaveEstimate, type LeaveFile, type LeaveRoute, type AttendanceEntry } from '../../shared/leave-attendance.ts'
+
+export const leaveKinds = attendanceKinds
+export { leaveStages, workingTime } from '../../shared/leave-attendance.ts'
+export function leaveReviewer(roles: string[]) {
+  return roles.some(role => ['department_head','supervising_leader','school_leader'].includes(role))
+}
 export type LeaveKind = typeof leaveKinds[number]
 export const leaveStates = {
   pending: '待审批', returned: '已退回', approved: '已批准', closing: '销假待确认',
@@ -19,18 +25,24 @@ export interface LeaveRow extends Period {
   id: number; no: string; version: number; revision: number; kind: LeaveKind
   applicant: string; unitName: string; approver: string; state: LeaveState; actualEnd: string | null
   minutes: number; mine: boolean; todo: boolean; actions: LeaveAction[]; createdAt: string; updatedAt: string
+  stage: number; workMinutes: number; proofCount: number
 }
 export interface LeaveEvent extends Period {
   version: number; revision: number; action: keyof typeof eventNames; actor: string; note: string
   kind: LeaveKind; actualEnd: string | null; createdAt: string
 }
-export interface Leave extends LeaveRow { reason: string; events: LeaveEvent[]; now: string }
+export interface Leave extends LeaveRow {
+  reason: string; events: LeaveEvent[]; now: string; proofs: LeaveFile[]; route: LeaveRoute[]
+}
 export interface LeaveCheck {
   minutes: number; now: string
+  estimate: LeaveEstimate
   conflicts: { id: number; no: string; kind: LeaveKind; start: string; end: string }[]
   schedules: { id: number; title: string; date: string; start: string; end: string }[]
 }
-export type LeaveForm = Period & { kind: LeaveKind; reason: string; acknowledge?: boolean }
+export type LeaveForm = Period & {
+  kind: LeaveKind; reason: string; acknowledge?: boolean; proofIds?: number[]; policyVersion?: number
+}
 export type LeaveRequest = LeaveForm & { requestId: string }
 export type LeaveInput = { version: number } & (
   { action: 'resubmit' } & LeaveForm |
@@ -50,6 +62,36 @@ export function periodIssue({ start, end }: Period) {
 export function leaveIssue(form: LeaveForm) {
   if (!leaveKinds.includes(form.kind)) return '请选择请假类型。'
   return periodIssue(form) || (!form.reason.trim() || [...form.reason.trim()].length > 500 ? '请填写 1 至 500 字请假事由。' : '')
+}
+export function proofIssue(estimate: LeaveEstimate | undefined, proofs: LeaveFile[]) {
+  if (estimate?.proofRequired && !proofs.length) return '本次请假须上传证明材料。'
+  if (proofs.length > 5) return '请假证明最多 5 份。'
+  if (proofs.some(p => !Number.isSafeInteger(p.id) || p.id <= 0) || new Set(proofs.map(p => p.id)).size !== proofs.length)
+    return '证明材料重复或无效，请移除后重试。'
+  return ''
+}
+export function priorProofs(item: Leave | undefined) {
+  if (!item || (!item.proofCount && !item.proofs)) return []
+  if (!Array.isArray(item.proofs) || item.proofs.length !== item.proofCount || proofIssue(undefined,item.proofs)) return null
+  return item.proofs.slice()
+}
+export function stageNames(stages: number[]) {
+  return stages.map(stage => leaveStages[stage]).filter(Boolean).join(' → ')
+}
+export function nextApproval(item: Leave) {
+  const i = item.route?.findIndex(step => step.stage === item.stage)
+  return i >= 0 ? item.route[i + 1] : undefined
+}
+export function approvalHint(item: Leave) {
+  const next = nextApproval(item)
+  return next ? '同意后转交' + leaveStages[next.stage] + '审批，终审通过后写入个人日程。'
+    : '本次为终审，批准后写入申请人的个人日程。'
+}
+export function attendanceSummary(rows: AttendanceEntry[]) {
+  return rows.reduce((sum,row) => ({
+    count: sum.count + row.count, used: sum.used + row.usedMinutes, held: sum.held + row.heldMinutes,
+    closed: sum.closed + row.closedMinutes, overdue: sum.overdue + row.overdue, closing: sum.closing + row.closing,
+  }), { count: 0, used: 0, held: 0, closed: 0, overdue: 0, closing: 0 })
 }
 export function actionIssue(item: Leave, input: LeaveInput) {
   if (item.version !== input.version || !item.actions.includes(input.action)) return '该申请已变动，请刷新后再处理。'

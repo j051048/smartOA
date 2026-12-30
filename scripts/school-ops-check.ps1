@@ -33,6 +33,8 @@ function Test-SchoolHttps($ExpectedProof) {
         Write-Host 'PASS draft replay, single return and archive notices, inbox-only delivery, matching message history'
         Write-Host 'PASS quality test set, custom receipt signature label and teacher isolation'
         if($settings.ui){Write-Host "PASS Web onboarding, Excel import, department routing and A4 approval PDF. Artifacts in $homePath/.local"}
+        Write-Host "PASS school meeting minutes, acceptance, attachments and task isolation"
+        Write-Host "PASS school leave approval, proof download, early return and attendance"
         Write-Host "PASS HTTPS trust, Web, strict host and origin, roles, upload, read-back ($($proof.bytes) bytes), logout"
         return $proof
     }finally{
@@ -112,11 +114,12 @@ function Test-SchoolRecovery($proof) {
         if(!$blocked){throw 'Damaged copy accepted.'}
         $recovered=& $backup -Action restore -Directory (Join-Path $replica 'schooltest') -BackupId $firstScheduled.id
         $counts=$recovered.counts
-        if($recovered.hash -cne $firstScheduled.hash -or $counts.bytes -ne $proof.bytes -or $counts.uploads -ne 3 -or
+        if($recovered.hash -cne $firstScheduled.hash -or $counts.bytes -ne $proof.bytes -or $counts.uploads -ne 7 -or
             $counts.attachments -ne 4 -or $counts.archives -ne 1 -or $counts.ledger -ne 4 -or
+            $counts.evidenceRecords -ne 1 -or $counts.evidenceParts -lt 3 -or
             $counts.paymentItems -ne 1 -or $counts.paymentReceipts -ne 1 -or $counts.paymentVouchers -ne 1 -or
-            $counts.modules -ne 2 -or !$counts.deliverySchema -or $counts.objects -lt 117 -or
-            $counts.migrationVersion -lt 39){throw 'Restored schema, SQL or uploaded bytes differ.'}
+            $counts.modules -ne 2 -or !$counts.deliverySchema -or $counts.objects -lt 120 -or
+            $counts.migrationVersion -lt 45){throw 'Restored schema, SQL or uploaded bytes differ.'}
         Write-Host "PASS school backup, wrong school, wrong key and tamper rejection, isolated restore, matching SQL and PDF SHA-256. $($counts.objects) objects, $($firstScheduled.protectedBytes) encrypted bytes, $($firstScheduled.elapsedSeconds)s backup, $($recovered.elapsedSeconds)s restore."
         $recoveryId=$recovered.RestoreId
         if($recoveryId -cnotmatch '^[0-9a-f]{32}$'){throw 'Invalid school recovery identity.'}

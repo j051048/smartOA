@@ -185,7 +185,7 @@ class QualitySamples {
             case "invoiceCode","number" -> task==Task.RECEIPT?RECEIPT:INVOICE;
             case "date" -> DATE;
             case "buyer","seller" -> PARTY;
-            case "name" -> MATERIAL;
+            case "name","addLine","deleteLine" -> MATERIAL;
             default -> AMOUNT;
         }).distinct().map(field->pending("voucher","voucher",task,field,REQUIRED,List.of("manual_correction"))).toList();
     }

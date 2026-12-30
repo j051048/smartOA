@@ -68,7 +68,7 @@ class PaymentsApi {
         catch(IOException e) { throw invalid("回单读取失败，请重新选择"); }
         return new Result(id);
     }
-    private static ResponseEntity<byte[]> download(String filename,String mime,byte[] data) {
+    static ResponseEntity<byte[]> download(String filename,String mime,byte[] data) {
         return ResponseEntity.ok().contentType(MediaType.parseMediaType(mime)).cacheControl(CacheControl.noStore())
             .header(HttpHeaders.CONTENT_DISPOSITION,ContentDisposition.attachment().filename(filename,StandardCharsets.UTF_8).build().toString())
             .header("X-Content-Type-Options","nosniff").body(data);

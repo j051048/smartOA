@@ -1,24 +1,36 @@
-# 请假审批与个人日程
+# 请假、销假与考勤
 
-负责人、限时代理、待销假节点交接规则见[审批配置中心](approval-center.md)。审批历史保留实际办理人。
+从数据库 042、API 0.34.0 起，原有请假记录、操作版本、微信通知和个人日程继续使用。新增假别与计时信息见[接口契约](campus-api.openapi.json)和[双端共享类型](../apps/shared/leave-attendance.ts)。审批人来自[审批配置中心](approval-center.md)。
 
-前缀 /api/v1，沿用 Bearer。teacher 经办教师发起，department_head 所属部门负责人审批，排除本人。假别沿用同事 DEMO。start、end、actualEnd、now 均为北京时间 YYYY-MM-DDTHH:mm，精确到分钟，结束不含在内，支持跨天。createdAt 等为 UTC ISO 时间戳。表示实际时长，不扣除周末、午休。服务端允许补录已发生的请假，以支持事后补办。
+## 学校启用
 
-```ts
-type LeaveKind = '事假'|'病假'|'其他'
-type LeaveState = 'pending'|'returned'|'approved'|'closing'|'closed'|'withdrawn'
-type LeaveAction = 'approve'|'return'|'resubmit'|'withdraw'|'report'|'confirm'|'sendBack'
-type LeaveRow = { id:number,no:string,version:number,revision:number,kind:LeaveKind,start:string,end:string,
-  applicant:string,unitName:string,approver:string,state:LeaveState,actualEnd:string|null,minutes:number,
-  mine:boolean,todo:boolean,actions:LeaveAction[],createdAt:string,updatedAt:string }
-type LeaveEvent = {version:number,revision:number,action:'create'|LeaveAction,actor:string,note:string,kind:LeaveKind,start:string,end:string,actualEnd:string|null,createdAt:string}
-type Leave = LeaveRow & {reason:string,events:LeaveEvent[],now:string}
-type LeaveCheck = {minutes:number,now:string,conflicts:{id:number,no:string,kind:LeaveKind,start:string,end:string}[],schedules:{id:number,title:string,date:string,start:string,end:string}[]}
-```
+1. 在 Web「考勤管理」查询指定年度，打开「额度与校历」。按事假、病假、年假、调休、其他分别填写年度额度、证明材料门槛和分级审批门槛，单位是分钟。空白额度表示不限，0 表示没有可用额度。空白门槛表示不要求该项。
+2. 校历按北京时间计算，默认星期一至星期五 08:00–12:00、14:00–18:00，每个完整工作日为 480 分钟。学校按年逐日维护节假日、寒暑假特殊日期及周末补班，删除指定日期后恢复默认星期规则。系统未自动导入国家或地方放假安排。
+3. 在统计表找到教师和假别，可调整当年的个人额度，或恢复为学校额度。改低上限不会撤销已提交的假单，余额最低按 0 显示。已用和待批仍按实际记录列出。
+4. 通过「审批人配置」确认部门负责人、分管领导与校领导。所有申请先交部门负责人。累计计假分钟数达到门槛即追加相应环节。校领导门槛需要先设置分管领导门槛，且不能更低。未设置门槛时保持单级审批。
+5. 用测试教师核对余额、签署岗位及节假日，再开放申请。管理员修改配置使用同一个递增版本，冲突时需刷新。系统保存每次配置修改、操作人和时间。
 
-- GET /leaves 返回可见 LeaveRow[]，按更新时间倒序。GET /leaves/{id} 返回 Leave。GET /workbench 新增 leaves:LeaveRow[]，只含 todo 或 mine，待办顺序放在今日日程后、报修前。申请汇总 mine 含报账、报修、请假。仅本人和当前所属部门有权审批的负责人可见。原因仅出现在详情，事件按版本升序，create 和 resubmit 的 note 为当版事由。
-- POST /leaves/check 传 {start,end,id?}，重提时传原单 id，返回 LeaveCheck。conflicts 为与本人待审批、已批准、销假待确认及已销假实际有效时段的重叠，必须阻止。schedules 为同时段本人未完成个人日程，提示核对，仍可明确确认后提交。不存在冲突时两个数组均空。提交时服务端重复检查。
-- POST /leaves 传 {requestId,kind,start,end,reason,acknowledge?:boolean}，返回 Leave。requestId 规则同报修，reason 1–500 字。发生个人日程冲突时须主动确认并传 acknowledge:true，保留原日程。日期 2000–2099 年。
-- POST /leaves/{id}/actions 传 {version,action,note?}，返回 Leave。resubmit 仅传 {version,action,kind,start,end,reason,acknowledge?:boolean}。report 额外必传 actualEnd 为实际返岗时间，须晚于 start 且不晚于服务端当前时间。note 最多 500 字，return 和 sendBack 必填。旧版本/冲突 409。仅显示 actions 中操作。
-- pending 待审批，负责人 approve 批准、return 退回，教师可 withdraw 撤回。returned 已退回，教师 resubmit 修改重提（revision 增加、保留单号）、withdraw 撤回。approved 已批准，请假开始后教师 report 申请销假，进入 closing 待确认。负责人 confirm 确认销假为 closed，或 sendBack 退回销假到 approved。withdrawn 已撤回。教师在退回修改、到期未销假或销假被退回时为 todo，负责人在 pending、closing 为 todo。实际提前返岗须确认后才释放剩余时段，晚返岗记录实际时间，假期最多计至原批复结束，不自动延长。
-- GET /schedules 和 todayCount 含本人批准、销假待确认及已销假有效时段。按日切分，结束可为 24:00，跨日自动显示。Schedule 增加 leaveId:number|null，普通日程为 null。请假使用稳定的负 id，title 为请假类型加状态，note、place 空，inTodo=false；已销假为 done。只读，点击按 leaveId 打开请假详情，不走日程编辑/完成/取消。请假操作后同步刷新个人日程、工作台与待办。
+## 计时、占用与销假
+
+- 时段为起点包含、终点不包含，精确到分钟，单次最多 366 天，允许事后补办。原始起止时间用于个人日程和重叠检测，按工作时段交集计算计假工时。跨年按各年度工作日分别占用额度，证明和审批门槛以起始年规则和整单工时判定。
+- 教师申请时可先查日程冲突和可用额度。本人其他有效假单重叠时不能提交。普通日程重叠需要主动确认，原日程保留。提交时锁定申请人，重新核算规则、校历、可用量和证明。待审批预占，退回或撤回释放，重提按新版本计算。提交的每个版本保留计假日期、分钟数、当时的配置版本与审批链。改校历不会追改旧单。
+- 为兼容早期自由时段申请，未限制额度、证明及加审的假别可登记零工时的非工作时段。设置限制后无计假工时的申请需调整时间。042 之前的假单按默认工作周折算，保留原审批状态及日程，不以事后配置的校历回算。
+- 中间级签署后保持待审批并交给下一岗位，终审后才转为已批准、计入已用并同步日程。负责人、分管领导和校领导不能在同一审批链上重复签署或自审。代理和交接遵循原配置中心规则。签署人和退回意见保留于事件记录。
+- 教师实际返岗后填报销假时间，须晚于请假开始且不晚于当前时间。销假待确认期间保留原时段及工时。部门负责人可退回修改或确认。确认后按冻结的计假日期截短，释放提前返岗部分。晚返岗保留实际时间，计假不自动超过原批复。
+- 个人日程按自然日切分，保留完整请假区间。日程中的假单只读，点击打开原申请。已销假时显示实际有效区间。教师待办包括申请退回、到期未销假和销假被退回。
+
+## 接口与数据范围
+
+前缀为 `/api/v1`。沿用 Bearer 和原有版本校验。
+
+| 请求 | 用法 |
+| --- | --- |
+| GET /leaves、GET /leaves/{id} | 本人或当前被分派的审批人读取列表及详情。事由、附件和办理记录只在详情中提供。工作台仅返回本人的申请和本人待办。 |
+| POST /leaves/check | 提交 start、end、kind，重提可传原 id。返回自然分钟、冲突记录、日程提示及 estimate，含工作日、跳过日期数、可用额度、材料要求、岗位顺序与 policyVersion。 |
+| POST /leaves | 提交 requestId、kind、start、end、reason，按需传 acknowledge、proofIds、policyVersion。相同请求号和内容的重试返回原申请。版本变化返回 409。 |
+| POST /leaves/{id}/actions | 传 version、action。approve 同意，return 退回，resubmit 重提，withdraw 撤回，report 附 actualEnd 申请销假，confirm 确认，sendBack 退回销假。两种退回必须填写 note。 |
+| POST /attachments、GET /attachments/{id} | 每版 0 至 5 份证明，单份最大 5 MB，支持 PDF、JPG、PNG。重提可沿用或更换证明，省略 proofIds 沿用原件，空数组表示移除。只能使用本人上传且未用于其他业务的文件。当前审批人仅能下载本版证明，交接或代理失效后重新校验。 |
+| GET /leaves/attendance?year=2026&month=0 | 月份 0 为全年，1 至 12 为当月。管理员及校领导可查全校，部门负责人和分管领导可查本部门，教师查本人，多岗教师可传 mine=true。只返回汇总，排除事由和证明。 |
+| GET /leaves/policy?year=2026、POST /leaves/policy | 管理员读取或更新年度设置。保存传 year、version 及 rule、day、removeDate、quota 之一。其他角色不能读取他人个人额度配置明细或修改制度。 |
+
+报表从请假记录计算，覆盖待批占用、已批时长和笔数、已销假时长、销假待确认及到期未报。已销假计入已批准，跨月假单在每个有计假分钟的月份各计一笔，年度汇总按申请计一次。全年余额扣除当年待批和已批工时。Web 按当前筛选结果导出 CSV，包含所有匹配页，工时单位为分钟。考勤范围限请假相关记录，不推算打卡出勤、迟到早退或缺勤。

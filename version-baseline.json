@@ -2,15 +2,15 @@
   "release": "1.0.0-rc.2",
   "miniVersionCode": "100",
   "api": {
-    "version": "0.30.0",
-    "paths": 168,
-    "sha256": "3b5f8730171bf5c5cb45f9ccce9b9b0c043078144cc2c60bc57d49666baa7c5e"
+    "version": "0.37.0",
+    "paths": 186,
+    "sha256": "3770ed9a1ad14d33918406bcc652e8f7aa7397acef92d36352675cb4242b7825"
   },
   "database": {
-    "version": 39,
-    "tables": 109,
-    "views": 7,
-    "columns": 1034,
+    "version": 45,
+    "tables": 138,
+    "views": 8,
+    "columns": 1281,
     "historyTable": "campus_schema_history",
     "migrations": {
       "001_campus_core.sql": "b15b653183839e14075d5b099ef685d27ad9bbbb5abdc765629693e926fbe3e7",
@@ -51,7 +51,13 @@
       "036_model_center.sql": "5c030a8177deea365caf6a41576a9eebfe0c1b63caa2a246f55dc67f9804b9ac",
       "037_model_quality.sql": "48d2c2f0f21b04831626381e2b0e2d54ee3f9998d5ec5d5d866ad921d94d9a8f",
       "038_flexible_approval.sql": "53754225c2db88d30901216d390b73c73b9cfc33ae4772a20317afd87315dd64",
-      "039_finance_payments.sql": "b41da4d6459897b57136ae6a375e4f2b7458f7b766b71178382199cf041b98dd"
+      "039_finance_payments.sql": "b41da4d6459897b57136ae6a375e4f2b7458f7b766b71178382199cf041b98dd",
+      "040_required_stages.sql": "1be41a54fd6893d30ec74ec138c0962025128fe89c8c92cd80008250d8f78daa",
+      "041_archive_evidence.sql": "1608660ec4a741e792633b79b583b92e8b71171941a1c270d897b6486f519a29",
+      "042_leave_attendance.sql": "282ff077d79dd2935a631f139108d25fa32d4eb23b4b24a7d4f4f5742c50b04f",
+      "043_meeting_tasks.sql": "7f155edccd43e310d53913d6d80197c66bf0d36f65c639a355151189531a0a22",
+      "044_purchase_stock.sql": "fa38be51860ac5eb2b155e7c8cb8a386586c4330a3f3088d980c4255035fb322",
+      "045_travel.sql": "82f877e8703545c54a096810cbc300598ee5e33af9d8f4f916f14f36c84d9359"
     }
   },
   "inputs": {
@@ -64,6 +70,6 @@
     "deploy/Dockerfile.api": "25c9bc3954925024a6fca777f89d64941de40157f7354e45725be0e4f2e12c90",
     "deploy/Dockerfile.web": "ebd81deb99fefa5e14cbb9fac9c561c080827b8cc90b7b3c98d4903802112424",
     "deploy/Dockerfile.migrate": "2031b00ed0a36cdb76fe12d69f2332ad13ceb8f0be33519ef4765aa26dac5b42",
-    "deploy/Dockerfile.backup": "ca7348a40981a4cf4570115c5d09396afdb5d64d57b5bccf309674c0f279175b"
+    "deploy/Dockerfile.backup": "02b8dadd6fd56ae2ddf862cb4c5990f39fd27c357e6aa1a338c3e84802a7597a"
   }
 }

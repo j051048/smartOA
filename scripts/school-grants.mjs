@@ -10,15 +10,18 @@ const identifier=name=>'`'+name+'`'
 const quote=value=>"'"+value.replaceAll('\\','\\\\').replaceAll("'","''")+"'"
 const roles=['DB','BACKUP','MIGRATION']
 const appendOnly=new Set([
-  'campus_audit','campus_approval_record','campus_archive','campus_budget_entry',
-  'campus_flow_history','campus_flow_snapshot','campus_finance_handover','campus_voucher_edit','campus_rule_version',
+  'campus_audit','campus_approval_record','campus_archive','campus_archive_evidence','campus_archive_part','campus_budget_entry',
+  'campus_flow_history','campus_flow_snapshot','campus_flow_requirement','campus_finance_handover','campus_voucher_edit','campus_rule_version',
   'campus_material_release','campus_risk_policy','campus_risk_basis','campus_agent_change',
-  'campus_repair_event','campus_leave_event','campus_booking_event','campus_food_event',
+  'campus_travel_policy','campus_travel_claim','campus_travel_entry','campus_travel_fund','campus_travel_event',
+  'campus_purchase_allocation','campus_purchase_credit_part','campus_stock_item','campus_stock_move',
+  'campus_office_file','campus_meeting_minutes','campus_meeting_event','campus_minute_request',
+  'campus_repair_event','campus_leave_event','campus_leave_file','campus_leave_policy','campus_leave_work','campus_booking_event','campus_food_event',
   'campus_meal_event','campus_purchase_event','campus_model_policy','campus_quality_charge',
   'campus_pay_reference','campus_pay_receipt','campus_pay_voucher','campus_pay_event'
 ])
-const noDelete=new Set(['campus_ai_advice','campus_ai_feedback','campus_model_call',
-  'campus_quality_sample','campus_quality_run','campus_flow_rule','campus_pay_batch','campus_pay_item'])
+const noDelete=new Set(['campus_travel','campus_travel_money','campus_purchase_paper','campus_purchase_credit','campus_meeting_task','campus_ai_advice','campus_ai_feedback','campus_model_call',
+  'campus_quality_sample','campus_quality_run','campus_flow_rule','campus_pay_batch','campus_pay_item','campus_leave_plan','campus_leave_step','campus_leave_rule'])
 const rights=table=>appendOnly.has(table)?'INSERT':noDelete.has(table)?'INSERT,UPDATE':'INSERT,UPDATE,DELETE'
 const writeTables=bundle=>[...expected(bundle,bundle.length)].filter(([,type])=>type==='InnoDB').map(([name])=>name)
 const tableScope=(db,name)=>identifier(db)+'.'+identifier(name)

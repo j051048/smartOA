@@ -39,6 +39,9 @@ export function openFood(id: number) {
 export function openPurchase(id: number) {
   uni.navigateTo({ url: '/pages/purchase/index?id=' + id })
 }
+export function openTravel(id: number) {
+  uni.navigateTo({ url: '/pages/travel/index?id=' + id })
+}
 
 export function openMeal(id: number) {
   uni.navigateTo({ url: '/pages/meal/index?id=' + id })
@@ -60,7 +63,18 @@ export function viewMeeting(id: number) {
   uni.navigateTo({ url: '/pages/meeting/index?id=' + id })
 }
 
-export function openDetail(id: number, replace = false) {
+export function viewMeetingTask(id: number) {
+  uni.navigateTo({ url: '/pages/meeting-task/index?id=' + id })
+}
+
+let submitted: {id:number; at:number} | undefined
+export function takeSubmission(id:number) {
+  const receipt=submitted
+  submitted=undefined
+  return receipt?.id===id && Date.now()-receipt.at<30000
+}
+export function openDetail(id: number, replace = false, event?: 'submitted') {
+  submitted=event==='submitted' ? {id,at:Date.now()} : undefined
   const url = '/pages/detail/index?id=' + id
   if (replace) uni.redirectTo({ url })
   else uni.navigateTo({ url })
@@ -69,8 +83,8 @@ export function openDetail(id: number, replace = false) {
 export function openMessageTarget(message: WxMessage) {
   if (message.openable !== true || !Number.isSafeInteger(message.objectId) || message.objectId <= 0) return false
   const routes = {
-    claim: openDetail, leave: openLeave, repair: openRepair, booking: openBooking,
-    announcement: viewAnnouncement, meeting: viewMeeting, food: openFood, meal: openMeal, purchase: openPurchase,
+    claim: openDetail, leave: openLeave, repair: openRepair, booking: openBooking, travel: openTravel,
+    announcement: viewAnnouncement, meeting: viewMeeting, followup: viewMeetingTask, food: openFood, meal: openMeal, purchase: openPurchase,
   }
   if (!Object.prototype.hasOwnProperty.call(routes, message.module)) return false
   routes[message.module](message.objectId)

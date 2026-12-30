@@ -90,7 +90,8 @@ async function preview(v) {
   if(v.editVersion!==0) return
   assert.ok(v.canEdit && v.documents[0].date===null && v.receiptTotalCents===null)
   const target=review()+'/preview',save=review()+'/corrections'
-  const body=edit(v,0,[delta('quantity','3',0),delta('taxRate','13',0),delta('totalCents','201000')])
+  const body=edit(v,0,[delta('quantity','3',0),delta('taxRate','13',0),delta('amountCents','200000',0),
+    delta('taxCents','0',0),delta('totalCents','201000')])
   const result=await finance(target,body)
   for(const code of ['line_amount_mismatch','tax_sum_mismatch','line_tax_mismatch','invoice_amount_mismatch']) assert.ok(has(result,code),code)
   assert.equal(result.editVersion,0)

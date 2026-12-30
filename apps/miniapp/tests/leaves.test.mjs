@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { calendarMinutes, validStamp, duration, leaveIssue, leaveMatches, leaveLabel, actionIssue, rangeLabel } from '../src/leaves.ts'
+import { calendarMinutes, validStamp, duration, leaveIssue, leaveMatches, leaveLabel, actionIssue, rangeLabel,
+  workingTime, leaveReviewer, approvalHint, stageNames, priorProofs, proofIssue, attendanceSummary } from '../src/leaves.ts'
+import { leaveReceipt } from '../src/processing-result.ts'
 import { tasks, mine, minePreview, matches } from '../src/workbench.ts'
 
 const row = { id: 1, no:'QJ-AB123', kind:'事假', applicant:'陈老师', approver:'李主任', unitName:'教学部',
@@ -41,6 +43,44 @@ test('提前返岗由部门确认后才缩短日历有效时长，晚返不延�
   assert.equal(calendarMinutes({ ...item, state:'closing' }), 1470)
   assert.equal(calendarMinutes({ ...item, state:'closed' }), 150)
   assert.equal(calendarMinutes({ ...item, state:'closed', actualEnd:row.now }), 1470)
+})
+test('年假及调休按工作时长展示，必备证明须上传，退回重提可保留原件', () => {
+  for (const kind of ['年假','调休']) assert.equal(leaveIssue({ ...row, kind }), '')
+  assert.equal(workingTime(2 * 480 + 30), '16小时30分钟')
+  assert.equal(workingTime(0),'0分钟')
+  assert.match(proofIssue({proofRequired:true}, []),/证明/)
+  assert.equal(proofIssue({proofRequired:true}, [{id:5}]), '')
+  const old = {proofCount:2,proofs:[{id:5},{id:10}]}
+  const selected = priorProofs(old)
+  assert.deepEqual(selected,old.proofs)
+  selected.pop()
+  assert.equal(old.proofs.length,2)
+  assert.equal(priorProofs({...old,proofCount:3}),null)
+  assert.equal(priorProofs({...old,proofs:[{id:5},{id:5}]}),null)
+  assert.equal(priorProofs({proofCount:1}),null)
+  assert.deepEqual(priorProofs(undefined),[])
+  assert.match(proofIssue({proofRequired:false}, Array(6).fill({})),/5 份/)
+})
+test('请假多级审批沿用链中实际岗位，非终审不提示已批准', () => {
+  for (const role of ['department_head','supervising_leader','school_leader']) assert.ok(leaveReviewer([role]))
+  for (const role of ['finance','vendor','teacher','administrator']) assert.ok(!leaveReviewer([role]))
+  const route = [{stage:1},{stage:3},{stage:4}]
+  assert.equal(stageNames([1,3,4]), '部门负责人 → 分管领导 → 校领导')
+  assert.match(approvalHint({route, stage:1}),/转交分管领导/)
+  assert.match(approvalHint({route, stage:4}),/本次为终审/)
+  assert.match(approvalHint({route:[route[0],route[2]], stage:1}),/转交校领导/)
+  assert.deepEqual(leaveReceipt({state:'pending',stage:3,approver:'章主任',mine:false}),
+    {title:'本级审批通过',next:'分管领导 · 章主任 审批'})
+  const sentBack = leaveReceipt({state:'approved',applicant:'张老师',events:[{action:'report'},{action:'sendBack'}]})
+  assert.equal(sentBack.title,'销假已退回')
+  assert.match(sentBack.next,/张老师.*重新申请销假/)
+})
+test('个人考勤只累计所选期间的数据，已销假不重复计入已批用量', () => {
+  const entries = [
+    {count:2, usedMinutes:540, heldMinutes:60, closedMinutes:480, overdue:1, closing:0, annualUsedMinutes:900},
+    {count:1, usedMinutes:180, heldMinutes:0, closedMinutes:0, overdue:0, closing:1, annualUsedMinutes:1230},
+  ]
+  assert.deepEqual(attendanceSummary(entries), { count:3, used:720, held:60, closed:480, overdue:1, closing:1 })
 })
 test('只读请假日程不重复统计待办。首页给报账、维修、请假申请各保留入口', () => {
   const other = {...row,id:9,mine:false,todo:false}

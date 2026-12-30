@@ -17,7 +17,7 @@ final class VoucherWorkbook {
         Map.entry("buyer","购买方"),Map.entry("seller","销售方"),Map.entry("totalCents","合计金额（元）"),
         Map.entry("netCents","未税金额（元）"),Map.entry("taxCents","税额（元）"),Map.entry("name","品名"),
         Map.entry("quantity","数量"),Map.entry("unitPrice","单价（元）"),Map.entry("amountCents","行金额（元）"),
-        Map.entry("taxRate","税率（%）"));
+        Map.entry("taxRate","税率（%）"),Map.entry("addLine","补录明细"),Map.entry("deleteLine","删除明细"));
     private static final Map<String,String> STATES=Map.of(
         "ready","已识别","skipped","非票据","not_run","尚未识别","running","识别中","failed","识别失败",
         "warning","有预警","manual_review","需人工核对","in_review","审批中","archived","已归档","rejected","已退回");
@@ -84,9 +84,10 @@ final class VoucherWorkbook {
                 var delta=calculated==null || line.amountCents()==null?null:money(line.amountCents()).subtract(calculated);
                 var tax=line.amountCents()==null?null:product(BigDecimal.valueOf(line.amountCents(),4).toPlainString(),line.taxRate());
                 items.add(ref,i+1,line.name(),decimal(line.quantity()),line.unitPrice()==null?money(price):decimal(line.unitPrice()),
-                    money(line.amountCents()),decimal(line.taxRate()),money(line.taxCents()),badge,line.page(),positive(line.line()),
-                    new Cell(line.confidence(),Style.PERCENT),calculation(calculated,false),calculation(delta,true),calculation(tax,false));
-                source(evidence,ref,"明细第 "+(i+1)+" 项",null,line.page(),line.line(),line.confidence(),line.evidence());
+                    money(line.amountCents()),decimal(line.taxRate()),money(line.taxCents()),badge,line.sourcePage(),positive(line.line()),
+                    line.manual()?new Cell("人工补录",Style.NOTE):new Cell(line.confidence(),Style.PERCENT),
+                    calculation(calculated,false),calculation(delta,true),calculation(tax,false));
+                if(!line.manual()) source(evidence,ref,"明细第 "+(i+1)+" 项",null,line.page(),line.line(),line.confidence(),line.evidence());
             }
         }
         for(var risk:result.issues()) signals.add(risk.level().equals("warning")?

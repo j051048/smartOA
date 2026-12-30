@@ -41,7 +41,7 @@ class LedgerTest {
             reads++;
             return archives.stream().filter(c->selection.contains(c.id())).toList();
         }
-    });
+    },null);
 
     private static final String TIME="2026-03-31T16:15:30.101Z";
     private static final String OPINION=" =2+2 <核对> & \"退回\" 📝\n补件 ";

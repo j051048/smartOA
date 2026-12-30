@@ -8,7 +8,16 @@ import cn.campus.office.platform.RiskPolicies.Basis;
 /** No routing or approval decisions here. Money is always integer fen. */
 final class FinanceReview {
     record Line(String name,String quantity,Long unitPriceCents,Long amountCents,int page,String evidence,double confidence,
-                int line,List<Double> box,String unitPrice,Long taxCents,String taxRate) {}
+                int line,List<Double> box,String unitPrice,Long taxCents,String taxRate) {
+        private static final String MANUAL="人工补录（无原文定位）";
+        static Line added(String name) {
+            return new Line(name,null,null,null,0,MANUAL,0,0,List.of(),null,null,null);
+        }
+        boolean manual() {
+            return page==0 && line==0 && confidence==0 && box!=null && box.isEmpty() && MANUAL.equals(evidence);
+        }
+        Integer sourcePage() { return manual()?null:page; }
+    }
     record Evidence(String field,String value,int page,String text,double confidence,int line,List<Double> box) {}
     record Note(String code,String message,Integer page) {}
     record Facts(String kind,String number,String invoiceCode,Long totalCents,List<Line> lines,List<Evidence> evidence,
@@ -20,14 +29,18 @@ final class FinanceReview {
                 && box!=null && box.size()==4 && box.stream().allMatch(n->n!=null && n>=0 && n<=1)
                 && box.get(0)<box.get(2) && box.get(1)<box.get(3);
         }
-        boolean valid() {
+        // A worker response or OCR cache entry must always have real coordinates.
+        boolean valid() { return valid(false); }
+        boolean validEdited() { return valid(true); }
+        private boolean valid(boolean edited) {
             return pages>=1 && pages<=6 && engine!=null && !engine.isBlank() && engine.length()<=160
                 && kind!=null && Set.of("invoice","receipt","unknown").contains(kind)
                 && (number==null || number.length()<=64) && (invoiceCode==null || invoiceCode.length()<=64)
                 && (textDigest==null || textDigest.matches("[a-f0-9]{64}")) && validMoney(totalCents)
                 && validMoney(netCents) && validMoney(taxCents)
                 && lines!=null && lines.size()<=500 && lines.stream().allMatch(l->l!=null && l.name!=null
-                    && validOrigin(l.page,l.confidence,l.line,l.box) && validMoney(l.unitPriceCents) && validMoney(l.amountCents)
+                    && (validOrigin(l.page,l.confidence,l.line,l.box) || edited && l.manual())
+                    && validMoney(l.unitPriceCents) && validMoney(l.amountCents)
                     && validMoney(l.taxCents)
                     && l.evidence!=null && !l.evidence.isBlank())
                 && evidence!=null && evidence.size()<=1000 && evidence.stream().allMatch(e->e!=null
@@ -40,7 +53,17 @@ final class FinanceReview {
             return "invoice".equals(kind) && number!=null && number.matches("[0-9]{8}|[0-9]{20}") ? number : null;
         }
     }
-    record Source(long id,String name,String declared,String state,String error,Instant updated,boolean cached,Facts facts) {}
+    record Source(long id,String name,String declared,String state,String error,Instant updated,boolean cached,Facts facts,String digest) {
+        Source(long id,String name,String declared,String state,String error,Instant updated,boolean cached,Facts facts) {
+            this(id,name,declared,state,error,updated,cached,facts,null);
+        }
+    }
+    // A digital invoice has one complete identifier. For older invoices an absent code
+    // makes an equal eight-digit number a possible match that needs checking.
+    static boolean sameInvoice(String number,String code,String other,String otherCode) {
+        return number!=null && number.equals(other) && (number.length()==20 ||
+            number.length()==8 && (code==null || otherCode==null || code.equals(otherCode)));
+    }
     record DocumentReview(long id,String name,String declared,String state,String kind,String engine,int pages,
         boolean cached,String number,String invoiceCode,Long totalCents,List<Line> lines,List<Evidence> evidence,
         Long netCents,Long taxCents,String date,String buyer,String seller) {}
@@ -63,7 +86,7 @@ final class FinanceReview {
         }
     }
 
-    private static final Set<String> WARN=Set.of("kind_mismatch","mixed_documents","tax_sum_mismatch",
+    private static final Set<String> WARN=Set.of("kind_mismatch","mixed_documents","multiple_invoices","duplicate_invoice_copy","tax_sum_mismatch",
         "line_amount_mismatch","line_tax_mismatch","lines_total_mismatch","lines_tax_mismatch","abnormal_invoice");
     static String failure(String code) {
         return switch(Objects.toString(code,"")) {
@@ -113,7 +136,12 @@ final class FinanceReview {
         return evaluate(amount,limit,Basis.unit_price,sources,comparisons);
     }
     static Result evaluate(long amount,long limit,Basis basis,List<Source> sources,List<Issue> comparisons) {
+        return evaluate(amount,limit,basis,sources,comparisons,Map.of());
+    }
+    static Result evaluate(long amount,long limit,Basis basis,List<Source> sources,List<Issue> comparisons,
+                           Map<Long,PurchasePortions> portions) {
         var docs=new ArrayList<DocumentReview>();
+        boolean allocated=false;
         var issues=new ArrayList<>(comparisons);
         var invoices=new Totals();
         var receipts=new Totals();
@@ -121,6 +149,7 @@ final class FinanceReview {
         var accepted=new ArrayList<Line>();
         Instant latest=null;
         boolean running=false,started=false,uncertain=false;
+        var checked=new ArrayList<Source>();
         for(var source:sources) {
             long id=source.id;
             if(source.updated!=null && (latest==null || source.updated.isAfter(latest))) latest=source.updated;
@@ -136,8 +165,35 @@ final class FinanceReview {
             }
             docs.add(new DocumentReview(id,source.name,source.declared,"ready",f.kind,f.engine,f.pages,source.cached,
                 f.number,f.invoiceCode,f.totalCents,f.lines,f.evidence,f.netCents,f.taxCents,f.date,f.buyer,f.seller));
-            if(f.kind.equals("invoice")) { invoices.add(f.totalCents); billed.addAll(f.lines); }
-            else if(f.kind.equals("receipt")) { receipts.add(f.totalCents); accepted.addAll(f.lines); }
+            // A historical match is a warning, not a second summand. Only overlap
+            // within this set of originals makes its own subtotal indeterminate.
+            boolean duplicate=false;
+            for(var other:checked) {
+                boolean copy=source.digest!=null && source.digest.equals(other.digest);
+                if(!copy && !sameInvoice(f.invoiceNumber(),f.invoiceCode,other.facts.invoiceNumber(),other.facts.invoiceCode)) continue;
+                duplicate=true;
+                var code=copy?"duplicate_file":"duplicate_invoice";
+                if(issues.stream().noneMatch(i->code.equals(i.code) && Objects.equals(i.attachmentId,id)))
+                    issues.add(new Issue(code,"warning","与本单「"+other.name+"」"+(copy?"原件相同":"发票号码相同")+
+                        "，请核对或移除重复项。",id,null));
+                if("invoice".equals(other.facts.kind)) invoices.incomplete=true;
+                if("receipt".equals(other.facts.kind)) receipts.incomplete=true;
+                break;
+            }
+            checked.add(source);
+            var portion=portions.get(id);
+            Long effective=f.totalCents;
+            if(portion!=null && !duplicate && portion.matches(f.kind,effective)) {
+                effective=portion.share();
+                allocated=true;
+                issues.add(new Issue("purchase_allocation","manual_review",portion.explanation(),id,null));
+            }
+            if(f.kind.equals("invoice")) {
+                boolean mixed=f.issues.stream().anyMatch(n->Set.of("multiple_invoices","duplicate_invoice_copy").contains(n.code));
+                invoices.add(duplicate || mixed?null:effective);
+                billed.addAll(f.lines);
+            }
+            else if(f.kind.equals("receipt")) { receipts.add(duplicate?null:effective); accepted.addAll(f.lines); }
             else uncertain=true;
             for(var note:f.issues) {
                 if(basis==Basis.line_amount && note.code.equals("missing_line_amount")
@@ -153,15 +209,15 @@ final class FinanceReview {
                 var measured=basis.read(line);
                 if(measured!=null && measured>=limit)
                     issues.add(new Issue(basis.name()+"_at_or_above_limit","warning",
-                        "第 "+(i+1)+" 项「"+line.name+"」"+basis.label+" "+yuan(measured)+" 元，达到或超过 "+yuan(limit)+" 元。",id,line.page));
+                        "第 "+(i+1)+" 项「"+line.name+"」"+basis.label+" "+yuan(measured)+" 元，达到或超过 "+yuan(limit)+" 元。",id,line.sourcePage()));
                 else if(measured==null)
-                    issues.add(new Issue("missing_"+basis.name(),"manual_review","第 "+(i+1)+" 项"+basis.label+"缺失，请核对原件。",id,line.page));
+                    issues.add(new Issue("missing_"+basis.name(),"manual_review","第 "+(i+1)+" 项"+basis.label+"缺失，请核对原件。",id,line.sourcePage()));
             }
         }
         Long invoiceSum=uncertain?null:invoices.value(),receiptSum=uncertain?null:receipts.value();
         if(started && !running) {
             if(uncertain || invoices.incomplete || receipts.incomplete) {
-                issues.add(new Issue("incomplete_totals","manual_review","有凭证未完整识别，无法对全部材料核对总额。",null,null));
+                issues.add(new Issue("incomplete_totals","manual_review","有凭证未完整识别或疑似重复，相关合计暂不计算，请核对原件。",null,null));
             }
             if(invoiceSum!=null && invoiceSum!=amount)
                 issues.add(new Issue("invoice_amount_mismatch","warning","发票合计 "+yuan(invoiceSum)+" 元与报账金额 "+yuan(amount)+" 元不一致。",null,null));
@@ -170,7 +226,8 @@ final class FinanceReview {
             if(invoiceSum!=null && receiptSum!=null) {
                 if(!invoiceSum.equals(receiptSum))
                     issues.add(new Issue("document_amount_mismatch","warning","发票与签收单合计相差 "+yuan(Math.abs(invoiceSum-receiptSum))+" 元。",null,null));
-                compareQuantities(billed,accepted,issues);
+                if(!allocated) compareQuantities(billed,accepted,issues);
+                else issues.add(new Issue("purchase_quantities","manual_review","分次结算保留原件数量，请按采购批次核对本次明细。",null,null));
             }
             if(!uncertain && !invoices.found && !receipts.found)
                 issues.add(new Issue("no_documents","manual_review","本单没有可识别的发票或签收材料，请人工核对。",null,null));

@@ -42,15 +42,15 @@ onShow(() => { if (hidden) { hidden = false; void refresh() } })
 onUnmounted(stop)
 function locate(file:BriefReceipt, i:number) {
   const b = data.value
-  if (!b) return
+  if (!b || !file.lines[i]?.page) return
   const doc:ContractDocument = { id:file.id, name:file.name, pages:file.pages, state:'ready', review:null, error:null,
     analysis:{ partyA:null,partyB:null,schoolRole:'unknown',amountCents:null,notices:[],
       findings:file.lines.map((r,n) => ({
-        code:String(n), title:rowTitle(r,b),level:lineAlert(r,b) ? 'high' : 'low',
+        code:String(n), title:rowTitle(r,b),level:lineAlert(r,b) ? 'high' as const : 'low' as const,
         reason:'数量 ' + (r.quantity || '待核对') + ' · 单价 ' + money(r.unitPriceCents) + ' · 行合计 ' + money(r.amountCents),
         suggestion:'请核对签收原件及本次审批依据。',
         evidence:[{page:r.page,line:r.line,box:r.box,confidence:0,text:r.name}],
-      })) } }
+      })).filter(f => f.evidence[0].page > 0) } }
   view.value = { doc, page:file.lines[i].page, line:file.lines[i].line, code:String(i), banner:voucherBanner(file.lines,b) }
 }
 </script>
@@ -74,8 +74,8 @@ function locate(file:BriefReceipt, i:number) {
         <view v-for="file in data.receiptPages" :key="file.id" class="file">
           <view class="wrap">{{ file.name }}</view>
           <view v-if="!file.lines.length" class="hint">无可定位明细，请查看原件。</view>
-          <button v-for="(row,i) in file.lines" :key="i" class="between wrap line" :class="{ danger:lineAlert(row,data) }" @tap="locate(file,i)">
-            <text>{{ lineAlert(row,data) ? '预警 · ' : '' }}{{ rowTitle(row,data) }}</text><text>原文 ›</text>
+          <button v-for="(row,i) in file.lines" :key="i" class="between wrap line" :disabled="!row.page" :class="{ danger:lineAlert(row,data) }" @tap="locate(file,i)">
+            <text>{{ lineAlert(row,data) ? '预警 · ' : '' }}{{ rowTitle(row,data) }}</text><text>{{ row.page ? '原文 ›' : '人工补录' }}</text>
           </button>
         </view>
       </template>

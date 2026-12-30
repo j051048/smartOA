@@ -9,14 +9,22 @@ type Route = { unitId:number, version:number, approvers:(number|null)[] }
 type Delegate = { id:number,unitId:number,stage:Stage,userId:number,agentId:number,start:string,end:string,reason:string,status:'scheduled'|'active'|'expired'|'revoked' }
 type Task = { key:string, module:Module, objectId:number, no:string, stage:Stage, unitId:number, ownerId:number, userId:number, effectiveId:number, current:boolean, version:number, position:number, kind:"primary"|"co"|"added" }
 type Change = { id:number, action:string, actor:string, detail:string, reason:string, at:string }
-type Center = { now:string, rules:Rule[], routes:Route[], delegates:Delegate[], tasks:Task[], history:Change[] }
+type Center = { now:string, required:{version:number,stages:Stage[]}, rules:Rule[], routes:Route[], delegates:Delegate[], tasks:Task[], history:Change[] }
 ```
 
-- GET 根路径返回 Center。每部门提供一条 Route，未配置时 version 为 0。approvers 固定四项，对应四级人员 ID，null 为按角色自动匹配。配置仅影响新单和退回重提。第一级共用于请假、销假和收费维修报价。二三四级用于报账。任务 current 表示当前可审批，false 为在途后续节点或请假等待销假。userId 是名义负责人，effectiveId 是当前实际办理人。history 为最近 100 条操作，action 和 detail 是可直接展示的中文。
+- GET 根路径返回 Center。每部门提供一条 Route，未配置时 version 为 0。approvers 固定四项，对应四级人员 ID，null 为按角色自动匹配。配置仅影响新单和退回重提。第一级共用于请假、销假和收费维修报价。二三四级用于报账。请假按计假时长可增加第三级分管领导、第四级校领导，跳过财务。任务 current 表示当前可审批，false 为在途后续节点或请假等待销假。userId 是名义负责人，effectiveId 是当前实际办理人。history 为最近 100 条操作，action 和 detail 是可直接展示的中文。
 - POST /routes 传 {unitId,version,approvers,reason}。四名指定人应互异。候选限启用账号，stage 1 须本部门 department_head，2 全校 finance，3 全校 supervising_leader（自动模式仍限本部门，显式配置可跨部门分管），4 全校 school_leader。自动模式沿用原规则。
 - POST /delegates 传 {unitId,stage,userId,agentId,start,end,reason}。按部门、级别和原担当生效，原担当和代理均须符合对应资格。开始含、结束不含。禁自代理、重叠及代理链。POST /delegates/{id}/revoke 传 {reason}。
 - POST /handover 传 {keys:string[],toId:number,reason:string}。从 tasks 勾选同一 unitId、stage、userId 多个 key（最多 100 项）或单条交接。key 为不透明版本标记。可改派当前及未到达的节点，不修改已批记录。拒绝申请人、原负责人和路由上其他审批人；目标存在生效代理时仍按代理规则办理。统一成功或均不生效。
 - 所有 reason 必填，最长 200 字。自动路由避免自审。设置明确人员后若自审或所选岗位人员冲突则拦截提交。
+
+## 全校报账必经岗位
+
+Web「审批配置中心 → 必经岗位」显示学校已生效的要求及拟调整时有冲突的部门规则。部门负责人、财务人员固定必经，可分别增加分管领导和校领导。收紧要求前应补齐或停用所有冲突规则，包括通配类别。停用的规则保留历史，重新启用时须符合当时要求。放宽要求不会自动缩短现有规则。
+
+超级管理员用 POST `/required` 提交 `{version,stages,reason}`。版本 0 沿用 [1,2]，每次变更追加一个版本并写入操作记录。保存时按校加锁，版本过期或存在冲突规则返回 409。数组须升序、无重复。未变化、缺少部门或财务、调整原因空白均返回 400。
+
+规则启用、试算、正式提交均检查主审岗位。提交时把要求版本写入报账流程快照，审批与归档按该版本验证。代理和交接只调整符合资格的签署人，会签、加签不能替代主审。旧单和退回重提的生效范围详见[验收记录](../output/制度核定与必经岗位/验收记录.md)。
 
 ## 按部门、类别和金额选取报账路径
 
@@ -28,12 +36,12 @@ Web「组织管理 → 审批配置中心 → 报账流程规则」。先配置�
 | name、enabled | 规则名称 1 至 40 字。停用保留历史，恢复时重新校验资格及重叠 |
 | category | procurement 采购、repair 维修、rental 租赁、service 服务、travel 差旅，或 `*` 全部类别 |
 | minCents、maxCents | 整数分，含起点、不含终点。下限可为 0，上限为 null 表示不限 |
-| stages | 1 部门负责人、2 财务、3 分管领导、4 校领导。只允许 [1,2]、[1,2,3]、[1,2,4]、[1,2,3,4] |
+| stages | 1 部门负责人、2 财务、3 分管领导、4 校领导。只允许 [1,2]、[1,2,3]、[1,2,4]、[1,2,3,4]。启用时须包含全校要求的所有岗位 |
 | coSigners | 额外会签数组，每项含 stage、userId，只能选已启用的岗位。总计最多 8 名，无会签传空数组 |
 
 以上字段组成 Rule。POST `/rules` 传 Rule 全部字段和 reason，返回更新后的 Center。POST `/preview` 传 `{ownerId,category,amountCents}`，返回 `{ruleName,steps:[{stage,userId,name,kind}]}`。服务端从所选教师读取所属部门。具体类别优先于通配，均未命中时按默认四级。对同部门同类别，启用区间不得重叠，相邻区间可以共用边界。例如 128.50 元至不足 200 元的小额采购，传 12850 和 20000，恰好 200 元归下一档。
 
-配置或停用规则与提交使用学校写锁协调。匹配时先固定额外会签人，再从现有岗位选择互不重复的主审。指定人不合格、自审或人手不足时明确拒绝提交，没有降级绕过。普通报账、草稿提交、采购对账及维修转报账都按实际提交的部门、类别和金额计算。采购事前申请仍走自身审批和合同审核，分派只依赖部门和财务。请假、销假、维修报价的业务状态机保持原规则。
+配置或停用规则与提交使用学校写锁协调。匹配时先固定额外会签人，再从现有岗位选择互不重复的主审。指定人不合格、自审或人手不足时明确拒绝提交，没有降级绕过。普通报账、草稿提交、采购对账及维修转报账都按实际提交的部门、类别和金额计算。采购事前申请仍走自身审批和合同审核，分派只依赖部门和财务。请假以[年度假别和工时门槛](leaves.md)独立选级，复用在岗校验、代理、交接和部门岗位配置。销假仍由部门负责人确认，维修报价沿用原规则。
 
 ## 报账办理与归档
 
@@ -53,7 +61,7 @@ Web「组织管理 → 审批配置中心 → 报账流程规则」。先配置�
 | [导入人员](staff-import.md) | 新启用账号可参加自动匹配，可指定为审批人 | 现有分派不变 |
 | 调整审批人 | 报账和请假在提交或退回重提时分派，收费报修按每次报价分派 | 不追溯，销假沿用该请假的负责人 |
 | 临时代理 | 按业务部门、原负责人、级别匹配 | 在指定时段切换未办节点，到期或撤销时恢复。若代理人是申请人或同一报账其他节点的审批人，该单仍归原负责人 |
-| 在途交接 | 不改变部门配置 | 报账可选当前及后续节点，请假可选待审、已批待销假及销假中，报修可选报价待审及其挂起状态。历史审批记录不变 |
+| 在途交接 | 不改变部门配置 | 报账可选当前及后续节点，请假可选当前及后续待审、负责销假的部门负责人、已批待销假及销假中，报修可选报价待审及其挂起状态。历史审批记录不变 |
 
 库内按 UTC 保存代理时段，接口按北京时间读写。数据库在鉴权时直接判断有效期，后台每 5 秒检查待办提醒的接收人是否需要切换。代理人实际签署的报账归入其已处理列表。请假和报修仅在相应待审状态授予代理权限，审批结束后从业务事件及管理中心记录核查办理人。
 

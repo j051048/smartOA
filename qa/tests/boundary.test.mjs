@@ -125,10 +125,11 @@ test('扫描回填：当前值、报修锁价、长文本与事由合并边界',
 test('扫描回填：多材料冲突、标题互斥、主体追加与 1000 字上限', () => {
   const twoInvoices = report([invoice(1), invoice(2)]);
   const plan = scan.scanPlan(twoInvoices, form());
-  assert.match(plan.notices.join(' '), /多张发票/);
-  assert.match(scan.scanConflict(plan, ['1-amountCents', '2-amountCents']), /同一张发票/);
-  assert.match(scan.scanConflict(plan, ['1-title', '2-title']), /同一张发票/);
-  assert.deepEqual(scan.scanPatch(plan, ['1-amountCents'], true), { amount: '12.50' });
+  assert.equal(plan.batch.tickets.length, 2);
+  assert.ok(plan.batch.warning, '无票号的多张发票不得合并');
+  assert.match(scan.scanConflict(plan, ['1-amountCents', '2-amountCents']), /重新核对/);
+  assert.match(scan.scanConflict(plan, ['1-title', '2-title']), /重新核对/);
+  assert.deepEqual(scan.scanPatch(plan, ['1-amountCents'], true), {}, '不得用单张金额替代多票合计');
 
   const twoContracts = report([contract(2), contract(3, { taskId: 23 })]);
   const contractPlan = scan.scanPlan(twoContracts, form());

@@ -22,7 +22,7 @@ class PaymentService {
     PaymentService(OfficeStore store,PaymentBook book,ApprovalRouting routing,VoucherStore revisions,FinanceFollowups followups) {
         this.store=store; this.book=book; this.routing=routing; this.revisions=revisions; this.followups=followups;
     }
-    private static String number(String prefix) {
+    static String number(String prefix) {
         return prefix+LocalDate.now(SCHOOL_TIME).toString().replace("-","")+"-"+UUID.randomUUID().toString().substring(0,13).toUpperCase(Locale.ROOT);
     }
     private void event(Account actor,long batch,Long item,String code,String label,String note) {
@@ -154,7 +154,8 @@ class PaymentService {
     private void reference(Action a,String kind,String ref,Fields f) {
         long amount=matchedAmount(f,a.item().amountCents());
         if(!ref.matches("[A-Za-z0-9._/-]{4,64}")) throw invalid("流水号须为 4 至 64 位英数字或 . _ / -");
-        if(store.count("SELECT COUNT(*) FROM campus_pay_reference WHERE school_id=1 AND bank_ref=?",ref)>0)
+        if(store.count("SELECT COUNT(*) FROM campus_travel_money WHERE school_id=1 AND active_ref=UPPER(?)",ref)>0 ||
+            store.count("SELECT COUNT(*) FROM campus_pay_reference WHERE school_id=1 AND bank_ref=?",ref)>0)
             throw conflict("该银行流水号已登记，请核对原付款或冲正记录");
         store.db.update("INSERT INTO campus_pay_reference(school_id,item_id,kind,bank_ref,amount_cents,actor_id) VALUES(1,?,?,?,?,?)",
             a.id(),kind,ref,amount,a.actor.id());
@@ -183,7 +184,8 @@ class PaymentService {
         permit(a.item().canUpload());
         AttachmentsApi.mediaType(filename,data);
         var hash=OfficeStore.digest(data);
-        if(store.count("SELECT COUNT(*) FROM campus_pay_receipt WHERE school_id=1 AND content_sha256=?",hash)>0)
+        if(store.count("SELECT COUNT(*) FROM campus_travel_money WHERE school_id=1 AND active_hash=?",hash)>0 ||
+            store.count("SELECT COUNT(*) FROM campus_pay_receipt WHERE school_id=1 AND content_sha256=?",hash)>0)
             throw conflict("此回单已关联其他付款");
         store.db.update("""
             INSERT INTO campus_pay_receipt(school_id,item_id,file_name,content_sha256,payload,actor_id) VALUES(1,?,?,?,?,?)

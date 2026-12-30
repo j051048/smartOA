@@ -41,6 +41,12 @@ class ContractWorkerTests(unittest.TestCase):
             data = out.getvalue()
             self.assertEqual(json.loads(run(data, "analyze"))["pages"], 30)
             self.assertTrue(run(data, "30").startswith(b"\xff\xd8"))
+            pair = run(data, "archive:29:2")
+            cut = 4 + int.from_bytes(pair[:4], "big")
+            self.assertEqual(pair[4:cut], run(data, "29"))
+            self.assertEqual(pair[cut + 4:], run(data, "30"))
+            with self.assertRaises(RecognitionError):
+                run(data, "archive:30:2")
             with self.assertRaisesRegex(RecognitionError, "document_invalid"):
                 run(data, "31")
             document.import_pages(template)

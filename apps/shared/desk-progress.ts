@@ -2,6 +2,9 @@
 export function isInProgress(kind: string, item: object): boolean {
   if (!('state' in item) || typeof item.state !== 'string') return false
   switch (kind) {
+    case 'travel':
+      // 在报账审批中只统计关联报账单。
+      return !['reviewing','closed','rejected','cancelled'].includes(item.state)
     case 'purchase':
       return ['pending','contract','review'].includes(item.state)
         || item.state === 'active' && (!('heldCents' in item) || item.heldCents !== 0)

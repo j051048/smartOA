@@ -17,14 +17,20 @@ class ClaimsApi {
     private final ClaimAccess access;
     private final NoticeService notices;
     private final PurchaseSettlement purchases;
+    private final TravelService travel;
     private final ClaimSubmissions submissions;
     private final FinanceClearance clearance;
     private final ClaimFlow flow;
-    ClaimsApi(OfficeStore store,ClaimAccess access,NoticeService notices,PurchaseSettlement purchases,ClaimSubmissions submissions,FinanceClearance clearance,ClaimFlow flow) {
+    private final ArchiveEvidence evidence;
+    private final ApprovalSummary summary;
+    ClaimsApi(OfficeStore store,ClaimAccess access,NoticeService notices,PurchaseSettlement purchases,TravelService travel,ClaimSubmissions submissions,FinanceClearance clearance,ClaimFlow flow,ArchiveEvidence evidence,ApprovalSummary summary) {
+        this.summary=summary;
+        this.evidence=evidence;
         this.flow=flow;
         this.clearance=clearance;
         this.store=store; this.access=access; this.notices=notices;
-        this.purchases=purchases; this.submissions=submissions;
+        this.purchases=purchases;
+        this.travel=travel; this.submissions=submissions;
     }
 
     @GetMapping @Transactional(readOnly=true)
@@ -95,13 +101,15 @@ class ClaimsApi {
     @PostMapping("/{id}/decisions") @Transactional(isolation=Isolation.READ_COMMITTED)
     public Object decide(@AuthenticationPrincipal Ticket ticket,@PathVariable long id,@RequestBody Map<String,Object> data) {
         var actor=store.writing(ticket.token(),false);
-        var f=new Fields(data).only("stage","decision","opinion","version");
+        var f=new Fields(data).only("stage","decision","opinion","version","batch");
+        boolean batch=data.containsKey("batch") && f.flag("batch");
         var stage=f.id("stage");
         var decision=f.text("decision",16);
         if(stage>4 || !Set.of("approved","rejected").contains(decision)) throw invalid("审批决定或节点无效");
         boolean accept=decision.equals("approved");
         var opinion=f.text("opinion",500,false);
         if(!accept && opinion.isBlank()) throw invalid("退回时请填写具体原因");
+        if(batch && (!data.containsKey("version") || opinion.isBlank())) throw invalid("批量办理需要流程版本和审批意见");
         submissions.lockRevision(id);
         var claim=access.get(actor,id);
         if(!claim.state().equals("in_review") || stage!=claim.stage()) throw conflict("单据状态已变化，请刷新待办");
@@ -109,6 +117,7 @@ class ClaimsApi {
         if(data.containsKey("version")) ClaimFlow.checkVersion(claim,f);
         else if(claim.flow().ruleVersion()>0 || claim.flow().steps().stream().anyMatch(s->!s.kind().equals("primary")))
             throw conflict("审批流程已升级，请更新客户端并刷新单据后再签署");
+        if(batch) summary.checkBatch(actor,claim,accept);
         if(accept && stage==2 && store.count("""
             SELECT COUNT(*) FROM campus_attachment a
             LEFT JOIN campus_contract_report r ON r.school_id=a.school_id AND r.revision_id=a.revision_id
@@ -116,7 +125,7 @@ class ClaimsApi {
             LEFT JOIN campus_contract_disposition d ON d.school_id=r.school_id AND d.task_id=r.task_id
             WHERE a.school_id=1 AND a.revision_id=? AND a.material_code='contract' AND d.task_id IS NULL
             """,id)>0) throw conflict("请先完成各份合同的财务复核。识别不可用时可按原件人工复核，或退回补件。");
-        var next=ClaimFlow.advance(claim,accept);
+        var next=flow.advance(claim,accept);
         var db=store.db;
         int slot=ApprovalRouting.confirmActor(store,actor,claim);
         if(accept && stage>=2) clearance.approve(claim,actor,!next.partial());
@@ -125,6 +134,7 @@ class ClaimsApi {
                 VALUES(1,?,?,?,?,?,?)
             """,id,stage,actor.id(),decision,opinion,slot);
         store.audit(actor.id(),decision,id);
+        if(batch) store.audit(actor.id(),"batch_"+decision,id);
         if(next.partial()) {
             // Peer votes are independent. Keep this topology version valid for concurrent signers.
             notices.signed(id,stage,actor.id());
@@ -139,13 +149,15 @@ class ClaimsApi {
         if(archive) {
             flow.verifyArchive(claim);
             db.update("""
-                INSERT INTO campus_archive(school_id,revision_id,claim_no,archive_no) VALUES(1,?,?,?)
+                INSERT INTO campus_archive(school_id,revision_id,claim_no,archive_no,evidence_version) VALUES(1,?,?,?,1)
                 """,id,claim.claimNo(),"DA-"+claim.claimNo().substring(3));
             store.audit(actor.id(),"archive",id);
         }
-        if(archive || !accept) purchases.finish(actor,claim,archive);
+        if((archive || !accept) && !travel.finish(actor,claim,archive)) purchases.finish(actor,claim,archive);
         notices.outcome(id,stage,claim.submitterId(),archive?"archived":accept?"progress":"rejected");
         if(accept && !archive) notices.pending(id,next.stage());
-        return access.get(actor,id);
+        var result=access.get(actor,id);
+        if(archive) evidence.freeze(result);
+        return result;
     }
 }

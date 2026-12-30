@@ -12,7 +12,7 @@ const five={
  travel:[req('itinerary','行程单')]
 }
 const bands=[[1,999999],[1000000,2999999,'a'],[3000000,4999999,'b'],[5000000,10000000,'c'],[10000001,99999999999]]
-function template(){
+export function template(){
   return Object.entries(five).flatMap(([category,base])=>bands.map(([fromCents,toCents,form])=>{
     const requirements=[...base]
     if(form)requirements.push(req('application_'+form,'事前申请单 '+form.toUpperCase()))
@@ -36,6 +36,16 @@ export async function verifyFormal({api,raw,ready,key,sampleBudget,port,tokens,d
    materialCodes:codes,title:'教学设备签收与报账 '+key().slice(0,6),description:'采购演示设备，核对财务凭据',
    ruleVersion:version,requestId:key(),...await sampleBudget(api,amount)})
  const cases=[]
+ const bulk=process.argv.includes('--ui')
+ const previewBody=(version,rules)=>({name:'五类制度预览',formal:true,confirmFormal:true,basis:'合成制度验证',
+   baseVersion:version,rules})
+ const previewPolicy=async (version,rules)=>{
+   const view=await raw('root',materials+'/preview',previewBody(version,rules))
+   assert.equal(view.baseVersion,version)
+   assert.equal(view.nextVersion,version+1)
+   cases.push(['MaterialImpact',view])
+   return view
+ }
  const check=(id,user='finance')=>raw(user,'claims/'+id+'/clearance')
  const end=(id,stage,decision='approved',code=200)=>raw(['','head','finance','leader','principal'][stage],
   'claims/'+id+'/decisions',{stage,decision,opinion:decision==='rejected'?'签收单与发票金额不一致，请补交更正原件。':'核对本次报账材料及处理记录。'},code)
@@ -55,16 +65,39 @@ export async function verifyFormal({api,raw,ready,key,sampleBudget,port,tokens,d
  }
  const rules=template()
  rules[0].confirmed=false
+ if(bulk)for(const r of rules)if(r.fromCents===1)r.confirmed=false
  const draft=await publish(rules)
  assert.equal((await raw(null,'status')).rulesReady,false)
  const invoice=await upload('invoice'),old=await upload('receipt-first')
  const codes=['invoice','receipt']
  const first=await make(draft.version,[invoice,old],codes)
  await raw('teacher','claims',first,409)
+ const baseline=await previewPolicy(draft.version,template())
  const save=await api.createClaimDraft({...first,requestId:key()})
  await raw('teacher','claim-drafts/'+save.id+'/submit',{version:save.version},409)
+ const impact=await previewPolicy(draft.version,template())
+ assert.equal(impact.changes.length,bulk?5:1)
+ assert.equal(impact.drafts.changed,baseline.drafts.changed+1)
+ assert.equal(impact.drafts.needsFiles,baseline.drafts.needsFiles)
+ const trial=previewBody(draft.version,template())
+ await raw('teacher',materials+'/preview',trial,403)
+ await raw('finance',materials+'/preview',trial,403)
+ await raw('root',materials+'/preview',{...trial,confirmFormal:false},400)
+ await raw('root',materials+'/preview',{...trial,rules:trial.rules.slice(1)},400)
+ assert.equal((await raw('root',materials))[0].version,draft.version)
+ let policy
+ if(bulk){
+   execFileSync(process.execPath,['scripts/formal-clearance-ui.cjs'],{input:JSON.stringify({port,id:save.id,
+     token:tokens.root,policy:draft.version}),stdio:['pipe','inherit','inherit'],windowsHide:true})
+   policy=(await raw('root',materials))[0]
+   assert.deepEqual(policy.rules,template())
+ }else policy=await publish(template())
+ assert.equal(policy.version,draft.version+1)
+ await raw('root',materials+'/preview',trial,409)
+ await raw('root',materials,trial,409)
+ await raw('teacher','claim-drafts/'+save.id+'/submit',{version:save.version},409)
  await api.deleteClaimDraft(save.id,{version:save.version})
- const policy=await publish(template())
+ console.log('PASS policy impact, draft count, read-only preview, role, revision and validation gates')
  assert.ok((await raw(null,'status')).rulesReady)
  assert.ok(policy.formal && policy.rules.length===25)
  await raw('teacher','claims',first,409)
@@ -93,10 +126,29 @@ export async function verifyFormal({api,raw,ready,key,sampleBudget,port,tokens,d
  assert.deepEqual(initial.items[1].scan,[])
  assert.equal(initial.thresholdBasis,'line_amount')
  assert.ok(initial.issues.some(i=>i.code==='receipt_amount_mismatch'))
+ const added=template()
+ added[0].requirements.push(req('minutes','会议纪要'))
+ const prior=await previewPolicy(policy.version,added)
  const firstClaim=await api.submitClaim({...minute,amountCents:Number(suggestions.amountCents),description:suggestions.description})
  const id=firstClaim.id
  assert.equal(firstClaim.stage,1)
  await end(id,1)
+ const live=await previewPolicy(policy.version,added)
+ assert.equal(live.inReview.changed,prior.inReview.changed+1)
+ assert.equal(live.inReview.needsFiles,prior.inReview.needsFiles+1)
+ if(bulk){
+   const pinnedVersion=policy.version
+   const revised=await publish(added)
+   const frozen=await previewPolicy(revised.version,added)
+   assert.equal(frozen.changes.length,0)
+   assert.deepEqual(frozen.inReview,live.inReview)
+   assert.equal((await api.getClaim(id)).ruleVersion,pinnedVersion)
+   const missing=await raw('teacher','claims',await make(revised.version,
+     [await upload('invoice'),await upload('receipt')],codes),400)
+   assert.match(missing.message,/会议纪要/)
+   policy=await publish(template())
+   assert.equal((await api.getClaim(id)).ruleVersion,pinnedVersion)
+ }
  await raw('teacher','claims/'+id+'/clearance',undefined,403)
  await raw('leader','claims/'+id+'/clearance',undefined,403)
  await setBasis('unit_price')
@@ -120,16 +172,27 @@ export async function verifyFormal({api,raw,ready,key,sampleBudget,port,tokens,d
  await raw('other','ai/advice',returned,403)
  console.log('PASS compiled WeChat submission, pinned line threshold, receipt decisions, role isolation, stale and duplicate writes, returned budget')
  const newId=await upload('receipt')
+ const rejectedImpact=await previewPolicy(policy.version,added)
+ assert.equal(rejectedImpact.returned.changed,prior.returned.changed+1)
+ assert.equal(rejectedImpact.inReview.changed,prior.inReview.changed)
  const change={...await make(policy.version,[invoice,newId],codes),previousId:id}
  await raw('teacher','claims',change,400)
  const supplement={...change,requestId:key(),resubmissionNote:'已更换签收单，合计由 1800 元更正为 2000 元，发票保持不变。'}
  const d=await api.createClaimDraft(supplement)
+ const supplemented=await previewPolicy(policy.version,added)
+ assert.deepEqual(supplemented.returned,rejectedImpact.returned)
+ assert.deepEqual(supplemented.drafts,rejectedImpact.drafts)
  const renewed=await ready({attachmentIds:supplement.attachmentIds,materialCodes:codes,amountCents:pay})
  assert.equal(renewed.thresholdBasis,'unit_price')
  assert.deepEqual(renewed.items[0].scan,initial.items[0].scan)
  assert.deepEqual(renewed.items[1].scan,[])
  assert.ok(renewed.items.every(t=>t.state==='ready' && t.history.length===0))
  const next=await api.submitClaimDraft(d.id,{version:d.version})
+ const resubmitted=await previewPolicy(policy.version,added)
+ assert.deepEqual(resubmitted.returned,prior.returned)
+ assert.deepEqual(resubmitted.inReview,live.inReview)
+ assert.equal(next.ruleVersion,policy.version)
+ console.log('PASS in-flight frozen version, missing file count, supplement counted once and resubmission on current version')
  assert.equal(next.revision,2)
  await raw('teacher','ai/advice',returned,403)
  assert.equal(next.claimNo,firstClaim.claimNo)
@@ -195,6 +258,10 @@ export async function verifyFormal({api,raw,ready,key,sampleBudget,port,tokens,d
  console.log('PASS scoped brief, threshold basis, protected receipt pages, reviewer-only details withheld')
  const archived=await end(next.id,4)
  assert.ok(archived.state==='archived' && archived.budget.state==='spent')
+ const closed=await previewPolicy(policy.version,added)
+ assert.deepEqual(closed.inReview,prior.inReview)
+ assert.deepEqual(closed.returned,prior.returned)
+ assert.deepEqual(closed.drafts,prior.drafts)
  await end(next.id,4,'approved',409)
  console.log('PASS supplement diff, new review, no inherited opinions, four decisions, budget and archive',archived.archiveNo)
 
@@ -332,6 +399,9 @@ export async function verifyFormal({api,raw,ready,key,sampleBudget,port,tokens,d
   const retry=await signedWithFailure()
   await end(retry.id,3)
   const before=await end(retry.id,4)
+  const evidence='claims/'+retry.id+'/archive-evidence'
+  const sealed=await raw('newFinance',evidence)
+  assert.equal(sealed.state,'sealed')
   await retried(retry.id)
   for(let i=0;i<20 && !(await task(retry.id))?.needsReview;i++)await pause(500)
   assert.equal((await task(retry.id))?.state,'archived')
@@ -341,6 +411,11 @@ export async function verifyFormal({api,raw,ready,key,sampleBudget,port,tokens,d
   assert.equal((await check(retry.id)).canReview,false)
   assert.equal((await check(retry.id,'newFinance')).canReview,true)
   await review(retry.id,true,'newFinance')
+  const linked=await raw('newFinance',evidence)
+  assert.equal(linked.sha256,sealed.sha256)
+  assert.deepEqual(linked.reviews,sealed.reviews)
+  assert.ok(linked.followups>sealed.followups)
+  assert.equal(linked.followupDetails.at(-1).actor,target.name)
   assert.ok(!await task(retry.id))
   const after=await api.getClaim(retry.id)
   assert.equal(after.archiveNo,before.archiveNo)

@@ -56,6 +56,8 @@ class SchoolModules {
         var before=current(store);
         if(before.version!=change.version) throw conflict("配置已在其他窗口更新，请先重新加载");
         if(change.equals(before)) return before;
+        if(!change.budgets && before.budgets && store.count("SELECT COUNT(*) FROM campus_travel WHERE school_id=1 AND state NOT IN ('closed','cancelled','rejected')")>0)
+            throw conflict("请先办结在途差旅与借款");
         if(!change.budgets && before.budgets && store.count("""
             SELECT COUNT(*) FROM campus_pay_item WHERE school_id=1 AND state IN ('pending','ready','paid','reversing')
             """)>0) throw conflict("请先办结待审批、付款、入账或冲正中的付款单");

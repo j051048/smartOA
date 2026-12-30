@@ -8,7 +8,7 @@
 type Kind = 'todo'|'progress'
 type WxConfig = {enabled:boolean,templates:{kind:Kind,templateId:string}[]}
 type WxStatus = WxConfig & {bound:boolean,boundAt:string|null,subscriptions:{kind:Kind,remaining:number,decision:'accept'|'reject'|'ban'|'filter'|'off'|'none',updatedAt:string|null}[]}
-type Module = 'claim'|'leave'|'repair'|'booking'|'announcement'|'meeting'|'food'|'meal'|'purchase'
+type Module = 'claim'|'leave'|'repair'|'booking'|'announcement'|'meeting'|'followup'|'food'|'meal'|'purchase'
 type Delivery = 'inbox'|'queued'|'sending'|'retry'|'sent'|'failed'|'skipped'|'unknown'
 type WxMessage = {id:number,module:Module,objectId:number,kind:Kind,title:string,summary:string,createdAt:string,readAt:string|null,delivery:Delivery,openable:boolean}
 type Messages = {unread:number,items:WxMessage[]}
@@ -57,7 +57,8 @@ type WxOverview = {enabled:boolean,bound:number,counts:Record<Delivery,number>,m
 | 报修 | 待派工通知行政人员，派工通知有效维修人员，报价通知部门负责人，进展与验收通知申请人。改派、服务合同和账号状态会影响可访问性 |
 | 场馆 | 申请、重提通知行政人员，审批结果、行政取消和关联会议通知申请人 |
 | 行政通知 | 发布按接收名单通知，催办只通知选中的未回执收件人 |
-| 会议 | 发布按参会名单提醒签到，会议换址通知当前可访问的参会人 |
+| 会议 | 发布按参会名单提醒签到，会议换址或发布纪要通知参会人 |
+| 纪要任务 followup | 分派、催办和退回提醒责任人，反馈通知发布人验收，逾期通知双方，验收后通知责任人。入口受当前分派及任务版本约束 |
 
 - 业务事务内写站内消息。按收件人、业务类型、原单和事件去重，名单批量入库。不扫描既有业务补发。待办完成、通知已回执、会议签到截止或失去权限后，历史提醒仍可查，已失效的入口不会继续跳转。
 - 每次接受一次性模板增加一次本地估计额度。授权结果来自前端回调，服务端核对当前微信身份，无法独立证明用户已在微信接受。最终可用次数由微信决定。已读、关闭推送和解绑会停止尚可撤销的投递，无法撤回已提交微信的请求。关闭只影响本系统。

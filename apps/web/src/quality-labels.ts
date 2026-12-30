@@ -27,7 +27,7 @@ const signals: Record<string,string> = {
   missing_approval:'缺审批凭据', missing_application_a:'缺 A 类申请', missing_application_b:'缺 B 类申请',
   missing_application_c:'缺 C 类申请', missing_minutes:'缺会议纪要', missing_material:'材料缺失',
   return_signature:'退回核签', return_amount:'退回核额', return_invoice:'退回核票', return_contract:'退回核对合同',
-  return_quality:'退回重传', joint_amount:'联审金额', joint_contract:'联审合同', joint_date:'联审日期',
+  return_quality:'退回重传', joint_amount:'联审金额', joint_allocation:'联审分摊', purchase_allocation:'采购分摊', purchase_quantities:'分批数量核对', joint_contract:'联审合同', joint_date:'联审日期',
   joint_duplicate:'联审查重', joint_incomplete:'联审未齐', joint_kind:'联审类别', joint_limit:'联审限额',
   joint_missing:'联审缺件', joint_party:'联审主体', manual_check:'人工核对', manual_correction:'人工修正',
   verify_signature:'逐份核签', negated:'含否定词', conditional:'含例外条件', unilateral:'单方约定',
@@ -46,7 +46,7 @@ const signals: Record<string,string> = {
   missing_line_amount:'缺行金额', missing_unit_price:'缺单价', ambiguous_amount:'金额不明',
   price_precision:'价格精度异常', incomplete_totals:'合计不完整', invalid_date:'日期异常', ambiguous_metadata:'关键信息不明',
   history_incomplete:'历史不全', invoice_number_format:'票号格式异常', missing_number:'缺票号',
-  ambiguous_number:'票号不明', abnormal_invoice:'票据状态异常', mixed_documents:'混合扫描', kind_mismatch:'类别不符',
+  ambiguous_number:'票号不明', abnormal_invoice:'票据状态异常', credit_invoice:'红字票据', void_invoice:'作废票据', mixed_documents:'混合扫描', kind_mismatch:'类别不符',
   unknown_kind:'类别不明', recognition_failed:'识别失败', no_documents:'无凭证', missing_rows:'缺明细行',
   incomplete_row:'明细行不完整', ocr_joined_columns:'识别串列',
 }

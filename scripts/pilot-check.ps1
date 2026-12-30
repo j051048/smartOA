@@ -21,6 +21,21 @@ foreach ($key in 'CAMPUS_QA_BUILD','CAMPUS_SCHEMA_CHECK','CAMPUS_RELEASE_QA','CA
 }
 $env:CAMPUS_SCHEMA_CHECK='1'
 $env:CAMPUS_QA_BUILD='release'
+# A status reader on Windows can briefly lock the last complete summary.
+# Publish a complete replacement, with bounded retries for a sharing violation.
+function Write-PilotSummary {
+    $target=Join-Path $logDir 'summary.json'
+    $pending=Join-Path $logDir 'summary.pending'
+    ConvertTo-Json -InputObject $history -Depth 4 | Set-Content -LiteralPath $pending -Encoding utf8
+    for($attempt=0;;$attempt++){
+        try { [IO.File]::Move($pending,$target,$true); return }
+        catch [UnauthorizedAccessException],[IO.IOException] {
+            # Windows may return ACCESS_DENIED for a destination opened without sharing delete.
+            if ($attempt -ge 20 -or ($_.Exception.GetBaseException().HResult -band 65535) -notin 5,32,33) { throw }
+            Start-Sleep -Milliseconds 100
+        }
+    }
+}
 function Invoke-PilotGate([string]$Name,[string]$Command,[string[]]$Parameters){
     $file=Join-Path $logDir "$Name.log"
     $watch=[Diagnostics.Stopwatch]::StartNew()
@@ -28,12 +43,12 @@ function Invoke-PilotGate([string]$Name,[string]$Command,[string[]]$Parameters){
     & $Command @Parameters *> $file
     $rc=$LASTEXITCODE
     $history.Add([ordered]@{case=$Name;exit=$rc;seconds=[math]::Round($watch.Elapsed.TotalSeconds,2)})
-    ConvertTo-Json -InputObject $history -Depth 4 | Set-Content -LiteralPath (Join-Path $logDir 'summary.json') -Encoding utf8
+    Write-PilotSummary
     if($rc -ne 0){throw "$Name failed ($rc). Details: $file"}
     Write-Host "PASS $Name"
 }
 function Start-PilotFixture([string]$Kind){
-    if($Kind -notin 'WechatTest','DraftTest','FlowTest','PreviewTest','FormalTest','ReleaseTest'){throw 'Test instance required'}
+    if($Kind -notin 'WechatTest','DraftTest','FlowTest','PreviewTest','FormalTest','ReviewTest','ReleaseTest'){throw 'Test instance required'}
     $opts=@{}; $opts[$Kind]=$true
     $before=(& $mysql -Action status @opts 6>&1 | Out-String)
     if($before -match 'Campus MySQL is not running'){$started.Add($Kind)}
@@ -50,6 +65,7 @@ try{
         # The fast Python suite skips PDF rendering and real inference without the isolated OCR runtime.
         Invoke-PilotGate 'ocr-smoke' pwsh.exe @('-NoProfile','-File','scripts/setup-ocr.ps1','-Offline','-Smoke')
         Invoke-PilotGate 'wechat-package' npm.cmd @('--prefix','apps/miniapp','run','check:mp-weixin')
+        Invoke-PilotGate 'invoice-mobile' node.exe @('apps/miniapp/scripts/invoice-editor-ui.mjs')
         Invoke-PilotGate 'meeting-qr' node.exe @('apps/miniapp/scripts/qr-regression.mjs')
         Invoke-PilotGate 'qa' node.exe @('--experimental-strip-types','--test','qa/tests/*.test.mjs','scripts/*.test.mjs')
         Invoke-PilotGate 'quality-python' '.local/venv/Scripts/python.exe' @('-B','-m','pytest','-q','-p','no:cacheprovider','qa/python')
@@ -72,6 +88,8 @@ try{
         Invoke-PilotScenario material-preview-check
         Invoke-PilotScenario material-preview-check @('--phone')
         Invoke-PilotScenario material-preview-check @('--desk')
+        Invoke-PilotScenario material-preview-check @('--mobile')
+        Invoke-PilotScenario material-preview-check @('--multi')
         Invoke-PilotScenario material-preview-check @('--advice')
     }
     if ($Phase -in 'All','Finance','Formal'){
@@ -80,12 +98,18 @@ try{
         Invoke-PilotScenario material-preview-check @('--formal','--edges')
         Invoke-PilotScenario material-preview-check @('--formal','--ui')
         Invoke-PilotScenario material-preview-check @('--formal','--phone')
+        Start-PilotFixture ReviewTest
+        Invoke-PilotScenario material-preview-check @('--formal','--web-review')
     }
     if ($Phase -in 'All','Accounts'){
         Start-PilotFixture WechatTest
-        foreach ($case in 'wechat-check','repair-partner-check','food-check','meal-check','agent-check','purchase-check','settlement-qa'){
+        Invoke-PilotScenario leave-attendance-check @('--ui')
+        Invoke-PilotScenario meeting-tasks-check @('--ui')
+        foreach ($case in 'wechat-check','repair-partner-check','food-check','meal-check','agent-check','purchase-check'){
             Invoke-PilotScenario $case
         }
+        Invoke-PilotScenario travel-check @('--ui')
+        Invoke-PilotScenario settlement-qa
         Invoke-PilotGate 'journal' pwsh.exe @('-NoProfile','-File','scripts/reconcile-archives.ps1','-WechatTest')
     }
     if ($Phase -in 'All','Release'){

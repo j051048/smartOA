@@ -80,7 +80,7 @@ class MeetingTest {
         var base=new Base(1,"HY-DEMO","=1+1 & <教学>","会议室","2028-02-29T09:00","2028-02-29T10:00",
             "2028-02-29T08:50","2028-02-29T09:20","李","教学部","2028-02-27T00:00:00Z",stamp(START),"open");
         var detail=new HostedDetail(new HostedRow(base,2,1,0,0,1),"额外说明",
-            List.of(new Attendee(1,"=1+1","教学部","present",stamp(START)),new Attendee(2,"陈","教学部","pending",null)),null);
+            List.of(new Attendee(1,"=1+1","教学部","present",stamp(START)),new Attendee(2,"陈","教学部","pending",null)),null,new MeetingTasks.Extra(List.of(),null,List.of()));
         var sheets=new ArrayList<String>();
         try(var zip=new ZipInputStream(new ByteArrayInputStream(MeetingWorkbook.export(detail)))) {
             for(var e=zip.getNextEntry();e!=null;e=zip.getNextEntry())

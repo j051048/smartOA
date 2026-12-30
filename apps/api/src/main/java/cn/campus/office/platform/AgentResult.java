@@ -51,6 +51,9 @@ record AgentResult(List<String> lines,String error) {
         if(value!=null && !value.isBlank()) rows.add(name+" · "+value);
     }
     static AgentResult document(String code,PreflightEngine.Extraction doc,RiskPolicies.Policy rules) {
+        return document(code,doc,rules,false);
+    }
+    static AgentResult document(String code,PreflightEngine.Extraction doc,RiskPolicies.Policy rules,boolean red) {
         var rows=new ArrayList<String>();
         if(code.equals("contract")) {
             var c=doc.contract();
@@ -85,6 +88,10 @@ record AgentResult(List<String> lines,String error) {
             var source=new FinanceReview.Source(1,"",code,"ready",null,null,false,v);
             var result=FinanceReview.evaluate(0,rules.thresholdCents(),rules.thresholdBasis(),List.of(source),List.of());
             var issues=MaterialPreviewApi.visibleIssues(result,0);
+            if(red && v.evidence().stream().anyMatch(e->"红字金额".equals(e.field()))) {
+                v.evidence().stream().filter(e->"红字金额".equals(e.field())).forEach(e->line(rows,"红字金额",e.value()+" 元"));
+                issues=issues.stream().filter(i->!i.code().equals("missing_total")).toList();
+            }
             issues.stream().limit(10).forEach(i->line(rows,"提示",i.message()));
             if(issues.size()>10) rows.add("另有 "+(issues.size()-10)+" 条提示，请在报账预审中核对。");
         }

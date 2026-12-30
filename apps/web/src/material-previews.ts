@@ -7,6 +7,7 @@ import { validVoucher, type DocumentReview, type Edit, type Issue } from './fina
 import { createReadGuard } from './scoped-read.ts'
 import { changedFields, layout, priceLocation } from './voucher.ts'
 import type { ScanCandidate } from '../../shared/scan-fill'
+import type { Editable } from '../../shared/voucher-lines'
 
 export type Snapshot = Pick<Material, 'id' | 'name' | 'code'> & { reused: boolean; history: Edit[] }
 export type Preview = Omit<Snapshot, 'reused'> & {
@@ -45,11 +46,11 @@ export function previewLayout(item: Preview, report: Report, amount: number) {
 }
 
 export function correction(item: Preview, model: ReturnType<typeof previewLayout>,
-  values: Record<string, string>, note: string) {
+  values: Record<string, string>, note: string, lines?: Editable[]) {
   if (item.state !== 'ready') throw new ApiError('请等待预审完成。')
   const reason = note.trim()
   if (!reason || [...reason].length > 500) throw new ApiError('请填写核对说明，最多 500 字。')
-  const changes = item.voucher && model ? changedFields(item.voucher, model.items, values) : []
+  const changes = item.voucher && model ? changedFields(item.voucher, model.items, values, lines) : []
   return { version: item.version, reason, changes }
 }
 

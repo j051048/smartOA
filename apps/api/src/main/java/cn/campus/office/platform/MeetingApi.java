@@ -14,7 +14,38 @@ import cn.campus.office.platform.OfficeSecurity.Ticket;
 class MeetingApi {
     private final OfficeStore store;
     private final MeetingService service;
-    MeetingApi(OfficeStore store,MeetingService service) { this.store=store; this.service=service; }
+    private final MeetingTasks tasks;
+    MeetingApi(OfficeStore store,MeetingService service,MeetingTasks tasks) {
+        this.store=store; this.service=service; this.tasks=tasks;
+    }
+
+    @GetMapping("/tasks")
+    public java.util.List<MeetingTasks.Row> tasks(@AuthenticationPrincipal Ticket ticket) {
+        return tasks.list(ticket.user(),false);
+    }
+    @GetMapping("/tasks/{id}")
+    public MeetingTasks.Detail task(@AuthenticationPrincipal Ticket ticket,@PathVariable long id) {
+        return tasks.detail(ticket.user(),id);
+    }
+    @PostMapping("/{id}/minutes") @Transactional(isolation=Isolation.READ_COMMITTED)
+    public MeetingService.HostedDetail minutes(@AuthenticationPrincipal Ticket ticket,@PathVariable long id,
+                                                @RequestBody Map<String,Object> body) {
+        var actor=store.writing(ticket.token(),false);
+        tasks.publish(actor,id,body,true);
+        return service.attendance(actor,id);
+    }
+    @PostMapping("/{id}/tasks") @Transactional(isolation=Isolation.READ_COMMITTED)
+    public MeetingService.HostedDetail append(@AuthenticationPrincipal Ticket ticket,@PathVariable long id,
+                                               @RequestBody Map<String,Object> body) {
+        var actor=store.writing(ticket.token(),false);
+        tasks.publish(actor,id,body,false);
+        return service.attendance(actor,id);
+    }
+    @PostMapping("/tasks/{id}/actions") @Transactional(isolation=Isolation.READ_COMMITTED)
+    public MeetingTasks.Detail decide(@AuthenticationPrincipal Ticket ticket,@PathVariable long id,
+                                       @RequestBody Map<String,Object> body) {
+        return tasks.decide(store.writing(ticket.token(),false),id,body);
+    }
 
     @GetMapping("/audience")
     public Object audience(@AuthenticationPrincipal Ticket ticket) { return service.audience(ticket.user()); }

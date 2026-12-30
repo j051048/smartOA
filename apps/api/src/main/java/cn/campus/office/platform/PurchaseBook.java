@@ -60,11 +60,17 @@ class PurchaseBook {
           COALESCE((SELECT SUM(amount_cents) FROM campus_purchase_batch b WHERE b.school_id=p.school_id
               AND b.purchase_id=p.id AND b.status='pending'),0) pending_amount,
           EXISTS(SELECT 1 FROM campus_purchase_batch b WHERE b.school_id=p.school_id AND b.purchase_id=p.id
-              AND b.status='accepted' AND b.invoice_id IS NULL) ready,
+              AND b.status='accepted' AND b.amount_cents>COALESCE((SELECT SUM(s.applied_cents) FROM campus_purchase_share s
+                WHERE s.school_id=b.school_id AND s.batch_id=b.id AND s.state<>'returned'),0)) ready,
+          EXISTS(SELECT 1 FROM campus_purchase_credit c WHERE c.school_id=p.school_id AND c.purchase_id=p.id
+              AND c.state='pending') review_credit,
           EXISTS(SELECT 1 FROM campus_purchase_invoice i WHERE i.school_id=p.school_id AND i.purchase_id=p.id
               AND i.state='pending') verify_invoice,
           EXISTS(SELECT 1 FROM campus_purchase_invoice i WHERE i.school_id=p.school_id AND i.purchase_id=p.id
-              AND i.state IN ('verified','rejected')) needs_claim
+              AND i.state IN ('verified','rejected') AND EXISTS(SELECT 1 FROM campus_purchase_share s
+                WHERE s.school_id=i.school_id AND s.invoice_id=i.id AND s.applied_cents>0)
+              AND NOT EXISTS(SELECT 1 FROM campus_purchase_credit c WHERE c.school_id=i.school_id AND c.invoice_id=i.id
+                AND c.state='pending')) needs_claim
         FROM campus_purchase_current p WHERE p.school_id=1
         """;
     private static Entry read(Account a,ResultSet r) throws SQLException {
@@ -75,7 +81,7 @@ class PurchaseBook {
         boolean receive=!mine && (hall==null?manager:r.getBoolean("receiver"));
         boolean ready=r.getBoolean("ready"),verify=r.getBoolean("verify_invoice"),claim=r.getBoolean("needs_claim");
         String state=r.getString("state");
-        String task=switch(state) {
+        String task=reviewer && r.getBoolean("review_credit")?"红字发票复核":switch(state) {
             case "pending" -> manager?"采购审批":"";
             case "contract" -> mine?"上传采购合同":"";
             case "review" -> reviewer?"采购合同审核":"";
@@ -106,14 +112,40 @@ class PurchaseBook {
         if(lock) db.queryForList("SELECT id FROM campus_purchase WHERE school_id=1 AND id=? FOR UPDATE",Long.class,id);
         return find(db,actor,id).orElseThrow(OfficeError::forbidden);
     }
-    List<Row> list(Account actor,boolean desk) {
+    List<String> actions(Entry e,Account actor) {
+        var actions=new ArrayList<>(e.actions(actor));
+        var row=e.row();
+        if(!Set.of("active","closed").contains(row.state)) return actions;
+        if(row.mine && store.count("""
+            SELECT COUNT(*) FROM campus_purchase_share s WHERE s.school_id=1 AND s.purchase_id=?
+             AND s.state IN ('verified','rejected','settled') AND s.remaining_cents>0
+             AND NOT EXISTS (SELECT 1 FROM campus_purchase_credit c WHERE c.school_id=s.school_id
+               AND c.invoice_id=s.invoice_id AND c.state='pending')
+            """,row.id)>0) actions.add("red");
+        if(store.count("SELECT COUNT(*) FROM campus_purchase_credit WHERE school_id=1 AND purchase_id=? AND state='pending'",row.id)>0) {
+            actions.remove("close");
+            if(e.finance(actor)) actions.addAll(List.of("redApprove","redDeny"));
+        }
+        if(PurchaseStock.manages(e)) {
+            if(store.count("""
+                SELECT COUNT(*) FROM campus_purchase_batch b WHERE b.school_id=1 AND b.purchase_id=? AND b.status='accepted'
+                  AND NOT EXISTS (SELECT 1 FROM campus_stock_item s WHERE s.school_id=b.school_id AND s.batch_id=b.id)
+                """,row.id)>0) actions.add("stockIn");
+            if(store.count("SELECT COUNT(*) FROM campus_stock_item WHERE school_id=1 AND purchase_id=?",row.id)>0)
+                actions.addAll(List.of("issue","count"));
+        }
+        return actions;
+    }
+    List<Entry> entries(Account actor) {
         if(!member(actor)) return List.of();
         return db.query(SELECT+"""
             AND (? IN (p.owner_id,p.approver,p.reviewer) OR EXISTS(SELECT 1 FROM campus_food_effective d
               WHERE d.school_id=p.school_id AND d.hall_id=p.hall_id AND d.duty='fix' AND d.user_id=?))
             ORDER BY p.id DESC
-            """,(r,n)->read(actor,r),actor.id(),actor.id(),actor.id()).stream().filter(e->e.visible(actor))
-            .map(Entry::row).filter(r->!desk || r.mine || r.todo).toList();
+            """,(r,n)->read(actor,r),actor.id(),actor.id(),actor.id()).stream().filter(e->e.visible(actor)).toList();
+    }
+    List<Row> list(Account actor,boolean desk) {
+        return entries(actor).stream().map(Entry::row).filter(r->!desk || r.mine || r.todo).toList();
     }
     static boolean messageVisible(OfficeStore store,Account actor,long id,String key,boolean todo) {
         return find(store.db,actor,id).filter(e->todo?e.row.todo && key.equals("purchase-"+e.row.version):e.row.mine).isPresent();
@@ -121,13 +153,15 @@ class PurchaseBook {
     static boolean mayDownload(OfficeStore store,Account actor,long upload) {
         return store.db.queryForList("""
             SELECT purchase_id FROM campus_purchase_event WHERE school_id=1 AND upload_id=?
-            """,Long.class,upload).stream().anyMatch(id->find(store.db,actor,id).filter(e->e.privateFiles(actor) ||
+            UNION SELECT purchase_id FROM campus_purchase_paper WHERE school_id=1 AND upload_id=?
+            """,Long.class,upload,upload).stream().anyMatch(id->find(store.db,actor,id).filter(e->e.privateFiles(actor) ||
                 store.count("SELECT COUNT(*) FROM campus_purchase_batch WHERE school_id=1 AND purchase_id=? AND receipt_id=?",id,upload)>0)
                 .isPresent());
     }
     static void checkDirectory(OfficeStore store,Account next) {
         if(store.count("""
-            SELECT COUNT(*) FROM campus_purchase WHERE school_id=1 AND state NOT IN ('cancelled','closed','rejected') AND
+            SELECT COUNT(*) FROM campus_purchase WHERE school_id=1 AND (state NOT IN ('cancelled','closed','rejected') OR EXISTS
+                (SELECT 1 FROM campus_purchase_credit c WHERE c.school_id=1 AND c.purchase_id=campus_purchase.id AND c.state='pending')) AND
               ((owner_id=? AND (unit_id<>? OR NOT ?)) OR (head_id=? AND (unit_id<>? OR NOT ?)) OR (finance_id=? AND NOT ?))
             """,next.id(),next.unitId(),applicant(next),next.id(),next.unitId(),member(next)&&next.has("department_head"),
             next.id(),member(next)&&next.has("finance"))>0) throw conflict("该人员有在途采购职责，请先办结采购或配置临时代理");
@@ -145,7 +179,8 @@ class PurchaseBook {
             """,label,actor.id(),note,upload,id);
         store.audit(actor.id(),"purchase_event",id);
         var owner=db.queryForObject("SELECT owner_id FROM campus_purchase WHERE school_id=1 AND id=?",Long.class,id);
-        var order=get(store.user(owner),id,false);
+        var order=find(db,store.user(owner),id).orElse(null);
+        if(order==null) return; // Stock of a closed purchase outlives its requester.
         var recipients=new HashSet<>(List.of(owner,order.approver,order.reviewer));
         if(order.row.hallId!=null && order.pending>0) recipients.addAll(receivers(order.row.hallId,owner));
         for(long person:recipients) {

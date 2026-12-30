@@ -1,17 +1,16 @@
-import { ApiError, request, documentPage } from './api'
+import { ApiError, request, documentPage, frozenPage } from './api.ts'
 import type { Claim } from './office'
-import { validEvidence, type ContractDoc, type Evidence, type Finding } from './contract-review'
-import { validate, type Result } from './finance-review'
-import { layout } from './voucher'
-import { evidencePdf } from './archival'
+import { validEvidence, type ContractDoc } from './contract-review.ts'
+import { validate, type Result } from './finance-review.ts'
+import { layout } from './voucher.ts'
+import { evidencePdf } from './archival.ts'
+import { frozenPages, type MarkedFile, type Sealed, type Sheet } from './archive-evidence.ts'
 
-type Mark = { e: Evidence; finding: Pick<Finding, 'title'|'level'> }
-type File = { id: number; name: string; pages: number; marks: Mark[]; voucher: boolean }
 const colors = { high:'#be2834', medium:'#b46a07', manual:'#b46a07', low:'#1263a0' }
 const W = 1654, H = 2340
 const ink = '#132f45'
 
-async function paint(page: Blob, archive: string, file: File, index: number, omitted: number) {
+async function paint(page: Blob, sheet: Sheet, file: MarkedFile, index: number, omitted: number) {
   const canvas = document.createElement('canvas')
   canvas.width = W
   canvas.height = H
@@ -25,7 +24,7 @@ async function paint(page: Blob, archive: string, file: File, index: number, omi
   ctx.fillStyle = 'white'
   ctx.fillRect(0,0,W,H)
   text('财务复核  /  标注凭证',68,91,42,580,ink,true)
-  text(archive,860,91,32,710)
+  text(sheet.claim.archiveNo!,860,91,32,710)
   text(file.name,68,158,31,1250)
   text('原件第 ' + index + ' / ' + file.pages + ' 页',1320,158,28,280)
   const bmp = await createImageBitmap(page)
@@ -52,21 +51,23 @@ async function paint(page: Blob, archive: string, file: File, index: number, omi
     const item = i===7 && unique.length>8 ? '另有 ' + (unique.length-7) + ' 类，详见系统复核记录' : unique[i]
     text(item,90+(i%4)*365,2130+Math.floor(i/4)*53,26,338)
   }
-  text('按归档单据关联的原文和识别坐标生成。人工修正、风险结论以系统复核记录为准。',68,2276,26,1130)
-  if(omitted) text('另有 '+omitted+' 份无可用预览',1240,2276,26,350,colors.medium)
+  text(sheet.evidenceVersion === 1
+    ? '归档快照  ·  SHA-256 前 16 位 ' + sheet.sha256.slice(0,16) + '  ·  复核结论见电子档案'
+    : '历史单据未保存快照。本凭证依据现存材料生成，可能与归档时不同。',68,2276,26,1130)
+  if(omitted) text('另有 '+omitted+' 项无可用预览',1240,2276,26,350,colors.medium)
   const jpg = await new Promise<Blob>((resolve,reject) => canvas.toBlob(
     blob => blob ? resolve(blob) : reject(new ApiError('凭证图像生成失败。')), 'image/jpeg',0.94))
   canvas.width = canvas.height = 0
   return jpg
 }
 
-export async function annotated(claim: Claim, signal: AbortSignal, progress: (value:string)=>void) {
+async function legacyPages(claim: Claim, signal: AbortSignal) {
   const base = 'claims/' + claim.id
   const review = validate(await request<Result>(base+'/review',undefined,undefined,signal),claim)
   const contracts = claim.attachments.some(f=>f.code==='contract')
     ? await request<{scope:string; documents:ContractDoc[]}>(base+'/contracts',undefined,undefined,signal) : null
   if (contracts && contracts.scope!=='full') throw new ApiError('无权查看合同原文。')
-  const files: File[] = [], missing: string[] = []
+  const files: MarkedFile[] = [], missing: string[] = []
   for (const file of claim.attachments) {
     const v = review.documents.find(d=>d.id===file.id)
     const c = contracts?.documents.find(d=>d.id===file.id)
@@ -77,15 +78,26 @@ export async function annotated(claim: Claim, signal: AbortSignal, progress: (va
       files.push({...file,pages:v.pages,voucher:true,marks:layout(v,review).marks})
     } else if (c || ['invoice','receipt','contract','voucher','acceptance'].includes(file.code)) missing.push(file.name)
   }
-  const pages = files.reduce((n,f)=>n+f.pages,0)
-  if (!pages) throw new ApiError('暂无可用的发票、签收单或合同识别页，请下载原件。')
+  const pages = files.flatMap(file => Array.from({length:file.pages}, (_,i) => ({ file, index:i+1, part:null })))
+  return { pages, missing }
+}
+
+export async function annotated(sheet: Sheet, snapshot: Sealed | null, signal: AbortSignal, progress: (value:string)=>void) {
+  const { claim } = sheet
+  if (!snapshot && sheet.evidenceVersion !== 0 || snapshot && (sheet.evidenceVersion !== 1 ||
+    snapshot.sha256 !== sheet.sha256 || snapshot.archiveNo !== claim.archiveNo))
+    throw new ApiError('归档快照与审批单不符，请重新校验。')
+  const { pages, missing } = snapshot ? frozenPages(snapshot) : await legacyPages(claim, signal)
+  if (!pages.length) throw new ApiError(snapshot ? '归档时未保存可标注的识别页，请在电子档案中下载原件。'
+    : '暂无可用的发票、签收单或合同识别页，请下载原件。')
   const images: Blob[] = []
   let bytes = 0
-  for (const file of files) for (let i=1;i<=file.pages;i++) {
+  for (const {file, index, part} of pages) {
     signal.throwIfAborted()
-    progress('正在生成 ' + (images.length+1) + ' / ' + pages)
-    const src = await documentPage(claim.id,file.id,i,signal,file.voucher)
-    const image = await paint(src,claim.archiveNo!,file,i,missing.length)
+    progress('正在生成 ' + (images.length+1) + ' / ' + pages.length)
+    const src = part ? await frozenPage(claim.id,part.no,part.size,signal)
+      : await documentPage(claim.id,file.id,index,signal,file.voucher)
+    const image = await paint(src,sheet,file,index,missing.length)
     bytes += image.size
     if (bytes>96*1024*1024) throw new ApiError('标注副本超过 96 MB，请分份下载原件。')
     images.push(image)

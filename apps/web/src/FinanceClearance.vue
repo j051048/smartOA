@@ -5,16 +5,10 @@ import { ClipboardCheck, RefreshCw } from '@lucide/vue'
 import { request, errorText } from './api'
 import { type Attachment, type Claim, localTime } from './office'
 import { formatAmount } from './reimbursement'
+import { decisions, levels, type Item, type Report, type Policy } from './finance-clearance'
 
 const props = defineProps<{claim: Claim; saving: boolean}>()
 const emit = defineEmits<{ changed: []; download: [file: Attachment] }>()
-const levels = { receipt: '逐份核对', block: '需退回或排除', explain: '须说明', info: '提示' }
-const decisions = { verified: '已核实', manual: '已按原件核验', explained: '差异已查明',
-  dismissed: '已按原件排除误报', escalated: '已移交后续处理', followed: '已跟进' }
-type Item = { key: string; token: string; title: string; attachmentId: number | null; level: keyof typeof levels; messages: string[] }
-type Policy = { riskVersion: number; thresholdCents: number; thresholdBasis: string }
-type Entry = Policy & { item: Item; actor: string; decision: keyof typeof decisions; createdAt: string; note: string; late: boolean }
-type Report = Policy & { formal: boolean; waiting: boolean; canReview: boolean; late: boolean; outstanding: number; items: Item[]; history: Entry[] }
 
 const report = ref<Report>()
 const failure = ref('')

@@ -69,8 +69,13 @@ async function run() {
   const appointment={date:from,title:'本人日程 · 值班交接',start:'15:00',end:'15:45',note:'联调专用',place:'办公室',inTodo:false}
   let temp
   try {
-    for(const user of ['admin','root','finance','leader','principal','vendor','repairer']) {
+    for(const user of ['admin','root','finance','vendor','repairer']) {
       await request(user,'leaves',null,403)
+      await request(user,'leaves/check',period,403)
+      await request(user,'leaves',input,403)
+    }
+    for(const user of ['leader','principal']) {
+      assert.ok(Array.isArray(await request(user,'leaves')))
       await request(user,'leaves/check',period,403)
       await request(user,'leaves',input,403)
     }

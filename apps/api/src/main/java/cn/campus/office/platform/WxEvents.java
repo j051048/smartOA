@@ -64,6 +64,12 @@ class WxEvents {
     }
 
     void leave(LeaveService.Request item,Account actor,String action) {
+        if("approve".equals(action) && item.flow().state().equals("pending")) {
+            store.accounts(item.reviewer()).stream().filter(Account::enabled).filter(item::allowed).forEach(a->
+                inbox.add(a.id(),"leave",item.id(),"leave-"+item.version(),"todo","请假待办","请审批请假申请"));
+            inbox.add(item.owner(),"leave",item.id(),"leave-"+item.version(),"progress","请假进度","上一级已同意，等待下一岗位审批");
+            return;
+        }
         long recipient=actor.id()==item.owner()?item.reviewer():item.owner();
         if(recipient==actor.id()) return;
         String summary=switch(action) {
@@ -266,6 +272,8 @@ class WxEvents {
             case "claim" -> claimVisible(actor,id,key,todo);
             case "food" -> FoodService.messageVisible(store,actor,id,key,todo);
             case "meal" -> MealService.messageVisible(store,actor,id,key,todo);
+            case "followup" -> MeetingTasks.messageVisible(store,actor,id,key,todo);
+            case "travel" -> TravelBook.messageVisible(store,actor,id,key,todo);
             case "purchase" -> PurchaseBook.messageVisible(store,actor,id,key,todo);
             case "leave" -> LeaveService.find(store.db,id,false)
                 .filter(item->leaveVisible(item,actor,key,todo))

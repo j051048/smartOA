@@ -1,15 +1,17 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, h, onMounted, ref, watch } from 'vue'
 import { ElButton, ElDrawer, ElMessage, ElMessageBox } from 'element-plus'
 import { History, ListChecks, Plus, RefreshCw, Trash2 } from '@lucide/vue'
 import PolicyReminders from './PolicyReminders.vue'
-import { ApiError, errorText, request } from './api'
+import PolicyBatch from './PolicyBatch.vue'
+import PolicyImpactView from './PolicyImpact.vue'
+import { ApiError, errorText, request, sessionGeneration } from './api'
 import { localTime } from './office'
 import { categories, formatAmount, quantityText, type Category } from './reimbursement'
 import {
   addMaterial, applications, categoryKeys, editPolicy, formalTemplate, pickMaterial, presets, purchaseTemplate,
-  removeBand, setCondition, splitLast, startCents, validatePolicy,
-  type Band, type Editor, type Policy,
+  removeBand, setCondition, splitLast, startCents, validatePolicy, validImpact,
+  type Band, type Editor, type Policy, type PolicyImpact,
 } from './policies'
 
 const path = 'admin/material-policies'
@@ -28,6 +30,23 @@ const saving = ref(false)
 const stale = ref(false)
 const failure = ref('')
 const dirty = computed(() => !!editor.value && JSON.stringify(editor.value) !== JSON.stringify(editPolicy(active.value)))
+const batching = ref(false)
+const undo = ref<Editor>()
+const fingerprint = computed(() => JSON.stringify(editor.value))
+watch(fingerprint, () => { undo.value = undefined }, { flush: 'sync' })
+function applyBatch(next: Editor, count: number) {
+  if (loading.value || saving.value || stale.value || !batching.value) return
+  const before = editor.value
+  editor.value = next
+  undo.value = before
+  batching.value = false
+  ElMessage.success('草稿已更新 ' + count + ' 档，发布后生效。')
+}
+function undoBatch() {
+  if (!undo.value || saving.value || stale.value) return
+  editor.value = undo.value
+  undo.value = undefined
+}
 
 async function canLeave() {
   if (saving.value) return false
@@ -48,6 +67,7 @@ async function refresh() {
     const draft = editPolicy(data[0])
     history.value = data
     editor.value = draft
+    undo.value = undefined
     stale.value = false
   } catch (err) { failure.value = errorText(err) }
   finally { loading.value = false }
@@ -112,27 +132,35 @@ async function publish(previous?: Policy) {
   const formalFields = draft.formal ? { formal: true, confirmFormal: true, basis: draft.basis.trim() } : {}
   const pending = rules.filter(rule => !rule.confirmed).length
   const baseVersion = active.value.version
-  const action = previous ? '恢复 V' + previous.version + ' 为新版本' : '发布材料规则'
-  const summary = '「' + name + '」含五类共 ' + rules.length + ' 档，将作为 V' + (baseVersion + 1)
-    + ' 立即生效，适用于新提交及退回重提。历史单据不受影响。'
-    + (draft.formal ? '依据「' + draft.basis.trim() + '」。其中 ' + pending + ' 档未确认，只允许保存草稿。'
-      + (pending === rules.length ? '全部报账将暂停提交！' : '')
-      + '请确认已核对全部分界与材料。正式启用后不可退回试点。' : '')
-    + (previous && dirty.value ? ' 当前未发布的修改将丢失。' : '')
-  const confirmed = await ElMessageBox.confirm(summary, action + '？', {
-    confirmButtonText: draft.formal ? '确认按正式制度发布' : previous ? '确认恢复' : '确认发布', cancelButtonText: '取消', type: 'warning',
-  }).catch(() => false)
-  if (!confirmed || saving.value) return
+  const action = previous ? '恢复 V' + previous.version + ' · 发布影响预览' : '发布影响预览'
+  const body = { baseVersion, name, rules, ...formalFields }
+  const original = fingerprint.value
+  const session = sessionGeneration()
+  let publishing = false
   saving.value = true
   failure.value = ''
   try {
-    const saved = await request<Policy>(path, { baseVersion, name, rules, ...formalFields })
+    const impact = await request<PolicyImpact>(path + '/preview', body)
+    if (!validImpact(impact, active.value, draft.formal)) throw new ApiError('发布预览不完整，请刷新重试。')
+    const confirmed = await ElMessageBox.confirm(h(PolicyImpactView, {
+      base: active.value, draft, impact, pending, total: rules.length, discard: !!previous && dirty.value,
+    }), action, {
+      customClass: 'policy-impact-box', closeOnClickModal: false, autofocus: false,
+      confirmButtonText: draft.formal ? '确认按正式制度发布' : previous ? '确认恢复' : '确认发布',
+      cancelButtonText: '返回编辑',
+    }).catch(() => false)
+    if (!confirmed || session !== sessionGeneration()) return
+    if (original !== fingerprint.value || active.value.version !== baseVersion)
+      throw new ApiError('分档或生效版本已改变，请重新预览。')
+    publishing = true
+    const saved = await request<Policy>(path, body)
     history.value.unshift(saved)
     editor.value = editPolicy(saved)
+    undo.value = undefined
     viewing.value = false
     ElMessage.success('已发布材料规则 V' + saved.version)
   } catch (err) {
-    stale.value = err instanceof ApiError && (err.status === 409 || err.disconnected)
+    stale.value = err instanceof ApiError && (err.status === 409 || publishing && err.disconnected)
     failure.value = errorText(err) + (stale.value ? ' 请刷新核对最新版本后再编辑。' : '')
     ElMessage.error(failure.value)
   } finally { saving.value = false }
@@ -144,13 +172,17 @@ async function publish(previous?: Policy) {
     <section class="panel">
       <div class="panel-title">
         <h2><ListChecks />{{ active?.formal ? '正式制度' : '试点规则' }}<span v-if="active" id="policy-version" class="tag">V{{ active.version }} 生效中</span></h2>
-        <button id="policy-refresh" class="text-link" :disabled="loading || saving" @click="refresh">
-          <RefreshCw :size="15" :class="{ spin: loading }" />刷新
-        </button>
+        <div class="row-actions">
+          <button id="policy-refresh" class="text-link" :disabled="loading || saving" @click="refresh">
+            <RefreshCw :size="15" :class="{ spin: loading }" />刷新
+          </button>
+          <ElButton v-if="editor" id="policy-preview" type="primary" :disabled="stale || saving || loading"
+            @click="publish()">预览发布影响</ElButton>
+        </div>
       </div>
       <p v-if="failure" class="error result-placeholder" role="alert">{{ failure }}</p>
       <p v-if="loading" class="result-placeholder">正在读取材料规则…</p>
-      <fieldset v-else-if="editor" class="form-body editor" :disabled="saving">
+      <fieldset v-else-if="editor" class="form-body editor" :disabled="saving || stale">
         <PolicyReminders :key="active.version" :version="active.version" @open="category = $event" />
         <div class="policy-mode">
           <div class="row-actions">
@@ -169,7 +201,11 @@ async function publish(previous?: Policy) {
           </button>
         </div>
         <div>
-          <h3>{{ categories[category] }}金额分档（元）</h3>
+          <div class="row-actions batch-actions">
+            <h3>{{ categories[category] }}金额分档（元）</h3>
+            <button v-if="undo" id="batch-undo" class="action-link" @click="undoBatch">撤销上次批量操作</button>
+            <ElButton id="policy-batch" type="primary" plain @click="batching = true">批量配置与核定</ElButton>
+          </div>
           <p class="hint">含起止金额。填写每档上限，下一档从上限加 0.01 元起。最少填 0 表示选交，整单最多 8 份。</p>
           <details>
             <summary>查看分档和份数示例</summary>
@@ -243,7 +279,7 @@ async function publish(previous?: Policy) {
           <p v-else-if="stale" class="warn">请刷新后再发布。</p>
           <p v-else>五类共 {{ total }} / 50 档{{ editor.formal ? ' · 待核定 ' + (total - confirmedCount) + ' 档' : '' }}{{ dirty ? ' · 修改尚未发布' : '' }}</p>
           <ElButton id="policy-publish" type="primary" :disabled="!!validation?.error || stale" :loading="saving" @click="publish()">
-            发布新版本
+            预览影响并发布
           </ElButton>
         </div>
       </fieldset>
@@ -266,6 +302,8 @@ async function publish(previous?: Policy) {
       </div>
     </aside>
   </div>
+  <PolicyBatch v-if="batching && editor" :editor="editor" :category="category"
+    @close="batching = false" @apply="applyBatch" />
   <ElDrawer v-model="viewing" title="材料规则详情" size="min(560px, 100%)">
     <div v-if="selected" class="policy-history">
       <h2>V{{ selected.version }} · {{ selected.name }}</h2>
@@ -288,6 +326,7 @@ async function publish(previous?: Policy) {
 <style scoped>
 .policies, .policy-history { overflow-wrap: anywhere; }
 .policies > * { min-width: 0; }
+.panel-title { flex-wrap: wrap; padding-block: 9px; }
 .policy-mode { background: #eef7f5; padding: 12px 15px; border-radius: 9px; }
 .policy-mode .row-actions { flex-wrap: wrap; justify-content: space-between; }
 .policy-mode p { margin: 6px 0 0; font-size: 13px; color: var(--muted); }
@@ -308,6 +347,8 @@ summary { cursor: pointer; font-size: 13px; color: var(--teal); margin-top: 7px;
 .band-heading strong { color: var(--teal); }
 .band-heading .band-remove { margin-left: auto; }
 .band-heading input.band-upper { width: 135px; height: 34px; }
+.batch-actions { flex-wrap: wrap; margin-bottom: 6px; }
+.batch-actions h3 { margin-right: auto; }
 .material-row { display: grid; grid-template-columns: minmax(0, 1fr) 98px 98px 34px; align-items: end; gap: 12px; margin: 12px 16px; }
 .material-row label { min-width: 0; display: grid; gap: 5px; font-size: 13px; }
 .material-row input:not([type=checkbox]), .material-row select { height: 36px; padding: 0 8px; }

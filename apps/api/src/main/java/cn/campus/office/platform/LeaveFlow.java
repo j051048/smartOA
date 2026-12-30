@@ -32,7 +32,7 @@ record LeaveFlow(String state, Interval period, LocalDateTime actual, boolean re
     record Form(String kind,Interval period,String reason,boolean acknowledge) {
         static Form parse(Fields f) {
             var kind=f.text("kind",8);
-            if(!Set.of("事假","病假","其他").contains(kind)) throw invalid("请选择有效假别");
+            if(!LeaveHours.KINDS.contains(kind)) throw invalid("请选择有效假别");
             return new Form(kind,Interval.parse(f),f.text("reason",500),
                 f.data().containsKey("acknowledge") && f.flag("acknowledge"));
         }

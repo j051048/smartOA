@@ -1,7 +1,7 @@
 // Extends the isolated approval-check users and previously archived miniapp claims.
 // All bank references, receipts and postings are synthetic.
 import assert from 'node:assert/strict'
-import {randomUUID} from 'node:crypto'
+import {randomUUID,createHash} from 'node:crypto'
 import {writeFileSync} from 'node:fs'
 import {execFileSync} from 'node:child_process'
 import {samplePdf} from '../apps/miniapp/scripts/sample-pdf.mjs'
@@ -109,6 +109,11 @@ export async function payments({origin,raw,tokens,find,center,shift,unitId,finan
   }
   const once=[200,409]
   const initial=await read()
+  const evidence='claims/'+d.id+'/archive-evidence'
+  const frozen=await raw('finance',evidence)
+  assert.equal(frozen.state,'sealed')
+  assert.equal(frozen.payments.length,0)
+  for(const role of ['teacher','head','admin','vendor'])await raw(role,evidence+'/package',null,403)
   for(const doc of [d,e,payable])claim(initial,doc,'waiting')
   await raw(null,'payments',null,401)
   for(const who of ['teacher','admin','head','vendor'])await raw(who,'payments',null,403)
@@ -232,6 +237,19 @@ export async function payments({origin,raw,tokens,find,center,shift,unitId,finan
   assert.equal(pair[1].originalNo,pair[0].voucherNo)
   assert.equal(pair[1].amountCents,pair[0].amountCents)
   assert.deepEqual(await download(action,'finance'),pdf)
+  const appendix=await raw('finance',evidence)
+  assert.equal(appendix.sha256,frozen.sha256)
+  assert.deepEqual(appendix.reviews,frozen.reviews)
+  assert.deepEqual(appendix.claim,frozen.claim)
+  const reversed=appendix.payments.find(p=>p.itemId===action.id)
+  assert.equal(reversed.state,'reversed')
+  assert.equal(reversed.receiptSha256,createHash('sha256').update(pdf).digest('hex'))
+  assert.deepEqual(reversed.vouchers.map(v=>v.voucherNo).sort(),pair.map(v=>v.voucherNo).sort())
+  assert.ok(appendix.payments.every(p=>p.itemId!==right.id && p.itemId!==open.id))
+  const bundle='.local/verification/approvals/archive-payments.zip'
+  writeFileSync(bundle,await raw('finance',evidence+'/package'))
+  execFileSync('python',['-B','scripts/verify-archive.py',bundle,'--sha256',frozen.sha256],{windowsHide:true,stdio:'inherit'})
+  console.log('PASS unchanged approval evidence, payee-only receipt, original and red vouchers, independent ZIP checksum')
   console.log('PASS pre-posting reversal, return for clarification, red voucher, no change to archive spend and original evidence')
 
   const last=await post('batches',request(d,e))

@@ -23,9 +23,13 @@ final class JointChecks {
     }
     static Check evaluate(String category,long claimCents,String createdAt,List<Requirement> requirements,
                           List<Document> documents) {
+        return evaluate(category,claimCents,createdAt,requirements,documents,Map.of());
+    }
+    static Check evaluate(String category,long claimCents,String createdAt,List<Requirement> requirements,
+                          List<Document> documents,Map<Long,PurchasePortions> portions) {
         var review=new JointChecks(documents);
         var counts=review.coverage(category,requirements);
-        review.amounts(claimCents);
+        review.amounts(claimCents,portions);
         review.dates(Instant.parse(createdAt).atZone(ZoneId.of("Asia/Shanghai")).toLocalDate());
         review.party("buyer","采购方",Document::buyer);
         review.party("seller","供应方",Document::seller);
@@ -81,7 +85,7 @@ final class JointChecks {
         }
         for(var d:documents) {
             if(d.duplicateOf()!=null) {
-                findings.add(new Finding("completeness","joint_duplicate","high","与另一份附件原件相同，份数与金额仅计一次。",
+                findings.add(new Finding("completeness","joint_duplicate","high","与另一份材料的原件或发票号码重复，份数与金额仅计一次，请核对原件。",
                     List.of(d.id(),d.duplicateOf()),"kind"));
             } else if(!recognized(d)) {
                 if(supports(d.code())) add("completeness","joint_incomplete","manual",
@@ -111,7 +115,7 @@ final class JointChecks {
     }
     // Adapted from Nexus K intelligence/checks.reconcile_checks. Compare complete
     // same-kind totals independently. Never add up a contract, a cap and its invoices.
-    private void amounts(long claim) {
+    private void amounts(long claim,Map<Long,PurchasePortions> portions) {
         var absent=known.stream().filter(d->d.amountCents()==null).toList();
         if(!absent.isEmpty()) add("amount","joint_incomplete","manual",
             "部分材料缺少明确金额，未将空值按零处理，请核对原文及金额口径。",absent,"amountCents");
@@ -134,7 +138,12 @@ final class JointChecks {
                 && (expected(d.code()).equals(kind) || d.code().equals("voucher")))) continue;
             boolean limit=group.getFirst().limit();
             var amount=new Amount(label+(limit?"上限":bill?"合计":"金额"),
-                group.stream().mapToLong(Document::amountCents).sum(),group);
+                group.stream().mapToLong(d->{
+                    var portion=portions.get(d.id());
+                    if(portion==null || !portion.matches(kind,d.amountCents())) return d.amountCents();
+                    add("amount","joint_allocation","manual",portion.explanation(),List.of(d),"amountCents");
+                    return portion.share();
+                }).sum(),group);
             if(limit) { limits.add(amount); continue; }
             amounts.add(amount);
             if(amount.cents!=claim) {

@@ -39,6 +39,32 @@ class ScanFieldsTest {
         assertFalse(scan("voucher",f,null).getFirst().value().contains("办公纸"));
     }
 
+    @Test void retainedLocationsSurviveDeletionAndAppendedItemsHaveNoLocation() {
+        var f=facts("invoice");
+        var retained=new Line("投影仪","1",20000L,20000L,1,"投影仪 1 200",.99,5,BOX,"200",2600L,"13");
+        var original=new Facts("invoice",null,null,22600L,List.of(f.lines().getFirst(),retained),List.of(),List.of(),
+            "PDFium",1,null,20000L,2600L,null,null,null);
+        var one=apply(original,List.of(new Field("deleteLine",0,null))).facts();
+        var first=scan("invoice",original,one).getFirst();
+        assertEquals(1,first.page());
+        assertEquals(retained.evidence(),first.text());
+        var blank=new Facts("invoice",null,null,null,List.of(),List.of(),List.of(),
+            "OCR",1,null,null,null,null,null,null);
+        var filled=apply(blank,List.of(new Field("addLine",0,"墨水"),new Field("amountCents",0,"300"))).facts();
+        var title=scan("invoice",blank,filled).getFirst();
+        assertTrue(title.value().startsWith("墨水"));
+        assertTrue(title.text().contains("补录"));
+        assertNull(title.page());
+    }
+    @Test void refuseMergedOrDuplicatedInvoicesEvenAfterCorrection() {
+        for(String code:List.of("multiple_invoices","duplicate_invoice_copy")) {
+            var original=new Facts("invoice",null,null,null,facts("invoice").lines(),List.of(),List.of(new Note(code,"核实",1)),
+                "OCR",1,null,null,null,null,null,null);
+            var edited=apply(original,List.of(new Field("totalCents",null,"1234"))).facts();
+            assertTrue(scan("invoice",original,edited).isEmpty());
+        }
+    }
+
     @Test void explicitProcurementLabelsMustAgreeWithTheJointReview() {
         var fields=new JointReview.Fields("contract",null,false,null,"星河学校","设备公司",List.of(),List.of());
         var joint=new JointReview.Source("PDFium",1,null,fields);

@@ -52,8 +52,14 @@ JOIN campus_user u ON a.school_id=u.school_id AND a.actor_id=u.id WHERE u.staff_
 START TRANSACTION;
 SET @owner=(SELECT owner_id FROM campus_submission WHERE school_id=1 LIMIT 1);
 SET @old=UTC_TIMESTAMP(3)-INTERVAL 60 DAY;
+UPDATE campus_meeting_task SET due_date=DATE(UTC_TIMESTAMP()+INTERVAL 8 HOUR)-INTERVAL 1 DAY
+  WHERE school_id=1 AND state='pending';
+UPDATE campus_upload u SET u.created_at=@old WHERE u.school_id=1 AND EXISTS
+  (SELECT 1 FROM campus_office_file f WHERE f.school_id=u.school_id AND f.upload_id=u.id);
 UPDATE campus_upload u SET u.created_at=@old WHERE u.school_id=1 AND EXISTS
   (SELECT 1 FROM campus_attachment a WHERE a.school_id=u.school_id AND a.object_key=u.object_key);
+UPDATE campus_upload u SET u.created_at=@old WHERE u.school_id=1 AND EXISTS
+  (SELECT 1 FROM campus_leave_file f WHERE f.school_id=u.school_id AND f.upload_id=u.id);
 INSERT INTO campus_upload(school_id,owner_id,object_key,file_name,media_type,file_size,content_sha256,payload,created_at)
 SELECT 1,@owner,CONCAT('maint-',kind),'qa.pdf','application/pdf',3,UNHEX(SHA2('abc',256)),'abc',IF(kind='recent',UTC_TIMESTAMP(3),@old)
 FROM (SELECT 'loose' AS kind UNION ALL SELECT 'cache' UNION ALL SELECT 'recent' UNION ALL SELECT 'draft'
@@ -101,6 +107,11 @@ COMMIT;
         $pending=(Invoke-RestMethod $endpoint @options).bookings
     }
     if($pending -ne 0){throw 'Scheduled booking transitions did not finish.'}
+    for($i=0;$i -lt 20;$i++){
+        if((Invoke-MaintenanceFixtureSql 'SELECT COUNT(*) FROM campus_meeting_event WHERE action_code="auto";') -eq '1'){break}
+        Start-Sleep -Milliseconds 500
+    }
+    Start-Sleep -Milliseconds 1200
     $null=Invoke-MaintenanceAction 'sync'
     $synced=Invoke-MaintenanceAction 'sync'
     if($synced.bookings -ne 0 -or $synced.uploads -ne 2){throw 'Unexpected booking sync side effects.'}
@@ -114,6 +125,13 @@ COMMIT;
     $result=Invoke-MaintenanceFixtureSql @'
 SELECT COUNT(*)=4 FROM campus_attachment a JOIN campus_upload u ON u.school_id=a.school_id AND u.object_key=a.object_key
   AND u.content_sha256=a.content_sha256 AND u.content_sha256=UNHEX(SHA2(u.payload,256)) WHERE a.school_id=1;
+SELECT COUNT(*)=3 FROM campus_office_file f JOIN campus_upload u ON u.school_id=f.school_id AND u.id=f.upload_id
+  WHERE f.school_id=1 AND u.created_at<UTC_TIMESTAMP(3)-INTERVAL 59 DAY AND u.content_sha256=UNHEX(SHA2(u.payload,256));
+SELECT COUNT(*)=1 FROM campus_meeting_task t JOIN campus_meeting_event e ON t.id=e.task_id AND e.version_no=t.version_no
+  WHERE t.school_id=1 AND e.action_code='auto' AND t.state='pending' AND t.version_no=2 AND t.remind_count=1 AND t.auto_sent=1
+    AND (SELECT COUNT(*) FROM campus_wx_message m WHERE m.module='followup' AND m.object_id=t.id AND m.event_key='task-2')=2;
+SELECT COUNT(*)=1 FROM campus_leave_file f JOIN campus_upload u ON u.school_id=f.school_id AND u.id=f.upload_id
+  WHERE f.school_id=1 AND u.created_at<UTC_TIMESTAMP(3)-INTERVAL 59 DAY AND u.content_sha256=UNHEX(SHA2(u.payload,256));
 SELECT COUNT(*)=4 FROM campus_upload WHERE school_id=1 AND object_key IN ('maint-draft','maint-recent','maint-fresh-cache','maint-edited');
 SELECT COUNT(*)=3 FROM campus_material_preview WHERE school_id=1 AND engine_version='fixture';
 SELECT COUNT(*)=1 FROM campus_session WHERE school_id=1 AND expires_at<UTC_TIMESTAMP(3);
@@ -126,6 +144,6 @@ SELECT COUNT(*)=1 FROM campus_booking b JOIN campus_meeting m ON m.school_id=b.s
 SELECT COUNT(*)=2 FROM campus_audit a JOIN campus_maintenance_run r ON r.id=a.object_id AND r.school_id=a.school_id
   AND r.actor_id=a.actor_id WHERE a.school_id=1 AND a.event_code='maintenance_apply' AND r.dry_run=0;
 '@
-    if(($result -split '\r?\n' -join ',') -ne '1,1,1,1,1,1,1,1'){throw "Maintenance evidence failed ($result)."}
-    Write-Host 'PASS isolated cleanup, draft and archive protection, audit, scheduled booking transitions, repeat sync, meeting link and terminal state preservation'
+    if(($result -split '\r?\n' -join ',') -ne '1,1,1,1,1,1,1,1,1,1,1'){throw "Maintenance evidence failed ($result)."}
+    Write-Host 'PASS meeting evidence, exactly one automatic reminder for both parties, isolated cleanup, leave proof, draft and archive protection, audit, scheduled booking transitions, repeat sync, meeting link and terminal state preservation'
 }

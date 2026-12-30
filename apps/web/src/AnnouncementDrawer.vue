@@ -8,6 +8,8 @@ import { localTime } from './office'
 import { targets, validate, type Audience, type Draft, type InboxDetail, type SentDetail } from './announcements'
 import AudiencePicker from './AudiencePicker.vue'
 import ReceiptRoster from './ReceiptRoster.vue'
+import OfficeFiles from './OfficeFiles.vue'
+import type { OfficeFile } from '../../shared/meeting-tasks'
 
 const props = defineProps<{ admin: boolean }>()
 const emit = defineEmits<{ changed: [] }>()
@@ -20,12 +22,13 @@ const guard = createReadGuard()
 let requestId = '', currentId: number | undefined
 const emptyDraft = (): Draft => ({ title: '', body: '', due: '', unitIds: [], userIds: [] })
 const draft = reactive(emptyDraft())
+const files = ref<OfficeFile[]>([])
 const users = computed(() => audience.value?.users ?? [])
 const selected = computed(() => targets(users.value, draft))
 
 async function canLeave() {
   if (busy.value) return false
-  if (!open.value || currentId || JSON.stringify(draft) === JSON.stringify(emptyDraft())) return true
+  if (!open.value || currentId || (!files.value.length && JSON.stringify(draft) === JSON.stringify(emptyDraft()))) return true
   return !!await ElMessageBox.confirm('关闭后将丢失尚未发布的内容。', '放弃这条通知？', {
     confirmButtonText: '放弃修改', cancelButtonText: '继续填写', type: 'warning',
   }).catch(() => false)
@@ -58,6 +61,7 @@ async function show(id?: number) {
   if ((!props.admin && !id) || !await canLeave()) return
   currentId = id
   Object.assign(draft, emptyDraft())
+  files.value = []
   detail.value = undefined
   audience.value = undefined
   preview.value = false
@@ -67,7 +71,7 @@ async function show(id?: number) {
 }
 function toTop() { void nextTick(() => holder.value?.scrollIntoView({ block: 'start' })) }
 function review(value: boolean) {
-  if (!audience.value) return
+  if (!audience.value || busy.value) return
   error.value = value ? validate(draft, audience.value.today, selected.value.length) : ''
   if (error.value) return
   preview.value = value
@@ -88,6 +92,7 @@ async function save() {
     const result = props.admin
       ? await request<SentDetail>('announcements', {
         ...draft, title: draft.title.trim(), body: draft.body.trim(), requestId, recipientIds: selected.value.map(u => u.id),
+        attachmentIds: files.value.map(f => f.id),
       })
       : await request<InboxDetail>('announcements/' + currentId + '/ack', {})
     if (guard.released()) return
@@ -132,6 +137,7 @@ defineExpose({ show, canLeave })
           <p class="hint">{{ detail.unitName }} · {{ detail.publisher }} · {{ localTime(detail.createdAt) }} · {{ detail.no }}</p>
           <p class="multiline">{{ detail.body }}</p>
         </article>
+        <OfficeFiles label="通知附件" :model-value="detail.files" />
         <ReceiptRoster v-if="'recipients' in detail" :detail="detail" :loading="loading" v-model:busy="busy" @updated="update" />
         <div v-else class="policy-summary">
           <p v-if="detail.readAt">首次阅读 {{ localTime(detail.readAt) }}</p>
@@ -146,6 +152,7 @@ defineExpose({ show, canLeave })
           <h2>{{ draft.title.trim() }}</h2>
           <p class="multiline">{{ draft.body.trim() }}</p>
         </article>
+        <OfficeFiles label="通知附件" :model-value="files" />
         <div class="policy-summary">
           <h3 id="announcement-count">去重后共 {{ selected.length }} 名收件人</h3>
           <p>发布后收件名单固定，请核对姓名与部门。</p>
@@ -160,6 +167,7 @@ defineExpose({ show, canLeave })
         <label>回执截止日期（北京时间，含当日）
           <input id="announcement-due" v-model="draft.due" type="date" :min="audience.today" max="2099-12-31" required />
         </label>
+        <OfficeFiles label="通知附件" picker="announcement-files" v-model="files" v-model:busy="busy" />
         <AudiencePicker :audience="audience" v-model:unit-ids="draft.unitIds" v-model:user-ids="draft.userIds" />
       </form>
       <button v-else class="text-link" @click="load"><RefreshCw :size="15"/>重新加载</button>
@@ -170,7 +178,7 @@ defineExpose({ show, canLeave })
         <strong aria-live="polite">去重后 {{ selected.length }} 人</strong>
         <ElButton v-if="preview" :disabled="busy" @click="review(false)">返回修改</ElButton>
         <ElButton v-if="preview" id="announcement-publish" type="primary" :loading="busy" @click="save">确认发布</ElButton>
-        <ElButton v-else id="announcement-preview" type="primary" native-type="submit" form="announcement-form">预览通知</ElButton>
+        <ElButton v-else id="announcement-preview" :disabled="busy" type="primary" native-type="submit" form="announcement-form">预览通知</ElButton>
       </div>
       <ElButton v-else-if="detail && !('recipients' in detail) && detail.readAt && !detail.ackAt" id="announcement-ack" type="primary" :loading="busy" @click="save">确认收到</ElButton>
       <ElButton v-else :disabled="busy" @click="open = false">关闭</ElButton>

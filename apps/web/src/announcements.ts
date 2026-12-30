@@ -1,3 +1,5 @@
+import type { OfficeFile } from '../../shared/meeting-tasks'
+
 export type Audience = {
   today: string
   units: { id: number; name: string }[]
@@ -15,8 +17,8 @@ export type Recipient = Receipt & {
   id: number; name: string; unitName: string; available: boolean
   remindCount: number; lastRemindAt: string | null
 }
-export type InboxDetail = InboxRow & { body: string }
-export type SentDetail = SentRow & { body: string; recipients: Recipient[] }
+export type InboxDetail = InboxRow & { body: string; files: OfficeFile[] }
+export type SentDetail = SentRow & { body: string; files: OfficeFile[]; recipients: Recipient[] }
 
 export function targets(users: Audience['users'], draft: Pick<Draft, 'unitIds' | 'userIds'>) {
   const units = new Set(draft.unitIds), people = new Set(draft.userIds)

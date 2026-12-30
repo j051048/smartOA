@@ -29,9 +29,10 @@ test('扫描回填面对空报告、运行中材料、异常候选与畸形条�
     { id: 4, name: '坏候选', code: 'invoice', taskId: 4, version: 1, pages: 2, state: 'ready', voucher: { kind: 'invoice', totalCents: 2500 }, contract: null, scan: [null, { field: 'amountCents', value: '2500', page: 2, text: '金额' }, { field: 'unknown', value: 'x', page: 1, text: 'x' }, { field: 'title', value: 42, page: 1, text: '标题' }] },
     { id: 5, state: 'ready' },
   ] }, emptyForm());
-  assert.deepEqual(malformed.rows.map(row => row.id), ['4-amountCents']);
-  assert.equal(malformed.rows[0].value, '25.00');
-  assert.deepEqual(scanPatch(malformed, ['4-amountCents'], true), { amount: '25.00' });
+  assert.equal(malformed.batch.tickets.find(t=>t.id===4).money, '¥25.00');
+  assert.ok(malformed.batch.warning);
+  assert.deepEqual(malformed.batch.patch, {});
+  assert.deepEqual(scanPatch(malformed, ['4-amountCents'], true), {}, '部分可识别不能合计为全额');
 
   const empty = scanPlan({ ruleVersion: 1, riskVersion: 1, items: [] }, emptyForm());
   assert.deepEqual(empty.rows, []);

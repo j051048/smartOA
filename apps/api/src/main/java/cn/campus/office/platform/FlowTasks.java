@@ -39,11 +39,19 @@ class FlowTasks {
               FROM campus_claim_revision c JOIN campus_flow_assignment a ON a.school_id=c.school_id AND a.revision_id=c.id
               WHERE c.school_id=1 AND c.state='in_review' AND a.stage>=c.current_stage AND NOT a.signed
               UNION ALL
-              SELECT 'leave',l.id,CONVERT(l.leave_no USING utf8mb4),1,l.unit_id,l.owner_id,l.approver_id,
-                     COALESCE(d.agent_id,l.approver_id),l.state<>'approved',l.version_no,d.id,0,'primary'
-              FROM campus_leave l LEFT JOIN campus_flow_active d ON d.school_id=l.school_id AND d.unit_id=l.unit_id
-                AND d.stage=1 AND d.user_id=l.approver_id AND d.agent_id<>l.owner_id AND l.state IN ('pending','closing')
+              SELECT 'leave',l.id,CONVERT(l.leave_no USING utf8mb4),COALESCE(s.stage,1),l.unit_id,l.owner_id,
+                     COALESCE(s.user_id,l.approver_id),COALESCE(d.agent_id,s.user_id,l.approver_id),
+                     l.state<>'approved' AND COALESCE(s.stage,1)=COALESCE(p.current_stage,1),l.version_no,d.id,0,'primary'
+              FROM campus_leave l LEFT JOIN campus_leave_plan p ON p.school_id=l.school_id AND p.leave_id=l.id
+                AND p.revision_no=l.revision_no
+              LEFT JOIN campus_leave_step s ON s.school_id=l.school_id AND s.leave_id=l.id AND s.revision_no=l.revision_no
+              LEFT JOIN campus_flow_active d ON d.school_id=l.school_id AND d.unit_id=l.unit_id
+                AND d.stage=COALESCE(s.stage,1) AND d.user_id=COALESCE(s.user_id,l.approver_id)
+                AND d.agent_id<>l.owner_id AND l.state IN ('pending','closing') AND d.stage=COALESCE(p.current_stage,1)
+                AND NOT EXISTS (SELECT 1 FROM campus_leave_step t WHERE t.school_id=l.school_id AND t.leave_id=l.id
+                    AND t.revision_no=l.revision_no AND t.stage<>d.stage AND (t.user_id=d.agent_id OR t.signed_by=d.agent_id))
               WHERE l.school_id=1 AND l.state IN ('pending','approved','closing')
+                AND (COALESCE(s.stage,1)=1 OR (l.state='pending' AND s.signed_by IS NULL))
               UNION ALL
               SELECT 'repair',r.id,CONVERT(r.repair_no USING utf8mb4),1,r.unit_id,r.owner_id,f.user_id,
                      COALESCE(d.agent_id,f.user_id),r.state='pricing',r.version_no,d.id,0,'primary'
@@ -64,6 +72,25 @@ class FlowTasks {
         if(!task.current()) return;
         if(task.module().equals("claim")) notices.reassigned(task.objectId(),task.stage(),task.effectiveId(),event);
         else wx.reassigned(task.module(),task.objectId(),task.effectiveId(),event);
+    }
+
+    private int transferLeave(Task task,Account target) {
+        long id=task.objectId();
+        if(store.count("""
+            SELECT COUNT(*) FROM campus_leave_step s JOIN campus_leave l
+            ON l.school_id=s.school_id AND l.id=s.leave_id AND l.revision_no=s.revision_no
+            WHERE s.school_id=1 AND s.leave_id=? AND s.stage<>? AND (s.user_id=? OR s.signed_by=?)
+            """,id,task.stage(),target.id(),target.id())>0) throw conflict("接收人已承担其他请假审批节点");
+        int changed=store.db.update("""
+            UPDATE campus_leave_step s JOIN campus_leave l
+            ON l.school_id=s.school_id AND l.id=s.leave_id AND l.revision_no=s.revision_no
+            SET s.user_id=?,s.actor_name=? WHERE s.school_id=1 AND s.leave_id=? AND s.stage=? AND s.user_id=?
+            """,target.id(),target.name(),id,task.stage(),task.userId());
+        if(!task.current() && task.stage()!=1) return changed;
+        int assigned=store.db.update("""
+            UPDATE campus_leave SET approver_id=?,approver=? WHERE school_id=1 AND id=? AND approver_id=?
+            """,target.id(),target.name(),id,task.userId());
+        return task.current()?assigned:Math.max(changed,assigned);
     }
 
     void handover(Account admin,Fields f) {
@@ -99,9 +126,7 @@ class FlowTasks {
                     UPDATE campus_assignment SET user_id=?,actor_name=?
                     WHERE school_id=1 AND revision_id=? AND stage=? AND slot=? AND user_id=?
                     """,target.id(),target.name(),id,task.stage(),task.position(),source.id());
-                case "leave" -> store.db.update("""
-                    UPDATE campus_leave SET approver_id=?,approver=? WHERE school_id=1 AND id=? AND approver_id=?
-                    """,target.id(),target.name(),id,source.id());
+                case "leave" -> transferLeave(task,target);
                 case "repair" -> store.db.update("""
                     UPDATE campus_flow_repair SET user_id=? WHERE school_id=1 AND repair_id=? AND user_id=?
                     """,target.id(),id,source.id());

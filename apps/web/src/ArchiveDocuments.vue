@@ -1,19 +1,23 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, shallowRef } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, ref, shallowRef } from 'vue'
 import { ElButton, ElMessage } from 'element-plus'
-import { Printer, FileDown } from '@lucide/vue'
-import { ApiError, errorText, request, sessionGeneration } from './api'
+import { Printer, FileDown, ShieldCheck, FolderArchive } from '@lucide/vue'
+import { ApiError, downloadFrozenOriginal, downloadPackage, errorText, request, sessionGeneration } from './api'
 import { localTime, type Claim } from './office'
 import { formatAmount, categories, approvalPath } from './reimbursement'
 import { uppercaseAmount } from './archival'
 import { signLabel } from '../../shared/claim-flow'
 import { qrImage } from './meeting-qr'
+import { approvedRecords, readEvidence, validateSheet, type ArchiveEvidence, type Part, type Sheet } from './archive-evidence'
 
-type Sheet = { school:string; claim:Claim }
+const ArchiveSnapshot = defineAsyncComponent(()=>import('./ArchiveSnapshot.vue'))
 const props=defineProps<{claim:Claim; finance:boolean}>()
 const sheet = shallowRef<Sheet>()
+const snapshot = shallowRef<ArchiveEvidence>()
+const failure = ref('')
+const damaged = computed(()=>snapshot.value?.state === 'damaged')
 const c = computed(()=>sheet.value?.claim)
-const records = computed(()=>c.value?.records.filter(r=>r.revision===c.value?.revision && r.decision==='approved').sort((a,b)=>a.stage-b.stage))
+const records = computed(()=>c.value ? approvedRecords(c.value) : [])
 const materials = computed(()=>{
   const labels = new Map<string,number>()
   for (const f of c.value?.attachments ?? []) labels.set(f.label,(labels.get(f.label)??0)+1)
@@ -24,20 +28,40 @@ const status = ref('')
 const controller = new AbortController()
 onBeforeUnmount(()=>controller.abort())
 function printSheet() { window.print() }
-async function open(kind:'print'|'annotated') {
+async function open(kind:'print'|'annotated'|'verify'|'package'|'original', part?:Part) {
   if(status.value) return
+  if(kind!=='print' && !props.finance) return
   const {signal} = controller, generation = sessionGeneration()
   const valid = ()=>!signal.aborted && generation===sessionGeneration()
-  status.value = '正在核对档案'
+  failure.value=''
+  status.value = kind==='package' ? '正在校验并打包' : '正在核对档案'
   try {
-    const data=await request<Sheet>('claims/'+props.claim.id+'/archive-document',{kind},'POST',signal)
+    const claim = props.claim
+    if (kind==='verify') {
+      const data = await readEvidence(claim,signal)
+      if(valid()) snapshot.value=data
+      return
+    }
+    if (kind==='package' || kind==='original') {
+      const data = snapshot.value
+      if (data?.state!=='sealed') return
+      if (kind==='package') await downloadPackage(claim.id,data.archiveNo,signal)
+      else if (part?.kind==='original' && data.parts.includes(part)) {
+        await downloadFrozenOriginal(claim.id,part.no,part.name,signal)
+      }
+      return
+    }
+    const data=validateSheet(await request<Sheet>('claims/'+claim.id+'/archive-document',{kind},'POST',signal),claim)
     if (!valid()) return
     const item=data.claim
-    if(item.id!==props.claim.id || !item.archiveNo || item.archiveNo!==props.claim.archiveNo ||
-      item.state!=='archived' || item.revision!==props.claim.revision) throw new ApiError('归档信息有变，请重新打开单据。')
     if (kind==='print') { sheet.value=data; return }
+    const verified = data.evidenceVersion===1 ? await readEvidence(item,signal) : null
+    if(!valid()) return
+    if(verified && verified.state!=='sealed') throw new ApiError('电子档案校验未通过，请联系管理员核实。')
+    if(verified) snapshot.value=verified
+    else ElMessage.warning('历史单据未保存快照，标注凭证依据现存材料生成。')
     const {annotated} = await import('./annotated-evidence')
-    const {blob,missing}=await annotated(item,signal,message=>status.value=message)
+    const {blob,missing}=await annotated(data,verified,signal,message=>status.value=message)
     if(!valid()) return
     const link=document.createElement('a')
     link.href=URL.createObjectURL(blob)
@@ -46,17 +70,34 @@ async function open(kind:'print'|'annotated') {
     setTimeout(()=>URL.revokeObjectURL(link.href),30000)
     if(missing.length) ElMessage.warning({message:'无可用预览，未导出：'+missing.join('、'),duration:10000})
   } catch(err) {
-    if(valid()) ElMessage.error(errorText(err))
+    if(!valid()) return
+    failure.value=errorText(err)
+    if(kind==='verify' || err instanceof ApiError && (err.status===409 || err.status===403)) snapshot.value=undefined
+    ElMessage.error(failure.value)
   } finally { status.value='' }
 }
 </script>
 
 <template>
-  <div class="row-actions">
-    <ElButton id="archive-print" :disabled="!!status" @click="open('print')"><Printer :size="16"/>打印报销审批单</ElButton>
-    <ElButton v-if="finance" id="archive-evidence" :disabled="!!status" @click="open('annotated')"><FileDown :size="16"/>导出标注凭证 PDF</ElButton>
-    <span v-if="status" role="status">{{ status }}</span>
-  </div>
+  <section class="archive-docs" aria-label="电子档案">
+    <div v-if="finance" class="archive-heading">
+      <strong><FolderArchive :size="17"/>电子档案</strong>
+      <span>{{ claim.archiveNo }} · 第 {{ claim.revision }} 版</span>
+    </div>
+    <div class="row-actions">
+      <ElButton v-if="finance" id="archive-verify" type="primary" :disabled="!!status" @click="open('verify')">
+        <ShieldCheck :size="16"/>{{ snapshot ? '重新校验' : '校验并查看档案' }}
+      </ElButton>
+      <ElButton id="archive-print" :disabled="!!status || damaged" @click="open('print')"><Printer :size="16"/>打印报销审批单</ElButton>
+      <ElButton v-if="finance" id="archive-evidence" :disabled="!!status || damaged" @click="open('annotated')"><FileDown :size="16"/>导出标注凭证 PDF</ElButton>
+      <span v-if="status" role="status">{{ status }}</span>
+    </div>
+    <p v-if="failure" role="alert">{{ failure }}</p>
+    <ArchiveSnapshot v-if="finance && snapshot" :data="snapshot" :busy="!!status"
+      @pack="open('package')" @original="open('original',$event)" />
+    <p v-else-if="finance">查看归档时的票据、审核结论和制度版本，校验通过后可下载整单档案。</p>
+  </section>
+  <div v-if="finance" class="archive-boundary">以下为当前单据与审核跟进，可能包含归档后新增的记录。</div>
   <Teleport to="body">
     <div v-if="sheet && c" id="archive-preview" role="dialog" aria-modal="true" aria-label="报销审批单预览" @click.self="sheet=undefined">
       <div class="paper-actions">
@@ -86,13 +127,23 @@ async function open(kind:'print'|'annotated') {
             <td>{{ r.actorName }}<br>{{ localTime(r.decidedAt) }}</td></tr></tbody>
         </table>
         <footer><b>已归档　{{ localTime(c.archivedAt!) }}</b>　·　{{ c.policyName }}　V{{ c.ruleVersion }}<br>
-          本单列示归档版本审批记录。扫码登录校园办公系统，可按权限核对电子档案。</footer>
+          <template v-if="sheet.evidenceVersion===1">归档快照 · SHA-256 前 16 位 {{ sheet.sha256.slice(0,16) }}　扫码登录核对电子档案。</template>
+          <template v-else>历史单据未保存快照，依据现存资料重印。扫码登录核对归档记录。</template></footer>
       </article>
     </div>
   </Teleport>
 </template>
 
 <style>
+.archive-docs {margin:16px 0;border:1px solid #d7e6e3;border-radius:10px;padding:14px;overflow-wrap:anywhere}
+.archive-docs .archive-heading,.archive-docs .row-actions,.archive-heading strong {display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.archive-docs .archive-heading {justify-content:space-between;margin-bottom:12px}
+.archive-heading strong {color:#12665a;font-size:15px}
+.archive-docs .el-button {margin-left:0}
+.archive-heading span,.archive-docs>p,.archive-boundary {color:#59706f;font-size:13px;line-height:1.65}
+.archive-docs>p {margin:10px 0 0}
+.archive-docs>p[role=alert] {color:#ad3232}
+.archive-boundary {margin:18px 0 6px}
 #archive-preview{position:fixed;inset:0;overflow:auto;z-index:10000;background:rgba(17,34,51,.62);padding:0 12px 32px}
 .paper-actions{width:210mm;max-width:100%;margin:auto;padding:16px 0;display:flex;justify-content:flex-end;position:sticky;top:0;z-index:1}
 .approval-paper{box-sizing:border-box;background:white;color:#172c3c;margin:auto;width:210mm;min-height:293mm;padding:15mm;font:10.5pt/1.6 "Microsoft YaHei",sans-serif;overflow-wrap:anywhere}

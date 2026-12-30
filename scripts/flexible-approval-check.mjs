@@ -5,6 +5,10 @@ import {execFileSync} from 'node:child_process'
 export async function flexible({api,teacherPassword,center,raw,tokens,find,create,decide,tasks,shift,batch,unitId,headId,agentId,financeId,rows}){
   const name='小额采购会签 · '+batch,ownerId=find('teacher').id,coId=find('head').id
   const write=(rule,code)=>center('/rules',{...rule,reason:'合成测试，按部门调整金额分档'},code)
+  const requireStages=(version,stages,code)=>center('/required',{version,stages,reason:name},code)
+  const ui=extra=>execFileSync(process.execPath,['scripts/flow-rule-ui.cjs'],{
+    input:JSON.stringify({tokens:{root:tokens.root},unitId,ownerId,coId,name,...extra}),
+    windowsHide:true,stdio:['pipe','inherit','inherit']})
   const preview=(amountCents,category='procurement')=>center('/preview',{ownerId,category,amountCents})
   const current=async doc=>tasks(await center(),doc)
   const endpoint=c=>'claims/'+c.id
@@ -20,13 +24,22 @@ export async function flexible({api,teacherPassword,center,raw,tokens,find,creat
     for(const r of state.rules) if(r.enabled&&r.unitId===unitId&&r.name.startsWith(name))
       await write({...r,enabled:false})
   }
+  const original=(await center()).required
   let archived
   try {
-    const root={tokens:{root:tokens.root},unitId,ownerId,coId,name}
-    execFileSync(process.execPath,['scripts/flow-rule-ui.cjs'],{
-      input:JSON.stringify(root),windowsHide:true,stdio:['pipe','inherit','inherit']})
+    const baseline=original.stages.length===2?original:(await requireStages(original.version,[1,2])).required
+    const target={version:baseline.version,stages:[1,2,4],reason:name}
+    for(const user of ['teacher','finance','admin'])
+      await raw(user,'admin/approval-center/required',target,403)
+    for(const stages of [[1,4],[1,2,4,3],[1,2,2],[1,2,5],[1,2]])
+      await requireStages(baseline.version,stages,400)
+    await center('/required',{...target,reason:' '},400)
+    ui()
     const initial=(await center()).rules.find(r=>r.name===name)
     assert.ok(initial)
+    const conflict=await center('/required',target,409)
+    assert.ok(conflict.message.includes(name))
+    assert.deepEqual((await center()).required,baseline)
     await raw('teacher','admin/approval-center/preview',{ownerId,category:'procurement',amountCents:12850},403)
     await raw('head','admin/approval-center/rules',{},403)
     await write({...initial,stages:[1,4]},400)
@@ -47,6 +60,16 @@ export async function flexible({api,teacherPassword,center,raw,tokens,find,creat
     assert.equal(a.budget.state,'held')
     const changed=await write({...initial,enabled:false})
     await write({...initial,enabled:false},409)
+    const strict=await center('/required',target)
+    assert.deepEqual(strict.required,{version:baseline.version+1,stages:target.stages})
+    assert.ok(strict.history.some(h=>h.action==='调整必经岗位'&&h.reason===name))
+    await requireStages(baseline.version,[1,2],409)
+    await requireStages(strict.required.version,[1,2,3,4],409)
+    await write({...initial,id:0,version:0},409)
+    await write({...changed.rules.find(r=>r.id===initial.id),enabled:true},409)
+    await write({...wildcard,stages:[1,2]},409)
+    assert.deepEqual((await center()).required,strict.required)
+    console.log('PASS school-wide required stages, authorization, stale version, existing conflicts and blocked reactivation')
     assert.equal((await preview(12850)).ruleName,wildcard.name)
     assert.equal((await raw('teacher',endpoint(a))).flow.ruleName,name)
     assert.equal((await raw('head','claims?scope=pending')).filter(c=>c.id===a.id).length,1)
@@ -123,6 +146,12 @@ export async function flexible({api,teacherPassword,center,raw,tokens,find,creat
     const c=await create(submit)
     assert.equal(c.flow.ruleName,wildcard.name)
     assert.deepEqual(Array.from(c.flow.steps,s=>s.stage),[1,2,2,4])
+    await write({...wildcard,enabled:false})
+    ui({required:strict.required.version})
+    const full=(await center()).required
+    assert.deepEqual(full,{version:strict.required.version+1,stages:[1,2,3,4]})
+    await write({...wildcard,id:0,version:0},409)
+    assert.deepEqual((await preview(12850)).steps.map(s=>s.stage),full.stages)
     const primary=await vote('newhead',c,1)
     const voted=await vote('finance',primary,2)
     assert.equal(voted.stage,2)
@@ -149,7 +178,14 @@ for key,doc in json.load(sys.stdin.buffer):
 print('PASS flexible claim and workflow response schemas')`
     execFileSync('python',['-B','-c',verify],{input:JSON.stringify([['ApprovalCenter',proxy],['Claim',archived],
       ['Claim',augmented],['Claim',closed]]),windowsHide:true,stdio:['pipe','inherit','inherit']})
-  } finally { await stop() }
+  } finally {
+    try { await stop() }
+    finally {
+      const latest=(await center()).required
+      if(latest.stages.join()!==original.stages.join()) await requireStages(latest.version,original.stages)
+    }
+  }
+  assert.deepEqual((await center()).required.stages,original.stages)
   assert.equal((await preview(12850)).steps.length,4)
   return archived
 }

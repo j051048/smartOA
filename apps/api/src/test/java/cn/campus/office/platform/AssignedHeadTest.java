@@ -18,7 +18,7 @@ class AssignedHeadTest {
         var period=new LeaveFlow.Interval(START,START.plusHours(8));
         var flow=new LeaveFlow(state,period,"closing".equals(state)?START.plusHours(4):null,false);
         return new LeaveService.Request(10,"QJ",4,1,OWNER.id(),10,reviewer.id(),"申请人","部门",
-            reviewer.name(),"事假",flow,"","",0);
+            reviewer.name(),"事假",flow,"","",0,1,null,0);
     }
     @Test void leaveAndClosingFollowTheEffectiveReviewerOnly() {
         for(String state:List.of("pending","closing")) {

@@ -16,13 +16,13 @@ export function requireThat(ok,reason){if(!ok)throw new Refusal(reason)}
 export function options(args,env){
   const [action,flag]=args
   requireThat(['check','plan','apply'].includes(action) && args.length<=2 &&
-    (flag===undefined || /^--baseline=03[2-9]$/.test(flag)), 'usage: check | plan | apply [--baseline=032|033|034|035|036|037|038|039]')
+    (flag===undefined || /^--baseline=0(?:3[2-9]|4[012345])$/.test(flag)), 'usage: check | plan | apply [--baseline=032|033|034|035|036|037|038|039|040|041|042|043|044|045]')
   const {CAMPUS_SCHOOL_CODE:code='',CAMPUS_SCHOOL_DB_PORT:port='',CAMPUS_SCHOOL_DB_HOST:host='127.0.0.1',
     CAMPUS_SCHOOL_MIGRATION_USER:user='',CAMPUS_SCHOOL_MIGRATION_PASSWORD:secret='',
     CAMPUS_MYSQL_BIN:bin='',CAMPUS_SCHOOL_DB_CA:ca='',CAMPUS_SCHOOL_DB_TLS:rawTls}=env
   requireThat(/^[a-z][a-z0-9_]{2,31}$/.test(code) && !['office','pilot','campus_pilot'].includes(code),'dedicated school code required')
   requireThat(/^[1-9][0-9]{0,4}$/.test(port) && +port<=65535 &&
-    ![13306,13316,13326,13336,13346,13356,13366,13376,13396].includes(+port) &&
+    ![13306,13316,13326,13336,13346,13356,13366,13376,13396,13406].includes(+port) &&
     (port!=='13386'||(code==='schooltest' && host==='127.0.0.1')),'invalid school database port')
   requireThat(host.length<=253 && host.split('.').every(label=>
     /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label)),'invalid database host')
@@ -55,7 +55,7 @@ export function scripts(){
   const dir=join(root,'infra','mysql','init')
   const files=readdirSync(dir,{withFileTypes:true}).filter(f=>/\.sql$/i.test(f.name))
     .sort((a,b)=>a.name<b.name?-1:1)
-  requireThat(files.length>=39,'incomplete migration bundle')
+  requireThat(files.length>=45,'incomplete migration bundle')
   return files.map(({name},i)=>{
     const version=i+1
     requireThat(files[i].isFile() && /^\d{3}_[a-z0-9_]+\.sql$/.test(name) &&
@@ -232,6 +232,52 @@ async function inspect(query,config,bundle,version,objects){
         (table_name='campus_pay_voucher' AND constraint_name='ck_pay_direction'));`)
     requireThat(checked==='4','payment constraint drift at version '+pad(version))
   }
+  if(version>=40){
+    const [key]=await query(`SELECT GROUP_CONCAT(column_name ORDER BY seq_in_index) FROM information_schema.statistics
+      WHERE table_schema=DATABASE() AND table_name='campus_flow_requirement' AND index_name='PRIMARY';`)
+    const [valid]=await query(`SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE()
+      AND table_name='campus_flow_snapshot' AND column_name='required_version'
+      AND column_default='0' AND is_nullable='NO' AND column_type='int unsigned';`)
+    requireThat(key==='school_id,version_no' && valid==='1','required stage schema drift at version '+pad(version))
+  }
+  if(version>=45){
+    const [keys]=await query(`SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics
+      WHERE table_schema=DATABASE() AND table_name='campus_travel_money'
+      AND non_unique=0 AND column_name IN ('active_ref','active_hash','active_kind');`)
+    requireThat(keys==='3','travel receipt uniqueness missing')
+  }
+  if(version>=44){
+    const [keys]=await query(`SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics
+      WHERE table_schema=DATABASE() AND table_name='campus_purchase_paper'
+      AND non_unique=0 AND column_name IN ('active_no','active_hash');`)
+    requireThat(keys==='2','purchase paper uniqueness missing')
+  }
+  if(version>=43){
+    const [modules]=await query(`SELECT COUNT(*) FROM information_schema.columns
+      WHERE table_schema=DATABASE() AND table_name='campus_wx_message'
+      AND column_name='module' AND column_type LIKE '%''followup''%';`)
+    requireThat(modules==='1','missing meeting follow-up message module')
+  }
+  if(version>=41){
+    const keys=await query(`SELECT table_name,GROUP_CONCAT(column_name ORDER BY seq_in_index)
+      FROM information_schema.statistics WHERE table_schema=DATABASE() AND index_name='PRIMARY'
+        AND table_name IN ('campus_archive_evidence','campus_archive_part') GROUP BY table_name;`)
+    const [valid]=await query(`SELECT
+      (SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND is_nullable='NO'
+        AND ((table_name='campus_archive' AND column_name='evidence_version' AND column_default='0' AND column_type='int unsigned')
+          OR (table_name IN ('campus_archive_evidence','campus_archive_part') AND column_name='sha256' AND column_type='binary(32)')
+          OR (table_name='campus_archive_evidence' AND column_name='manifest' AND data_type='mediumblob')
+          OR (table_name='campus_archive_part' AND column_name='payload' AND data_type='mediumblob'))),
+      (SELECT COUNT(*) FROM information_schema.table_constraints WHERE table_schema=DATABASE()
+        AND table_name='campus_archive_part' AND constraint_name='ck_archive_part_no' AND enforced='YES'),
+      (SELECT COUNT(*) FROM information_schema.key_column_usage WHERE table_schema=DATABASE()
+        AND column_name=referenced_column_name AND column_name IN ('school_id','revision_id')
+        AND ((table_name='campus_archive_evidence' AND referenced_table_name='campus_archive')
+          OR (table_name='campus_archive_part' AND referenced_table_name='campus_archive_evidence')));`)
+    requireThat(keys.includes('campus_archive_evidence\tschool_id,revision_id') &&
+      keys.includes('campus_archive_part\tschool_id,revision_id,part_no') &&
+      valid==='5\t1\t4','archive evidence schema drift at version '+pad(version))
+  }
 }
 
 const createHistory=`CREATE TABLE campus_schema_history (
@@ -269,7 +315,7 @@ export async function run(config,bundle,query){
     current=validateHistory(rows,bundle)
     if(baseline)requireThat(rows.filter(r=>r.split('\t')[3]==='baseline').length===baseline,'unexpected baseline')
   }else if(objects.size){
-    requireThat(baseline,'untracked schema: explicitly verify and supply --baseline=032, 033, 034, 035, 036, 037, 038 or 039')
+    requireThat(baseline,'untracked schema: explicitly verify and supply --baseline=032, 033, 034, 035, 036, 037, 038, 039, 040, 041, 042, 043, 044 or 045')
     current=baseline
   }else requireThat(!baseline,'cannot baseline an empty database')
   await inspect(query,config,bundle,current,objects)

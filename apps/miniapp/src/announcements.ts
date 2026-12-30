@@ -1,3 +1,5 @@
+import type { OfficeFile } from '../../shared/meeting-tasks'
+
 export interface InboxRow {
   id: number
   no: string
@@ -15,6 +17,7 @@ export interface InboxRow {
 }
 export interface InboxDetail extends InboxRow {
   body: string
+  files: OfficeFile[]
 }
 
 export const filters = [

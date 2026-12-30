@@ -22,9 +22,11 @@ const marks = computed(() => file.value?.lines.map((l,i) => ({
   key:String(i), e:{page:l.page,line:l.line,box:l.box,text:l.name,confidence:0},
   finding:{ code:'receipt-'+i, title:rowTitle(l,data.value!), level:lineAlert(l,data.value!) ? 'high' as const : 'low' as const },
 })) || [])
+const locations = computed(() => marks.value.filter(m => m.e.page > 0))
 const banner = computed(() => file.value && data.value ? {text:voucherBanner(file.value.lines,data.value),
   tone:marks.value.some(m => m.finding.level === 'high') ? 'high' : 'manual'} : undefined)
 function select(k:string) {
+  if (k && !marks.value[Number(k)]?.e.page) return
   active.value = k
   if (k) viewer.value?.locate(marks.value[Number(k)].e.page)
 }
@@ -86,12 +88,12 @@ onUnmounted(() => { seq++; clearTimeout(timer) })
         <div class="rows">
           <b>{{ file.name }}</b>
           <div v-if="!marks.length">未识别出明细，请核对原件。</div>
-          <button v-for="(mark,i) in marks" :key="mark.key" :class="{red:mark.finding.level==='high', chosen:mark.key===active}" @click="select(mark.key)">
+          <button v-for="(mark,i) in marks" :key="mark.key" :disabled="!mark.e.page" :class="{red:mark.finding.level==='high', chosen:mark.key===active}" @click="select(mark.key)">
             {{ mark.finding.level === 'high' ? '预警 · ' : '' }}{{ mark.finding.title }}
-            <small>数量 {{ file.lines[i].quantity || '待核' }} · 行合计 {{ money(file.lines[i].amountCents) }} · 第 {{ mark.e.page }} 页</small>
+            <small>数量 {{ file.lines[i].quantity || '待核' }} · 行合计 {{ money(file.lines[i].amountCents) }} · {{ mark.e.page ? '第 ' + mark.e.page + ' 页' : '人工补录' }}</small>
           </button>
         </div>
-        <AnnotatedPage :key="file.id" ref="viewer" :claim-id="claim.id" :file-id="file.id" :pages="file.pages" :banner="banner" :active="active" :items="marks" voucher receipt @select="select" />
+        <AnnotatedPage :key="file.id" ref="viewer" :claim-id="claim.id" :file-id="file.id" :pages="file.pages" :banner="banner" :active="active" :items="locations" voucher receipt @select="select" />
       </div>
     </template>
   </section>

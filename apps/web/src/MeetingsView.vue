@@ -8,7 +8,7 @@ import { matches, phases, statuses, type MeetingRow, type HostedRow, type Phase,
 import MeetingDrawer from './MeetingDrawer.vue'
 
 const props = defineProps<{ admin: boolean; focusId?: number }>()
-const emit = defineEmits<{ opened: []; changed: []; booking:[id:number] }>()
+const emit = defineEmits<{ opened: []; changed: []; booking:[id:number]; task:[id:number] }>()
 const editor = ref<InstanceType<typeof MeetingDrawer>>()
 const phase = ref<Phase | 'all'>('all')
 const status = ref<Status | ''>('')
@@ -94,7 +94,7 @@ defineExpose({
       </div>
     </div>
   </section>
-  <MeetingDrawer ref="editor" :admin="admin" @booking="emit('booking', $event)" @changed="refresh" />
+  <MeetingDrawer ref="editor" :admin="admin" @booking="emit('booking', $event)" @task="emit('task',$event)" @changed="refresh" />
 </template>
 
 <style scoped src="./case-list.css"></style>

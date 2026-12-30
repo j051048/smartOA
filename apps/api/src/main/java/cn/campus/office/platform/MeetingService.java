@@ -21,8 +21,9 @@ class MeetingService {
     private final ObjectMapper json;
     private final BookingService bookings;
     private final WxEvents wx;
-    MeetingService(OfficeStore store,AnnouncementService directory,ObjectMapper json,BookingService bookings,WxEvents wx) {
-        this.wx=wx;
+    private final MeetingTasks tasks;
+    MeetingService(MeetingTasks tasks,OfficeStore store,AnnouncementService directory,ObjectMapper json,BookingService bookings,WxEvents wx) {
+        this.tasks=tasks; this.wx=wx;
         this.bookings=bookings;
         this.store=store; this.db=store.db; this.directory=directory; this.json=json;
     }
@@ -30,10 +31,10 @@ class MeetingService {
     record Base(long id,String no,String title,String place,String start,String end,String opens,String closes,
                 String publisher,String unitName,String createdAt,String now,String phase) {}
     record MeetingRow(@JsonUnwrapped Base base,String status,String signedAt) {}
-    record MeetingDetail(@JsonUnwrapped MeetingRow row,String note) {}
+    record MeetingDetail(@JsonUnwrapped MeetingRow row,String note,@JsonUnwrapped MeetingTasks.Extra extra) {}
     record HostedRow(@JsonUnwrapped Base base,int total,int present,int late,int absent,int pending) {}
     record Attendee(long id,String name,String unitName,String status,String signedAt) {}
-    record HostedDetail(@JsonUnwrapped HostedRow row,String note,List<Attendee> attendees,Long bookingId) {}
+    record HostedDetail(@JsonUnwrapped HostedRow row,String note,List<Attendee> attendees,Long bookingId,@JsonUnwrapped MeetingTasks.Extra extra) {}
     record MeetingCode(String code,String now,String expiresAt) {
         @Override public String toString() { return "MeetingCode[expiresAt="+expiresAt+"]"; }
     }
@@ -79,7 +80,7 @@ class MeetingService {
         if(!eligible(actor)) throw forbidden();
         var at=now();
         return db.query(COLUMNS+",a.signed_at,m.note "+JOIN+" AND a.user_id=? AND m.id=?",
-            (r,n)->new MeetingDetail(row(r,at),r.getString("note")),actor.id(),id)
+            (r,n)->new MeetingDetail(row(r,at),r.getString("note"),tasks.extra(actor,id)),actor.id(),id)
             .stream().findFirst().orElseThrow(OfficeError::forbidden);
     }
     private static HostedRow summary(Base b,int total,int present,int late) {
@@ -118,13 +119,16 @@ class MeetingService {
             if(p.status().equals("present")) present++;
             if(p.status().equals("late")) late++;
         }
-        return new HostedDetail(summary(header.base(),people.size(),present,late),header.note(),people,bookings.meetingBooking(id));
+        return new HostedDetail(summary(header.base(),people.size(),present,late),header.note(),people,bookings.meetingBooking(id),tasks.extra(actor,id));
     }
     HostedDetail publish(Account actor,Map<String,Object> body) {
         manager(actor);
-        var request=BookingService.MeetingRequest.parse(body);
+        var files=OfficeFiles.ids(body);
+        var input=new HashMap<>(body);
+        input.remove("attachmentIds");
+        var request=BookingService.MeetingRequest.parse(input);
         var form=request.form();
-        var hash=OfficeStore.digest(json.writeValueAsBytes(request.hashInput()));
+        var hash=OfficeStore.digest(json.writeValueAsBytes(files.isEmpty()?request.hashInput():List.of(request.hashInput(),files)));
         db.queryForObject("SELECT id FROM campus_user WHERE school_id=1 AND id=? FOR UPDATE",Long.class,actor.id());
         var prior=db.query("SELECT id,request_hash FROM campus_meeting WHERE school_id=1 AND publisher_id=? AND request_id=?",
             (r,n)->{
@@ -143,6 +147,7 @@ class MeetingService {
             """,no,actor.id(),actor.name(),actor.unitName(),form.requestId(),hash,form.title(),form.place(),form.note(),
             w.start(),w.end(),w.opens(),w.closes());
         long id=store.insertedId();
+        OfficeFiles.MEETING.bind(store,actor.id(),id,null,files);
         bookings.attach(actor,id,request,people.size(),hash);
         db.batchUpdate("""
             INSERT INTO campus_meeting_attendee(school_id,meeting_id,user_id,display_name,unit_id,unit_name)

@@ -105,19 +105,7 @@ class ContractApi {
 
     private Report report(Account actor,ClaimAccess.Claim claim) {
         String scope=access.contractScope(actor,claim);
-        boolean full=scope.equals("full"),summary=scope.equals("summary");
-        long count=claim.attachments().stream().filter(a->a.code().equals("contract")).count();
         var raw=reports.contracts(List.of(claim.id())).getOrDefault(claim.id(),List.of());
-        boolean complete=raw.stream().allMatch(d->d.review()!=null);
-        var docs=raw.stream().map(d->new Document(d.id(),d.name(),d.taskId(),d.attempt(),d.state(),d.error(),d.cached(),
-            summary?null:d.engine(),summary?0:d.pages(),
-            d.analysis()==null?null:actor.id()==claim.submitterId()?d.analysis().previewOnly():
-                d.analysis().forViewer(summary,claim.amountCents(),count>1),
-            full?d.review():null)).toList();
-        if(docs.size()!=count) throw conflict("合同清单有变化，请刷新报账详情");
-        String status=docs.stream().anyMatch(d->d.state().equals("running"))?"running":
-            docs.stream().anyMatch(d->d.state().equals("failed"))?"failed":
-            docs.isEmpty() || docs.stream().anyMatch(d->d.state().equals("not_run"))?"not_run":"ready";
-        return new Report(status,full && actor.has("finance") && claim.canDecide() && claim.stage()==2,complete,scope,docs);
+        return ContractReview.report(claim,raw,scope,actor.id()==claim.submitterId(),actor.has("finance"));
     }
 }

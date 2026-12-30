@@ -34,6 +34,10 @@ class BudgetService {
             SELECT project_code,SUM(held_cents) FROM campus_purchase
             WHERE school_id=1 AND budget_year=? AND held_cents>0 GROUP BY project_code
             """,r->{ result.merge(r.getString(1),new Usage(r.getLong(2),0),(a,b)->new Usage(a.held+b.held,a.spent)); },year);
+        db.query("""
+            SELECT project_code,SUM(held_cents) FROM campus_travel
+            WHERE school_id=1 AND budget_year=? AND held_cents>0 GROUP BY project_code
+            """,r->{result.merge(r.getString(1),new Usage(r.getLong(2),0),(a,b)->new Usage(a.held+b.held,a.spent));},year);
         return result;
     }
     private static Balance total(long limit,List<Balance> parts,int percent) {
@@ -163,6 +167,30 @@ class BudgetService {
         warning|=unit.balance().reserve(amount,percent,"部门");
         warning|=current.balance().reserve(amount,percent,"年度");
         return new Checked(funds.availableCents()-amount,warning);
+    }
+    void travelEntry(Account actor,long id,String kind,long cents,long available) {
+        db.update("""
+            INSERT INTO campus_travel_fund(school_id,travel_id,kind,amount_cents,actor_id,available_after_cents)
+            VALUES(1,?,?,?,?,?)
+            """,id,kind,cents,actor.id(),available);
+    }
+    // Hold the unused portion until final approval. A return can thus restore the original reservation.
+    void moveTravel(Account actor,long trip,Choice choice,long amount,Long claim,boolean restore,boolean warning) {
+        if(amount==0)return;
+        var current=lockYear(choice.year());
+        var balance=current.units().stream().flatMap(u->u.projects().stream()).filter(p->p.code().equals(choice.projectCode()))
+            .findFirst().orElseThrow(()->conflict("出差经费项目已变更，请联系财务")).balance();
+        long available=balance.availableCents();
+        if(restore) {
+            if(available<amount || db.update("UPDATE campus_travel SET held_cents=held_cents+? WHERE school_id=1 AND id=? AND amount_cents>=held_cents+?",
+                amount,trip,amount)!=1) throw conflict("差旅预占恢复异常，请核对经费");
+            travelEntry(actor,trip,"hold",amount,available-amount);
+        } else {
+            if(db.update("UPDATE campus_travel SET held_cents=held_cents-? WHERE school_id=1 AND id=? AND held_cents>=?",
+                    amount,trip,amount)!=1) throw conflict("差旅预占不足");
+            travelEntry(actor,trip,"release",amount,available+amount);
+            if(claim!=null)entry(actor,claim,"hold",choice,available,warning);
+        }
     }
     void purchaseEntry(Account actor,long id,String kind,long cents,long available) {
         db.update("""

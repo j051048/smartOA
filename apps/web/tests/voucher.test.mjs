@@ -5,6 +5,7 @@ import { setToken, downloadReview } from '../src/api.ts'
 import { usePageImage } from '../src/contract-review.ts'
 import { validate } from '../src/finance-review.ts'
 import { layout, editBody, formatValue, priceLocation, visibleHeader } from '../src/voucher.ts'
+import { appendLine, editCell, lineChanges, lineFields, lineSummary, toggleLine } from '../../shared/voucher-lines.ts'
 
 const anchor = { page: 2, line: 6, box: [.2, .3, .65, .46], confidence: .95 }
 const doc = { id: 18, state: 'ready', kind: 'invoice', pages: 2, totalCents: 124422, number: '01234567',
@@ -17,6 +18,83 @@ const review = { status: 'warning', canEdit: true, requiresManualReview: true, s
   documents: [doc], history: [], issues: [] }
 const values = layout(doc, review)
 const form = (fields, version = review) => editBody(version, doc, values.items, fields, ' 核对第 2 页印刷内容 ')
+const enter = (fields, id, text) => editCell(fields, fields.find(f => f.id === id), text)
+
+test('无识别行时补录发票，按高精度单价重算，独立核对票面并保留原值', () => {
+  const empty = { ...doc, lines: [] }
+  const result = { ...review, documents:[empty] }
+  const body = rows => editBody(result, empty, layout(empty, result).items, {}, '核对纸质原件', rows)
+  let rows = appendLine([], true)
+  assert.throws(() => body(rows), /品名/)
+  rows = enter(rows, 'name-0','服务费')
+  assert.throws(() => body(rows), /金额/)
+  rows = enter(enter(enter(rows, 'quantity-0','1'), 'unitPrice-0','2475.2475247524752475'), 'taxRate-0','1')
+  assert.deepEqual(body(rows).changes, [
+    {field:'addLine',lineIndex:0,value:'服务费'}, {field:'quantity',lineIndex:0,value:'1'},
+    {field:'unitPrice',lineIndex:0,value:'2475.2475247524752475'}, {field:'amountCents',lineIndex:0,value:'247525'},
+    {field:'taxRate',lineIndex:0,value:'1'}, {field:'taxCents',lineIndex:0,value:'2475'},
+  ])
+  assert.equal(lineSummary(rows,true,'2475.25','24.75').warning, false)
+  assert.match(lineSummary(rows,true,'2475.26','24.75').label, /少 ¥0.01/)
+  assert.equal(empty.totalCents, doc.totalCents)
+  assert.deepEqual(empty.lines, [])
+  rows = enter(enter(rows, 'unitPrice-0', '0.505'), 'taxRate-0', '50')
+  assert.equal(rows.find(f => f.field === 'amountCents').text, '0.51')
+  assert.equal(rows.find(f => f.field === 'taxCents').text, '0.26')
+})
+
+test('删除沿用原始索引并可恢复，取消新增后自动整理新增行索引，签收单不含税', () => {
+  const receipt = { ...doc, kind:'receipt', lines:[doc.lines[0],doc.lines[0]] }
+  let rows = lineFields(receipt)
+  assert.ok(rows.every(f => !f.field.includes('tax')))
+  rows = enter(rows,'name-0','待删除')
+  rows = toggleLine(rows,0)
+  assert.deepEqual(lineChanges(rows),[{field:'deleteLine',lineIndex:0,value:null}])
+  assert.equal(lineChanges(toggleLine(rows,0))[0].value, '待删除')
+  rows = enter(rows,'name-1','第二行')
+  rows = appendLine(appendLine(rows,false),false)
+  rows = enter(enter(rows,'name-3','最后一行'),'amountCents-3','0.01')
+  assert.deepEqual(lineChanges(toggleLine(rows,2)),[
+    {field:'deleteLine',lineIndex:0,value:null}, {field:'name',lineIndex:1,value:'第二行'},
+    {field:'addLine',lineIndex:2,value:'最后一行'}, {field:'amountCents',lineIndex:2,value:'1'},
+  ])
+})
+
+test('重算后允许按原件把行金额指定回初始值和清空税额', () => {
+  const rows = lineFields({ kind:'invoice',lines:[{ ...doc.lines[0], taxRate:'1', taxCents:null }] })
+  const changed = enter(rows,'quantity-0','3')
+  const override = enter(enter(changed,'amountCents-0','1244.22'),'taxCents-0','')
+  assert.deepEqual(lineChanges(override), [
+    {field:'quantity',lineIndex:0,value:'3'}, {field:'amountCents',lineIndex:0,value:'124422'},
+    {field:'taxCents',lineIndex:0,value:null},
+  ])
+})
+
+test('票面缺单价及税率时，手填行金额和税额不受数量输入先后影响', () => {
+  let rows = appendLine([],true)
+  for (const [id,text] of [['name-0','复印费'],['taxCents-0','0.50'],['amountCents-0','10'],['quantity-0','2']])
+    rows = enter(rows,id,text)
+  assert.deepEqual(lineChanges(rows).map(change => change.value),['复印费','2','1000','50'])
+})
+
+test('人工行无原文定位，删除历史不把旧行识别值误贴给后续行', () => {
+  const manual={ ...doc.lines[0], page:0, line:0, box:[], evidence:'人工补录（无原文定位）', confidence:0 }
+  const mixed={ ...doc, lines:[doc.lines[0], manual] }
+  const next={ ...review, documents:[mixed], editVersion:2, history:[
+    {version:2,attachmentId:18,reason:'核对原件',changes:[
+      {field:'deleteLine',lineIndex:0,before:'旧行',after:null},
+      {field:'addLine',lineIndex:2,before:null,after:'手工行'}]},
+    {version:1,attachmentId:18,reason:'核对原件',changes:[
+      {field:'name',lineIndex:0,before:'不应出现',after:'旧行'},
+      {field:'name',lineIndex:1,before:'展示台初值',after:'展示台'}]},
+  ] }
+  assert.equal(validate(next,claim),next)
+  const model=layout(mixed,next)
+  assert.equal(model.lines[0][0].original,'展示台初值')
+  assert.equal(model.lines[1][0].original,undefined)
+  assert.ok(!model.marks.some(m => m.key === 'line-1'))
+  assert.throws(()=>validate({...next,documents:[{...mixed,lines:[{...manual,box:anchor.box}]}]},claim))
+})
 
 test('数电票只显示完整号码，旧票及冲突代码仍能复核，长小数单价修正不丢精度', () => {
   const number = '26123456789012345678'

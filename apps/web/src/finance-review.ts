@@ -83,7 +83,9 @@ export function validVoucher(doc: DocumentReview) {
     && (doc.state !== 'ready' || doc.pages > 0)
     && Array.isArray(doc.evidence) && doc.evidence.every(e => validSource(e, e.text, doc.pages))
     && Array.isArray(doc.lines) && doc.lines.every(line =>
-      validSource(line, line.evidence, doc.pages) && validAmount(line.unitPriceCents) && validAmount(line.amountCents))
+      (validSource(line, line.evidence, doc.pages) || (line.page === 0 && line.line === 0 && line.confidence === 0
+        && Array.isArray(line.box) && !line.box.length && line.evidence === '人工补录（无原文定位）'))
+      && validAmount(line.unitPriceCents) && validAmount(line.amountCents))
 }
 
 // 只展示与当前报账版本相符的凭证，下载也只使用详情中已获授权的附件。

@@ -132,6 +132,10 @@ export function validatePolicy(editor: Editor): Check {
   if (!editor.name.trim() || [...editor.name.trim()].length > 48) return { error: '版本名称需为 1 至 48 字。' }
   if (editor.formal && (!editor.basis.trim() || [...editor.basis.trim()].length > 200))
     return { error: '请填写校方制度名称或确认依据，最多 200 字。' }
+  return validateBands(editor)
+}
+
+function validateBands(editor: Editor): Check {
   const rules: Rule[] = []
   const names = new Map<string, string>()
   for (const category of categoryKeys) {
@@ -164,4 +168,87 @@ export function validatePolicy(editor: Editor): Check {
   }
   if (rules.length > 50) return { error: '五类金额分档合计最多 50 档。' }
   return { rules }
+}
+
+export type BatchOperation = 'confirm' | 'pending' | 'set' | 'remove'
+export type BatchEdit = { operation: BatchOperation; code: string; min: number; max: number }
+export type BatchFilter = 'all' | 'pending' | 'confirmed'
+export function batchRows(editor: Editor, category: Category | 'all', status: BatchFilter) {
+  return categoryKeys.filter(key => category === 'all' || category === key).flatMap(key =>
+    editor.bands[key].map((band, index) => ({
+      id: key + '-' + index, category: key, index, from: startCents(editor.bands[key], index), band,
+    })).filter(({ band }) => status === 'all' || band.confirmed === (status === 'confirmed')))
+}
+
+// Work on a candidate copy. A single invalid band rejects the whole selection.
+export function policyBatch(editor: Editor, ids: string[], edit: BatchEdit) {
+  if (!ids.length) return { error: '请先选择需要调整的档位。' }
+  const rows = batchRows(editor, 'all', 'all')
+  const chosen = rows.filter(row => ids.includes(row.id))
+  if (chosen.length !== ids.length) return { error: '分档已变化，请重新选择。' }
+  const { operation, code, min, max } = edit
+  const confirm = operation === 'confirm' || operation === 'pending'
+  if (confirm && !editor.formal) return { error: '试点规则无需核定。' }
+  const known = rows.flatMap(row => row.band.materials).find(item => item.code.trim() === code)
+  if (!confirm && !Object.hasOwn(presets, code) && !known) return { error: '请选择材料。' }
+  const draft: Editor = JSON.parse(JSON.stringify(editor))
+  const changed: string[] = []
+  for (const { category, index, id } of chosen) {
+    const band = draft.bands[category][index]
+    if (confirm) {
+      if (band.confirmed === (operation === 'confirm')) continue
+      band.confirmed = operation === 'confirm'
+    } else {
+      const item = band.materials.find(m => m.code.trim() === code)
+      if (operation === 'remove') {
+        if (!item) continue
+        band.materials = band.materials.filter(m => m !== item)
+      } else if (item) {
+        if (item.min === min && item.max === max) continue
+        Object.assign(item, { min, max })
+      } else {
+        if (editor.formal && applications.includes(code))
+          band.materials = band.materials.filter(m => !applications.includes(m.code.trim()))
+        // Retain the school's label for a shared code, including custom requirements.
+        band.materials.push({ ...(known ?? preset(code)), min, max })
+      }
+      band.confirmed = false
+    }
+    changed.push(id)
+  }
+  if (!changed.length) return { error: '所选档位无需调整。' }
+  const checked = validateBands(draft)
+  if (checked.error) return { error: checked.error }
+  return { draft, changed }
+}
+
+export interface ImpactCounts {
+  total: number; changed: number; unknown: number; unconfirmed: number; needsFiles: number
+}
+export interface PolicyImpact {
+  baseVersion: number; nextVersion: number; previousFormal: boolean; formal: boolean
+  drafts: ImpactCounts; returned: ImpactCounts; inReview: ImpactCounts
+  changes: Array<{
+    category: Category; fromCents: number; toCents: number; before: Rule; after: Rule
+    drafts: number; returned: number; inReview: number
+  }>
+}
+
+// Never allow publication from an incomplete preview or a different version.
+export function validImpact(impact: PolicyImpact, base: Policy, formal: boolean) {
+  const count = (n: number) => Number.isSafeInteger(n) && n >= 0
+  const groups = ['drafts', 'returned', 'inReview'] as const
+  return impact?.baseVersion === base.version && impact.nextVersion === base.version + 1 &&
+    impact.previousFormal === !!base.formal && impact.formal === formal &&
+    Array.isArray(impact.changes) && impact.changes.every(c => c && categoryKeys.includes(c.category) &&
+      count(c.fromCents) && c.fromCents > 0 && count(c.toCents) && c.toCents >= c.fromCents &&
+      [c.before, c.after].every(r => r?.category === c.category && r.fromCents <= c.fromCents &&
+        r.toCents >= c.toCents && !requirementError(r.requirements)) && groups.every(key => count(c[key]))) &&
+    groups.every(key => {
+      const stats = impact[key]
+      return stats && [stats.total, stats.changed, stats.unknown, stats.unconfirmed, stats.needsFiles].every(count)
+        && stats.changed + stats.unknown <= stats.total && stats.needsFiles <= stats.changed &&
+        stats.unconfirmed <= stats.changed &&
+        (key === 'inReview' || stats.changed === impact.changes.reduce((sum, c) => sum + c[key], 0))
+    })
 }

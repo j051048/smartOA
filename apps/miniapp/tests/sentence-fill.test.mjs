@@ -87,6 +87,11 @@ test('DEMO 报修分句和无标点房间号，保留原值、单选采纳及二
 })
 
 test('北京时间、跨年、明确日期和下一周，整日请假沿用原时刻并明确标注', () => {
+  for (const kind of ['年假','调休']) {
+    const fields = parse('leave','明天 09:00 到 17:00 申请' + kind + '，个人事务已交接')
+    assert.equal(fields.kind,kind)
+    assert.equal(fields.reason,'个人事务已交接')
+  }
   assert.deepEqual(parse('leave','明天请事假 2 天，办理个人事务'),{
     start:'2026-12-30T09:00', end:'2026-12-31T17:00', kind:'事假', reason:'办理个人事务',
   })

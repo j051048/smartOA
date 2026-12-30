@@ -7,6 +7,7 @@ import { correction, editFields, fieldLabel, fieldValue, original, type Editable
 import { isDigitalInvoice } from '../../../shared/scan-fill'
 import { authorizedReport, billState, editBody, thresholdState, type Bill, type Finance } from '@/finance-audit'
 import ContractViewer from './ContractViewer.vue'
+import VoucherLines from './VoucherLines.vue'
 
 const props = defineProps<{ claim: Claim; report: Finance; disabled: boolean }>()
 const emit = defineEmits<{ correct: [body: ReturnType<typeof editBody>]; retry: []; editing: [boolean] }>()
@@ -34,8 +35,7 @@ const fields = ref<Editable[]>([])
 const editing = computed(() => fields.value.length > 0)
 const digital = computed(() => isDigitalInvoice(fields.value.find(f => f.field === 'number')?.text,
   fields.value.find(f => f.field === 'invoiceCode')?.text))
-const shown = computed(() => fields.value.filter(f => f.lineIndex == null ? !digital.value || f.field !== 'invoiceCode'
-  : f.lineIndex >= offset.value && f.lineIndex < offset.value + chunk))
+const shown = computed(() => fields.value.filter(f => f.lineIndex == null && (!digital.value || f.field !== 'invoiceCode')))
 const reason = ref('')
 const failure = ref('')
 const checking = ref(false)
@@ -126,6 +126,7 @@ function save() {
             <text>行合计 {{ amount(r.line.amountCents) }}</text>
             <button v-if="r.line.page > 0 && r.line.page <= doc.pages" class="link tap"
               @tap="view = { page: r.line.page, line: r.line.line, code: r.code }">定位第 {{ r.line.page }} 页</button>
+            <text v-if="r.line.page === 0" class="hint">人工补录 · 无原文定位</text>
           </view>
         </view>
         <view v-if="doc.lines.length > chunk" class="between">
@@ -146,6 +147,8 @@ function save() {
             {{ f.label }}
             <input :id="'voucher-' + f.id" v-model="f.text" :disabled="disabled || checking" :maxlength="120" :placeholder="f.field === 'date' ? 'YYYY-MM-DD' : '未识别'" />
           </label>
+          <VoucherLines prefix="voucher" :invoice="doc.kind === 'invoice'" :fields="fields"
+            :disabled="disabled || checking" @update="fields = $event" />
           <label class="field audit-input">修正依据
             <textarea id="voucher-reason" v-model="reason" :disabled="disabled || checking" :maxlength="500" placeholder="请说明原件内容和修正原因" />
           </label>

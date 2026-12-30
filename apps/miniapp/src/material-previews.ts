@@ -1,6 +1,8 @@
 import type { ContractDocument, Evidence, Finding } from './contracts'
 import type { Attachment } from './office'
 import type { ScanCandidate, ScanSource } from '../../shared/scan-fill'
+import { lineChanges, lineFields, type Editable } from '../../shared/voucher-lines.ts'
+export { lineEdited, type Editable } from '../../shared/voucher-lines.ts'
 
 export type PreviewInput = { attachmentIds: number[]; materialCodes: string[]; amountCents: number; retryId?: number }
 type Line = Omit<Evidence, 'text'> & {
@@ -46,19 +48,20 @@ export function kind(item: PreviewItem) {
 // 票据与合同共用标注组件。仅使用原始证据坐标，修正后的字段不能被当作 OCR 原文。
 export function original(item: Pick<PreviewItem, 'id' | 'name' | 'pages' | 'contract' | 'voucher'>, policy?: Pick<PreviewReport, 'thresholdBasis' | 'thresholdCents'>): ContractDocument {
   const findings: Finding[] = []
-  function mark(title: string, evidence: Evidence, warning = false) {
+  function mark(title: string, evidence: Evidence, warning = false, code = String(findings.length)) {
     findings.push({
-      code: String(findings.length), level: warning ? 'high' : 'low', title, reason: '请对照原件核实识别值。',
+      code, level: warning ? 'high' : 'low', title, reason: '请对照原件核实识别值。',
       suggestion: '如有误，请关闭预览后修正。', evidence: [evidence],
     })
   }
   item.voucher?.evidence.forEach(e => mark(e.field, e))
   item.voucher?.lines.forEach((row, i) => {
+    if (row.page === 0) return
     const sum = policy?.thresholdBasis === 'line_amount'
     const cents = sum ? row.amountCents : row.unitPriceCents
     const warn = !!policy && cents != null && cents >= policy.thresholdCents
     const hint = warn ? (sum ? ' · 行合计预警' : ' · 单价预警') : ''
-    mark('明细 ' + (i + 1) + hint, { ...row, text: row.evidence }, warn)
+    mark('明细 ' + (i + 1) + hint, { ...row, text: row.evidence }, warn, String(item.voucher!.evidence.length + i))
   })
   return {
     id: item.id, name: item.name, state: 'ready', error: null, review: null, pages: item.pages,
@@ -80,10 +83,20 @@ export function scanOriginal(report: PreviewReport, source: ScanSource) {
   return { doc, taskId: item.taskId, initial: { page } }
 }
 
+// A returned claim points to the original upload, never to a replacement with the same name.
+export function correctionOriginal(report: PreviewReport, id: number, page = 1, line?: number) {
+  const item = report.items.find(row => row.id === id)
+  if (!item || item.state !== 'ready' || !item.taskId || !Number.isInteger(page) || page < 1 || page > item.pages) return
+  const doc = original(item, report)
+  const mark = line && doc.analysis?.findings.find(f => f.evidence.some(e => e.page === page && e.line === line))
+  return { doc, taskId: item.taskId, initial: mark ? { page, line, code: mark.code } : { page } }
+}
+
 const labels: Record<string, string> = {
   number: '单据编号', invoiceCode: '发票代码', date: '日期', buyer: '购买方', seller: '销售方',
   netCents: '未税金额', taxCents: '税额', totalCents: '合计金额', name: '品名',
   quantity: '数量', unitPrice: '单价', amountCents: '金额', taxRate: '税率',
+  addLine: '新增明细', deleteLine: '删除明细',
 }
 export function fieldLabel(item: Field) {
   return (item.lineIndex == null ? '' : '明细 ' + (item.lineIndex + 1) + ' · ') + (labels[item.field] || item.field)
@@ -95,7 +108,6 @@ export function fieldValue(field: string, value: string | null) {
   return digits.slice(0, -2) + '.' + digits.slice(-2)
 }
 
-export type Editable = Field & { text: string; initial: string; label: string; id: string }
 export function editFields(v: Voucher | null): Editable[] {
   if (!v || !['invoice', 'receipt'].includes(v.kind)) return []
   const rows: Editable[] = []
@@ -111,13 +123,12 @@ export function editFields(v: Voucher | null): Editable[] {
   }
   const invoice = v.kind === 'invoice'
   add(v, ['totalCents', 'number', 'date', ...(invoice ? ['invoiceCode', 'buyer', 'seller', 'netCents', 'taxCents'] : [])], null)
-  v.lines.forEach((line, i) => add(line, ['name', 'quantity', 'unitPrice', 'amountCents', ...(invoice ? ['taxRate', 'taxCents'] : [])], i))
-  return rows
+  return rows.concat(lineFields(v))
 }
 
 export function correction(version: number, reason: string, rows: Editable[]): PreviewCorrection {
   if (!reason.trim()) throw new Error('请填写核对说明或修正原因。')
-  const changes = rows.filter(r => r.text.trim() !== r.initial).map(({field, lineIndex, text}) => {
+  const changes = rows.filter(r => r.lineIndex == null && r.text.trim() !== r.initial).map(({field, lineIndex, text}) => {
     let value: string | null = text.trim() || null
     if (value && field.endsWith('Cents')) {
       if (!/^\d{1,10}(?:\.\d{1,2})?$/.test(value)) throw new Error(fieldLabel({field,lineIndex}) + '需填写非负数，最多两位小数。')
@@ -126,5 +137,7 @@ export function correction(version: number, reason: string, rows: Editable[]): P
     }
     return { field, lineIndex, value }
   })
+  changes.push(...lineChanges(rows))
+  if (changes.length > 500) throw new Error('每次最多修正 500 个字段。')
   return { version, reason: reason.trim(), changes }
 }

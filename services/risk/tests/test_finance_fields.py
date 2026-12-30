@@ -148,6 +148,84 @@ def test_conflicting_originals_never_contribute_a_single_total():
     assert doc["totalCents"] is None and "ambiguous_amount" in codes(doc)
 
 
+@pytest.mark.parametrize("second, expected", [
+    (INVOICE.replace("26123456789012345678", "26123456789012345679"), "multiple_invoices"),
+    (INVOICE.replace("发票号码：26123456789012345678", ""), "multiple_invoices"),
+    (INVOICE, "duplicate_invoice_copy"),
+])
+@pytest.mark.parametrize("one_page", [False, True])
+def test_identical_totals_do_not_merge_invoices_or_duplicate_copies(second, expected, one_page):
+    pages = [page(INVOICE + "\n" + second)] if one_page else [page(INVOICE), page(second, 2)]
+    doc = extract(pages, "voucher")
+    assert expected in codes(doc)
+    assert doc["lines"] == []
+    assert doc["totalCents"] is doc["netCents"] is doc["taxCents"] is None
+    assert doc["number"] is doc["buyer"] is doc["seller"] is None
+    assert any(e["field"] == "发票号码" and e["page"] == 1 for e in doc["evidence"])
+
+
+def test_same_legacy_number_with_different_codes_in_one_attachment():
+    legacy = INVOICE.replace("26123456789012345678", "12345678\n发票代码：0123456789")
+    doc = extract([page(legacy), page(legacy.replace("0123456789", "0123456788"), 2)], "invoice")
+    assert {"multiple_invoices", "ambiguous_number"} <= codes(doc)
+    assert doc["number"] is doc["invoiceCode"] is doc["totalCents"] is None
+
+
+def test_repeated_page_heading_with_a_single_total_is_one_invoice():
+    part, footer = INVOICE.split("合 计")
+    second = "电子发票（普通发票）\n发票号码：2612 3456 7890 1234 5678\n合 计" + footer.replace(" （小写）", "\n（小写）")
+    doc = extract([page(part), page(second, 2)], "invoice")
+    assert doc["totalCents"] == 11300 and len(doc["lines"]) == 1
+    assert not doc["issues"]
+
+
+def test_number_on_a_line_below_title_stays_anchored_and_is_checked_for_duplicates():
+    text = INVOICE.replace("\n发票号码：", " 发票号码：\n")
+    doc = extract([page(text)], "voucher")
+    assert doc["number"] == "26123456789012345678"
+    assert doc["evidence"][0]["text"] == "\n".join(text.splitlines()[:2])
+    assert "multiple_invoices" in codes(extract([page(text), page(text.replace("78", "79"), 2)], "invoice"))
+
+
+@pytest.mark.parametrize("stamp", ["（红字）", "负数", " 红字增值税专用发票"])
+def test_abnormal_invoice_marker_is_reported_even_with_positive_numbers(stamp):
+    text = INVOICE.replace("（普通发票）", "（普通发票）" + stamp)
+    assert "abnormal_invoice" in codes(extract([page(text)], "invoice"))
+
+
+@pytest.mark.parametrize("amount", ["￥-250.00", "-￥250.00", "负 250.00"])
+def test_credit_amount_keeps_its_own_evidence(amount):
+    doc = extract([page("电子发票（红字）\n发票号码：26123456789012345678\n价税合计（小写）" + amount)], "invoice")
+    assert "credit_invoice" in codes(doc)
+    assert any(e["field"] == "红字金额" and e["value"] == "250.00" for e in doc["evidence"])
+    assert not doc["totalCents"]
+
+
+@pytest.mark.parametrize("unit", ["项", "台班", "人次", "平方米", "卷", "课时", "小时"])
+def test_service_units_remain_separate_when_ocr_joins_quantity_and_unit_price(unit):
+    source = INVOICE.replace("*办公用品*打印纸 2 50.00", f"*教学服务*课程服务 {unit} 250.00")
+    doc = extract([page(source)], "invoice")
+    item, = doc["lines"]
+    assert (item["name"], item["quantity"], item["unitPrice"]) == ("课程服务", "2", "50.00")
+    assert item["evidence"] in source and codes(doc) == {"ocr_joined_columns"}
+
+
+@pytest.mark.parametrize("row", ["2.550.00 125.00", "2.5 50.00125.00"])
+def test_joined_decimal_quantity_or_net_column_must_match_vat_and_amount(row):
+    text = f"""电子发票（普通发票）
+发票号码：26123456789012345678
+项目名称 单位 数量 单价 金额 税率 税额
+*食品*原料 公斤 {row}1.5%1.88
+合计 ￥125.00 ￥1.88
+价税合计 ￥126.88"""
+    doc = extract([page(text)], "invoice")
+    item, = doc["lines"]
+    assert (item["name"], item["quantity"], item["unitPrice"]) == ("原料", "2.5", "50.00")
+    assert (item["amountCents"], item["taxRate"], item["taxCents"]) == (12500, "1.5", 188)
+    assert codes(doc) == {"ocr_joined_columns"}
+    assert not extract([page(text.replace("1.88", "1.77"))], "invoice")["lines"]
+
+
 def test_ocr_joined_amount_and_rate_need_header_and_both_arithmetic_checks():
     # PP-OCRv6 on the synthetic invoice PNG combines two columns into 2000.000%.
     row = "展示台 2 1000.00 2000.000% 0.00"
@@ -245,6 +323,19 @@ def test_invoice_unit_price_is_not_truncated_or_rounded_before_multiplication():
     too_long = text.replace("33.3333333333333333", "33.33333333333333331")
     doc = extract([page(too_long)], "voucher")
     assert doc["lines"][0]["unitPrice"] is None and "incomplete_row" in codes(doc)
+
+
+def test_join_quantity_price_only_when_one_split_agrees_with_both_totals():
+    source = INVOICE.replace("*办公用品*打印纸 2 50.00", "*办公用品**印刷耗材*打印纸 批 250.00")
+    doc = extract([page(source)], "invoice")
+    item, = doc["lines"]
+    assert (item["name"], item["quantity"], item["unitPrice"]) == ("打印纸", "2", "50.00")
+    assert codes(doc) == {"ocr_joined_columns"}
+    for bad in (source.replace("13.00", "14.00"), source.replace("250.00", "251.00")):
+        assert not extract([page(bad)], "invoice")["lines"]
+    # Two valid interpretations, 1 × 11 or 11 × 1.
+    ambiguous = source.replace("250.00 100.00 13% 13.00", "111 11.00 13% 1.43")
+    assert not extract([page(ambiguous)], "invoice")["lines"]
 
 
 def test_wrapped_item_does_not_take_distant_text_or_adjacent_item():

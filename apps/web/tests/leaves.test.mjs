@@ -11,9 +11,9 @@ const row = {
   mine: true, todo: true, minutes: 1550, createdAt: '2026-12-30T16:00:00Z', approver: '林主任',
 }
 
-test('教师可发起，部门负责人可办理，行政、校领导和维修身份不进入请假', () => {
-  for (const role of ['teacher', 'department_head']) assert.equal(permissions({roles:[role]}).leaves,true)
-  for (const role of ['school_leader','finance','super_admin','administrator','vendor','repairer']) {
+test('教师和三级审批岗可进入请假，行政、财务和维修身份不进入请假详情', () => {
+  for (const role of ['teacher', 'department_head','supervising_leader','school_leader']) assert.equal(permissions({roles:[role]}).leaves,true)
+  for (const role of ['finance','super_admin','administrator','vendor','repairer']) {
     assert.equal(permissions({roles:[role]}).leaves,false)
     if (['super_admin','administrator','vendor','repairer'].includes(role))
       assert.equal(permissions({roles:[role,'teacher','department_head']}).leaves,false)

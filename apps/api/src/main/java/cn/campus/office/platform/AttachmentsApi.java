@@ -43,14 +43,14 @@ class AttachmentsApi {
     @PostMapping(consumes=MediaType.MULTIPART_FORM_DATA_VALUE) @Transactional
     public Object upload(@AuthenticationPrincipal Ticket ticket,@RequestParam("file") MultipartFile file) {
         var actor=store.writing(ticket.token(),false);
-        if(!actor.has("teacher") && !FoodFlow.member(actor) && !(actor.repairWorker() && repairs.canUpload(actor))) throw forbidden();
+        if(!AnnouncementRules.eligible(actor) && !AnnouncementRules.canManage(actor) && !FoodFlow.member(actor) && !(actor.repairWorker() && repairs.canUpload(actor))) throw forbidden();
         byte[] data;
         try { data=file.getBytes(); }
         catch(IOException error) { throw invalid("附件读取失败，请重新选择"); }
         var name=file.getOriginalFilename();
         var type=mediaType(name,data);
         if(actor.repairWorker() && !type.startsWith("image/")) throw invalid("维修现场材料仅支持 JPG 或 PNG");
-        if(!actor.has("teacher") && !type.startsWith("image/")) throw invalid("现场照片仅支持 JPG 或 PNG");
+        if(!AnnouncementRules.eligible(actor) && !AnnouncementRules.canManage(actor) && !type.startsWith("image/")) throw invalid("现场照片仅支持 JPG 或 PNG");
         var db=store.db;
         db.update("""
             INSERT INTO campus_upload(school_id,owner_id,object_key,file_name,media_type,file_size,content_sha256,payload)
@@ -76,13 +76,25 @@ class AttachmentsApi {
             .stream().findFirst().orElseThrow(OfficeError::forbidden);
         // Grant access to a bound photo through its current work order or the linked claim.
         // A former provider who later becomes a teacher must not regain it by upload ownership.
-        if(info.meal) {
+        var linked=store.db.queryForList("""
+            SELECT f.leave_id FROM campus_leave_file f JOIN campus_leave l ON l.school_id=f.school_id AND l.id=f.leave_id
+            WHERE f.school_id=1 AND f.upload_id=? AND (f.revision_no=l.revision_no OR l.owner_id=?)
+            ORDER BY f.revision_no DESC LIMIT 1
+            """,Long.class,id,actor.id());
+        var office=OfficeFiles.allowed(store,actor,id);
+        if(office!=null) {
+            if(!office) throw forbidden();
+        } else if(!linked.isEmpty()) {
+            LeaveService.find(store.db,linked.getFirst(),false).filter(item->item.allowed(actor)).orElseThrow(OfficeError::forbidden);
+        } else if(info.meal) {
             if(!FoodFlow.member(actor) || actor.id()!=info.owner) throw forbidden();
         } else if(info.food) {
             if(!food.mayDownload(actor,id)) throw forbidden();
         } else {
-            boolean allowed=info.repair?repairs.mayDownload(actor,id):actor.has("teacher") && info.owner==actor.id();
-            if(!allowed && !PurchaseBook.mayDownload(store,actor,id) &&
+            boolean allowed=info.repair?repairs.mayDownload(actor,id):info.owner==actor.id() &&
+                (actor.has("teacher") || ((AnnouncementRules.canManage(actor) || AnnouncementRules.eligible(actor)) &&
+                    OfficeFiles.unbound(store,id,info.key,0)));
+            if(!allowed && !TravelCash.mayDownload(store,actor,id) && !PurchaseBook.mayDownload(store,actor,id) &&
                 (actor.repairWorker() || !access.mayDownload(actor,info.key))) throw forbidden();
         }
         byte[] data=store.db.queryForObject("SELECT payload FROM campus_upload WHERE school_id=1 AND id=?",byte[].class,id);

@@ -49,16 +49,18 @@ test('通知收件人筛选：5000 人 × 100 轮部门/人员合并', () => {
 test('扫描计划生成：100 张票据 × 3 条候选 × 30 轮', () => {
   const items = Array.from({ length: 100 }, (_, index) => ({
     id: index + 1, name: '发票' + index, code: 'invoice', taskId: index + 1, version: 1, pages: 5, state: 'ready',
-    voucher: { kind: 'invoice', totalCents: 1250 + index }, contract: null,
+    voucher: { kind: 'invoice', number:String(12345678 + index), totalCents: 1250 + index }, contract: null,
     scan: [
       { field: 'amountCents', value: String(1250 + index), page: 1, text: '金额' },
       { field: 'title', value: '项目' + index, page: 1, text: '标题' },
       { field: 'description', value: '事由' + index, page: 2, text: '事由' },
     ],
   }));
-  const report = { ruleVersion: 1, riskVersion: 1, items };
+  const report = { ruleVersion: 1, riskVersion: 1, items, invoiceTotalCents:129950 };
   const form = { title: '', description: '', amount: '' };
-  let rows = 0;
-  measure('scanPlan', 30, () => { rows += scanPlan(report, form).rows.length; }, 4000);
-  assert.ok(rows >= 30 * 250);
+  measure('scanPlan', 30, () => {
+    const plan = scanPlan(report, form);
+    assert.equal(plan.batch.tickets.length, 100);
+    assert.equal(plan.batch.patch.amount, '1299.50');
+  }, 4000);
 });

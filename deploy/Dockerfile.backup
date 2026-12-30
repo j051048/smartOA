@@ -6,7 +6,7 @@ COPY --from=node /usr/local/bin/node /usr/local/bin/node
 RUN mkdir -p /backups /recovery \
     && chown mysql:mysql /backups /recovery && chmod 0700 /backups /recovery
 WORKDIR /app
-COPY scripts/school-backup.mjs scripts/school-backup-plan.mjs scripts/school-snapshot.mjs /app/scripts/
+COPY scripts/school-backup.mjs scripts/school-backup-plan.mjs scripts/school-snapshot.mjs scripts/archive-integrity.sql scripts/purchase-integrity.sql scripts/travel-integrity.sql /app/scripts/
 COPY scripts/school-watch.mjs scripts/school-replica.mjs /app/scripts/
 USER mysql
 RUN /usr/local/bin/node --check scripts/school-backup.mjs \

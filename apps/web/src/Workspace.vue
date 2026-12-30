@@ -2,10 +2,10 @@
 import { computed, defineAsyncComponent, onMounted, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { ElButton, ElDrawer, ElMessage, ElMessageBox } from 'element-plus'
 import {
-  BadgeHelp, Cpu, Landmark, Banknote, ChevronRight, FilePenLine, Files, FolderOpen, MessagesSquare, Soup, Sparkles, ShoppingBasket,
+  BadgeHelp, Luggage, Cpu, Landmark, Banknote, ChevronRight, FilePenLine, Files, FolderOpen, MessagesSquare, Soup, Sparkles, ShoppingBasket,
   ListChecks, Menu, PanelLeftClose, PanelLeftOpen, RefreshCw, ShieldCheck, Trash2, X,
   ClipboardList, CheckCheck, Archive, ReceiptText, Users, Network, LogOut, KeyRound, UserRoundCog, Wallet,
-  LayoutDashboard, CalendarDays, CalendarPlus, CalendarClock, ListTodo, Bell, Search, ArrowRight, Wrench, Megaphone, ScanLine, ScanText, Workflow, Clock3,
+  LayoutDashboard, CalendarDays, CalendarPlus, CalendarClock, ListTodo, Bell, Search, Wrench, Megaphone, ScanLine, ScanText, Workflow, Clock3,
 } from '@lucide/vue'
 import { categories, formatAmount, getStatus, readDrafts, saveDrafts, type Draft, type Expense } from './reimbursement'
 import ExpenseForm from './ExpenseForm.vue'
@@ -21,7 +21,8 @@ import RolesView from './RolesView.vue'
 import { mayPay, mayReview, notificationScope, permissions, roles, type Claim, type Role, type Scope, type User } from './office'
 import { errorText, request } from './api'
 import { createReadGuard } from './scoped-read'
-import { deskSearch, queues, type DeskRow, type Workbench } from './desk'
+import { queues, type DeskRow, type Workbench } from './desk'
+import DeskSearchResults from './DeskSearchResults.vue'
 import { preset, enabled, validModules, type Modules } from '../../shared/school-modules'
 import SchoolSettings from './SchoolSettings.vue'
 import { appGroups, shortcutsFor } from './desk-apps'
@@ -35,6 +36,7 @@ import LeavesView from './LeavesView.vue'
 import AnnouncementsView from './AnnouncementsView.vue'
 
 const VenuesView = defineAsyncComponent(() => import('./VenuesView.vue'))
+const LeaveAttendance = defineAsyncComponent(() => import('./LeaveAttendance.vue'))
 const PaymentsView = defineAsyncComponent(() => import('./PaymentsView.vue'))
 const payments = ref<InstanceType<typeof PaymentsView>>()
 const AgentCenter = defineAsyncComponent(() => import('./AgentCenter.vue'))
@@ -42,6 +44,9 @@ const agents = ref<InstanceType<typeof AgentCenter>>()
 const PurchasesView = defineAsyncComponent(() => import('./PurchasesView.vue'))
 const purchases = ref<InstanceType<typeof PurchasesView>>()
 const focusPurchase = ref<number>()
+const TravelsView = defineAsyncComponent(() => import('./TravelsView.vue'))
+const travels = ref<InstanceType<typeof TravelsView>>()
+const focusTravel = ref<number>()
 const FoodView = defineAsyncComponent(() => import('./FoodView.vue'))
 const MealsView = defineAsyncComponent(() => import('./MealsView.vue'))
 const meals = ref<InstanceType<typeof MealsView>>()
@@ -49,6 +54,7 @@ const focusMeal = ref<number>()
 const food = ref<InstanceType<typeof FoodView>>()
 const focusFood = ref<number>()
 const MeetingsView = defineAsyncComponent(() => import('./MeetingsView.vue'))
+const MeetingTasksView = defineAsyncComponent(() => import('./MeetingTasksView.vue'))
 const WechatDrawer = defineAsyncComponent(() => import('./WechatDrawer.vue'))
 const ClaimDrafts = defineAsyncComponent(() => import('./ClaimDrafts.vue'))
 const SchoolOnboarding = defineAsyncComponent(() => import('./SchoolOnboarding.vue'))
@@ -77,19 +83,24 @@ const sections = {
   progress: { name: '申请进行中', group: '日常办公', icon: Clock3,
     description: '只显示本人尚在办理的申请和食安事项。退回待补正的单据请到待办中心查看。' },
   food: { name: '食堂安全', group: '日常办公', icon: Soup, description: '' },
+  travels: { name: '差旅与借款', group: '经费管理', icon: Luggage, description: '出发前申请经费和预借款。返程后在原单核对行程、提交报销，按差额补付或归还。' },
   purchases: { name: '采购与对账', group: '经费管理', icon: ShoppingBasket, description: '' },
   agents: { name: '智能体中心', group: access.root ? '组织管理' : '日常办公', icon: Sparkles, description: '' },
   meals: { name: access.root ? '食安岗位与排班' : '陪餐管理', group: access.root ? '组织管理' : '日常办公', icon: CalendarClock, description: '' },
   calendar: { name: '我的日程', group: '日常办公', icon: CalendarDays, description: '按月或按周查看个人安排。加入待办的日程会同步显示在工作台。' },
   meetings: { name: access.admin ? '会议管理' : '会议签到', group: '日常办公', icon: ScanLine,
-    description: access.admin ? '创建会议，在签到时段出示二维码，查看出勤情况并导出名单。' : '查看参会安排和个人出勤记录。请在签到时段使用微信小程序扫描现场二维码。' },
+    description: access.admin ? '创建会议、出示签到码并导出出勤名单。会议开始后，可发布纪要并分派待办。' : '查看会议材料、纪要和出勤记录。请在签到时段使用微信小程序扫描现场二维码。' },
+  meetingTasks: { name: access.admin ? '会议督办' : '会议待办', group: '日常办公', icon: ListChecks,
+    description: access.admin ? '跟进本人分派的纪要事项，催办或改派未完成事项，验收落实反馈。' : '按期反馈本人负责的事项，查看验收结果或补充材料。' },
   announcements: { name: '行政通知', group: '日常办公', icon: Megaphone,
     description: access.admin ? '按部门或人员发布通知，跟进本人发布的通知并导出回执明细。' : '打开通知后请点击「确认收到」。逾期仍可回执，已回执的通知可在这里查阅。' },
-  pending: { name: '待我审批', group: '审批工作台', icon: ClipboardList, description: '逐笔核对报账信息和附件，填写审批意见。' },
+  pending: { name: '待我审批', group: '审批工作台', icon: ClipboardList, description: '查看分派给你的报账，按风险和部门筛选，核对后办理。' },
   processed: { name: '我的已办', group: '审批工作台', icon: CheckCheck, description: '回看已处理的报账单及各版本的审批记录。' },
-  mine: { name: '我的申请', group: '日常办公', icon: ReceiptText, description: '查看本人提交的报账、采购、报修、请假、预约和食安事项。采购报账退回后请从原采购单补件。' },
+  mine: { name: '我的申请', group: '日常办公', icon: ReceiptText, description: '查看本人提交的报账、差旅、采购、报修、请假、预约和食安事项。采购报账退回后请从原采购单补件。' },
   leaves: { name: access.teacher ? '请假申请' : '请假审批', group: '日常办公', icon: CalendarClock,
-    description: access.teacher ? '申请请假、跟进审批或返岗后销假。批准的假期会同步到我的日程。' : '核对本部门的请假时段和事由，确认返岗时间。' },
+    description: access.teacher ? '请假前核对额度和证明要求。批准后同步到个人日程，返岗后可在原单销假。' : '核对请假时段、计假工时和证明材料，按审批顺序办理。' },
+  attendance: { name: access.admin ? '考勤管理' : '考勤统计', group: access.admin ? '组织管理' : '日常办公', icon: ListChecks,
+    description: access.admin ? '按年度设置假期额度、证明要求、分级审批和调休安排。' : '查看请假工时、年度余额和销假进度。' },
   repairs: { name: access.admin ? '报修派单' : access.technician ? '维修工单' : '校园报修', group: '日常办公', icon: Wrench,
     description: access.admin ? '管理校内维修和签约维保人员，跟踪派单、施工与验收进度。'
       : access.technician ? '接单后请先到场检查。收费维修须待使用部门批准后施工。'
@@ -120,13 +131,14 @@ const pages: Page[] = ['home', 'todo']
 if (access.teacher) pages.push('mine')
 if (access.business || hasFood) pages.push('progress')
 if (access.leaves) pages.push('leaves')
+if (access.admin || access.leaves) pages.push('attendance')
 if (access.repairs) pages.push('repairs')
 if (hasFood) pages.push('food', 'meals')
 if (!access.technician) pages.push('agents')
-if (access.admin || access.business) pages.push('announcements','meetings','venues')
+if (access.admin || access.business) pages.push('announcements','meetings','meetingTasks','venues')
 pages.push('calendar')
 if (access.reviewer) pages.push('pending', 'processed')
-if (hasFood) pages.push('purchases')
+if (hasFood) pages.push('purchases','travels')
 if (access.business) pages.push('archive')
 if (mayPay(props.user)) pages.push('payments')
 if (mayReview(props.user)) pages.push('budgets')
@@ -140,11 +152,11 @@ const modules=ref<Modules>(preset(0,false))
 const settings=ref<InstanceType<typeof SchoolSettings>>()
 const simple=access.teacher && !access.reviewer
 function available(key:string){
-  if (key==='payments') return modules.value.budgets
+  if (key==='payments' || key==='travels') return modules.value.budgets
   return enabled(modules.value,access.root && key==='meals' ? 'food' : key)
 }
 const visiblePages=computed(()=>pages.filter(k=>available(k) && !(access.teacher && k==='expense') &&
-  !(simple && ['risk','agents','food','meals','purchases','archive','progress'].includes(k))))
+  !(simple && ['risk','agents','food','meals','purchases','travels','archive','progress'].includes(k))))
 const groups=computed(()=>[...new Set(visiblePages.value.map(k=>sections[k].group))])
 async function readModules(){
   try {
@@ -167,15 +179,17 @@ const announcements = ref<InstanceType<typeof AnnouncementsView>>()
 const focusAnnouncement = ref<number>()
 const meetings = ref<InstanceType<typeof MeetingsView>>()
 const focusMeeting = ref<number>()
+const meetingTasks = ref<InstanceType<typeof MeetingTasksView>>()
+const focusTask = ref<number>()
 const venues = ref<InstanceType<typeof VenuesView>>()
 const focusBooking = ref<number>()
-const application = ref<'claims' | 'repairs' | 'leaves' | 'venues' | 'food' | 'purchases'>('claims')
+const application = ref<'claims' | 'repairs' | 'leaves' | 'venues' | 'food' | 'purchases' | 'travels'>('claims')
 const desk = shallowRef<Workbench>()
 const loading = ref(false)
 const failure = ref('')
 const count = computed(() => desk.value && queues(desk.value).todo.length)
 const tones: Partial<Record<Page,string>> = {
-  agents: 'violet', models: 'aqua', purchases: 'orange',
+  agents: 'violet', models: 'aqua', purchases: 'orange', travels: 'blue', meetingTasks: 'violet',
   leaves: 'blue', repairs: 'orange', meetings: 'violet', announcements: 'red', venues: 'aqua', mine: 'blue',
   pending: 'blue', users: 'blue', budgets: 'orange', units: 'orange', drafts: 'orange', roles: 'violet',
   approvals: 'aqua', processed: 'violet', policies: 'red', archive: 'aqua', risk: 'violet', todo: 'violet', calendar: 'aqua',
@@ -196,8 +210,8 @@ const searchOpen = ref(false)
 const appsOnly = ref(false)
 const queryInput = ref<HTMLInputElement>()
 const query = ref('')
-const matchedApps = computed(() => appGroups(availableApps.value.filter(app => !appsOnly.value || app.key !== 'home'), query.value))
-const matchedRows = computed(() => appsOnly.value ? [] : deskSearch(desk.value, query.value))
+const matchedApps = computed(() => !appsOnly.value && !query.value.trim() ? [] :
+  appGroups(availableApps.value.filter(app => !appsOnly.value || app.key !== 'home'), query.value))
 const reads = createReadGuard()
 const opens = createReadGuard()
 async function readDesk() {
@@ -215,6 +229,7 @@ async function readDesk() {
   }
 }
 function service(key: string) {
+  if (key === 'search') return search(false)
   if (key === 'apps') return search(true)
   searchOpen.value = false
   if (key === 'notices') void notifications.value?.refresh()
@@ -235,6 +250,7 @@ function openDeskRow(row: DeskRow) {
   return openRecord(row)
 }
 async function openRecord(row: RecordTarget, expectedArchive?:string) {
+  if (row.kind === 'travel') return navigate('travels', undefined, '', undefined, undefined, row.id)
   if (row.kind === 'purchase') return navigate('purchases', undefined, '', undefined, undefined, row.id)
   if (row.kind === 'meal') return navigate('meals', undefined, '', undefined, undefined, row.id)
   if (row.kind === 'food') return navigate('food', undefined, '', undefined, undefined, row.id)
@@ -242,6 +258,7 @@ async function openRecord(row: RecordTarget, expectedArchive?:string) {
   if (row.kind === 'announcement') return openAnnouncement(row.id)
   if (row.kind === 'booking') return openBooking(row.id)
   if (row.kind === 'meeting') return navigate('meetings', undefined, '', undefined, undefined, row.id)
+  if (row.kind === 'followup') return navigate('meetingTasks', undefined, '', undefined, undefined, row.id)
   if (row.kind === 'repair') return navigate('repairs', undefined, '', undefined, undefined, row.id)
   const ticket = opens.begin()
   try {
@@ -372,12 +389,14 @@ async function navigate(target: Page, item?: Draft, filter: Role | '' = '', clai
   if (claims.value && (target !== page.value || claim) && !await claims.value.canLeave()) return
   if (repairs.value && (target !== page.value || focusId || claim) && !await repairs.value.canLeave()) return
   if (food.value && (target !== page.value || focusId || claim) && !await food.value.canLeave()) return
+  if (travels.value && (target !== page.value || focusId || claim) && !await travels.value.canLeave()) return
   if (purchases.value && (target !== page.value || focusId || claim) && !await purchases.value.canLeave()) return
   if (meals.value && (target !== page.value || focusId) && !await meals.value.canLeave()) return
   if (leaves.value && (target !== page.value || focusId || claim) && !await leaves.value.canLeave()) return
   if (announcements.value && (target !== page.value || focusId || claim) && !await announcements.value.canLeave()) return
   if (venues.value && (target !== page.value || focusId || claim) && !await venues.value.canLeave()) return
   if (meetings.value && (target !== page.value || focusId || claim) && !await meetings.value.canLeave()) return
+  if (meetingTasks.value && target !== page.value && !await meetingTasks.value.canLeave()) return
   if (page.value === 'policies' && target !== page.value && policies.value && !await policies.value.canLeave()) return
   if (page.value === 'budgets' && target !== page.value && budgets.value && !await budgets.value.canLeave()) return
   if (payments.value && target !== page.value && !payments.value.canLeave()) return
@@ -392,12 +411,14 @@ async function navigate(target: Page, item?: Draft, filter: Role | '' = '', clai
   userFilter.value = filter
   if (target === 'repairs') focusRepair.value = focusId
   if (target === 'food') focusFood.value = focusId
+  if (target === 'travels') focusTravel.value = focusId
   if (target === 'purchases') focusPurchase.value = focusId
   if (target === 'meals') focusMeal.value = focusId
   if (target === 'leaves') focusLeave.value = focusId
   if (target === 'announcements') focusAnnouncement.value = focusId
   if (target === 'venues') focusBooking.value = focusId
   if (target === 'meetings') focusMeeting.value = focusId
+  if (target === 'meetingTasks') focusTask.value = focusId
   if (target === 'mine' && (target !== page.value || claim)) application.value = 'claims'
   if (target === 'calendar' && (page.value !== target || date)) {
     calendarTarget.value = date ?? {}
@@ -423,6 +444,7 @@ function openNotice(scope: Scope, claim: Claim) {
 }
 
 async function switchApplications(next: typeof application.value) {
+  if (travels.value && !await travels.value.canLeave()) return
   if (purchases.value && !await purchases.value.canLeave()) return
   if (food.value && !await food.value.canLeave()) return
   if (next === application.value || (venues.value && !await venues.value.canLeave()) || (repairs.value && !await repairs.value.canLeave())
@@ -439,10 +461,12 @@ function syncDesk() {
   leaves.value?.sync()
   announcements.value?.sync()
   meetings.value?.sync()
+  meetingTasks.value?.sync()
   venues.value?.sync()
   food.value?.sync()
   meals.value?.sync()
   agents.value?.sync()
+  travels.value?.sync()
   purchases.value?.sync()
   cloud.value?.sync()
 }
@@ -513,8 +537,8 @@ onBeforeUnmount(() => {
           <template v-if="section.group !== '日常办公'"><span>{{ section.group }}</span><ChevronRight :size="15" /></template>
           <strong>{{ section.name }}</strong>
         </div>
-        <button id="desk-search" class="desk-search" aria-label="搜索服务、申请或待办" @click="search()">
-          <Search :size="16" /><span>搜索服务、申请或待办</span><kbd>/</kbd>
+        <button id="desk-search" class="desk-search" aria-label="跨业务搜索" @click="search()">
+          <Search :size="16" /><span>跨业务搜索</span><kbd>/</kbd>
         </button>
         <button v-if="!simple || connection === 'offline'" class="status" :class="connection" title="重新检查校园服务" :disabled="connection === 'loading'" @click="refresh(); syncDesk()">
           <i></i>{{ statusText }}<RefreshCw :size="14" :class="{ spin: connection === 'loading' }" />
@@ -534,6 +558,7 @@ onBeforeUnmount(() => {
         </section>
         <div v-if="page === 'mine'" class="applications">
           <button id="mine-claims" :aria-pressed="application === 'claims'" @click="switchApplications('claims')">报账申请</button>
+          <button v-if="hasFood && (modules.budgets || desk?.travels?.length)" id="mine-travels" :aria-pressed="application === 'travels'" @click="switchApplications('travels')">差旅申请</button>
           <button v-if="hasFood && (modules.purchases || desk?.purchases?.length)" id="mine-purchases" :aria-pressed="application === 'purchases'" @click="switchApplications('purchases')">采购申请</button>
           <button id="mine-repairs" :aria-pressed="application === 'repairs'" @click="switchApplications('repairs')">报修申请</button>
           <button id="mine-leaves" :aria-pressed="application === 'leaves'" @click="switchApplications('leaves')">请假申请</button>
@@ -549,6 +574,9 @@ onBeforeUnmount(() => {
         <ModelCenter v-else-if="page==='models' && access.root" ref="models" />
         <SchoolSettings v-else-if="page==='modules' && access.root" ref="settings" @saved="modules=$event" @handover="navigate('meals')" />
         <AgentCenter v-else-if="page === 'agents'" ref="agents" :user="user" @service="service" @changed="readDesk" />
+        <TravelsView v-else-if="page === 'travels' || (page === 'mine' && application === 'travels')" :key="page" ref="travels"
+          :mine="page === 'mine'" :focus-id="page === 'travels' ? focusTravel : undefined"
+          @opened="focusTravel = undefined" @changed="readDesk" @claim="id => openRecord({kind:'approval',id})" />
         <PurchasesView v-else-if="page === 'purchases' || (page === 'mine' && application === 'purchases')" :key="page" ref="purchases"
           :user="user" :mine="page === 'mine'" :focus-id="page === 'purchases' ? focusPurchase : undefined"
           @opened="focusPurchase = undefined" @changed="readDesk" @claim="id => openRecord({kind:'approval',id})" />
@@ -562,13 +590,18 @@ onBeforeUnmount(() => {
         <AnnouncementsView v-else-if="page === 'announcements'" ref="announcements" :admin="access.admin"
           :focus-id="focusAnnouncement" @opened="focusAnnouncement = undefined" @changed="readDesk" />
         <MeetingsView v-else-if="page === 'meetings'" ref="meetings" :admin="access.admin"
+          @task="openRecord({ kind:'followup', id:$event })"
           @booking="openBooking" :focus-id="focusMeeting" @opened="focusMeeting = undefined" @changed="readDesk" />
+        <MeetingTasksView v-else-if="page === 'meetingTasks'" ref="meetingTasks" :admin="access.admin"
+          @meeting="id => id ? openRecord({kind:'meeting',id}) : navigate('meetings')"
+          :focus-id="focusTask" @opened="focusTask = undefined" @changed="readDesk" />
         <VenuesView v-else-if="page === 'venues' || (page === 'mine' && application === 'venues')" ref="venues"
           :key="page" :admin="access.admin" :focus-id="page === 'venues' ? focusBooking : undefined"
           @opened="focusBooking = undefined" @changed="readDesk" />
+        <LeaveAttendance v-else-if="page === 'attendance'" :user="user" />
         <LeavesView v-else-if="page === 'leaves' || (page === 'mine' && application === 'leaves')" ref="leaves"
           :key="page" :user="user" :mine="page === 'mine'" :focus-id="page === 'leaves' ? focusLeave : undefined"
-          @opened="focusLeave = undefined" @changed="readDesk" @day="openCalendar" />
+          @opened="focusLeave = undefined" @changed="readDesk" @day="openCalendar" @attendance="navigate('attendance')" />
         <RepairsView v-else-if="page === 'repairs' || (page === 'mine' && application === 'repairs')" ref="repairs"
           :key="page" :user="user" :mine="page === 'mine'" :focus-id="page === 'repairs' ? focusRepair : undefined"
           @opened="focusRepair = undefined" @changed="readDesk" @claim="openNotice" @draft="beginDraft({ repairId: $event })" />
@@ -614,7 +647,7 @@ onBeforeUnmount(() => {
           @offline="connection = 'offline'" @online="connection = 'online'" @retry="refresh" />
       </main>
     </div>
-    <ElDrawer v-model="searchOpen" :title="appsOnly ? '全部应用' : '搜索服务、申请或待办'" size="min(530px, 100%)" destroy-on-close @opened="queryInput?.focus()">
+    <ElDrawer v-model="searchOpen" :title="appsOnly ? '全部应用' : '跨业务搜索'" size="min(560px, 100%)" destroy-on-close @opened="queryInput?.focus()">
       <div class="desk-results">
         <label><Search :size="18" /><input v-model="query" type="search" ref="queryInput" id="desk-query" maxlength="100"
           :placeholder="appsOnly ? '搜索应用名称或分类' : '输入服务名、单号、标题或待办地点'" /></label>
@@ -626,14 +659,9 @@ onBeforeUnmount(() => {
             </button>
           </div>
         </template>
-        <template v-if="matchedRows.length">
-          <h3>申请与待办</h3>
-          <button v-for="row in matchedRows" :key="row.key" @click="openDeskRow(row)">
-            <span>{{ row.title }}<small>{{ row.subtitle }}</small></span><ArrowRight :size="15" />
-          </button>
-        </template>
-        <p v-if="!appsOnly && failure" class="error">{{ failure }}</p>
-        <p v-else-if="!matchedApps.length && !matchedRows.length">{{ appsOnly ? '没有匹配的应用' : loading ? '正在搜索…' : '没有匹配的服务、申请或待办' }}</p>
+        <DeskSearchResults v-if="searchOpen && !appsOnly" :query="query" :data="desk" :user="user" :modules="modules"
+          :failure="failure" :loading="loading" @open="openDeskRow" @refresh="readDesk" />
+        <p v-else-if="!matchedApps.length">没有匹配的应用</p>
       </div>
     </ElDrawer>
     <WechatDrawer v-if="wechat" :initial="wechat" :root="access.root" @closed="wechat = undefined"
@@ -658,6 +686,7 @@ onBeforeUnmount(() => {
         </template>
         <template v-if="hasFood">
           <h3>采购怎样转报账？</h3>
+          <p>出差前在「差旅与借款」选择经费项目并申请借款。返程后从同一张申请提交报销，按提示核对实际行程和票据。已借款的差旅请勿另建普通报账。归还余款时，转账后上传回单，等待出纳确认。</p>
           <p>在「采购与对账」选择年度项目并提交申请。事前审批和合同审核通过后逐批登记到货，食材由所选食堂的负责人验收。选择已验收批次，按合计金额登记发票。财务核对通过后，在发票下点击「转报账」补齐材料。退回时从原发票补件重提，归档后可查核销结果。</p>
           <h3>在哪里查看陪餐安排？</h3>
           <p>打开「陪餐管理」查看个人班次，陪餐当天可从待办直接填写记录。若发现异常，选择「发现问题」并说明情况，提交后可跟进食安工单。食品安全员可为所辖食堂排班，校级督办可查看进度、催交记录。</p>
@@ -670,7 +699,7 @@ onBeforeUnmount(() => {
         </template>
         <template v-if="access.leaves">
           <h3>请假和销假怎样办理？</h3>
-          <p>教师选择假别和起止时间，提交前检查时间冲突。部门负责人批准后，假期同步到申请人的日程。返岗后从原单申请销假，负责人确认后释放提前返岗的时段。</p>
+          <p>选择假别和起止时间，核对工时、年度余额及证明要求。全部审批通过后，假期同步到申请人的日程。返岗后从原单销假，负责人确认后释放提前返岗的时段和额度。「考勤统计」可核对年度使用情况。</p>
         </template>
         <template v-if="access.repairs">
           <h3>报修工单怎样办理？</h3>
@@ -682,7 +711,7 @@ onBeforeUnmount(() => {
         <p>选择报账类型，输入不超过两位小数的人民币金额，点击「材料预检」。系统只发送类型和金额给校园服务。</p>
         <h3>如何办理报账？</h3>
         <p>经办教师在「报账草稿」或小程序提交，系统按部门、类别和金额匹配流程。审批人在「待我审批」查阅原件，可加签同岗位人员。每个环节须全员同意，终审完成后自动归档。退回时请填写原因，重提时说明补正内容。</p>
-        <p v-if="access.teacher">在「全部应用」打开「经费报账」可用一句话填单。从「发票扫描」进入，上传后对照原件勾选需填入的字段。请先保存云草稿再换设备。</p>
+        <p v-if="access.teacher">在「全部应用」打开「经费报账」可用一句话填单。从「发票扫描」上传单张发票，核对自动填写的金额、标题和事由。待云草稿保存成功后再换设备。</p>
         <p v-if="access.teacher">启用预算后，在「报账预检」可以试算项目余额。正式提交时占用额度，退回释放，终审通过转为实际支出。</p>
         </template>
         <template v-if="access.business">

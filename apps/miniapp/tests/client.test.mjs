@@ -243,6 +243,33 @@ test('请假预检、申请和审批走登录接口，关联日程不能直接�
     ['leaves','GET',undefined],['leaves/1/actions','POST',approval]])
 })
 
+test('考勤固定查询本人，拒绝越权或错期响应，证明与制度版本跟随提交和重提', async () => {
+  const { api, login, transport } = client()
+  await assert.rejects(api.ownAttendance(2026,3), /登录/)
+  await login(7)
+  const calls = []
+  let result = {scope:'self', year:2026, month:3, entries:[{userId:7}]}
+  transport.handle = opts => {
+    assert.ok(opts.header.Authorization)
+    calls.push([opts.url.split('/api/v1/')[1],opts.method,opts.data])
+    opts.success({statusCode:200,data:result})
+  }
+  const draft = {kind:'年假',start:'2026-03-02T08:00',end:'2026-03-02T18:00'}
+  const form = {...draft, reason:'已完成工作交接', proofIds:[3,6], policyVersion:5}
+  const resubmit = {...form, action:'resubmit', version:2, proofIds:[6]}
+  await api.checkLeave(draft)
+  await api.createLeave(form)
+  await api.leaveAction(3,resubmit)
+  assert.equal((await api.ownAttendance(2026,3)).entries[0].userId,7)
+  assert.deepEqual(calls,[['leaves/check','POST',draft],['leaves','POST',form],['leaves/3/actions','POST',resubmit],
+    ['leaves/attendance?year=2026&month=3&mine=true','GET',undefined]])
+  const original = result
+  for (const patch of [{scope:'unit'},{year:2025},{month:2},{entries:[{userId:7},{userId:8}]}]) {
+    result = {...original,...patch}
+    await assert.rejects(api.ownAttendance(2026,3), /考勤范围/)
+  }
+})
+
 test('项目接口校验认证、部门、启用标记和可用余额，异常响应不得误判为免预算', async () => {
   const { login, api, transport } = client()
   await assert.rejects(api.getBudgetOptions(), /登录/)
@@ -402,15 +429,20 @@ test('通知列表、未读数、打开对应旧版本与全部已读均携带�
   }
 })
 
-test('会议列表、详情和签到仅使用当前身份，扫码串只进入请求体', async () => {
+test('会议、签到及纪要任务仅使用当前身份，签到码与落实反馈只进入请求体', async () => {
   const { login, api, transport } = client()
   await login(1)
   const code = 'campus-meeting:v1:3:' + 'A'.repeat(43)
   const data = { id: 3, status: 'pending' }
+  const feedback = { requestId: 'meeting-task-1', version: 4, action: 'feedback', note: '完成', attachmentIds: [8,9] }
+  const task = { id: 21, version: 4, state: 'pending' }
   for (const [path, action, body, result] of [
     ['/mine', () => api.listMeetings(), undefined, [data]],
     ['/3', () => api.getMeeting(3), undefined, data],
     ['/3/check-in', () => api.checkInMeeting(3, code), { code }, { id: 3, status: 'present' }],
+    ['/tasks', () => api.listMeetingTasks(), undefined, [task]],
+    ['/tasks/21', () => api.getMeetingTask(21), undefined, task],
+    ['/tasks/21/actions', () => api.decideMeetingTask(21, feedback), feedback, { ...task, version: 5, state: 'submitted' }],
   ]) {
     transport.handle = opts => {
       assert.equal(opts.header.Authorization, 'Bearer test-1')

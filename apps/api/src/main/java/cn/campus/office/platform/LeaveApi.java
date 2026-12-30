@@ -12,7 +12,24 @@ import cn.campus.office.platform.OfficeSecurity.Ticket;
 class LeaveApi {
     private final OfficeStore store;
     private final LeaveService service;
-    LeaveApi(OfficeStore store,LeaveService service) { this.store=store; this.service=service; }
+    private final LeavePolicy policy;
+    private final LeaveAttendance attendance;
+    LeaveApi(OfficeStore store,LeaveService service,LeavePolicy policy,LeaveAttendance attendance) {
+        this.store=store; this.service=service; this.policy=policy; this.attendance=attendance;
+    }
+    @GetMapping("/policy") @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public LeavePolicy.Policy settings(@AuthenticationPrincipal Ticket ticket,@RequestParam int year) {
+        return policy.policy(ticket.user(),year);
+    }
+    @PostMapping("/policy") @Transactional(isolation=Isolation.READ_COMMITTED)
+    public LeavePolicy.Policy configure(@AuthenticationPrincipal Ticket ticket,@RequestBody Map<String,Object> body) {
+        return policy.update(store.writing(ticket.token(),true),body);
+    }
+    @GetMapping("/attendance") @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public LeaveAttendance.Report report(@AuthenticationPrincipal Ticket ticket,@RequestParam int year,@RequestParam int month,
+        @RequestParam(defaultValue="false") boolean mine) {
+        return attendance.report(ticket.user(),year,month,mine);
+    }
 
     @GetMapping @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public Object list(@AuthenticationPrincipal Ticket ticket) {

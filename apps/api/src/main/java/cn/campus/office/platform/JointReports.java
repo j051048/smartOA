@@ -53,6 +53,7 @@ class JointReports {
         var args=Map.of("ids",ids);
         var rules=new HashMap<Integer,MaterialRules>();
         var meta=new LinkedHashMap<Long,Meta>();
+        var portions=PurchasePortions.load(jdbc,ids);
         var batches=new HashMap<Long,Batch>();
         jdbc.query("""
             SELECT c.id,c.category,c.amount_cents,c.created_at,r.version_no,r.policy_json
@@ -103,12 +104,12 @@ class JointReports {
             });
         Map<Long,Result> out=new HashMap<>();
         meta.forEach((id,m)->out.put(id,assemble(id,m,batches.get(id),financial.get(id),
-            contracts.getOrDefault(id,List.of()),assigned)));
+            contracts.getOrDefault(id,List.of()),assigned,portions.getOrDefault(id,Map.of()))));
         return out;
     }
 
     private Result assemble(long id,Meta m,Batch data,FinanceReview.Result finance,
-                            List<ContractReview.Document> contracts,boolean assigned) {
+                            List<ContractReview.Document> contracts,boolean assigned,Map<Long,PurchasePortions> portions) {
         var bills=finance.documents().stream().collect(Collectors.toMap(FinanceReview.DocumentReview::id,Function.identity()));
         var agreements=contracts.stream().collect(Collectors.toMap(ContractReview.Document::id,Function.identity()));
         var first=new HashMap<String,Long>();
@@ -118,12 +119,24 @@ class JointReports {
         for(var file:data.inputs) {
             running|=file.state.equals("running");
             missing|=file.state.equals("not_run");
-            docs.add(document(file,m.rules.label(file.code),bills.get(file.id),agreements.get(file.id),
-                List.copyOf(data.changes.getOrDefault(file.id,Set.of())),first.putIfAbsent(file.hash,file.id)));
+            var bill=bills.get(file.id);
+            Long duplicate=first.putIfAbsent(file.hash,file.id);
+            if(duplicate==null && bill!=null && "invoice".equals(bill.kind())) {
+                for(var prior:docs) {
+                    var other=bills.get(prior.id());
+                    if(other!=null && "invoice".equals(other.kind()) &&
+                        FinanceReview.sameInvoice(bill.number(),bill.invoiceCode(),other.number(),other.invoiceCode())) {
+                        duplicate=other.id();
+                        break;
+                    }
+                }
+            }
+            docs.add(document(file,m.rules.label(file.code),bill,agreements.get(file.id),
+                List.copyOf(data.changes.getOrDefault(file.id,Set.of())),duplicate));
         }
         String status=running?"running":missing?"not_run":"ready";
         var requirements=m.rules.match(m.category,m.amount).requirements();
-        var coverage=JointChecks.evaluate(m.category,m.amount,m.date,requirements,docs);
+        var coverage=JointChecks.evaluate(m.category,m.amount,m.date,requirements,docs,portions);
         var findings="ready".equals(status)?coverage.findings():List.<Finding>of();
         // Exclude mutable UI state and note history. Include the source originals, effective corrections,
         // contract dispositions, material edition, findings and attachment order.

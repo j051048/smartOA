@@ -55,10 +55,52 @@ class ReadDocuments(unittest.TestCase):
         self.assertEqual(item["box"][3], source["pages"][0]["lines"][item["line"]]["box"][3])
 
     @unittest.skipUnless(find_spec("pypdfium2"), "requires the isolated OCR environment")
+    def test_visible_text_ignores_off_page_footer_and_folds_wrapped_tax_category(self):
+        cells = invoice_cells()
+        rows = [(x, y, "*生活服务**安装服" if value == "*生活服务*教学设备" else
+                 "务*设备安装" if value == "运输及安装" else value) for x, y, value in cells]
+        rows.extend([(32, -450, "隐藏页脚"), (960, 97, "价税合计￥9999.99")])
+        with patch.object(reader, "_ocr", side_effect=AssertionError("visible native text must be used")):
+            source = reader.recognize_bytes(native_pdf(rows, width=915, height=480, font=10))
+        self.assertEqual(source["pages"][0]["method"], "text")
+        self.assertNotIn("隐藏页脚", str(source))
+        self.assertNotIn("9999.99", str(source))
+        result = analyse(source, "voucher")
+        self.assertEqual(result["issues"], [])
+        self.assertEqual(result["totalCents"], 250000)
+        line, = result["lines"]
+        self.assertEqual((line["name"], line["quantity"], line["unitPrice"]),
+                         ("设备安装", "1", "2475.24752475248"))
+        self.assertIn("务*设备安装", line["evidence"])
+        self.assertGreater(line["box"][3], 0.48)
+
+    @unittest.skipUnless(find_spec("pypdfium2"), "needs PDFium")
     def test_native_digital_invoice(self):
         with patch.object(reader, "_ocr") as ocr:
             self.assert_digital_invoice(digital_invoice(), "text")
             ocr.assert_not_called()
+
+    @unittest.skipUnless(find_spec("pypdfium2"), "needs PDFium")
+    def test_two_native_forms_in_one_pdf_must_be_split_before_filling(self):
+        import pypdfium2 as pdf
+
+        for number, reason in (("26900000001234567891", "duplicate_invoice_copy"),
+                               ("26900000001234567892", "multiple_invoices")):
+            with self.subTest(reason=reason), pdf.PdfDocument(digital_invoice()) as first, \
+                    pdf.PdfDocument(digital_invoice(number)) as second:
+                first.import_pages(second)
+                out = BytesIO()
+                first.save(out)
+                data = out.getvalue()
+                source = reader.recognize_bytes(data)
+                result = analyse(source, "voucher")
+                self.assertIn(reason, {issue["code"] for issue in result["issues"]})
+                self.assertIsNone(result["totalCents"])
+                self.assertEqual(result["lines"], [])
+                self.assertEqual([e["page"] for e in result["evidence"] if e["field"] == "发票号码"], [1, 2])
+                joint = report(data, source["engine"], source["pages"])["fields"]
+                self.assertIsNone(joint["amountCents"])
+                self.assertTrue(joint["notices"])
 
     @unittest.skipUnless(os.getenv("CAMPUS_TEST_OCR") == "1", "enable real inference with -Smoke")
     def test_offline_digital_invoice(self):

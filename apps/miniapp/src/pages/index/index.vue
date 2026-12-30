@@ -2,13 +2,14 @@
 import { computed, ref } from 'vue'
 import { onHide, onPullDownRefresh, onShow } from '@dcloudio/uni-app'
 import { categories } from '@/domain'
-import { currentUser, errorText, getMe, getWorkbench, requireUser, unreadCount } from '@/api'
+import { baseURL, currentUser, errorText, getMe, getWorkbench, requireUser, unreadCount } from '@/api'
 import { canReview, repairRole, roleNames } from '@/office'
-import { agentAccess, foodAccess } from '@/desk-services'
+import { agentAccess, foodAccess, deskCatalog, deskRoles, withFavorites } from '@/desk-services'
+import { deskPreferences } from '@/desk-preferences'
 import { announcementAlerts } from '@/announcements'
 import { openClaims, openCalendar } from '@/routing'
 import { readDraft } from '@/draft'
-import { chinaDay, dayLabel, mine, minePreview, tasks, type Workbench } from '@/workbench'
+import { chinaDay, dayLabel, mine, minePreview, priorityTasks, type Workbench } from '@/workbench'
 import { isInProgress } from '../../../../shared/desk-progress'
 import { getModules } from '@/school-modules'
 import { preset } from '../../../../shared/school-modules'
@@ -24,16 +25,26 @@ topInset = uni.getWindowInfo?.().statusBarHeight || uni.getSystemInfoSync().stat
 // #endif
 const modules=ref(preset(0,false))
 const user = ref(currentUser())
+const ready = ref(false)
+const view = ref('all')
+const choosing = ref(false)
+const favorites = ref<unknown>()
+const roles = computed(() => user.value ? deskRoles(user.value) : [])
+const catalog = computed(() => user.value && withFavorites(deskCatalog(user.value, modules.value, view.value), favorites.value))
+const tileKeys = computed(() => catalog.value?.favorites.map(item => item.key) || [])
+const viewTitle = computed(() => view.value === 'all' ? '全部岗位' : roleNames[view.value])
 const teacher = computed(() => user.value?.roles.includes('teacher'))
+const teacherView = computed(() => teacher.value && (view.value === 'all' || view.value === 'teacher'))
 const reviewer = computed(() => user.value && canReview(user.value))
 const business = computed(() => reviewer.value || teacher.value)
 const hasApplications = computed(() => business.value || user.value && foodAccess(user.value))
 const repairs = computed(() => user.value && repairRole(user.value))
 const desk = ref<Workbench>()
 const day = computed(() => desk.value?.today || chinaDay())
-const todo = computed(() => tasks(desk.value))
+const todo = computed(() => priorityTasks(desk.value))
 const progress = computed(() => mine(desk.value).filter(row => isInProgress(row.kind, row.item)).length)
-const roles = computed(() => user.value?.roles.map(role => roleNames[role] || role).join(' · '))
+const reviewStage = computed(() => ['department_head','finance','supervising_leader','school_leader'].indexOf(view.value) + 1)
+const rolePending = computed(() => todo.value.filter(entry => entry.kind === 'pending' && entry.item.stage === reviewStage.value))
 const tab = ref<'mine' | 'todo'>('todo')
 const entries = computed(() => tab.value === 'mine' ? minePreview(desk.value) : todo.value.slice(0, 4))
 const greeting = ref('')
@@ -44,6 +55,18 @@ const busy = ref(true)
 const error = ref('')
 const schedules = ref<InstanceType<typeof SchedulePanel>>()
 let sequence = 0
+function chooseView(role: string) {
+  if (!user.value || !ready.value || currentUser()?.id !== user.value.id) return
+  const prefs = deskPreferences(baseURL, user.value)
+  try {
+    view.value = prefs.choose(role)
+    favorites.value = prefs.favorites(view.value)
+    tab.value = 'todo'
+    choosing.value = false
+  } catch {
+    uni.showToast({ title: '本机未能保存岗位视图，请重试', icon: 'none' })
+  }
+}
 function openScan() {
   uni.navigateTo({ url: '/pages/precheck/index?scan=invoice' })
 }
@@ -55,9 +78,17 @@ async function refresh() {
   const id = ++sequence
   const active = requireUser()
   if (!active) return
+  if (active.id !== user.value?.id) {
+    user.value = active
+    tab.value = 'todo'
+    view.value = 'all'
+    favorites.value = undefined
+  }
+  ready.value = false
   const hour = new Date(Date.now() + 8 * 3600000).getUTCHours()
   greeting.value = hour < 6 ? '夜深了' : hour < 12 ? '上午好' : hour < 18 ? '下午好' : '晚上好'
   busy.value = true
+  choosing.value = false
   error.value = ''
   claimUnread.value = 0
   desk.value = undefined
@@ -67,6 +98,10 @@ async function refresh() {
     if(id===sequence) modules.value=config
     if (id !== sequence) return
     user.value = me
+    const prefs = deskPreferences(baseURL, me)
+    view.value = prefs.view()
+    favorites.value = prefs.favorites(view.value)
+    ready.value = true
     if (!hasApplications.value) tab.value = 'todo'
     if (teacher.value) saved.value = !!readDraft()
     if (business.value) {
@@ -117,7 +152,19 @@ onPullDownRefresh(async () => {
           <view class="greet">
             <view class="date row"><image src="/static/calendar-selected.png" />{{ Number(day.slice(5, 7)) }}月{{ Number(day.slice(8)) }}日 周{{ dayLabel(day) }}<text class="unit">{{ user.unitName }}</text></view>
             <view class="title">{{ greeting }}，{{ user.name }}</view>
-            <view class="identity">{{ roles }}</view>
+            <button v-if="roles.length > 1" id="desk-view" class="identity switch" hover-class="pressed"
+              :disabled="!ready" @tap="choosing = !choosing">{{ viewTitle }}　{{ choosing ? '收起' : '切换' }} {{ choosing ? '⌃' : '⌄' }}</button>
+            <view v-else class="identity">{{ roleNames[roles[0]] || '校园用户' }}</view>
+          </view>
+        </view>
+        <view v-if="choosing && ready" class="view-picker">
+          <view class="heading">我的岗位视图</view>
+          <view class="hint">切换首页常用服务。全部应用、待办和消息仍覆盖本人所有岗位。</view>
+          <view class="options">
+            <button v-for="role in ['all', ...roles]" :id="'desk-view-' + role" :key="role"
+              :class="{ chosen: role === view }" hover-class="pressed" @tap="chooseView(role)">
+              {{ role === 'all' ? '全部岗位' : roleNames[role] }}
+            </button>
           </view>
         </view>
         <view v-if="desk" class="stats row">
@@ -130,10 +177,10 @@ onPullDownRefresh(async () => {
           <button id="desk-stat-day" hover-class="pressed" @tap="openCalendar(day)">
             <view class="number">{{ desk.todayCount }}</view>今日日程
           </button>
-          <button v-if="teacher && !reviewer" id="home-scan" hover-class="pressed" @tap="openScan">
+          <button v-if="teacherView && (!reviewer || view === 'teacher')" id="home-scan" hover-class="pressed" @tap="openScan">
             <image src="/static/desk-scan.png" mode="aspectFit" />发票扫描
           </button>
-          <button v-else-if="agentAccess(user)" id="desk-agents" hover-class="pressed" @tap="openAgents">
+          <button v-else-if="agentAccess(user)" :id="tileKeys.includes('agents') ? 'desk-stat-agents' : 'desk-agents'" class="agent-balance" hover-class="pressed" @tap="openAgents">
             <view v-if="desk.agentWallet" class="number">{{ desk.agentWallet.balance }}</view>
             <image v-else src="/static/desk-ke.png" mode="aspectFit" />
             {{ desk.agentWallet ? '可用积分' : '智能体中心' }}
@@ -148,14 +195,18 @@ onPullDownRefresh(async () => {
       <view class="card shortcuts">
         <view class="between">
           <view class="heading">常用服务</view>
-          <navigator id="desk-apps" class="link row" url="/pages/apps/index" hover-class="pressed">
-            全部应用 ›
-          </navigator>
+          <view class="row">
+            <navigator v-if="ready" id="desk-edit" class="link customize" url="/pages/apps/index?edit=1" hover-class="pressed">自定义</navigator>
+            <navigator id="desk-apps" class="link" url="/pages/apps/index" hover-class="pressed">全部应用 ›</navigator>
+          </view>
         </view>
-        <DeskServices :user="user" :modules="modules" />
+        <DeskServices v-if="catalog && ready" :catalog="catalog" />
+        <view v-if="desk && reviewStage" class="role-note">
+          {{ viewTitle }} · 本岗有 {{ rolePending.length }} 笔报账待审
+        </view>
         <view v-if="repairs === 'dispatcher'" class="hint note">从「通知发布」跟进回执和催办，在「会议管理」创建会议、出示签到码。名册维护和报表导出请使用电脑端。</view>
         <view v-if="repairs === 'worker'" class="hint note">仅显示派给你的工单。收费项目须先获批准再施工。<text v-if="user.roles.includes('vendor')">请在「维修工单」绑定微信服务号，接收派单和催办。</text></view>
-        <navigator v-if="saved" url="/pages/precheck/index?draft=1" class="between note link" hover-class="pressed">继续填写旧版草稿<view class="chevron" /></navigator>
+        <navigator v-if="saved && teacherView" url="/pages/precheck/index?draft=1" class="between note link" hover-class="pressed">继续填写旧版草稿<view class="chevron" /></navigator>
       </view>
       <view class="card entries">
         <view class="between">
@@ -175,10 +226,10 @@ onPullDownRefresh(async () => {
         <DeskEntry v-for="row in entries" :key="row.kind + row.item.id" :row="row" />
       </view>
       <SchedulePanel ref="schedules" :day="day" compact />
-      <view v-if="teacher" class="card">
+      <view v-if="teacherView" class="card">
         <view class="between">
           <view class="heading">按类别填报</view>
-          <navigator id="desk-drafts" class="link" url="/pages/drafts/index" hover-class="pressed">报账草稿 ›</navigator>
+          <navigator :id="tileKeys.includes('drafts') ? 'desk-category-drafts' : 'desk-drafts'" class="link" url="/pages/drafts/index" hover-class="pressed">报账草稿 ›</navigator>
         </view>
         <view class="row categories">
           <navigator v-for="item in categories" :key="item.code" class="category" :url="'/pages/precheck/index?category=' + item.code" hover-class="pressed">
@@ -191,6 +242,7 @@ onPullDownRefresh(async () => {
 </template>
 
 <style scoped>
+.desk { --brand: #086aba; --ink: #15354c; --muted: #546c7e; --mist: #e7f3ff; --line: #e2ebf3; background: #f3f7fb; color:var(--ink); min-height:100vh; }
 .top { background: white; padding: 0 26rpx; box-sizing: content-box; height: 95rpx; border-bottom: 1px solid var(--line); }
 .brand { font-size: 32rpx; font-weight: 700; }
 .mark, .avatar, .controls button, .inbox { display: flex; align-items: center; justify-content: center; }
@@ -207,21 +259,29 @@ onPullDownRefresh(async () => {
 .controls button, .inbox { width: 62rpx; }
 /* #endif */
 .content { padding-top: 20rpx; }
-.summary { overflow: hidden; background: #fff; border: 1px solid var(--line); border-radius: 28rpx; margin-bottom: 22rpx; }
-.welcome { position: relative; overflow: hidden; background: linear-gradient(112deg, #e1f4ec, #cfedf0); color: #124b46; }
-.landscape { position: absolute; width: 102%; right: -21%; bottom: -1rpx; opacity: .66; }
-.partners { position: absolute; width: 42%; height: 98%; bottom: 0; right: 2%; }
-.greet { position: relative; width: 59%; padding: 26rpx 4rpx 26rpx 28rpx; }
+.summary { overflow: hidden; background: #fff; border-radius: 30rpx; margin-bottom: 22rpx; box-shadow: 0 6rpx 18rpx #2a60840a; }
+.welcome { position: relative; overflow: hidden; background: linear-gradient(115deg, #deefff, #cef1ff 54%, #d9f8e4); color: #11416a; }
+.landscape { position: absolute; width: 100%; right: -8%; bottom: -1rpx; opacity: .78; }
+.partners { position: absolute; width: 44%; height: 94%; bottom: 0; right: 1%; }
+.greet { position: relative; width: 58%; padding: 31rpx 4rpx 33rpx 28rpx; background:linear-gradient(90deg,#e1f1ffec,#e1f1ff82 65%,transparent); }
 .date { font-size: 23rpx; white-space: nowrap; }
 .date image { width: 28rpx; height: 28rpx; margin-right: 10rpx; flex-shrink: 0; }
 .unit, .title, .identity { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .unit { margin-left: 14rpx; padding-left: 14rpx; line-height: 1.1; border-left: 1px solid #80afa8; }
 .title { font-size: 40rpx; line-height: 1.4; font-weight: 700; margin: 12rpx 0 9rpx; }
-.identity { display: inline-block; vertical-align: middle; font-size: 23rpx; color: #135950; font-weight: 600; padding: 4rpx 15rpx; border-radius: 18rpx; background: #ffffffc9; max-width: 100%; }
+.identity { display: inline-block; vertical-align: middle; font-size: 24rpx; color: var(--brand); font-weight: 600; padding: 5rpx 16rpx; border-radius: 32rpx; background: #fffffff0; max-width: 100%; }
+.identity.switch { padding: 11rpx 17rpx; }
+.view-picker { padding: 26rpx; border-bottom:1px solid var(--line); }
+.view-picker .hint { font-size: 24rpx; margin-top: 6rpx; }
+.options { display:flex; flex-wrap:wrap; gap: 14rpx; margin-top: 18rpx; }
+.options button { padding: 14rpx 22rpx; font-size:26rpx; background:#f2f6fb; border-radius:16rpx; }
+.options .chosen { background: var(--brand); color:white; }
+.role-note { border-radius:12rpx; padding:12rpx 18rpx; font-size:24rpx; background:var(--mist); color:#1d537e; margin-top:22rpx; }
 .stats { height: 122rpx; }
-#desk-agents .number { color: #276ba5; font-size: 36rpx; line-height: 53rpx; overflow-wrap: anywhere; }
-#home-scan image { display:block; box-sizing:border-box; width:46rpx; height:46rpx; padding:6rpx; margin:4rpx auto; background:var(--brand); border-radius:12rpx; }
-#desk-agents image { display: block; margin: auto; width: 64rpx; height: 54rpx; }
+#desk-stat-progress .number { color: var(--ink); }
+.agent-balance .number, #desk-stat-day .number { color: #087d67; font-size: 38rpx; line-height: 53rpx; overflow-wrap: anywhere; }
+#home-scan image { display:block; box-sizing:border-box; width:46rpx; height:46rpx; padding:6rpx; margin:4rpx auto; background:#007d70; border-radius:12rpx; }
+.agent-balance image { display: block; margin: auto; width: 64rpx; height: 54rpx; }
 .stats button { position: relative; flex: 1; text-align: center; color: var(--muted); font-size: 24rpx; }
 .stats button + button::before { content: ''; position: absolute; height: 48rpx; left: 0; top: 50%; transform: translateY(-50%); border-left: 1px solid var(--line); }
 .number { font-size: 41rpx; font-weight: 700; color: var(--brand); line-height: 1.3; }
@@ -229,13 +289,14 @@ onPullDownRefresh(async () => {
 .error { margin: 0; padding: 26rpx; }
 .error .link { margin-left: 16rpx; flex-shrink: 0; }
 .shortcuts { padding-top: 18rpx; padding-bottom: 24rpx; }
-.shortcuts .link { font-size: 25rpx; padding: 8rpx 0; }
+.shortcuts .link { font-size: 25rpx; padding: 10rpx 0; }
+.shortcuts .customize { color: var(--muted); margin-right: 26rpx; }
 .note { margin-top: 20rpx; padding-top: 18rpx; border-top: 1px solid var(--line); }
 .entries { padding-top: 6rpx; padding-bottom: 10rpx; }
 .tab { padding: 20rpx 0; margin-right: 32rpx; font-weight: 600; color: var(--muted); font-size: 28rpx; border-radius: 0; border-bottom: 4rpx solid transparent; }
 .tab.active { border-bottom-color: var(--brand); color: var(--brand); }
 .num { background: var(--mist); color: var(--brand); padding: 3rpx 12rpx; border-radius: 25rpx; margin-left: 12rpx; font-size: 23rpx; }
-.entries .link { font-size: 25rpx; color: #52726b; }
+.entries .link { font-size: 25rpx; }
 .entries .empty { padding: 45rpx 0; }
 .categories { margin-top: 30rpx; }
 .category { width: 20%; font-size: 24rpx; text-align: center; }

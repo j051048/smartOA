@@ -8,6 +8,9 @@ import AiAdvice from '@/components/AiAdvice.vue'
 import { guideInput } from '../../../../shared/ai-advice'
 import type { SentenceFields } from '@/sentence-fill'
 import MaterialPreviews from '@/components/MaterialPreviews.vue'
+import CorrectionChecklist from '@/components/CorrectionChecklist.vue'
+import type { CorrectionItem } from '@/correction-items'
+import { suggestedTitle } from '@/correction-replies'
 import BudgetPanel from '@/components/BudgetPanel.vue'
 import { currentUser, errorText, getBudgetOptions, getClaim, getRepairDraft, precheck, requireUser, submitClaim } from '@/api'
 import { createClaimDraft, getClaimDraft, listClaimDrafts, remindClaimPolicy, submitClaimDraft, updateClaimDraft } from '@/api'
@@ -86,7 +89,12 @@ const scanTypes = [
   { code: 'receipt', label: '签收单', min: 0, max: 8 },
   { code: 'contract', label: '合同', min: 0, max: 8 },
 ]
-const fileRules = computed(() => amount.value.trim() ? rules.value : scanTypes)
+const fileRules = computed(() => {
+  if (amount.value.trim()) return rules.value
+  // 已按制度保存的草稿可能只有通用凭证，未试算前保留它，避免误报“原类别不适用”。
+  return files.value.some(f => f.code === 'voucher')
+    ? [...scanTypes, { code: 'voucher', label: '报账凭证', min: 0, max: 8 }] : scanTypes
+})
 const hasContract = computed(() => fileRules.value.some(r => r.code === 'contract'))
 const scanForm = computed<ScanForm>(() => ({
   title: title.value, description: description.value, amount: amount.value, repairId: repair.value?.id,
@@ -95,6 +103,7 @@ const scanMessage = ref('')
 // 只跟踪当前页面新上传的原件。手填（包括主动清空）与明确勾选的内容均归教师保管。
 const newFiles = new Set<number>()
 const manual = new Set<keyof ScanPatch>()
+let derivedTitle = ''
 const automatic = ref<ScanPatch>({})
 let source: { id: number; task: number; version: number } | undefined
 let writing = false
@@ -112,7 +121,14 @@ watch(() => files.value.map(f => f.id).join(','), () => {
   if (scanMessage.value) scanMessage.value = '凭证已变更，请重新核对报账信息。'
 }, { flush: 'sync' })
 const progress = computed(() => materialProgress(files.value, rules.value))
-const attachments = ref<{ completeMaterial: (code?: string, id?: number) => void }>()
+const attachments = ref<{
+  completeMaterial: (code?: string, id?: number) => void
+  previewPrevious: (id: number) => void
+  replaceMaterial: (id: number) => void
+}>()
+const previews = ref<{ locateCorrection: (id: number, page?: number, line?: number) => boolean }>()
+const previousOpen = ref(false)
+const amountChanged = computed(() => !!original.value && !!values.value.amountCents && values.value.amountCents !== original.value.amountCents)
 const expanded = ref(false)
 const checklist = computed(() => expanded.value ? progress.value : progress.value.filter(item => item.issue))
 const reminded = ref('')
@@ -215,6 +231,7 @@ function resume(draft: CloudDraft) {
   scannedFiles.clear()
   newFiles.clear()
   manual.clear()
+  derivedTitle = ''
   source = undefined
   automatic.value = {}
   reminded.value = ''
@@ -272,8 +289,9 @@ onLoad(async query => {
       if (previous.repair || workId !== undefined) {
         repair.value = verifyRepairSource(Number(workId ?? previous.repair?.id), previous, previous.repair)
       }
-      rejection.value = previous.records.filter(r => r.decision === 'rejected').pop()?.opinion || '请按退回意见修订。'
-      populate(previous)
+      rejection.value = previous.records.filter(r => r.revision === previous.revision && r.decision === 'rejected').pop()?.opinion || '请按退回意见修订。'
+      // A reply belongs only to the current round. Restore it from the matching draft below.
+      populate({ ...previous, resubmissionNote: '' })
       if (previous.budget) previousProject.value = previous.budget.year + ' 年度 · ' + previous.budget.projectCode
       uni.setNavigationBarTitle({ title: '补件重提' })
     } else if (workId !== undefined) {
@@ -352,7 +370,7 @@ function updateFiles(next: Attachment[], edited = true) {
   }
   if (invoiceScan.value && next.length > files.value.length) {
     newScan.value = false
-    scannedFiles.add(next[next.length - 1].id)
+    for (const file of next) if (!files.value.some(f => f.id === file.id)) scannedFiles.add(file.id)
   }
   // 先按通用凭证识别，等制度预检后再把新增发票匹配到合适的栏位。
   next = next.map(file => {
@@ -565,19 +583,58 @@ function continueForm() {
   uni.pageScrollTo({ scrollTop: 0, duration: 160 })
 }
 
-function applySentence(patch: SentenceFields) {
+function materialSection() {
+  if (!locked.value && visible.value) uni.pageScrollTo({ selector: '#claim-files', duration: 180 })
+}
+function addMissing(code: string) {
+  if (!locked.value && visible.value && sameOwner()) attachments.value?.completeMaterial(code)
+}
+function showPrevious(id: number) {
+  if (!locked.value && visible.value && sameOwner()) attachments.value?.previewPrevious(id)
+}
+function locateCorrection(item: CorrectionItem) {
+  const id = item.attachmentId
+  if (!id || locked.value || !visible.value || !sameOwner() || !original.value?.attachments.some(f => f.id === id)) return
+  if (files.value.some(f => f.id === id) && previews.value?.locateCorrection(id, item.page, item.line)) return
+  attachments.value?.previewPrevious(id)
+}
+function replaceCorrection(id: number) {
+  if (!locked.value && visible.value && sameOwner()) attachments.value?.replaceMaterial(id)
+}
+
+// Manual users may describe the expense once. Never replace a cleared or previously entered title.
+function fillTitle() {
+  if (title.value !== derivedTitle || manual.has('title') || previousId.value || repair.value || locked.value) return
+  derivedTitle = suggestedTitle(description.value)
+  writing = true
+  try { title.value = derivedTitle }
+  finally { writing = false }
+}
+
+async function confirmReplacement(next: string) {
+  const before = formKey()
+  const agreed = await confirmAction('确认修改补件金额', '当前 ¥' + formatCents(values.value.amountCents)
+    + '，将改为 ¥' + formatCents(parseCents(next)!) + '。请确认是否为整单报账金额。', '修改金额')
+  return agreed && before === formKey() && !locked.value && visible.value && sameOwner()
+}
+async function applySentence(patch: SentenceFields) {
   if (locked.value || checking.value || !visible.value) return
   if (repair.value && (patch.amount !== undefined || patch.category !== undefined)) return
   if (patch.amount !== undefined && !parseCents(patch.amount)) return
+  if (previousId.value && patch.amount && values.value.amountCents && parseCents(patch.amount) !== values.value.amountCents
+    && !await confirmReplacement(patch.amount)) return
   if (patch.title) title.value = patch.title
   if (patch.description) description.value = patch.description
   if (patch.category) category.value = patch.category
   if (patch.amount) amount.value = patch.amount
 }
 
-function applyScan(patch: ScanPatch) {
-  if (locked.value || checking.value || !visible.value || !files.value.length) return
+async function applyScan(patch: ScanPatch) {
+  // 写入新金额会取消旧预检，不能在预审刷新期间丢掉用户确认的合计。
+  if (locked.value || !visible.value || !files.value.length) return
   if (patch.amount !== undefined && (repair.value || !parseCents(patch.amount))) return
+  if (previousId.value && patch.amount && values.value.amountCents && parseCents(patch.amount) !== values.value.amountCents
+    && !await confirmReplacement(patch.amount)) return
   // 沿用手填金额的预检和预算重算，保留经办人所选经费项目。
   writeScan(patch)
   scanMessage.value = '已带入所选内容，请对照原件核对报账信息。'
@@ -645,8 +702,8 @@ const guide = computed<Guide | undefined>(() => {
     action: remindedHere.value ? 'check' : 'remind',
   }
   if (!result.value) return { label: checkError.value ? '重试材料预检' : '核对材料清单', action: 'check', detail: checkError.value }
-  if (!values.value.title) return { label: '填写报账标题', target: '#claim-title' }
   if (!values.value.description) return { label: '填写报账事由', target: '#claim-description' }
+  if (!values.value.title) return { label: '填写报账标题', target: '#claim-title' }
   if (previousId.value && result.value.formal && !resubmissionNote.value.trim())
     return { label: '填写补正说明', target: '#claim-resubmission-note' }
   const unknown = files.value.find(f => !rules.value.some(r => r.code === f.code))
@@ -766,7 +823,7 @@ async function submit() {
     if (!sameOwner()) return
     const draft = readDraft()
     if (draft && (draft.requestId === id || draft.requestId === savedRequest)) discardDraft()
-    openDetail(claim.id, true)
+    openDetail(claim.id, true, 'submitted')
   } catch (e) {
     if (!sameOwner()) return
     if ((e as { status?: number })?.status === 409) {
@@ -799,12 +856,12 @@ async function submit() {
           <text>{{ step > i + 1 ? '✓' : i + 1 }}</text>{{ name }}
         </view>
       </view>
-      <view v-if="step === 1" class="card scan-head">
+      <view v-if="step === 1 && !previousId" class="card scan-head">
         <view class="row">
-          <image src="/static/desk-he.png" mode="aspectFit" />
+          <image src="/static/desk-ke.png" mode="aspectFit" />
           <view class="scan-copy">
-            <view class="heading">{{ invoiceScan ? '众小合 · 发票核对' : '先传凭证，自动识别' }}</view>
-            <view class="hint tip">{{ repair || previousId ? '上传新凭证后，请核对并选择要带入的内容。' : '拍照或上传 PDF，单张发票可自动补空。下一步核对或手填。' }}</view>
+            <view class="heading">众小科 · {{ invoiceScan ? '发票扫描' : '报账助手' }}</view>
+            <view class="hint tip">{{ repair ? '维修金额已锁定，请上传并核对凭证。' : '单张发票自动填空，多张可合并。也可下一步手填。' }}</view>
           </view>
         </view>
         <view v-if="invoiceScan || (!previousId && !repair && !cloud && !hasInput)" class="between scan-target">
@@ -813,17 +870,22 @@ async function submit() {
           <navigator v-else-if="!invoiceScan && !locked" class="link" open-type="redirect" url="/pages/drafts/index">继续已有草稿 ›</navigator>
         </view>
       </view>
-      <view v-if="previousId && step !== 3" class="card">
-        <view class="heading">退回意见</view>
-        <view id="claim-rejection" class="notice warning wrap">{{ rejection }}</view>
-        <AiAdvice v-if="original && visible && !locked"
+      <view v-if="original && step !== 3" class="card">
+        <CorrectionChecklist :key="previewEpoch" :compact="step === 2" :previous="original" :opinion="rejection" :files="files"
+          :disabled="locked" :note="resubmissionNote" @answer="resubmissionNote = $event"
+          @locate="locateCorrection" @replace="replaceCorrection" @materials="materialSection" />
+        <AiAdvice v-if="visible && !locked && step === 1"
           :input="{ scene: 'supplement', claimId: original.id, revision: original.revision }" />
         <view v-if="previousProject" class="hint">原经费项目为 {{ previousProject }}，已释放占用。{{ selection ? '请核对本次选择。' : '补件时请重新选择项目。' }}</view>
-        <view class="hint tip">可保留原凭证，或移除后重新上传。重提会保留上一版审批记录。</view>
-        <view v-if="original" class="hint wrap tip">
-          <view>上版金额 ¥{{ formatCents(original.amountCents) }} · {{ original.title }}</view>
+        <button class="between previous" :disabled="locked" @tap="previousOpen = !previousOpen">
+          <text>上版金额 ¥{{ formatCents(original.amountCents) }}</text>
+          <text class="link">{{ previousOpen ? '收起' : '对照上版' }}</text>
+        </button>
+        <view v-if="previousOpen" class="hint wrap tip">
+          <view>{{ original.title }}</view>
           <view v-if="description.trim() !== original.description">原报账事由　{{ original.description }}</view>
-          <view v-for="file in original.attachments" :key="file.id">原材料　{{ file.label }} · {{ file.name }}</view>
+          <button v-for="file in original.attachments" :key="file.id" :disabled="locked" class="link old-file wrap"
+            @tap="showPrevious(file.id)">{{ file.label }} · {{ file.name }} ›</button>
         </view>
         <label v-show="step === 2" id="claim-resubmission-note" class="field">
           <view class="between"><text>补正说明{{ result?.formal ? '（重提必填）' : '' }}</text><text class="hint">{{ resubmissionNote.length }} / 1000</text></view>
@@ -832,6 +894,8 @@ async function submit() {
       </view>
       <view v-show="step === 2" class="check-fields">
         <RepairSourceCard v-if="repair" :source="repair" editing />
+        <SentenceFill mode="claim" :key="previewEpoch" :current="{ title, description, category, amount }"
+          :disabled="locked || checking" :repair-locked="!!repair" @apply="applySentence" />
         <view id="claim-entry" class="card">
           <view v-if="scanMessage" id="scan-applied" class="notice">{{ scanMessage }}</view>
           <view class="between">
@@ -857,17 +921,18 @@ async function submit() {
             <text class="hint">元</text>
           </view>
           <view v-if="repair" class="hint tip">按批复金额自动核对。</view>
+          <view v-if="amountChanged && original" class="notice warning">金额已变更，上版 ¥{{ formatCents(original.amountCents) }}。请核对整单合计。</view>
           <view v-if="checkError" class="error">{{ checkError }}</view>
           <view v-if="unconfirmed" id="claim-policy" class="notice warning">
             {{ remindedHere ? '已提醒学校管理员，核定后可重新检查制度并提交。' : '学校尚未核定这一档的材料要求。可用下方按钮保存草稿并提醒管理员，无需重复填单。' }}
           </view>
-          <label id="claim-title" class="field">
-            <text>报账标题</text>
-            <input v-model="title" :disabled="locked" maxlength="100" placeholder="例如，教研活动办公用品采购" />
-          </label>
           <label id="claim-description" class="field">
             <view class="between"><text>报账事由</text><text class="hint">{{ description.length }} / 1000</text></view>
-            <textarea v-model="description" :disabled="locked" maxlength="1000" placeholder="填写费用用途、时间和明细等" />
+            <textarea v-model="description" :disabled="locked" maxlength="1000" @blur="fillTitle" placeholder="填写用途，例如教研活动办公用品采购" />
+          </label>
+          <label id="claim-title" class="field">
+            <text>报账标题</text>
+            <input v-model="title" :disabled="locked" maxlength="100" :placeholder="previousId || repair ? '输入报账标题' : '根据事由生成，也可自行填写'" />
           </label>
         </view>
         <view v-if="!budget || budget.required" id="budget-panel" class="card">
@@ -875,8 +940,6 @@ async function submit() {
             :disabled="locked" :loading="budgetLoading" :issue="budgetIssue" :stale="staleBudget"
             @select="chooseProject" @refresh="refreshBudget" />
         </view>
-        <SentenceFill mode="claim" :key="previewEpoch" :current="{ title, description, category, amount }"
-          :disabled="locked || checking" :repair-locked="!!repair" @apply="applySentence" />
       </view>
       <view v-show="step !== 3" class="check-files">
         <view id="claim-files" class="card">
@@ -896,18 +959,20 @@ async function submit() {
                 <text v-if="item.issue" class="state rejected">{{ item.issue }}</text>
                 <text v-else-if="item.count" class="state archived">已齐</text>
               </view>
+              <button v-if="item.count < item.min && files.length < 8 && !unconfirmed" :id="'complete-' + item.code"
+                class="link add-missing" :disabled="locked" @tap="addMissing(item.code)">补传{{ item.label }} ›</button>
               <view v-if="expanded" class="hint">{{ item.quantity }} · 已选 {{ item.count }} 份</view>
             </view>
           </view>
           <view v-else-if="step === 2" class="hint checklist">{{ checking ? '正在核对材料清单…' : '填写金额后将显示必交材料。' }}</view>
           <AiAdvice v-if="step === 2 && result && visible && !locked && !checking && values.amountCents"
             :input="guidance" :stamp="result.ruleVersion" />
-          <Attachments ref="attachments" :files="files" editable :invoice-scan="invoiceScan" :heading="invoiceScan ? '扫描发票' : '报账凭证'"
+          <Attachments ref="attachments" :files="files" :previous-files="original?.attachments" editable :invoice-scan="invoiceScan" :heading="invoiceScan ? '扫描发票' : '报账凭证'"
             :rules="fileRules" :disabled="locked" @change="updateFiles" @busy="uploading = $event" />
           <button v-if="invoiceScan" id="scan-manual" class="link manual" :disabled="locked" @tap="continueForm">继续填写报账单 ›</button>
         </view>
-        <MaterialPreviews v-if="files.length" :files="files" :version="previewEpoch" :amount-cents="values.amountCents"
-          :disabled="locked || checking" :active="visible && !submitting && step !== 3" :has-contract="hasContract"
+        <MaterialPreviews v-if="files.length" ref="previews" :files="files" :version="previewEpoch" :amount-cents="values.amountCents"
+          :disabled="locked" :active="visible && !submitting && step !== 3" :has-contract="hasContract"
           :scan-form="scanForm" :automatic="automatic" @analyzed="autoFill" @undo="undoScan"
           @recognized="recognize" @scan="applyScan" @editing="editingPreview = $event" />
       </view>
@@ -917,6 +982,7 @@ async function submit() {
           <text class="hint">{{ files.length }} 份凭证</text>
         </view>
         <view class="total">¥{{ formatCents(values.amountCents) }}</view>
+        <view v-if="amountChanged && original" class="notice warning">上版 ¥{{ formatCents(original.amountCents) }}，本次将按新金额提交。</view>
         <view class="heading wrap">{{ values.title }}</view>
         <view class="wrap tip">{{ values.description }}</view>
         <view v-if="repair" class="hint tip">维修工单 · {{ repair.no }}</view>
@@ -980,14 +1046,18 @@ async function submit() {
 </template>
 
 <style scoped>
-.scan-head { background: linear-gradient(110deg,#e1f5eb,#f0f8e7); }
-.scan-head image { width: 122rpx; height: 122rpx; margin-right: 22rpx; }
+.scan-head { background: linear-gradient(110deg,#e4f2ff,#eefaf9); }
+.scan-head image { width: 104rpx; height: 104rpx; margin-right: 20rpx; }
+.previous { width: 100%; margin-top: 16rpx; padding: 18rpx 0 6rpx; border-top: 1px solid var(--line); color: var(--ink); font-size: 27rpx; }
+.old-file, .add-missing { text-align: left; font-size: 27rpx; padding: 16rpx 0; }
+#claim-entry .field { margin-top: 21rpx; }
+#claim-entry textarea, #claim-resubmission-note textarea { height: 136rpx; }
 .scan-copy { flex: 1; }
 .scan-target { border-top: 1px solid #cbdfd6; margin-top: 24rpx; padding-top: 20rpx; gap: 18rpx; font-size: 28rpx; }
 .scan-target .link { flex-shrink: 0; }
 .manual { padding: 24rpx 0 4rpx; width: 100%; text-align: center; }
-.options { margin: 22rpx 0 40rpx; display: flex; gap: 14rpx; flex-wrap: wrap; }
-.option { width: 31%; padding: 19rpx 0; color: var(--ink); border: 1px solid var(--line); border-radius: 16rpx; text-align: center; font-size: 28rpx; }
+.options { margin: 16rpx 0 28rpx; display: flex; gap: 10rpx; flex-wrap: wrap; }
+.option { flex: 1; min-width: 96rpx; padding: 18rpx 0; color: var(--ink); border: 1px solid var(--line); border-radius: 16rpx; text-align: center; font-size: 27rpx; }
 .option.active { color: var(--brand); background: var(--mist); border-color: var(--brand); font-weight: 650; }
 .amount { border-bottom: 2rpx solid #bcd4d4; padding: 12rpx 0; font-size: 46rpx; }
 .amount input { flex: 1; width: 0; height: 94rpx; font-size: 52rpx; margin: 0 16rpx; font-weight: 600; }

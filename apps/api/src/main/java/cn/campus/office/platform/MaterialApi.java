@@ -3,6 +3,7 @@ package cn.campus.office.platform;
 import java.util.Map;
 import org.springframework.context.annotation.Profile;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 import cn.campus.office.platform.OfficeSecurity.Ticket;
@@ -27,10 +28,21 @@ class MaterialApi {
         return catalog.reminders();
     }
 
+    private static Fields publication(Map<String,Object> data) {
+        return new Fields(data).only("baseVersion","name","rules","formal","confirmFormal","basis");
+    }
+
+    @PostMapping("/preview")
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public MaterialImpact.View preview(@AuthenticationPrincipal Ticket ticket,@RequestBody Map<String,Object> data) {
+        if(!ticket.user().has("super_admin")) throw OfficeError.forbidden();
+        return catalog.impact(publication(data));
+    }
+
     @PostMapping @Transactional
     public Object publish(@AuthenticationPrincipal Ticket ticket,@RequestBody Map<String,Object> data) {
         var actor=store.writing(ticket.token(),true);
         if(!actor.has("super_admin")) throw OfficeError.forbidden();
-        return catalog.publish(actor.id(),new Fields(data).only("baseVersion","name","rules","formal","confirmFormal","basis"));
+        return catalog.publish(actor.id(),publication(data));
     }
 }

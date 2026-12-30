@@ -1,0 +1,14 @@
+.pair{display:flex;gap:18rpx}
+.pair>label,.pair>picker,.pair>view{flex:1;min-width:0}
+.field textarea{height:144rpx}
+.date{margin-top:14rpx;text-align:center;background:#f5f8f8;border:1px solid var(--line);padding:21rpx 6rpx;border-radius:14rpx;color:var(--brand);font-weight:600}
+.button{margin-top:22rpx;padding:24rpx 14rpx;font-size:28rpx;background:var(--brand);color:white;text-align:center;border-radius:18rpx;font-weight:600}
+.button[disabled]{opacity:.55;color:#fff;background:var(--brand)}
+.button.secondary{background:white;color:var(--brand);border:1px solid var(--line)}
+.buttons{display:flex;gap:14rpx}
+.buttons .button{flex:1}
+.line{margin-top:12rpx;gap:12rpx;overflow-wrap:anywhere}
+.line text:last-child{text-align:right}
+.section{margin-top:24rpx}
+.muted{color:var(--muted)}
+.money{font-weight:700;font-size:34rpx;color:var(--brand)}

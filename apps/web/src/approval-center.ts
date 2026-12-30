@@ -58,8 +58,13 @@ export interface Task {
   current: boolean
   version: number
 }
+export type Requirement = { version: number; stages: Stage[] }
+export function missingStages(rule: Rule, required: readonly Stage[]) {
+  return rule.enabled ? required.filter(s => !rule.stages.includes(s)) : []
+}
 export interface Center {
   now: string
+  required: Requirement
   routes: Route[]
   rules: Rule[]
   delegates: Delegate[]

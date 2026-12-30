@@ -44,25 +44,38 @@ public class MaterialCatalog {
         throw conflict("材料规则版本不可用，请联系管理员");
     }
 
-    private List<Edition> load(boolean latest) {
+    private enum Scope { CURRENT, HISTORY, IN_REVIEW, VERSION }
+    private List<Edition> load(Scope scope,Object... args) {
+        String filter=switch(scope) {
+            case CURRENT -> " ORDER BY v.version_no DESC LIMIT 1";
+            case HISTORY -> " ORDER BY v.version_no DESC";
+            case VERSION -> " AND v.version_no=?";
+            case IN_REVIEW -> """
+                AND EXISTS (SELECT 1 FROM campus_claim_revision c
+                    WHERE c.school_id=v.school_id AND c.rule_version_id=v.id AND c.state='in_review')
+                """;
+        };
         return store.db.query("""
             SELECT v.id,v.version_no,v.receipt_limit_cents,v.policy_json,v.published_at,u.display_name,f.basis
             FROM campus_rule_version v JOIN campus_user u ON u.school_id=v.school_id AND u.id=v.published_by
             LEFT JOIN campus_material_release f ON f.school_id=v.school_id AND f.rule_version_id=v.id
-            WHERE v.school_id=1 ORDER BY v.version_no DESC
-            """+(latest?" LIMIT 1":""),(rs,n)->{
+            WHERE v.school_id=1
+            """+filter,(rs,n)->{
             int version=rs.getInt(2);
             var config=decode(version,rs.getString(4));
             String basis=rs.getString(7);
             var policy=new Policy(version,config.name(),rs.getTimestamp(5).toInstant().toString(),rs.getString(6),
                 config.rules(),basis!=null,Objects.requireNonNullElse(basis,""));
             return new Edition(rs.getLong(1),rs.getLong(3),policy);
-        });
+        },args);
+    }
+    Edition archivedEdition(int version) {
+        return load(Scope.VERSION,version).stream().findFirst().orElseThrow(()->conflict("找不到本单的材料制度版本"));
     }
     Edition current() {
-        return load(true).stream().findFirst().orElseThrow(()->conflict("尚未初始化材料规则"));
+        return load(Scope.CURRENT).stream().findFirst().orElseThrow(()->conflict("尚未初始化材料规则"));
     }
-    List<Policy> history() { return load(false).stream().map(Edition::policy).toList(); }
+    List<Policy> history() { return load(Scope.HISTORY).stream().map(Edition::policy).toList(); }
 
     record Reminder(String category,long fromCents,long toCents,int requesters,int ruleVersion) {}
     record ReminderResult(String state,int ruleVersion) {}
@@ -128,8 +141,8 @@ public class MaterialCatalog {
             rule.fromCents(),rule.toCents());
     }
 
-    // Caller holds the school's exclusive lock through the publication and audit insert.
-    Policy publish(long actor,Fields body) {
+    private record Candidate(Edition previous,MaterialRules config,boolean formal,String basis) {}
+    private Candidate candidate(Fields body) {
         var previous=current();
         if(body.id("baseVersion")!=previous.policy.version) throw conflict("规则已更新，请刷新后重新核对");
         boolean formal=body.data().containsKey("formal") && body.flag("formal");
@@ -138,7 +151,29 @@ public class MaterialCatalog {
         if(!formal && (body.data().containsKey("basis") || body.data().containsKey("confirmFormal")))
             throw invalid("试点发布不接受正式制度确认信息");
         String basis=formal?body.text("basis",200):"";
-        var config=MaterialRules.parse(body);
+        return new Candidate(previous,MaterialRules.parse(body),formal,basis);
+    }
+
+    MaterialImpact.View impact(Fields body) {
+        var proposal=candidate(body);
+        var impact=new MaterialImpact(proposal.previous,proposal.config,proposal.formal);
+        var frozen=new HashMap<Long,Edition>();
+        for(var edition:load(Scope.IN_REVIEW)) frozen.put(edition.id,edition);
+        store.db.query(MaterialImpact.OPEN_FORMS,rs->{
+            String codes=rs.getString("codes");
+            var files=codes==null?List.<String>of():List.of(mapper.readValue(codes,String[].class));
+            impact.count(rs.getString("kind"),rs.getString("category"),rs.getLong("cents"),files,
+                frozen.get(rs.getLong("rule_version_id")));
+        });
+        return impact.view();
+    }
+
+    // Validate again under the school's exclusive lock. Never trust a client's preview.
+    Policy publish(long actor,Fields body) {
+        var proposal=candidate(body);
+        var previous=proposal.previous;
+        var config=proposal.config;
+        boolean formal=proposal.formal;
         var payload=mapper.writeValueAsString(Map.of("mode","campus_materials","name",config.name(),
             "manualReview",true,"formal",formal,"rules",config.rules()));
         store.db.update("""
@@ -149,7 +184,7 @@ public class MaterialCatalog {
         if(formal) store.db.update("""
             INSERT INTO campus_material_release(school_id,rule_version_id,basis,band_count,confirmed_count)
             VALUES(1,?,?,?,?)
-            """,id,basis,config.rules().size(),config.rules().stream().filter(Rule::confirmed).count());
+            """,id,proposal.basis,config.rules().size(),config.rules().stream().filter(Rule::confirmed).count());
         store.audit(actor,"policy_publish",id);
         return current().policy;
     }

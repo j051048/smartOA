@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'
 import {createHash,createHmac,randomUUID} from 'node:crypto'
 import {setTimeout as pause} from 'node:timers/promises'
+import {fileURLToPath} from 'node:url'
 import {samplePdf} from '../apps/miniapp/scripts/sample-pdf.mjs'
 
 const school='隔离验收学校',reason='请更换模糊的签收单。',note='已更换清晰签收单，保留原发票。'
@@ -15,6 +16,56 @@ const people=[
 ]
 const approvers=people.slice(1,5)
 const hash=data=>createHash('sha256').update(data).digest('hex')
+
+// Run on the source and on the isolated restored server. Keep only hashes in the recovery proof.
+async function archiveProof(api,step,sheet,originals,receipt,expected){
+  const {claim,sha256}=sheet,path='claims/'+claim.id+'/archive-evidence'
+  step('sealed archive and historical reprint')
+  const sealed=await api('finance',path)
+  assert.equal(sealed.state,'sealed')
+  assert.equal(sealed.format,1)
+  assert.equal(sealed.revisionId,claim.id)
+  assert.equal(sealed.archiveNo,claim.archiveNo)
+  assert.match(sealed.sha256,/^[a-f0-9]{64}$/)
+  assert.equal(sheet.evidenceVersion,sealed.format)
+  assert.equal(sha256,sealed.sha256)
+  if(expected)assert.equal(sha256,expected.manifest)
+  assert.equal(sealed.school,sheet.school)
+  assert.deepEqual(sealed.claim,claim)
+  const reprint=await api('finance','claims/'+claim.id+'/archive-document',{kind:'annotated'})
+  assert.deepEqual(reprint,sheet)
+  assert.equal(sealed.reviews.policy.version,claim.ruleVersion)
+  assert.equal(sealed.reviews.review.claimAmountCents,claim.amountCents)
+  assert.deepEqual(sealed.reviews.flow.stages,[1,2,3,4])
+  assert.ok(sealed.reviews.clearance.history.some(h=>h.item.key==='receipt-'+claim.attachments[1].id && h.decision==='manual'))
+  assert.ok(sealed.payments.some(p=>p.hasReceipt && p.receiptSha256===hash(receipt) && p.vouchers.length))
+
+  step('frozen originals and preview pages')
+  const parts=sealed.parts.filter(p=>p.kind==='original')
+  assert.deepEqual(parts.map(p=>p.attachmentId),claim.attachments.map(a=>a.id))
+  assert.deepEqual(parts.map(p=>p.sha256),originals.map(hash))
+  for(const part of sealed.parts.filter(p=>p.kind!=='reviews')){
+    const data=await api('finance',path+'/parts/'+part.no)
+    assert.equal(data.length,part.size)
+    assert.equal(hash(data),part.sha256)
+  }
+  for(const who of ['teacher','root','other']){
+    await api(who,path,undefined,403)
+    await api(who,path+'/parts/'+parts[0].no,undefined,403)
+    await api(who,path+'/package',undefined,403)
+  }
+  step('verify archive package offline')
+  const zip=await api('finance',path+'/package')
+  const verifier=fileURLToPath(new URL('./verify-archive.py',import.meta.url))
+  execFileSync('python',['-B','-c',
+    'import io,runpy,sys;runpy.run_path(sys.argv[1])["verify"](io.BytesIO(sys.stdin.buffer.read()),sys.argv[2])',
+    verifier,sha256],{input:zip,windowsHide:true,stdio:['pipe','pipe','pipe'],timeout:15000})
+  // The ZIP timestamp and live payment appendix can change. Compare the frozen content and actual reprint response.
+  const summary={manifest:sha256,reprint:hash(JSON.stringify(reprint)),originals:parts.map(p=>p.sha256),
+    reviews:hash(JSON.stringify(sealed.reviews))}
+  if(expected)assert.deepEqual(summary,expected)
+  return summary
+}
 
 // Fill the actual school template, as in approval-check.mjs. No credential files or CLI arguments.
 function workbook(template,rows){
@@ -44,6 +95,84 @@ function rules(pending){
     travel:[req('itinerary','行程单')]
   }
   return pending.rules.map(r=>({...r,requirements:requirements[r.category],confirmed:true}))
+}
+
+// Verify leave history, school grants, original bytes and accounting before and after an isolated restore.
+async function meetingProof(api,step,ids,expected){
+  step('school meeting and follow-up')
+  const pdfs=[5,6,7].map(i=>samplePdf(i))
+  let id=expected?.id
+  if(!expected){
+    const file=async (who,i)=>(await api(who,'attachments',upload(pdfs[i],'meeting-'+i+'.pdf'))).id
+    const {now}=await api('root','meetings/audience')
+    const at=n=>new Date(Date.parse(now+'Z')+n*60000).toISOString().slice(0,16)
+    const due=at(2880).slice(0,10)
+    const meeting=await api('root','meetings',{title:'教研周安排',place:'教研组',note:'准备资料',
+      opens:at(-10),start:at(-5),end:at(60),closes:at(30),requestId:randomUUID(),userIds:[ids.teacher],
+      unitIds:[],recipientIds:[ids.teacher],attachmentIds:[await file('root',0)]})
+    id=meeting.id
+    const minutes=await api('root','meetings/'+id+'/minutes',{body:'按分工整理资料。',requestId:randomUUID(),
+      attachmentIds:[await file('root',1)],tasks:[{title:'资料归集',assigneeId:ids.teacher,due},
+        {title:'课件审阅',assigneeId:ids.head,due}]})
+    const task=minutes.tasks.find(t=>t.assigneeId===ids.teacher)
+    const path='meetings/tasks/'+task.id+'/actions'
+    const submitted=await api('teacher',path,{action:'feedback',requestId:randomUUID(),version:task.version,
+      attachmentIds:[await file('teacher',2)],note:'资料已整理归档。'})
+    await api('root',path,{action:'accept',requestId:randomUUID(),version:submitted.version,note:'材料齐全。'})
+  }
+  step('compare meeting evidence')
+  const {minutes,files,tasks}=await api('teacher','meetings/'+id)
+  assert.equal(tasks.length,1)
+  assert.equal(tasks[0].state,'accepted')
+  const item=await api('root','meetings/tasks/'+tasks[0].id)
+  assert.deepEqual(item.events.map(e=>e.action),['assign','feedback','accept'])
+  const linked=[files[0],minutes.files[0],item.events[1].files[0]]
+  for(const [i,file] of linked.entries()){
+    const path='attachments/'+file.id
+    assert.deepEqual(await api(i===2?'root':'teacher',path),pdfs[i])
+    await api('head',path,undefined,403)
+  }
+  const digest=hash(JSON.stringify([minutes,files,item,pdfs.map(hash)]))
+  if(expected)assert.equal(digest,expected.digest)
+  return {id,digest,bytes:pdfs.reduce((sum,f)=>sum+f.length,0)}
+}
+
+async function leaveProof(api,step,expected) {
+  step('school leave settings')
+  const pdf=samplePdf(4), year=2025, kind='年假'
+  const settings=()=>api('root','leaves/policy?year='+year)
+  let id=expected?.id
+  if(!expected){
+    const rule={kind,limitMinutes:960,proofMinutes:1,leaderMinutes:240,principalMinutes:480}
+    const config=await api('root','leaves/policy',{year,version:(await settings()).version,rule})
+    const proof=await api('teacher','attachments',upload(pdf,'leave.pdf'))
+    step('school leave request')
+    const period={kind,start:'2025-06-09T08:00',end:'2025-06-10T12:00'}
+    let row=await api('teacher','leaves',{...period,reason:'请假材料恢复验收',requestId:randomUUID(),
+      proofIds:[proof.id],policyVersion:config.version})
+    id=row.id
+    assert.equal(row.workMinutes,720)
+    for(const [who,action] of [['head','approve'],['leader','approve'],['principal','approve'],['teacher','report'],['head','confirm']]){
+      step('school leave '+who+' '+action)
+      row=await api(who,'leaves/'+id+'/actions',{action,version:row.version,
+        ...(action==='report'?{actualEnd:'2025-06-09T16:00'}:{})})
+    }
+  }
+  step('compare school leave and proof')
+  const {now,...item}=await api('teacher','leaves/'+id)
+  assert.equal(item.state,'closed')
+  assert.equal(item.workMinutes,360)
+  assert.equal(item.events.length,6)
+  const path='attachments/'+item.proofs[0].id
+  assert.deepEqual(await api('teacher',path),pdf)
+  await api('root',path,undefined,403)
+  await api('other',path,undefined,403)
+  const report=await api('teacher','leaves/attendance?year='+year+'&month=6&mine=true')
+  const entry=report.entries.find(r=>r.kind===kind)
+  assert.deepEqual([entry.usedMinutes,entry.closedMinutes,entry.remainingMinutes],[360,360,600])
+  const digest=hash(JSON.stringify([item,report,await settings(),hash(pdf)]))
+  if(expected)assert.equal(digest,expected.digest)
+  return {id,digest,bytes:pdf.length}
 }
 
 export async function verifySchoolJourney({call,authority,admin,staff,expected,step,screen}){
@@ -357,6 +486,7 @@ export async function verifySchoolJourney({call,authority,admin,staff,expected,s
   assert.equal(paid.vouchers[0].amountCents,amountCents)
   assert.equal(paid.batches[0].items[0].bankRef,bankRef)
   assert.ok((await api('finance','payments/export')).subarray(0,2).equals(Buffer.from('PK')))
+  const archive=await archiveProof(api,step,sheet,[pdfs[0],pdfs[2]],proof,expected?.archive)
   step('verify budget journal')
   const budget=await api('finance','budgets?year='+claim.budget.year)
   for(const b of [budget.balance,budget.units[0].balance,budget.units[0].projects[0].balance])
@@ -390,10 +520,12 @@ export async function verifySchoolJourney({call,authority,admin,staff,expected,s
     if(who==='other')assert.equal(messages.length,0)
     notices.push(messages.map(m=>[m.id,m.objectId,m.kind,m.title,m.delivery]))
   }
+  const meetings=await meetingProof(api,step,ids,expected?.meetings)
+  const leave=await leaveProof(api,step,expected?.leave)
   step('logout and compare')
   for(const who of ['root',...names])await api(who,'auth/logout',{})
   await api('teacher','attachments/'+originals[0],undefined,401)
-  const digest=hash(JSON.stringify([sheet,old,comparisons,review.history,budget,ledger,paid,hash(proof),ids,pdfs.map(hash),notices,quality.dataset.digest]))
+  const digest=hash(JSON.stringify([sheet,old,comparisons,review.history,budget,ledger,paid,hash(proof),ids,pdfs.map(hash),notices,quality.dataset.digest,archive,leave,meetings]))
   if(expected)assert.equal(digest,expected.digest)
-  return {id,previous,digest,bytes:pdfs.reduce((n,f)=>n+f.length,0)}
+  return {id,previous,digest,archive,leave,meetings,bytes:pdfs.reduce((n,f)=>n+f.length,leave.bytes+meetings.bytes)}
 }

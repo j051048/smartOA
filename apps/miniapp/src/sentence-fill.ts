@@ -1,11 +1,12 @@
 import type { Category } from './domain'
+import type { AttendanceKind } from '../../shared/leave-attendance'
 
 // Web 和小程序共用。沿用离线 DEMO 的 smartFields / timeHint，输出仅供逐项核对。
 export type SentenceMode = 'repair' | 'leave' | 'meeting' | 'booking' | 'claim'
 export type SentenceFields = Partial<{
   title: string; place: string; description: string
   category: Category; amount: string
-  kind: '事假' | '病假' | '其他'; reason: string
+  kind: AttendanceKind; reason: string
   start: string; end: string; opens: string; closes: string
   venueId: number; people: number; purpose: string
 }>
@@ -230,10 +231,10 @@ export function smartFields(props: SentenceProps, sentence: string, now = Date.n
       }
     } else tips.push(time.hint)
     if (mode === 'leave') {
-      const kinds = (['事假','病假','其他'] as const).filter(k => k === '其他'
+      const kinds = (['事假','病假','其他','年假','调休'] as AttendanceKind[]).filter(k => k === '其他'
         ? /其他假|(?:^|[，,；;。\s])其他(?:$|[，,；;。\s])/.test(text) : text.includes(k))
       if (kinds.length === 1) offer('kind', '请假类型', kinds[0], kinds[0])
-      const reason = split(time.rest.replace(/(?:我要|申请|需要)?请?(?:事假|病假|其他假)|请假/g,'')
+      const reason = split(time.rest.replace(/(?:我要|申请|需要)?请?(?:事假|病假|年假|调休|其他假)|请假/g,'')
         .replace(partialClock, '').replace(/(?:全天|半天|上午|下午|早上|晚上)/g, ''))
         .map(p => p.replace(/^(?:因为?|事由|原因)[：:\s]*/, '').trim())
         .filter(p => p && !/^(?:从|到|至|我|我要|开始|结束|共|申请|请|休|其他|[0-9:.． ]+)$/.test(p)).join('，')

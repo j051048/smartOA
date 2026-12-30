@@ -77,7 +77,7 @@ class AnnouncementTest {
         var row=new SentRow(1,"TZ-100000000001","=1+2 & <标题>","陈","行政","2028-01-01",date,false,2,1,1,0,null);
         var detail=new SentDetail(row,"正文",List.of(
             new Recipient(1,"已确认甲","教学部",date,date,0,null,true),
-            new Recipient(2,"=SUM(2,3)","财务处",null,null,0,null,false)));
+            new Recipient(2,"=SUM(2,3)","财务处",null,null,0,null,false)),List.of());
         for(boolean pending:List.of(true,false)) {
             var sheets=new HashMap<String,String>();
             try(var zip=new ZipInputStream(new ByteArrayInputStream(AnnouncementWorkbook.export(detail,pending)))) {

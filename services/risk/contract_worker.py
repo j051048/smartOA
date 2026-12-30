@@ -108,6 +108,21 @@ def run(data: bytes, mode: str):
         raise RecognitionError("document_too_large")
     if mode.isdecimal():
         return render_page(data, int(mode))
+    # Reuse the exact preview renderer, without starting another interpreter per page during final approval.
+    batch = re.fullmatch(r"archive:(\d{1,2}):(\d)", mode)
+    if batch:
+        first, count = map(int, batch.groups())
+        if first < 1 or not 1 <= count <= 6 or first + count - 1 > 30:
+            raise RecognitionError("document_invalid")
+        output = bytearray()
+        for number in range(first, first + count):
+            try:
+                jpeg = render_page(data, number)
+            except RecognitionError:
+                jpeg = b""
+            output.extend(len(jpeg).to_bytes(4, "big"))
+            output.extend(jpeg)
+        return bytes(output)
     if mode not in ("analyze", "policy"):
         raise RecognitionError("document_invalid")
     from .contract_agent import analyze

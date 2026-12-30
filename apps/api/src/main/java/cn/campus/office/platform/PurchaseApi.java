@@ -15,20 +15,28 @@ class PurchaseApi {
     private final PurchaseBook book;
     private final PurchaseService service;
     private final PurchaseFiles files;
-    PurchaseApi(PurchaseBook book,PurchaseService service,PurchaseFiles files) {
+    private final PurchaseStock stock;
+    private final PurchaseMatching matching;
+    PurchaseApi(PurchaseBook book,PurchaseService service,PurchaseFiles files,PurchaseStock stock,PurchaseMatching matching) {
+        this.stock=stock; this.matching=matching;
         this.book=book; this.service=service; this.files=files;
     }
     record Hall(long id,String name) {}
     record Board(String today,boolean canApply,List<Hall> halls,List<PurchaseBook.Row> rows) {}
     record Batch(long id,String batchNo,String date,String items,long amountCents,String state,
-                 PurchaseFiles.File receipt,Long invoiceId,boolean canAccept,PurchaseFiles.Review review) {}
+                 PurchaseFiles.File receipt,Long invoiceId,boolean canAccept,PurchaseFiles.Review review,
+                 long availableCents,long settledCents,boolean canStockIn) {}
     record Invoice(long id,String invoiceNo,long amountCents,List<Long> batchIds,String state,
                    PurchaseFiles.File file,PurchaseFiles.Review review,Long claimId,String claimNo,
-                   String archiveNo,boolean canVerify,boolean canClaim) {}
+                   String archiveNo,boolean canVerify,boolean canClaim,boolean canRed,long netCents,
+                   List<PurchaseMatching.Allocation> allocations,List<PurchaseMatching.Credit> credits) {}
     record Event(String actor,String action,String note,String createdAt) {}
     record Detail(@JsonUnwrapped PurchaseBook.Row row,String reason,PurchaseFiles.File contract,
                   PurchaseFiles.Review contractReview,List<String> actions,List<Batch> batches,
-                  List<Invoice> invoices,List<Event> history) {}
+                  List<Invoice> invoices,List<Event> history,List<PurchaseStock.Stock> stocks,List<PurchaseStock.Movement> movements) {}
+
+    @GetMapping("/stock") @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public PurchaseStock.Board stock(@AuthenticationPrincipal Ticket t) { return stock.list(t.user()); }
 
     @GetMapping @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public Board list(@AuthenticationPrincipal Ticket t) {
@@ -62,21 +70,27 @@ class PurchaseApi {
     private Detail read(Account actor,long id) {
         var order=book.get(actor,id,false);
         boolean visible=order.privateFiles(actor);
-        var actions=order.actions(actor);
+        var actions=book.actions(order,actor);
+        var shares=matching.shares(id);
+        var credits=matching.details(order,actor);
+        var ledger=stock.ledger(List.of(order));
         var batches=book.db.query("""
-            SELECT b.id,b.batch_no,b.service_day,b.items,b.amount_cents,b.status,b.receipt_id,b.invoice_id,i.state,b.receipt_preview
-            FROM campus_purchase_batch b LEFT JOIN campus_purchase_invoice i
-              ON i.school_id=b.school_id AND i.purchase_id=b.purchase_id AND i.id=b.invoice_id
-            WHERE b.school_id=1 AND b.purchase_id=? ORDER BY b.id
+            SELECT b.id,b.batch_no,b.service_day,b.items,b.amount_cents,b.status,b.receipt_id,b.receipt_preview
+            FROM campus_purchase_batch b WHERE b.school_id=1 AND b.purchase_id=? ORDER BY b.id
             """,(r,n)->{
-                Long invoice=r.getObject(8,Long.class);
-                String state=invoice==null?r.getString(6):switch(r.getString(9)) {
-                    case "claimed","settled" -> r.getString(9);
-                    default -> "matched";
-                };
-                return new Batch(r.getLong(1),r.getString(2),r.getString(3),r.getString(4),r.getLong(5),state,
+                long batch=r.getLong(1),total=r.getLong(5);
+                var linked=shares.stream().filter(s->s.batchId()==batch && !s.state().equals("returned") && s.applied()>0).toList();
+                String state=r.getString(6);
+                boolean accepted=state.equals("accepted");
+                long available=accepted?PurchaseMatching.available(total,linked):0;
+                long settled=linked.stream().filter(s->s.state().equals("settled")).mapToLong(PurchaseMatching.Share::applied).sum();
+                Long invoice=linked.size()==1 && available==0?linked.getFirst().invoiceId():null;
+                if(accepted && available==0) state=settled==total?"settled":
+                    linked.stream().anyMatch(s->s.state().equals("claimed"))?"claimed":"matched";
+                return new Batch(batch,r.getString(2),r.getString(3),r.getString(4),total,state,
                     files.file(r.getLong(7)),invoice,state.equals("pending") && actions.contains("accept"),
-                    files.receipt(r.getLong(10),order.row().supplier(),r.getLong(5)).review());
+                    files.receipt(r.getLong(8),order.row().supplier(),total).review(),available,settled,
+                    accepted && actions.contains("stockIn") && ledger.stocks().stream().noneMatch(s->s.batchId()==batch));
             },id);
         var invoices=book.db.query("""
             SELECT i.id,i.invoice_no,i.amount_cents,i.upload_id,i.preview_id,i.state,i.current_claim,
@@ -88,12 +102,21 @@ class PurchaseApi {
             """,(r,n)->{
                 long bill=r.getLong(1),amount=r.getLong(3);
                 String number=r.getString(2),state=r.getString(6);
-                var linked=batches.stream().filter(b->Objects.equals(b.invoiceId,bill)).map(Batch::id).toList();
+                var parts=shares.stream().filter(s->s.invoiceId()==bill).toList();
+                long net=parts.stream().mapToLong(PurchaseMatching.Share::applied).sum();
+                var linked=parts.stream().filter(s->s.applied()>0).map(PurchaseMatching.Share::batchId).toList();
+                var allocations=parts.stream().filter(s->s.remaining()>0)
+                    .map(s->new PurchaseMatching.Allocation(s.batchId(),s.remaining())).toList();
+                var adjustments=credits.getOrDefault(bill,List.of());
+                boolean frozen=adjustments.stream().anyMatch(c->c.state().equals("pending"));
+                if(!state.equals("returned") && net==0) state="reversed";
                 return new Invoice(bill,number,amount,linked,state,visible?files.file(r.getLong(4)):null,
                     files.inspect(r.getLong(5),order.row().supplier(),amount,number,visible).review(),
                     r.getObject(7,Long.class),r.getString(8),r.getString(9),
                     state.equals("pending") && actions.contains("verify"),
-                    Set.of("verified","rejected").contains(state) && actions.contains("claim"));
+                    !frozen && Set.of("verified","rejected").contains(state) && actions.contains("claim"),
+                    !frozen && !allocations.isEmpty() && Set.of("verified","rejected","settled").contains(state)
+                        && actions.contains("red"),state.equals("returned")?0:net,allocations,adjustments);
             },id);
         var history=book.db.query("""
             SELECT u.display_name,e.action_label,e.note,e.created_at FROM campus_purchase_event e
@@ -103,6 +126,6 @@ class PurchaseApi {
         boolean contract=visible && order.contract()!=null;
         return new Detail(order.row(),order.reason(),contract?files.file(order.contract()):null,
             contract?files.inspect(order.preview(),order.row().supplier(),order.row().amountCents(),null,true).review():null,
-            actions,batches,invoices,history);
+            actions,batches,invoices,history,ledger.stocks(),ledger.movements());
     }
 }

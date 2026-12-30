@@ -4,7 +4,7 @@ import { createReadGuard } from './scoped-read'
 
 /** Shared request scoping, personal view and client paging. */
 export function useCaseList<T extends { mine?: boolean; state?: string; todo?: boolean; overdue?: boolean; phase?: string }>(
-  path: 'bookings' | 'repairs' | 'leaves' | 'announcements/sent' | 'announcements/inbox' | 'meetings/hosted' | 'meetings/mine',
+  path: 'bookings' | 'repairs' | 'leaves' | 'announcements/sent' | 'announcements/inbox' | 'meetings/hosted' | 'meetings/mine' | 'meetings/tasks',
   mine: () => boolean, matches: (row: T, text: string) => boolean, pending = (row: T) => !!row.todo,
 ) {
   const guard = createReadGuard()

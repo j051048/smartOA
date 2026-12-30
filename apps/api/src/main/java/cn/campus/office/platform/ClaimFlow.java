@@ -65,43 +65,58 @@ class ClaimFlow {
     }
 
     record Progress(boolean partial,boolean archive,int stage) {}
-    static Progress advance(Claim claim,boolean accept) {
+    Progress advance(Claim claim,boolean accept) {
         int stage=claim.stage();
         if(!accept) return new Progress(false,false,stage);
         var steps=claim.flow().steps();
+        var route=frozen(claim.id()).verify(stage,steps);
         if(steps.stream().filter(s->s.stage()==stage && s.state().equals("pending")).count()>1)
             return new Progress(true,false,stage);
         var role=ApprovalRound.Stage.values()[stage-1];
-        var route=steps.stream().filter(s->s.kind().equals("primary")).map(ClaimAccess.FlowStep::stage).toList();
         var next=new ApprovalRound(role).advance(route);
         boolean archive=next.stage()==ApprovalRound.Stage.APPROVED;
         return new Progress(false,archive,archive?stage:next.stage().ordinal()+1);
     }
 
-    // Verify the immutable definition as well as every live slot. A missing principal,
-    // removed co-signer, or absent signature must never turn into a shorter route.
+    // Check every vote against the version fixed at submission, even after delegation
+    // or handover. Changes to the live school policy never rewrite an in-flight round.
+    record Frozen(List<Integer> stages,List<FlowRules.Co> co,FlowRules.Required required) {
+        List<Integer> verify(int stage,List<ClaimAccess.FlowStep> steps) {
+            var main=steps.stream().filter(s->s.kind().equals("primary")).map(ClaimAccess.FlowStep::stage).toList();
+            var peers=steps.stream().filter(s->s.kind().equals("co")).map(ClaimAccess.FlowStep::stage).toList();
+            required.check(main);
+            if(!main.equals(stages) || !main.contains(stage)
+                || !peers.equals(co.stream().map(FlowRules.Co::stage).sorted().toList())
+                || steps.stream().anyMatch(s->!main.contains(s.stage()) || s.stage()<stage && !s.state().equals("approved")))
+                throw conflict("本单冻结的审批岗位或前序签署不完整，无法推进审批");
+            return main;
+        }
+    }
+    Frozen frozen(long id) {
+        return store.db.query("""
+            SELECT s.stages_json,s.co_json,s.required_version,r.stages_json
+            FROM campus_flow_snapshot s LEFT JOIN campus_flow_requirement r
+              ON r.school_id=s.school_id AND r.version_no=s.required_version
+            WHERE s.school_id=1 AND s.revision_id=?
+            """,(r,n)->new Frozen(List.of(mapper.readValue(r.getString(1),Integer[].class)),
+                List.of(mapper.readValue(r.getString(2),FlowRules.Co[].class)),
+                FlowRules.Required.read(mapper,r.getInt(3),r.getString(4))),id).stream()
+            .findFirst().orElse(new Frozen(List.of(1,2,3,4),List.of(),FlowRules.Required.ORIGINAL));
+    }
+
+    // Called under the same revision lock after writing the final signature.
     void verifyArchive(Claim claim) {
         long id=claim.id();
-        record Expected(List<Integer> stages,List<FlowRules.Co> co) {}
-        var expected=store.db.query("""
-            SELECT stages_json,co_json FROM campus_flow_snapshot WHERE school_id=1 AND revision_id=?
-            """,(r,n)->new Expected(List.of(mapper.readValue(r.getString(1),Integer[].class)),
-                List.of(mapper.readValue(r.getString(2),FlowRules.Co[].class))),id).stream()
-            .findFirst().orElse(new Expected(List.of(1,2,3,4),List.of()));
         var steps=claim.flow().steps();
-        var main=steps.stream().filter(s->s.kind().equals("primary")).map(ClaimAccess.FlowStep::stage).toList();
-        var co=steps.stream().filter(s->s.kind().equals("co")).map(ClaimAccess.FlowStep::stage).toList();
         long added=store.count("""
             SELECT COUNT(*) FROM campus_flow_history WHERE school_id=1 AND module='claim' AND object_id=? AND action_label='报账加签'
             """,id);
         long approvals=store.count("""
-            SELECT COUNT(*) FROM campus_approval_record p JOIN campus_assignment a
+            SELECT COUNT(DISTINCT p.actor_id) FROM campus_approval_record p JOIN campus_assignment a
               ON a.school_id=p.school_id AND a.revision_id=p.revision_id AND a.stage=p.stage AND a.slot=p.slot AND a.user_id=p.actor_id
             WHERE p.school_id=1 AND p.revision_id=? AND p.decision='approved' AND p.actor_id<>?
             """,id,claim.submitterId());
-        if(!main.equals(expected.stages) || !main.containsAll(List.of(1,2))
-            || !co.equals(expected.co.stream().map(FlowRules.Co::stage).sorted().toList())
-            || main.size()+co.size()+added!=steps.size() || approvals!=steps.size())
+        if(added!=steps.stream().filter(s->s.kind().equals("added")).count() || approvals!=steps.size())
             throw conflict("审批岗位或签名不完整，无法归档");
     }
 }

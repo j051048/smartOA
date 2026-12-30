@@ -24,7 +24,8 @@ PRICE = INTEGER + r"(?:\.[0-9]{1,16})?"
 QUANTITY = INTEGER + r"(?:\.[0-9]{1,12})?"
 MONEY = re.compile(r"(?:0|[1-9][0-9]{0,9})(?:\.[0-9]{1,2})?")
 VALUE = re.compile(rf"(?<![.\w,+-]){NUM}(?![.0-9a-zA-Z,%])", re.ASCII)
-UNIT = r"(?:批|台|个|盒|套|件|本|包|箱|支|张|把|条|册|组|瓶|双|米|袋|只|份|人|次|公斤|千克|kg)"
+UNIT = (r"(?:批|台|个|盒|套|件|本|包|箱|支|张|把|条|册|组|瓶|双|米|袋|只|份|人|次|公斤|千克|kg|"
+        r"项|场|卷|桶|块|根|台班|人次|天|人天|课时|小时|平方米|立方米)")
 PREFIX = r"\s*[:=]?\s*(?:人民币|RMB|CNY)?\s*[¥]?\s*"
 INVOICE = re.compile(r"电子发票|普通发票|专用发票|增值税发票|数电发票|^发票(?:$|[(:])")
 RECEIPT = re.compile(r"签收单|签收表|验收单|验收表|收货单|送货单|入库单|领用单|签收清单|收据")
@@ -158,7 +159,9 @@ def _continuation(row, following):
     return (a and b and abs(a[0] - b[0]) <= .035 and b[2] <= .29
             and 0 <= b[1] - a[1] <= (a[3] - a[1]) * 2.3
             and re.match(r"^\*[^*]+\*\S+\s", row.text) and "%" in row.text
-            and re.fullmatch(r"[\u3400-\u9fffA-Za-z()、及/-]{1,48}", following.text)
+            and (re.fullmatch(r"[\u3400-\u9fffA-Za-z()、及/-]{1,48}", following.text)
+                 or (row.text.split()[0].count("*") % 2 == 1
+                     and re.fullmatch(r"[\u3400-\u9fffA-Za-z()、及/-]{1,32}\*[\u3400-\u9fffA-Za-z()、及/-]{1,48}", following.text)))
             and not re.search("合计|备注|名称|开票|税额|发票|收款|签收|金额", following.text))
 
 
@@ -179,6 +182,11 @@ def _rows(page):
                     and not HEAD.fullmatch(rows[i].text) and not ITEM_LABEL.search(rows[i].text)):
                 row = row.join(rows[i])
                 i += 1
+        elif (i < len(rows) and INVOICE.search(row.text)
+              and re.search(rf"(?:{INVOICE_NO})\s*:?\s*$", row.text)
+              and re.fullmatch(r"(?:[0-9]\s*){8}(?:(?:[0-9]\s*){12})?", rows[i].text)):
+            row = row.join(rows[i])
+            i += 1
         elif i < len(rows) and re.fullmatch(
             rf"(?:{INVOICE_NO}|发票代码|{RECEIPT_NO}|编号|开票日期|签收日期|验收日期|"
             rf"{LABEL.pattern})(?:\(小写\))?\s*:?\s*¥?", row.text
@@ -227,6 +235,32 @@ def _money(value):
     return cents if cents <= MAX_CENTS else None
 
 
+def invoice_conflict(rows):
+    """A repeated header can be a continuation. Two complete forms cannot share one amount."""
+    numbers, codes = [], set()
+    titles = totals = small_totals = 0
+    for row in rows:
+        text = row.text
+        titles += bool(INVOICE.search(text))
+        totals += sum(text.count(label) for label in ("价税合计", "含税总额"))
+        small_totals += text.count("小写")
+        for label, value in NUMBER.findall(text):
+            value = re.sub(r"\s+", "", value)
+            if label == "发票代码" and re.fullmatch(r"[0-9]{10}(?:[0-9]{2})?", value):
+                codes.add(value)
+            elif re.fullmatch(INVOICE_NO, label):
+                numbers.append(value)
+    if len(set(numbers)) > 1 or len(codes) > 1:
+        return "multiple_invoices", "同一附件有不同发票号码或代码，请每张发票单独上传后再合并报账。"
+    # 大写、小写 can be printed on separate lines on one form.
+    if max(totals, small_totals) > 1:
+        if len(numbers) > 1:
+            return "duplicate_invoice_copy", "同一附件疑似重复放入同一张发票，请核对并保留一份完整原件。"
+        if titles > 1:
+            return "multiple_invoices", "同一附件有多组发票抬头及合计，请每张发票单独上传后再合并报账。"
+    return None
+
+
 def _rounded(value):
     return int(value.to_integral_value(rounding=ROUND_HALF_UP))
 
@@ -238,8 +272,17 @@ def _line_cents(quantity, price):
         return _rounded(Decimal(quantity.replace(",", "")) * Decimal(price.replace(",", "")) * 100)
 
 
+def _verified_columns(quantity, price, net, rate, tax):
+    if not (re.fullmatch(QUANTITY, quantity) and re.fullmatch(PRICE, price)
+            and re.fullmatch(rf"{NUM}%", rate) and re.fullmatch(NUM, net) and re.fullmatch(NUM, tax)):
+        return False
+    amount, percent = _money(net), Decimal(rate[:-1].replace(",", ""))
+    return (amount and percent <= 100 and _line_cents(quantity, price) == amount
+            and _rounded(percent * amount / 100) == _money(tax))
+
+
 def _restore_rate(text, columns):
-    """Recover a joined amount/rate only with two independent arithmetic checks."""
+    """Restore joined invoice columns only when one reading passes both arithmetic checks."""
     if columns != ["数量", "单价", "金额", "税率", "税额"] or "%" not in text:
         return text
     split = re.sub(r"(?<=[0-9])\s+%", "%", text)
@@ -247,18 +290,30 @@ def _restore_rate(text, columns):
     parts = split.split()
     if len(parts) < 5:
         return text
-    joined = re.fullmatch(r"([0-9]{1,10}\.[0-9]{2})(0|[1-9][0-9]?)%", parts[-2])
+    # The left part may still contain the price. Its last two digits must
+    # be the fen of the printed net amount before the percentage.
+    joined = re.fullmatch(rf"([0-9.,]{{1,56}}\.[0-9]{{2}})({NUM})%", parts[-2])
     if joined:
         parts[-2:-1] = [joined[1], joined[2] + "%"]
-    elif split == text:
+    # With one missing boundary after an explicit unit, test both possible
+    # columns. E.g. "公斤 2.550.00 125.00" or "公斤 2.5 50.00125.00".
+    if re.fullmatch(UNIT, parts[-5]):
+        left, right, rate, tax = parts[-4:]
+        candidates = []
+        for index, cell in enumerate((left, right)):
+            if not re.fullmatch(r"[0-9.,]{2,56}", cell):
+                continue
+            for i in range(1, len(cell)):
+                values = [left, right, rate, tax]
+                values[index:index + 1] = [cell[:i], cell[i:]]
+                if _verified_columns(*values):
+                    candidates.append(values)
+        if len(candidates) != 1:
+            return None
+        parts[-4:] = candidates[0]
+    elif split == text and not joined:
         return text
-    quantity, price, net, rate, tax = parts[-5:]
-    if not (re.fullmatch(QUANTITY, quantity) and re.fullmatch(PRICE, price)
-            and re.fullmatch(rf"{NUM}%", rate) and re.fullmatch(NUM, net) and re.fullmatch(NUM, tax)):
-        return None
-    amount = _money(net)
-    if (not amount or _line_cents(quantity, price) != amount
-            or _rounded(Decimal(rate[:-1].replace(",", "")) * amount / 100) != _money(tax)):
+    elif not _verified_columns(*parts[-5:]):
         return None
     return " ".join(parts)
 
@@ -295,7 +350,9 @@ def _item(text, columns):
         if not any(re.fullmatch(rf"{NUM}元?", v) for v in cells.values()):
             return None
     name = re.sub(r"^(?:\d+[.、\s]+)?(?:品名|(?:项目|商品|物品|设备|货物|材料)?名称|项目)?\s*:?\s*", "", name)
-    name = re.sub(r"^\*[^*]+\*", "", name).strip(" :|,;\n")
+    # Adjacent tax category labels can wrap across lines. Preserve them in
+    # the original quote, and use just the actual item in the claim.
+    name = re.sub(r"^(?:\*[^*]+\*)+", "", name).strip(" :|,;\n")
     name = re.sub(rf"\s+{UNIT}$", "", name)
     values = {}
     for key, value in cells.items():
@@ -388,8 +445,13 @@ class _Document:
                 continue
             field = "购买方" if label in ("购买方", "购方", "购货单位") else "销售方"
             self.record(field, value.strip(), row)
-        if re.search(r"作废|红字发票|红冲|负数发票", row.text):
+        if re.search(r"作废|(?:红字|负数)(?:增值税)?(?:普通|专用)?发票|红冲|发票[)】]?\s*[(【]?(?:红字|负数)|"
+                     r"价税合计(?:\(大写\))?\s*[:¥]?\s*负", row.text):
             self.issue("abnormal_invoice", "票据有作废或红字标记，请人工核对原件", row.page)
+            if "作废" in row.text:
+                self.issue("void_invoice", "原件含作废标记", row.page)
+            else:
+                self.issue("credit_invoice", "原件含红字标记，请与原蓝票核对", row.page)
 
     def summary(self, row, columns):
         text = row.text
@@ -398,6 +460,14 @@ class _Document:
             label = match[0]
             end = labels[i + 1].start() if i + 1 < len(labels) else len(text)
             segment = text[match.end():end]
+            # A credit amount is separate evidence, never a positive payable total.
+            if self.kind == "invoice" and label in GROSS:
+                credit = re.fullmatch(rf"[\s:（）()¥]*(?:-|负)\s*¥?\s*({NUM})\s*元?\s*", segment)
+                if credit:
+                    self.record("红字金额", credit.group(1), row, money=True)
+                    self.issue("credit_invoice", "价税合计为负数，请按红字发票核对", row.page)
+                    self.issue("ambiguous_amount", "票面含负数或外币金额，请人工核对", row.page)
+                    continue
             if re.search(r"(?:[-$€£]|USD|美元|欧元|英镑)\s*¥?\s*[0-9]|[0-9]\s*(?:美元|欧元|英镑|USD)", segment, re.I):
                 self.issue("ambiguous_amount", "票面含负数或外币金额，请人工核对", row.page)
                 continue
@@ -476,7 +546,7 @@ class _Document:
             item = _item(restored, columns) if restored else None
             if item:
                 if restored != text:
-                    self.issue("ocr_joined_columns", "税率栏间距异常，已按表头和金额复算后分列，请核对原件", row.page)
+                    self.issue("ocr_joined_columns", "明细列间距异常，已按表头和金额复算后分列，请核对原件", row.page)
                 self.add_item(row, *item)
             else:
                 self.summary(row, columns)
@@ -518,6 +588,12 @@ class _Document:
 
 def extract(pages: list[dict], declared: str) -> dict:
     rows = [row for page in pages for row in _rows(page)]
+    if not rows and declared in ("invoice", "receipt"):
+        # Only an explicit selection can open a blank, unverified manual form.
+        # Never infer a kind for generic uploads or replace conflicting OCR.
+        doc = _Document(declared)
+        doc.issue("no_text", "原件未识别到文字，类型由上传人指定，请对照原件补录并由财务复核。")
+        return doc.result()
     text = "\n".join(row.text for row in rows)
     receipt = bool(RECEIPT.search(text)) or ("签收人" in text and "数量" in text)
     receipt_pages = {row.page for row in rows if RECEIPT.search(row.text)}
@@ -536,5 +612,14 @@ def extract(pages: list[dict], declared: str) -> dict:
         doc = _Document("invoice" if invoice else "receipt")
         if declared in ("invoice", "receipt") and declared != doc.kind:
             doc.issue("kind_mismatch", "上传类别与票面识别类型不一致，请核对材料")
+        if invoice and (conflict := invoice_conflict(rows)):
+            doc.issue(*conflict)
+            # Retain the original identifiers and their positions for verification.
+            # Never merge line items, totals or parties across invoices.
+            for row in rows:
+                doc.metadata(row)
+            result = doc.result()
+            result.update(number=None, invoiceCode=None, buyer=None, seller=None, date=None)
+            return result
         doc.read(rows)
     return doc.result()

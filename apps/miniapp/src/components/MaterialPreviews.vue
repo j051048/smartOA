@@ -3,16 +3,17 @@ import { computed, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { correctMaterial, errorText, previewMaterials } from '@/api'
 import { formatCents } from '@/domain'
 import { localTime, type Attachment } from '@/office'
-import { correction, editFields, fieldLabel, fieldValue, kind, matchingReport, original, previewInput, scanOriginal,
+import { correction, correctionOriginal, editFields, fieldLabel, fieldValue, kind, matchingReport, original, previewInput, scanOriginal, lineEdited,
   type Editable, type PreviewItem, type PreviewReport } from '@/material-previews'
 import { isDigitalInvoice, scanConflict, scanPatch, scanPlan, type ScanForm, type ScanPatch, type ScanSource } from '../../../shared/scan-fill'
 import ContractResults from './ContractResults.vue'
 import { voucherBanner } from '../../../shared/approval-brief'
 import ContractViewer from './ContractViewer.vue'
+import VoucherLines from './VoucherLines.vue'
 
 const props = defineProps<{
   files: Attachment[]; amountCents: number; disabled: boolean; active: boolean
-  version?: number; hasContract: boolean; scanForm: ScanForm; automatic?: ScanPatch
+  version?: number; hasContract: boolean; scanForm?: ScanForm; automatic?: ScanPatch
 }>()
 const emit = defineEmits<{
   editing: [boolean]; scan: [ScanPatch]; recognized: [number, string]; analyzed: [PreviewReport]; undo: []
@@ -33,7 +34,8 @@ const editing = shallowRef<PreviewItem>()
 const digital = computed(() => editing.value?.voucher?.kind === 'invoice' && isDigitalInvoice(
   fields.value.find(f => f.field === 'number')?.text, fields.value.find(f => f.field === 'invoiceCode')?.text))
 const shown = computed(() => fields.value.filter(f => !digital.value || f.field !== 'invoiceCode'))
-const modified = computed(() => fields.value.some(f => f.text.trim() !== f.initial))
+const header = computed(() => shown.value.filter(f => f.lineIndex == null))
+const modified = computed(() => fields.value.some(lineEdited))
 const reason = ref('')
 const editError = ref('')
 const saving = ref(false)
@@ -145,13 +147,17 @@ function toggle(id: number) {
   opened.value = opened.value === id ? 0 : id
 }
 
-const plan = computed(() => scanPlan(props.active && !failure.value && !editing.value ? report.value : undefined, props.scanForm))
+// Travel expenses are calculated from the itinerary. Reuse OCR and corrections without overwriting that total.
+const plan = computed(() => props.scanForm
+  ? scanPlan(props.active && !failure.value && !editing.value ? report.value : undefined, props.scanForm)
+  : { key:'', rows:[], notices:[], batch:undefined })
 const choices = computed(() => plan.value.rows.filter(r => !r.disabled.startsWith('与当前')))
+const batch = computed(() => plan.value.batch)
 const filled = computed(() => !!props.automatic && Object.keys(props.automatic).length > 0)
 const picks = ref<string[]>([])
 const confirmed = ref(false)
 const scanHint = ref('')
-const scanView = shallowRef<ReturnType<typeof scanOriginal>>()
+const scanView = shallowRef<ReturnType<typeof scanOriginal | typeof correctionOriginal>>()
 const conflict = computed(() => scanConflict(plan.value, picks.value))
 const blocked = computed(() => props.disabled || loading.value || !props.active || !!editing.value)
 watch([report, blocked], ([data, busy]) => {
@@ -183,12 +189,25 @@ function locate(source: ScanSource) {
   scanView.value = scanOriginal(report.value, source)
   if (!scanView.value) scanHint.value = '暂无原文预览，请点上方附件核对原件。'
 }
-async function applyScan() {
-  if (!canConfirm.value || !confirmed.value) return
+function locateCorrection(id: number, page?: number, line?: number) {
+  if (!props.active || !report.value || editing.value || failure.value || !matchingReport(report.value, input.value)) return false
+  const target = correctionOriginal(report.value, id, page, line)
+  if (!target) return false
+  scanView.value = target
+  return true
+}
+defineExpose({ locateCorrection })
+async function applyScan(merge = false) {
+  if (blocked.value || (merge ? !batch.value?.action : !canConfirm.value || !confirmed.value)) return
   // 另一端可能刚刚修正票据。读取同一批材料的最新预审，版本或原值变化后不能沿用勾选。
   const key = plan.value.key
-  if (!await refresh() || key !== plan.value.key || !canConfirm.value || !confirmed.value) return
-  const patch = scanPatch(plan.value, picks.value, confirmed.value)
+  if (!await refresh() || blocked.value) return
+  if (key !== plan.value.key) {
+    scanHint.value = merge ? '表单或识别结果有变化，请重新核对合计。' : '表单或识别结果有变化，请重新勾选并核对原件。'
+    return
+  }
+  if (!merge && (!canConfirm.value || !confirmed.value)) return
+  const patch = merge ? batch.value!.patch : scanPatch(plan.value, picks.value, confirmed.value)
   if (!Object.keys(patch).length) return
   clearPicks()
   emit('scan', patch)
@@ -201,16 +220,32 @@ async function applyScan() {
       <text class="heading">AI 材料预审</text>
       <button class="link" :disabled="loading || !!editing" @tap="refresh()">{{ loading ? '核对中…' : '刷新' }}</button>
     </view>
-    <view v-if="failure" class="error">{{ failure }} 请刷新预审，或先保存云草稿。{{ report ? '下方为上次获取的结果。' : '' }}</view>
+    <view v-if="failure" class="error">{{ failure }} {{ scanForm ? '请刷新预审，或先保存云草稿。' : '请刷新预审，或对照原件人工核实。' }}{{ report ? '下方为上次获取的结果。' : '' }}</view>
     <view v-if="pending || (!report && !failure)" class="hint tip">正在预审{{ pending ? ' ' + pending + ' 份材料' : '' }}，可以继续填表。</view>
     <view v-if="report && opened" class="hint tip">{{ report.thresholdBasis === 'line_amount' ? '行合计' : '单价' }}达到 ¥{{ formatCents(report.thresholdCents) }} 预警。正式提交后由财务复核。</view>
     <view v-if="saved" class="notice">{{ saved }}</view>
-    <view v-if="report && report.items.length > 1 && (report.invoiceTotalCents != null || report.receiptTotalCents != null)" class="totals">
-      <text v-if="report.invoiceTotalCents != null">发票 ¥{{ formatCents(report.invoiceTotalCents) }}</text>
+    <view v-if="report && report.items.length > 1 && ((!batch && report.invoiceTotalCents != null) || report.receiptTotalCents != null)" class="totals">
+      <text v-if="!batch && report.invoiceTotalCents != null">发票 ¥{{ formatCents(report.invoiceTotalCents) }}</text>
       <text v-if="report.receiptTotalCents != null">签收 ¥{{ formatCents(report.receiptTotalCents) }}</text>
     </view>
     <view v-for="(issue, i) in general" :key="i" class="notice warning">{{ issue.message }}</view>
-    <view v-if="filled || choices.length || plan.notices.length" id="scan-fill" class="part">
+    <view v-if="batch || filled || choices.length || plan.notices.length" id="scan-fill" class="part">
+      <view v-if="batch" class="batch">
+        <view class="between"><text class="heading">合并报账 · {{ batch.tickets.length }} 张发票</text>
+          <text v-if="batch.amount" id="scan-total" class="suggestion">¥{{ batch.amount }}</text>
+        </view>
+        <button v-for="ticket in batch.tickets" :id="'scan-batch-' + ticket.id" :key="ticket.id" class="ticket"
+          :disabled="blocked" hover-class="pressed" @tap="locate(ticket.source)">
+          <view class="between"><text class="wrap">{{ ticket.caption }}</text><text>{{ ticket.money }} ›</text></view>
+          <view class="hint wrap">{{ ticket.source.name }}</view>
+          <view v-if="ticket.problem" class="warning">{{ ticket.problem }}</view>
+        </button>
+        <view v-if="batch.comparison" class="tip">{{ batch.comparison }}</view>
+        <view v-if="batch.warning" class="notice warning">{{ batch.warning }}</view>
+        <view v-if="batch.patch.title" class="tip wrap">补齐标题　{{ batch.patch.title }}</view>
+        <view v-if="batch.patch.description" class="tip wrap">补齐事由　{{ batch.patch.description }}</view>
+        <button v-if="batch.action" id="scan-merge" class="apply tip" :disabled="blocked" @tap="applyScan(true)">{{ batch.action }}</button>
+      </view>
       <view v-if="filled && automatic" class="notice wrap">
         <view class="between">
           <text class="heading">已自动填入，请核对</text>
@@ -244,8 +279,6 @@ async function applyScan() {
           <view v-if="files.length > 1">{{ source.name }}</view>
         </button>
       </view>
-      <ContractViewer v-if="scanView" :claim-id="0" :preview-task-id="scanView.taskId" :doc="scanView.doc" :banner="banner(scanView.doc.id)"
-        :initial="scanView.initial" @close="scanView = undefined" />
       <view v-if="proposed.description" class="notice wrap">带入后的报账事由{{ '\n' + proposed.description }}</view>
       <view v-if="scanHint || conflict" id="scan-hint" class="notice warning">{{ conflict || scanHint }}</view>
       <button v-if="picks.length" id="scan-confirm" class="confirmation row" :disabled="!canConfirm" hover-class="pressed"
@@ -253,10 +286,12 @@ async function applyScan() {
         <text class="tick" :class="{ checked: confirmed }">{{ confirmed ? '✓' : '' }}</text>
         <text>已对照原件核实所选字段</text>
       </button>
-      <button v-if="picks.length" id="scan-apply" class="apply" :disabled="!confirmed || !canConfirm" hover-class="pressed" @tap="applyScan">
+      <button v-if="picks.length" id="scan-apply" class="apply" :disabled="!confirmed || !canConfirm" hover-class="pressed" @tap="applyScan()">
         {{ loading ? '核对最新结果中…' : '带入报账单（' + picks.length + ' 项）' }}
       </button>
     </view>
+    <ContractViewer v-if="scanView" :claim-id="0" :preview-task-id="scanView.taskId" :doc="scanView.doc" :banner="banner(scanView.doc.id)"
+      :initial="scanView.initial" @close="scanView = undefined" />
     <view v-for="row in summaries" :id="'preview-' + row.item.id" :key="row.item.id" class="part">
       <view class="between">
         <text class="name wrap">{{ kind(row.item) }}{{ row.amount == null ? '' : ' · ¥' + formatCents(row.amount) }}</text>
@@ -289,6 +324,7 @@ async function applyScan() {
           <view v-if="selected.voucher" class="hint wrap">
             {{ selected.voucher.number || '编号待核对' }} · {{ selected.voucher.date || '日期待核对' }}
             <view v-for="(line, i) in selected.voucher.lines" :key="i" class="tip wrap">
+              <text v-if="line.page === 0">人工补录 · </text>
               {{ line.name }} · {{ line.quantity || '数量待核对' }} × {{ line.unitPrice ? '¥' + line.unitPrice : '单价待核对' }}
               {{ line.amountCents == null ? '' : '　¥' + formatCents(line.amountCents) }}
             </view>
@@ -314,11 +350,13 @@ async function applyScan() {
         <view v-else id="preview-editor" class="editor">
           <view class="hint">只修正识别偏差。核对记录单独同步，原件不变。原件内容有误请换件。</view>
           <view v-if="digital" class="hint tip">数电发票只需核对 20 位发票号码。</view>
-          <label v-for="field in shown" :key="field.id" class="field">
+          <label v-for="field in header" :key="field.id" class="field">
             {{ field.label }}
             <input :id="'preview-' + field.id" v-model="field.text" :disabled="saving || stale" :maxlength="120"
               :placeholder="field.field === 'date' ? 'YYYY-MM-DD' : '未识别'" />
           </label>
+          <VoucherLines v-if="fields.length" prefix="preview" :invoice="selected.voucher?.kind === 'invoice'"
+            :fields="fields" :disabled="saving || stale" @update="fields = $event" />
           <label class="field">{{ modified || !fields.length ? '修正或核对说明（必填）' : '核对说明（选填）' }}
             <textarea id="preview-reason" v-model="reason" :disabled="saving || stale" :maxlength="500" placeholder="更改识别值时请说明依据" />
           </label>
@@ -335,6 +373,9 @@ async function applyScan() {
 
 <style scoped>
 .tip { margin-top: 12rpx; }
+.batch { padding:20rpx; margin-bottom:16rpx; border-radius:16rpx; background:var(--mist); }
+.ticket { width:100%; text-align:left; padding:16rpx 0; border-bottom:1px solid var(--line); font-size:27rpx; color:var(--brand); }
+.ticket .hint { font-size:23rpx; }
 .part { margin-top: 22rpx; padding-top: 22rpx; border-top: 1px solid var(--line); font-size: 27rpx; }
 .name { min-width: 0; margin-right: 16rpx; font-weight: 650; }
 .show { padding: 18rpx 0; }

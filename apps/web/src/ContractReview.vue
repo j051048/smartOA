@@ -82,7 +82,7 @@ async function complete() {
   if (review.value || failure.value) heading.value?.scrollIntoView({ block: 'start' })
 }
 
-defineExpose({ completed, canOpen, submitting, jump: () => heading.value?.scrollIntoView({ block: 'start' }) })
+defineExpose({ completed, canOpen, submitting, report, jump: () => heading.value?.scrollIntoView({ block: 'start' }) })
 onMounted(() => void load())
 </script>
 

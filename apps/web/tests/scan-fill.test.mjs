@@ -112,9 +112,10 @@ test('报修批复金额锁定，金额按分精确校验，错类、异常来�
 
 test('多发票和多合同不混选，凭证切换、换件、修正、手改及规则变更均作废旧确认', () => {
   const multiple = scanPlan({ ...report, items: [...report.items, { ...invoice, id: 4 }, { ...contract, id: 5 }] }, form)
-  assert.equal(multiple.notices.length, 2)
-  assert.deepEqual(scanPatch(multiple, ['4-amountCents', '5-project'], true), { amount: '99.99', title: '教室改造' })
-  assert.match(scanConflict(multiple, ['2-title', '4-amountCents']), /同一张/)
+  assert.equal(multiple.notices.length, 1)
+  assert.ok(multiple.batch.warning)
+  assert.deepEqual(scanPatch(multiple, ['4-amountCents', '5-project'], true), {})
+  assert.deepEqual(scanPatch(multiple, ['5-project'], true), { title: '教室改造' })
   assert.match(scanConflict(multiple, ['3-partyA', '5-partyB']), /同一份/)
   assert.deepEqual(scanPatch(multiple, ['2-amountCents', '4-amountCents'], true), {})
   assert.equal(scanPlan({ ...report, items: [invoice, { ...contract, state: 'running' }] }, form).rows.length, 0)
@@ -125,6 +126,42 @@ test('多发票和多合同不混选，凭证切换、换件、修正、手改�
   for (const change of [{ title: '' }, { amount: '500.00' }, { description: '修改' }, { repairId: 2 }])
     assert.notEqual(scanPlan(report, { ...form, ...change }).key, plan.key)
   assert.equal(scanPlan(structuredClone(report), { ...form }).key, plan.key)
+})
+
+test('合并只汇总同批发票的价税合计，逐张可追溯，手写信息和维修金额受保护', () => {
+  const first = { ...invoice, voucher: { ...invoice.voucher, number: '26111111111111111111' } }
+  const other = { ...invoice, id: 8, taskId: 80, name: '另一张.pdf',
+    voucher: { ...invoice.voucher, number:'26111111111111111112', totalCents: 2 },
+    scan: [{ ...invoice.scan[0], value:'2', text:'合计0.02' }, { ...invoice.scan[1], value:'纸张费用报账' }] }
+  const receipt = { ...invoice, id: 9, taskId: 90, code: 'receipt', voucher:{kind:'receipt',totalCents:10001} }
+  const blank = { title:'', description:'', amount:'' }
+  const multiple = { ...report, items:[first, other, receipt, contract], invoiceTotalCents:10001 }
+  const { batch, key } = scanPlan(multiple,blank)
+  assert.deepEqual(batch.patch, { amount:'100.01',title:'白板、纸张费用报账',description:'报销白板、纸张费用，共 2 张发票。' })
+  assert.equal(batch.tickets[1].source.attachmentId,8)
+  assert.equal(scanPlan(multiple,form).batch.comparison,'当前报账 ¥500.00，相差 ¥399.99')
+  assert.deepEqual(scanPlan(multiple,form).batch.patch,{amount:'100.01'})
+  assert.deepEqual(scanPlan(multiple,{...blank,repairId:4}).batch.patch,{})
+  assert.deepEqual(autoInvoicePatch(multiple, blank),{})
+  assert.deepEqual(scanPatch(scanPlan(multiple,blank),['2-amountCents'],true),{})
+  for (const change of [{invoiceTotalCents:null},{invoiceTotalCents:9999},
+    {items:[first,{...other,voucher:{...other.voucher,number:first.voucher.number}}]},
+    {items:[first,{...other,scan:[]}]},{items:[first,other,{...receipt,code:'voucher',state:'failed',voucher:null}]},
+    {items:[first,{...other,voucher:{...other.voucher,buyer:'乙校'}},{...receipt}],invoiceTotalCents:0},
+    ...['duplicate_file','duplicate_invoice','duplicate_text','own_duplicate','duplicate_invoice_copy','multiple_invoices',
+      'ambiguous_amount','line_amount_mismatch','tax_sum_mismatch','abnormal_invoice'].map(code=>({issues:[{code,attachmentId:8}]}))]){
+    const changed=scanPlan({...multiple,...change},blank)
+    assert.notEqual(changed.key,key)
+    assert.deepEqual(changed.batch.patch,{})
+    assert.ok(changed.batch.warning)
+  }
+  const oldCode = (ticket,invoiceCode) => ({ ...ticket, voucher:{...ticket.voucher,number:'12345678',invoiceCode} })
+  const coded = { ...multiple,items:[oldCode(first,'1111111111'),oldCode(other,'2222222222')] }
+  assert.equal(scanPlan(coded,blank).batch.patch.amount,'100.01')
+  assert.deepEqual(scanPlan({...coded,items:[coded.items[0],oldCode(other,null)]},blank).batch.patch,{})
+  assert.deepEqual(scanPlan({...multiple,items:[{...first,voucher:{...first.voucher,buyer:'甲校'}},
+    {...other,voucher:{...other.voucher,buyer:'乙校'}}]},blank).batch.patch,{})
+  assert.deepEqual(autoInvoicePatch({...report,items:[first],issues:[{code:'own_duplicate',attachmentId:2}]},blank),{})
 })
 
 test('采纳内容沿用原草稿和提交前的正式材料清单，不将建议或临时分类直接提交', () => {

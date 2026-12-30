@@ -9,6 +9,8 @@ import { confirmAction } from '@/routing'
 import { period } from '@/meetings'
 import CampusButton from '@/components/CampusButton.vue'
 import MeetingDisplay from '@/components/MeetingDisplay.vue'
+import Attachments from '@/components/Attachments.vue'
+import MeetingContents from '@/components/MeetingContents.vue'
 
 let id = 0, meeting = false, revision = 0, retryKey = '', retryTarget = ''
 let timer: ReturnType<typeof setTimeout>
@@ -142,6 +144,10 @@ onPullDownRefresh(async () => { try { await refresh() } finally { uni.stopPullDo
         <view v-if="result" class="notice">{{ result }}</view>
         <view v-if="error" class="error">{{ error }}</view>
       </view>
+      <view v-if="notice?.files?.length" class="card">
+        <Attachments :files="notice.files" heading="通知附件" />
+      </view>
+      <MeetingContents v-if="host" :item="host" />
       <view class="card">
         <view class="between">
           <text class="heading">{{ host ? '出勤' : '回执' }}明细</text>

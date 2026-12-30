@@ -57,6 +57,22 @@ final class ContractReview {
     record Document(long id,String name,long taskId,int attempt,String state,String error,boolean cached,
         String engine,int pages,Analysis analysis,Review review) {}
     record Report(String status,boolean canReview,boolean complete,String scope,List<Document> documents) {}
+
+    static Report report(ClaimAccess.Claim claim,List<Document> raw,String scope,boolean submitter,boolean finance) {
+        boolean full=scope.equals("full"),summary=scope.equals("summary");
+        long count=claim.attachments().stream().filter(a->a.code().equals("contract")).count();
+        if(raw.size()!=count) throw conflict("合同清单有变化，请刷新报账详情");
+        boolean complete=raw.stream().allMatch(d->d.review()!=null);
+        var docs=raw.stream().map(d->new Document(d.id(),d.name(),d.taskId(),d.attempt(),d.state(),d.error(),d.cached(),
+            summary?null:d.engine(),summary?0:d.pages(),
+            d.analysis()==null?null:submitter?d.analysis().previewOnly():
+                d.analysis().forViewer(summary,claim.amountCents(),count>1),
+            full?d.review():null)).toList();
+        String status=docs.stream().anyMatch(d->d.state().equals("running"))?"running":
+            docs.stream().anyMatch(d->d.state().equals("failed"))?"failed":
+            docs.isEmpty() || docs.stream().anyMatch(d->d.state().equals("not_run"))?"not_run":"ready";
+        return new Report(status,full && finance && claim.canDecide() && claim.stage()==2,complete,scope,docs);
+    }
     record Disposition(long taskId,int attempt,boolean manual,String summary,List<Decision> decisions) {
         @SuppressWarnings("unchecked")
         static Disposition parse(Map<String,Object> data) {

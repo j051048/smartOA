@@ -25,19 +25,24 @@ class VoucherWorkbookTest {
     private static byte[] report(boolean failed,JointReview.Result joint) {
         return report(failed,joint,RiskPolicies.Basis.unit_price);
     }
-    private static byte[] report(boolean failed,JointReview.Result joint,RiskPolicies.Basis basis) {
-        var claim=new Claim(4,"BX-003",2,5,"张老师","教学部","procurement",100000L,"=SUM(1,2)","明细核对",
+    private static Claim sampleClaim() {
+        return new Claim(4,"BX-003",2,5,"张老师","教学部","procurement",100000L,"=SUM(1,2)","明细核对",
             "in_review",2,TIME,null,null,true,false,
             List.of(new Attachment(11,"发票.pdf",64,"invoice","发票")),
             List.of(new RecordItem(1,2,"王老师","rejected","需补充附件",TIME,"primary")),4,"材料清单",null,null,new ClaimAccess.Flow("默认四级审批",0,0,List.of()));
+    }
+    private static byte[] report(boolean failed,JointReview.Result joint,RiskPolicies.Basis basis) {
+        var claim=sampleClaim();
         var doc=new DocumentReview(11,"发票.pdf","invoice","ready","invoice","PDFium",2,true,
             RECEIPT,"0000000888",113001L,
             List.of(new Line("耗材","1",100000L,100001L,2,QUOTE,0.92,8,BOX,"1000.001",13000L,"13"),
-                    new Line("待复核","1000000000000001",null,null,2,"原始数量",0.51,9,BOX,null,null,null)),
+                    new Line("待复核","1000000000000001",null,null,2,"原始数量",0.51,9,BOX,null,null,null),
+                    Line.added("补录品名")),
             List.of(new Evidence("发票号码",RECEIPT,1,"发票号码 "+RECEIPT,1,3,BOX)),
             100001L,13000L,"2026-04-30","星河学校","星河设备");
         var correction=new Edit(3,11,"财务甲",TIME,REASON,List.of(new Delta("amountCents",0,"100000","100001"),
-            new Delta("number",null,null,RECEIPT)));
+            new Delta("number",null,null,RECEIPT),new Delta("addLine",2,null,"补录品名"),
+            new Delta("deleteLine",3,"错误品名",null)));
         var report=failed?new Result("manual_review",true,100000,TIME,100000,null,null,
             List.of(new DocumentReview(11,"发票.pdf","invoice","failed","unknown",null,0,false,null,null,null,List.of(),
                 List.of(),null,null,null,null,null)),
@@ -112,8 +117,13 @@ class VoucherWorkbookTest {
         assertEquals("",value(lines,"M3"));
         assertEquals("inlineStr",xpath(lines,"//c[@r='D3']/@t"));
         assertEquals("待核对",value(lines,"I3"));
+        assertEquals("补录品名",value(lines,"C4"));
+        assertEquals("",value(lines,"J4"));
+        assertEquals("",value(lines,"K4"));
+        assertEquals("人工补录",value(lines,"L4"));
         assertEquals("整单",value(parts.get("xl/worksheets/sheet4.xml"),"B3"));
         var evidence=parts.get("xl/worksheets/sheet5.xml");
+        assertFalse(evidence.getDocumentElement().getTextContent().contains("人工补录"));
         assertEquals("发票号码 "+RECEIPT,value(evidence,"G2"));
         assertEquals("2",value(evidence,"D3"));
         assertEquals("8",value(evidence,"E3"));
@@ -124,7 +134,32 @@ class VoucherWorkbookTest {
         assertEquals(REASON.replace('\u000b','\uFFFD'),value(edits,"I2"));
         assertEquals("（空）",value(edits,"E3"));
         assertEquals(RECEIPT,value(edits,"F3"));
+        assertEquals("补录明细",value(edits,"D4"));
+        assertEquals("删除明细",value(edits,"D5"));
         assertEquals("退回",value(parts.get("xl/worksheets/sheet7.xml"),"D2"));
+    }
+
+    @Test void deletingFiveHundredRowsPreservesEveryOriginalValueAndReason() throws Exception {
+        var original=VoucherChangesTest.facts("invoice");
+        var raw=new Facts("invoice",RECEIPT,null,11300000L,Collections.nCopies(500,original.lines().getFirst()),
+            List.of(),List.of(),"OCR",1,null,10000000L,1300000L,null,null,null);
+        var deletions=new ArrayList<VoucherChanges.Field>();
+        for(int i=0;i<500;i++) deletions.add(new VoucherChanges.Field("deleteLine",i,null));
+        var changes=VoucherChanges.apply(raw,deletions);
+        assertEquals(3000,changes.changes().size());
+        String reason="核对".repeat(249)+"完成";
+        var edit=new Edit(1,11,"甲",TIME,reason,changes.changes());
+        var result=evaluate(11300000L,100000L,List.of(new Source(11,"发票.pdf","invoice","ready",null,
+            Instant.parse(TIME),false,changes.facts())),List.of());
+        var report=new Result(result.status(),true,100000L,TIME,result.claimAmountCents(),result.invoiceTotalCents(),
+            null,result.documents(),result.issues(),1,"private-token",false,List.of(edit));
+        var sheets=parts(VoucherWorkbook.write(sampleClaim(),report,7,"甲",Instant.parse(TIME)));
+        assertEquals("",value(sheets.get("xl/worksheets/sheet4.xml"),"C2"));
+        var edits=sheets.get("xl/worksheets/sheet6.xml");
+        assertEquals(3001,edits.getElementsByTagName("row").getLength());
+        assertEquals("明细第 500 项",value(edits,"C3001"));
+        assertEquals("26.00",value(edits,"E3001"));
+        assertEquals(reason,value(edits,"I3001"));
     }
 
     private static JointReview.Result joint(String status,boolean confirmed) {

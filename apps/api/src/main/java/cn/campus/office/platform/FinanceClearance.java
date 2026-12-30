@@ -91,7 +91,8 @@ class FinanceClearance {
         boolean late=w!=null && w.changed(status);
         boolean formal=catalog.formal(claim.ruleVersion());
         boolean assigned=claim.stage()==2 && claim.canDecide() && claim.state().equals("in_review");
-        boolean canReview=assigned || (late && actor.id()==w.reviewer());
+        // The final archive has no acting reviewer, even if a late result is pending.
+        boolean canReview=actor!=null && (assigned || (late && actor.id()==w.reviewer()));
         int risk=policies.forClaim(id).version();
         String basis=bill.thresholdBasis().name();
         var checklist=new Checklist(id);
@@ -135,7 +136,7 @@ class FinanceClearance {
             if(issue.attachmentId()!=null && checklist.items.stream().anyMatch(i->i.key.equals("receipt-"+issue.attachmentId()))) continue;
             String text=(issue.attachmentId()==null?"":names.getOrDefault(issue.attachmentId(),"附件")+" · ")+issue.message();
             ("warning".equals(issue.level()) || Set.of("missing_total","recognition_failed","incomplete_totals",
-                "unknown_document","mixed_documents").contains(issue.code())?important:ordinary).add(text);
+                "unknown_document","mixed_documents","no_text","missing_rows").contains(issue.code())?important:ordinary).add(text);
         }
         for(var finding:combo.findings()) {
             var group= !"manual".equals(finding.level())

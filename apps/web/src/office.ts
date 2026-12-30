@@ -81,7 +81,7 @@ export function permissions(user: User) {
   const teacher = !admin && !technician && user.roles.includes('teacher')
   const reviewer = !admin && !technician && approvers.some(r => user.roles.includes(r))
   const repairs = admin || technician || teacher || user.roles.includes('department_head')
-  const leaves = teacher || (reviewer && user.roles.includes('department_head'))
+  const leaves = teacher || (reviewer && user.roles.some(role => role === 'department_head' || role === 'supervising_leader' || role === 'school_leader'))
   return { root, teacher, reviewer, admin, technician, repairs, leaves, business: teacher || reviewer }
 }
 export function mayReview(user: User) {

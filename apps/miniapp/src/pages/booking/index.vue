@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ProcessingResult from '@/components/ProcessingResult.vue'
+import { bookingReceipt } from '@/processing-result'
 import { computed, ref } from 'vue'
 import { onLoad, onPullDownRefresh, onShow } from '@dcloudio/uni-app'
 import { bookingAction, errorText, getBooking, requireUser } from '@/api'
@@ -11,6 +13,7 @@ import BookingForm from '@/components/BookingForm.vue'
 
 let id = 0
 const venueId = ref(0)
+const receiptVersion = ref<number>()
 const item = ref<Booking>()
 const action = ref<BookingAction>()
 const note = ref('')
@@ -34,6 +37,7 @@ function select(value?: BookingAction) {
 }
 function save(result: Booking) {
   item.value = result
+  receiptVersion.value = result.version
   id = result.id
   venueId.value = 0
   select()
@@ -95,6 +99,7 @@ onPullDownRefresh(async () => {
       <button v-if="error" class="link actions" @tap="refresh">重新加载</button>
     </view>
     <template v-else>
+      <ProcessingResult v-if="receiptVersion===item.version" :result="bookingReceipt(item)" :number="item.no" />
       <view class="card summary">
         <view class="between">
           <view class="heading wrap">{{ item.venueName }}</view>

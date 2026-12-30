@@ -1,16 +1,14 @@
 <script setup lang="ts">
-import type { Modules } from '../../../shared/school-modules'
 import { computed } from 'vue'
-import { canReview, repairRole, type User } from '@/office'
 import { openCalendar, openClaims, openSchedule } from '@/routing'
-import { searchServices, serviceCatalog, type Destination } from '@/desk-services'
+import { searchServices, type DeskCatalog, type Destination } from '@/desk-services'
 import { chinaDay } from '@/workbench'
 
-const props = defineProps<{ user: User; modules:Modules; all?: boolean; query?: string }>()
-const catalog = computed(() => serviceCatalog(props.user, canReview(props.user), repairRole(props.user),props.modules))
+const props = defineProps<{ catalog: DeskCatalog; all?: boolean; query?: string; selected?: string[] }>()
+const emit = defineEmits<{ toggle: [key: string] }>()
 const groups = computed(() => props.all
-  ? searchServices(catalog.value.sections, props.query || '')
-  : [{ name: '常用服务', entries: catalog.value.favorites }])
+  ? searchServices(props.catalog.sections, props.query || '')
+  : [{ name: '常用服务', entries: props.catalog.favorites }])
 
 function launch(target: Destination) {
   if ('url' in target) uni.navigateTo({ url: target.url })
@@ -26,9 +24,12 @@ function launch(target: Destination) {
     <view v-for="group in groups" :key="group.name" :class="{ card: all }">
       <view v-if="all" class="heading">{{ group.name }}</view>
       <view class="services">
-        <button v-for="entry in group.entries" :key="entry.key" :id="(all ? 'app-' : 'desk-') + entry.key"
-          class="tile" hover-class="pressed" @tap="launch(entry.target)">
-          <view :class="['icon', entry.tone]"><image :src="entry.icon" mode="aspectFit" /></view>
+        <button v-for="entry in group.entries" :key="entry.key" :id="(selected ? 'favorite-' : all ? 'app-' : 'desk-') + entry.key"
+          class="tile" hover-class="pressed" @tap="selected ? emit('toggle', entry.key) : launch(entry.target)">
+          <view :class="['icon', entry.tone]">
+            <image :src="entry.icon" mode="aspectFit" />
+            <view v-if="selected" class="tick" :class="{ added: selected.includes(entry.key) }">{{ selected.includes(entry.key) ? '✓' : '+' }}</view>
+          </view>
           <view>{{ entry.name }}</view>
         </button>
       </view>
@@ -40,7 +41,9 @@ function launch(target: Destination) {
 <style scoped>
 .services { display: flex; flex-wrap: wrap; row-gap: 24rpx; margin: 22rpx -12rpx 0; }
 .tile { display: flex; flex-direction: column; align-items: center; width: 25%; font-size: 25rpx; border-radius: 0; line-height: 1.45; }
-.icon { display: flex; align-items: center; justify-content: center; width: 76rpx; height: 76rpx; border-radius: 22rpx; margin-bottom: 9rpx; background: #e1f5ed; }
+.icon { position: relative; display: flex; align-items: center; justify-content: center; width: 80rpx; height: 80rpx; border-radius: 23rpx; margin-bottom: 9rpx; background: #e1f5ed; }
+.tick { position: absolute; right: -10rpx; top: -9rpx; width: 36rpx; height: 36rpx; line-height: 31rpx; border-radius: 50%; border: 3rpx solid white; color:#255276; font-size: 26rpx; background: #dfeef9; font-weight: 700; }
+.tick.added { background: var(--brand); color:white; font-size:21rpx; }
 .icon image { width: 43rpx; height: 43rpx; }
 .food { background: #ecf8dd; }
 .agent { background: #e3f1ff; }

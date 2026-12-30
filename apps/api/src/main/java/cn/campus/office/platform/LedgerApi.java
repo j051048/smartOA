@@ -17,12 +17,14 @@ class LedgerApi {
     private final OfficeStore store;
     private final ClaimAccess access;
 
-    LedgerApi(OfficeStore store,ClaimAccess access) {
+    private final ArchiveEvidence evidence;
+    LedgerApi(OfficeStore store,ClaimAccess access,ArchiveEvidence evidence) {
+        this.evidence=evidence;
         this.store=store;
         this.access=access;
     }
 
-    record Document(String school,ClaimAccess.Claim claim) {}
+    record Document(String school,Object claim,int evidenceVersion,String sha256) {}
 
     @PostMapping("/api/v1/claims/{id}/archive-document")
     @Transactional(isolation=org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
@@ -32,17 +34,20 @@ class LedgerApi {
         String kind=new Fields(body).only("kind").text("kind",16);
         if(!Set.of("print","annotated").contains(kind)) throw invalid("请选择审批单或标注凭证");
         boolean annotated=kind.equals("annotated");
-        if(annotated && (!actor.has("finance") || actor.has("administrator") || actor.has("super_admin"))) throw forbidden();
+        var seal=evidence.checked(access.archive(actor,id,annotated));
+        if(seal!=null) {
+            store.audit(actor.id(),annotated?"archive_evidence":"archive_print",id);
+            var m=seal.manifest();
+            return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new Document(m.school(),m.claim(),m.format(),seal.sha256()));
+        }
         var c=annotated?access.finance(actor,id):access.get(actor,id);
-        if(!"archived".equals(c.state()) || c.archiveNo()==null || c.archivedAt()==null)
-            throw conflict("仅已归档单据可生成审批单和标注凭证");
         var signed=c.records().stream().filter(r->r.revision()==c.revision() && "approved".equals(r.decision()))
             .map(ClaimAccess.RecordItem::stage).toList();
         if(!signed.containsAll(List.of(1,2)) || !signed.equals(c.flow().steps().stream().map(ClaimAccess.FlowStep::stage).toList())
             || c.flow().steps().stream().anyMatch(s->!"approved".equals(s.state()))) throw conflict("本版审批记录不完整，请先核对档案");
         String school=store.db.queryForObject("SELECT name FROM campus_school WHERE id=1",String.class);
         store.audit(actor.id(),annotated?"archive_evidence":"archive_print",id);
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new Document(school,c));
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new Document(school,c,0,""));
     }
 
     @PostMapping(value="/api/v1/claims/archive/export",consumes=MediaType.APPLICATION_JSON_VALUE)

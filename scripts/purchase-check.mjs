@@ -3,26 +3,13 @@
 import {strict as assert} from 'node:assert'
 import {existsSync,mkdirSync,realpathSync,symlinkSync} from 'node:fs'
 import {resolve} from 'node:path'
-import {execFileSync} from 'node:child_process'
 import {randomUUID as key} from 'node:crypto'
 import {setTimeout as wait} from 'node:timers/promises'
 import {runWechatPilot} from './wechat-check.mjs'
+import {validate} from './validate-samples.mjs'
+import {stockJourney} from './purchase-stock-check.mjs'
 
 let step='initialization'
-function validate(cases){
-  const script=[
-    'import sys,json,jsonschema',
-    "with open('contracts/campus-api.openapi.json',encoding='utf8') as f: doc=json.load(f)",
-    'for path,body,row in json.load(sys.stdin.buffer):',
-    "  op=doc['paths']['/api/v1/'+path]['get' if body is None else 'post']",
-    "  for spec,data in [(op['responses']['200'],row),(op.get('requestBody'),body)]:",
-    "    if data is None: continue",
-    "    schema={'components':doc['components'],**spec['content']['application/json']['schema']}",
-    "    for issue in jsonschema.Draft202012Validator(schema).iter_errors(data): raise AssertionError((path,issue.json_path,issue.validator))",
-  ]
-  execFileSync('python',['-B','-c',script.join('\n')],{input:JSON.stringify(cases),windowsHide:true,stdio:['pipe','inherit','inherit']})
-  console.log('PASS OpenAPI purchase applications, actions, details and workbench')
-}
 
 // Reuse the repair pilot's isolated budget, material preview queue and four approval roles.
 const route=id=>'purchases/'+id
@@ -108,7 +95,7 @@ async function run(pilot){
   }
   const approve=(claim,decision='approved',expected=200)=>call(stages[claim.stage-1],'claims/'+claim.id+'/decisions',{
     stage:claim.stage,decision,opinion:decision==='rejected'?'请补充批次核对说明，保留已验收原件。':'已核实本批验收资料及项目经费。'},expected)
-  const archive=async id=>{
+  const archive=async (id,verifyFinance)=>{
     let c=await call('teacher','claims/'+id)
     assert.equal(c.budget.state,'held')
     c=await approve(c)
@@ -118,6 +105,7 @@ async function run(pilot){
       taskId:doc.taskId,attempt:doc.attempt,manual:false,summary:'已对照采购记录复核全部条款，按实际验收结算。',
       decisions:doc.analysis.findings.map(f=>({code:f.code,decision:'confirmed',note:'已逐项核对原件'}))})
     assert.ok(r.complete)
+    if(verifyFinance)await verifyFinance(id)
     for(let i=2;i<=4;i++){
       assert.equal(c.stage,i)
       c=await approve(c)
@@ -133,7 +121,9 @@ async function run(pilot){
   }
 
   const context={...pilot,api,budget,balance,check,fixtures,ready,review,approve,ledger,approach,sample,board}
-  if(!process.argv.includes('--ui-only')){
+  const stockOnly=process.argv.includes('--stock-only'),uiOnly=process.argv.includes('--ui-only')
+  const ui=process.argv.includes('--ui')||uiOnly
+  if(!uiOnly&&!stockOnly){
     step='authorization and held project balance'
     const base=await balance()
     for(const user of ['root','repairer','vendor'])await denied(user,'purchases')
@@ -325,11 +315,23 @@ async function run(pilot){
     assert.ok(r.invoices.every(v=>v.state==='settled'))
     console.log('PASS second hall, two invoices, parallel transfer protection, shared contract, separate archives',r.no,...archives)
   }
-  if(process.argv.includes('--ui')||process.argv.includes('--ui-only')){
+  if(ui&&!stockOnly){
     step='built H5 and Web'
     await verifyUi(context)
   }
-  if(process.env.CAMPUS_SCHEMA_CHECK==='1')validate(cases)
+  if(!uiOnly||stockOnly){
+    step='stock and credits'
+    const source=await fixtures(board.today,200000,'stock')
+    Object.assign(files,source.files)
+    const run=widgets=>stockJourney({...context,source,widgets,act,guard,denied,submit,get,archive,until,task,
+      step:label=>{step=label}})
+    if(ui)await verifyUi(context,{source,run})
+    else await run()
+  }
+  if(process.env.CAMPUS_SCHEMA_CHECK==='1'){
+    validate(cases)
+    console.log('PASS',cases.length,'OpenAPI purchase, allocation, stock, payment and workbench samples')
+  }
 }
 // Expose only the installed OCR modules and models. All DB state, temporary files and test accounts stay in the pilot.
 {

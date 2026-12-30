@@ -5,8 +5,8 @@ import { applyRead } from '../src/wechat.ts'
 const readAt = '2026-12-28T01:02:03Z'
 const original = { id: 17, module: 'claim', objectId: 63, openable: true, readAt: null, delivery: 'queued' }
 
-test('七类消息按原单编号跳转，报账走工作台重新判权入口，重复打开不重复扣减未读', () => {
-  for (const module of ['claim', 'repair', 'leave', 'meeting', 'announcement', 'booking', 'food']) {
+test('业务消息按原单编号跳转，报账走工作台重新判权入口，重复打开不重复扣减未读', () => {
+  for (const module of ['claim', 'repair', 'leave', 'meeting', 'followup', 'announcement', 'booking', 'food']) {
     const item = { ...original, module }
     const inbox = { unread: 2, items: [item] }
     for (let i = 0; i < 2; i++) {

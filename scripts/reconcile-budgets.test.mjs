@@ -15,6 +15,20 @@ function sample() {
 }
 
 test('采购部分转报账，未用预占和审批归档金额分别对平',()=>reconcileBudgets(sample().read))
+test('差旅转报账、退回恢复预占和再提交后，按原单核对预占且只能从报账扣款',async()=>{
+  const {rows,read}=sample()
+  const trip={...rows[1],claimNo:'CL-T'}
+  rows.push({...trip,id:5,amountCents:150},{...trip,id:6,kind:'release'},
+    {...trip,id:7},{...trip,id:8,kind:'release'},{...trip,id:9,kind:'release',amountCents:50})
+  await reconcileBudgets(read)
+  rows.at(-1).kind='spend'
+  await assert.rejects(reconcileBudgets(read),/cannot debit directly/)
+  // An unrelated hold must not conceal a one-cent shortfall on this application.
+  rows.at(-1).kind='release'
+  rows.at(-1).amountCents++
+  rows.push({...trip,id:10,claimNo:'CL-U',amountCents:1})
+  await assert.rejects(reconcileBudgets(read),/released more than held/)
+})
 test('支出与原占用不等或同单重复扣减时拒绝通过',async()=>{
   const {rows,read}=sample()
   rows[0].amountCents=101

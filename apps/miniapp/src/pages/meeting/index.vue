@@ -5,6 +5,7 @@ import { checkInMeeting, errorText, getMeeting, requireUser } from '@/api'
 import { attendanceLabel, codeIssue, nextPhaseDelay, period, type MeetingDetail } from '@/meetings'
 import { scanMeetingCode } from '@/scan-meeting'
 import { refreshBadge } from '@/deskBadge'
+import MeetingContents from '@/components/MeetingContents.vue'
 
 let id = 0
 let active = true
@@ -114,6 +115,7 @@ onPullDownRefresh(async () => {
         </template>
         <view v-if="error" id="meeting-error" class="error">{{ error }}</view>
       </view>
+      <MeetingContents :item="detail" />
     </template>
   </view>
 </template>

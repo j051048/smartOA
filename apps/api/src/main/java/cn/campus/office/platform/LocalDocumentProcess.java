@@ -74,7 +74,36 @@ final class LocalDocumentProcess {
     }
     static void poll(Queue queue,Runnable job) { SLOTS.poll(queue,job); }
 
-    enum Mode { FINANCE, CONTRACT, PAGE, JOINT, PROBE }
+    enum Mode { FINANCE, CONTRACT, PAGE, ARCHIVE, JOINT, PROBE }
+
+    static List<byte[]> archivePages(byte[] original,int first,int count) {
+        if(count<1 || count>6 || first<1 || first+count-1>30) throw OfficeError.invalid("归档页码超出范围");
+        boolean acquired=false;
+        var empty=Collections.<byte[]>nCopies(count,null);
+        try {
+            acquired=RENDERERS.tryAcquire(5,TimeUnit.SECONDS);
+            if(!acquired) throw OfficeError.conflict("归档预览繁忙，请稍后重新审批");
+            var data=run(Mode.ARCHIVE,"archive:"+first+":"+count,original).bytes();
+            if(data==null) return empty;
+            var pages=new ArrayList<byte[]>();
+            try(var input=new DataInputStream(new ByteArrayInputStream(data))) {
+                for(int i=0;i<count;i++) {
+                    int size=input.readInt();
+                    if(size<0 || size>5*1024*1024 || size>input.available()) return empty;
+                    var jpeg=input.readNBytes(size);
+                    pages.add(size>=4 && jpeg[0]==-1 && jpeg[1]==-40 && jpeg[size-2]==-1 && jpeg[size-1]==-39?jpeg:null);
+                }
+                return input.available()==0?pages:empty;
+            }
+        } catch(InterruptedException stopped) {
+            Thread.currentThread().interrupt();
+            throw OfficeError.conflict("归档已中断，请重新审批");
+        } catch(IOException failure) {
+            return empty;
+        } finally {
+            if(acquired) RENDERERS.release();
+        }
+    }
     static boolean healthy() {
         try {
             return !"unavailable".equals(PreflightEngine.version())
@@ -96,8 +125,8 @@ final class LocalDocumentProcess {
     static Response run(Mode mode,String argument,byte[] payload) throws IOException,InterruptedException {
         if(!Files.isRegularFile(PYTHON) || !Files.isExecutable(PYTHON))
             return failed(mode,"unavailable","python_missing_or_not_executable");
-        int limit=switch(mode) { case PROBE->64; case PAGE->5*1024*1024; default->2*1024*1024; };
-        int timeout=switch(mode) { case FINANCE->105; case CONTRACT,JOINT->300; case PAGE->15; case PROBE->6; };
+        int limit=switch(mode) { case PROBE->64; case PAGE->5*1024*1024; case ARCHIVE->6*(4+5*1024*1024); default->2*1024*1024; };
+        int timeout=switch(mode) { case FINANCE->105; case CONTRACT,JOINT->300; case PAGE,ARCHIVE->15; case PROBE->6; };
         var module=switch(mode) {
             case FINANCE -> "services.risk.finance_pair";
             case JOINT -> "services.risk.joint_worker";

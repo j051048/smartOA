@@ -32,8 +32,9 @@ async function send(path: string, body?: object, method = body ? 'POST' : 'GET',
   if (credential) headers.set('Authorization', 'Bearer ' + credential)
   let response: Response
   try {
-    // 批量新增时服务端要对每名教职工的密码单独计算哈希。
-    const timeout = AbortSignal.timeout(path === 'admin/staff-import/confirm' ? 120_000 : 15_000)
+    // 批量导入计算密码哈希，电子档案逐份校验、打包，两者均可能耗时。
+    const slow = path === 'admin/staff-import/confirm' || /^claims\/\d+\/archive-(?:document|evidence)(?:\/|$)/.test(path)
+    const timeout = AbortSignal.timeout(slow ? 120_000 : 15_000)
     response = await fetch('/api/v1/' + path, {
       method, headers, body: multipart ? body : body ? JSON.stringify(body) : undefined,
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout, cache: 'no-store', redirect: 'error',
@@ -127,8 +128,38 @@ export async function downloadArchive(ids: number[]) {
   return download('claims/archive/export', '归档台账.xlsx', { ids })
 }
 
+function archivePath(id: number, part?: number) {
+  if (![id, part ?? 1].every(n => Number.isSafeInteger(n) && n > 0)) throw new ApiError('档案编号无效。')
+  return 'claims/' + id + '/archive-evidence/' + (part == null ? 'package' : 'parts/' + part)
+}
+
+export function downloadPackage(id: number, archiveNo: string, signal: AbortSignal) {
+  return download(archivePath(id), archiveNo + '-电子档案.zip', undefined, 'application/zip', signal)
+}
+
+export function downloadFrozenOriginal(id: number, part: number, name: string, signal: AbortSignal) {
+  return download(archivePath(id, part), name, undefined, 'application/octet-stream', signal)
+}
+
+export async function frozenPage(id: number, part: number, size: number, signal: AbortSignal) {
+  const session = token
+  if (!session) throw new ApiError('请重新登录后读取档案。')
+  const response = await send(archivePath(id, part), undefined, 'GET', signal)
+  const image = await response.blob()
+  signal.throwIfAborted()
+  if (session !== token || !image.size || image.size !== size || image.type.split(';')[0] !== 'image/jpeg')
+    throw new ApiError('冻结页与档案清单不符，请重新校验。')
+  return image
+}
+
 export function downloadPayments() {
   return download('payments/export', '会计凭证与四方对账.xlsx', undefined,
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+}
+
+export async function downloadTravelEntries(id: number) {
+  if (!Number.isSafeInteger(id) || id <= 0) throw new ApiError('差旅单号无效。')
+  return download('travels/' + id + '/entries.xlsx','差旅凭证-' + id + '.xlsx',undefined,
     'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
 }
 
@@ -138,14 +169,15 @@ export async function downloadBankReceipt(id: number, name: string) {
   return download('payments/items/' + id + '/receipt', name, undefined, mime)
 }
 
-async function download(path: string, name: string, body?: object, mime?: string) {
+async function download(path: string, name: string, body?: object, mime?: string, signal?: AbortSignal) {
   const session = token
   if (!session) throw new ApiError('请重新登录后下载。')
-  const response = await send(path, body)
+  const response = await send(path, body, undefined, signal)
   const type = response.headers.get('Content-Type')?.split(';')[0]
   if (type === 'application/json' || (mime && type !== mime))
     throw new ApiError('文件响应无效，请刷新后重试。')
   const file = await response.blob()
+  signal?.throwIfAborted()
   if (!file.size || !session || session !== token) throw new ApiError('下载失败，请刷新后重试。')
   const link = document.createElement('a')
   link.href = URL.createObjectURL(file)

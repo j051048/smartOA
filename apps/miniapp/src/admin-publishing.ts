@@ -1,5 +1,6 @@
 import type { Audience, Draft, Recipient } from '../../web/src/announcements'
 import type { Attendance, MeetingRow } from './meetings'
+import type { MeetingExtra } from '../../shared/meeting-tasks'
 export type { Audience, Recipient, SentDetail, SentRow } from '../../web/src/announcements'
 
 export type Kind = 'notice' | 'meeting'
@@ -7,12 +8,12 @@ export type Selection = Pick<Draft, 'unitIds' | 'userIds'>
 export type Roster = Audience & { now?: string }
 export type MeetingTimes = Pick<MeetingRow, 'start' | 'end' | 'opens' | 'closes'>
 export type Hosted = Omit<MeetingRow, 'status' | 'signedAt'> & Record<Attendance | 'total', number>
-export type HostDetail = Hosted & {
+export type HostDetail = Hosted & MeetingExtra & {
   note: string; bookingId: number | null
   attendees: { id: number; name: string; unitName: string; status: Attendance; signedAt: string | null }[]
 }
 export type CodeStamp = { code: string; now: string; expiresAt: string }
-export type AudienceInput = Selection & { recipientIds: number[]; requestId: string }
+export type AudienceInput = Selection & { recipientIds: number[]; requestId: string; attachmentIds?: number[] }
 export type NoticeInput = Draft & AudienceInput
 export type MeetingInput = MeetingTimes & AudienceInput & {
   title: string; place: string; note: string; venueId?: number; bookingId?: number

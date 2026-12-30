@@ -25,12 +25,12 @@ class AnnouncementService {
     }
     record InboxRow(long id,String no,String title,String publisher,String unitName,String due,String createdAt,
                     boolean overdue,String readAt,String ackAt,boolean unread,int remindCount,String lastRemindAt) {}
-    record InboxDetail(@JsonUnwrapped InboxRow row,String body) {}
+    record InboxDetail(@JsonUnwrapped InboxRow row,String body,List<OfficeFiles.File> files) {}
     record SentRow(long id,String no,String title,String publisher,String unitName,String due,String createdAt,
                    boolean overdue,int total,int readCount,int ackCount,int remindCount,String lastRemindAt) {}
     record Recipient(long id,String name,String unitName,String readAt,String ackAt,int remindCount,
                      String lastRemindAt,boolean available) {}
-    record SentDetail(@JsonUnwrapped SentRow row,String body,List<Recipient> recipients) {}
+    record SentDetail(@JsonUnwrapped SentRow row,String body,List<Recipient> recipients,List<OfficeFiles.File> files) {}
     record ReminderResult(int sent,SentDetail detail) {}
 
     Audience audience(Account actor) {
@@ -90,7 +90,7 @@ class AnnouncementService {
             store.audit(actor.id(),ack?"announcement_ack":"announcement_open",id);
         }
         return db.queryForObject(INBOX+",a.body "+OWN+" AND a.id=?",
-            (r,n)->new InboxDetail(inboxRow(r,today()),r.getString("body")),actor.id(),id);
+            (r,n)->new InboxDetail(inboxRow(r,today()),r.getString("body"),OfficeFiles.NOTICE.list(store,id)),actor.id(),id);
     }
 
     private static final String HEADER="""
@@ -124,7 +124,7 @@ class AnnouncementService {
                 if(p.readAt()!=null) read++;
                 if(p.ackAt()!=null) acked++;
             }
-            return new SentDetail(sentRow(r,people.size(),read,acked,today()),r.getString("body"),people);
+            return new SentDetail(sentRow(r,people.size(),read,acked,today()),r.getString("body"),people,OfficeFiles.NOTICE.list(store,id));
         },actor.id(),id).stream().findFirst().orElseThrow(OfficeError::forbidden);
     }
     private List<Recipient> recipients(long id,boolean lock) {
@@ -144,8 +144,11 @@ class AnnouncementService {
     }
     SentDetail publish(Account actor,Map<String,Object> body) {
         manager(actor);
-        var form=Publish.parse(body);
-        var hash=OfficeStore.digest(json.writeValueAsBytes(form));
+        var files=OfficeFiles.ids(body);
+        var input=new HashMap<>(body);
+        input.remove("attachmentIds");
+        var form=Publish.parse(input);
+        var hash=OfficeStore.digest(json.writeValueAsBytes(files.isEmpty()?form:List.of(form,files)));
         db.queryForObject("SELECT id FROM campus_user WHERE school_id=1 AND id=? FOR UPDATE",Long.class,actor.id());
         var prior=db.query("SELECT id,request_hash FROM campus_announcement WHERE school_id=1 AND publisher_id=? AND request_id=?",
             (r,n)->new Replay(r.getLong(1),r.getBytes(2)),actor.id(),form.requestId());
@@ -157,6 +160,7 @@ class AnnouncementService {
                 request_id,request_hash,title,body,due_date) VALUES(1,?,?,?,?,?,?,?,?,?)
             """,no,actor.id(),actor.name(),actor.unitName(),form.requestId(),hash,form.title(),form.body(),form.due());
         long id=store.insertedId();
+        OfficeFiles.NOTICE.bind(store,actor.id(),id,null,files);
         db.batchUpdate("""
             INSERT INTO campus_announcement_receipt(school_id,announcement_id,recipient_id,recipient_name,unit_id,unit_name)
             VALUES(1,?,?,?,?,?)

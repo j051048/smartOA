@@ -1,15 +1,16 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue'
-import { downloadAttachment, errorText, uploadAttachment } from '@/api'
+import { currentUser, downloadAttachment, errorText, uploadAttachment } from '@/api'
 import { requestId, sizeText, type Attachment } from '@/office'
 import type { Requirement } from '@/domain'
 
 declare const wx: { env: { USER_DATA_PATH: string }; chooseMedia?: typeof uni.chooseMedia }
 
-const props = defineProps<{ files: Attachment[]; editable?: boolean; disabled?: boolean; rules?: Requirement[]; contractVisible?: boolean; heading?: string; photosOnly?: boolean; optionalPhotos?: boolean; invoiceScan?: boolean; single?: boolean; capacity?: number }>()
+const props = defineProps<{ files: Attachment[]; previousFiles?: Attachment[]; editable?: boolean; disabled?: boolean; rules?: Requirement[]; contractVisible?: boolean; heading?: string; fileHint?: string; photosOnly?: boolean; optionalPhotos?: boolean; invoiceScan?: boolean; single?: boolean; capacity?: number }>()
 const limit = computed(() => props.single ? 1 : props.photosOnly ? 4 : Math.min(8,props.capacity ?? 8))
 const emit = defineEmits<{ change: [files: Attachment[]]; busy: [value: boolean] }>()
 const uploading = ref(false)
+let disposed = false
 const opening = ref(0)
 const error = ref('')
 const previewUrl = ref('')
@@ -43,6 +44,7 @@ function closePreview() {
   // #endif
 }
 onUnmounted(() => {
+  disposed = true
   opening.value = 0
   closePreview()
 })
@@ -54,7 +56,7 @@ function restricted(file: Attachment) {
   return file.code === 'contract' && !props.editable && !props.contractVisible
 }
 
-async function preview(file: Attachment) {
+async function preview(file: Attachment, previous = false) {
   if (opening.value || restricted(file)) return
   error.value = ''
   opening.value = file.id
@@ -65,7 +67,8 @@ async function preview(file: Attachment) {
     if (local && typeof local !== 'string') path = URL.createObjectURL(local)
     // #endif
     if (!path) path = await downloadAttachment(file.id)
-    if (opening.value !== file.id || !props.files.some(f => f.id === file.id) || restricted(file)) {
+    const allowed = previous ? props.previousFiles : props.files
+    if (opening.value !== file.id || !allowed?.some(f => f.id === file.id) || restricted(file)) {
       // #ifdef H5
       URL.revokeObjectURL(path)
       // #endif
@@ -78,7 +81,7 @@ async function preview(file: Attachment) {
     previewContract.value = file.code === 'contract'
     // #endif
     // #ifdef MP-WEIXIN
-    const fail = () => { error.value = '无法在当前设备打开此凭证。' }
+    const fail = () => { error.value = '无法在当前设备打开此文件。' }
     if (/\.pdf$/i.test(file.name)) uni.openDocument({ filePath: path, fileType: 'pdf', showMenu: false, fail })
     else uni.previewImage({ urls: [path], fail })
     // #endif
@@ -89,22 +92,18 @@ async function preview(file: Attachment) {
   }
 }
 
-async function add(path: string, size: number, name = '', browserFile?: File, material?: Requirement, replace?: number) {
-  if (uploading.value || props.disabled || (!replace && props.files.length >= limit.value)) return
+type Picked = { path: string; size: number; name?: string; browserFile?: File }
+const progress = ref('')
+async function send({ path, size, name = '', browserFile }: Picked, active: () => boolean) {
   if (!Number.isSafeInteger(size) || size < 1 || size > 5 * 1024 * 1024) {
-    error.value = '凭证不能为空，每份最多 5 MB。'
-    return
+    throw new Error('文件不能为空，每份最多 5 MB。')
   }
   if (name && !/\.(pdf|png|jpe?g)$/i.test(name)) {
-    error.value = '请选用 PDF、JPG 或 PNG 文件。'
-    return
+    throw new Error('请选用 PDF、JPG 或 PNG 文件。')
   }
   if (props.photosOnly && name && !/\.(png|jpe?g)$/i.test(name)) {
-    error.value = '请上传 JPG 或 PNG 照片。'
-    return
+    throw new Error('请上传 JPG 或 PNG 照片。')
   }
-  uploading.value = true
-  emit('busy', true)
   let staged = ''
   try {
     // #ifdef MP-WEIXIN
@@ -124,26 +123,64 @@ async function add(path: string, size: number, name = '', browserFile?: File, ma
       const destination = wx.env.USER_DATA_PATH + '/' + requestId() + '.' + suffix
       await new Promise<void>((resolve, reject) => uni.getFileSystemManager().copyFile({
         srcPath: path, destPath: destination, success: () => resolve(),
-        fail: () => reject(new Error('无法准备凭证，请检查本机存储。')),
+        fail: () => reject(new Error('无法准备文件，请检查本机存储。')),
       }))
       staged = destination
     }
     // #endif
+    if (!active()) throw new Error('页面或账号已切换。')
     const file = await uploadAttachment(staged || path, browserFile)
     if (props.photosOnly) pendingPhotos.set(file.id, browserFile || path)
-    if (replace) {
-      closePreview()
-      selecting.value = 0
-      emit('change', props.files.map(old => old.id === replace ? { ...file, code: old.code, label: old.label } : old))
-    } else emit('change', [...props.files, material ? { ...file, code: material.code, label: material.label } : file])
-  } catch (e) {
-    error.value = errorText(e)
+    return file
   } finally {
     // #ifdef MP-WEIXIN
     if (staged) uni.getFileSystemManager().unlink({ filePath: staged, fail: () => {
       error.value = '本机临时副本未能清除，请检查设备存储。'
     } })
     // #endif
+  }
+}
+
+function capacity(material?: Requirement, replace?: number) {
+  if (replace || props.single || props.photosOnly) return 1
+  const free = limit.value - props.files.length
+  return material ? Math.min(free, material.max - props.files.filter(f => f.code === material.code).length) : free
+}
+
+// 一批只更新一次草稿，避免第一个文件抢先触发单票填单或后续文件覆盖前一个。
+async function add(picks: Picked[], material?: Requirement, replace?: number) {
+  if (!picks.length || uploading.value || props.disabled) return
+  const free = capacity(material, replace)
+  if (picks.length > free || (!replace && props.files.length + picks.length > limit.value)) {
+    error.value = '本次最多可选 ' + Math.max(0, free) + ' 份，请重新选择。'
+    return
+  }
+  uploading.value = true
+  const owner = currentUser()?.id
+  const active = () => !disposed && owner != null && currentUser()?.id === owner
+  emit('busy', true)
+  const completed: Attachment[] = []
+  const failures: string[] = []
+  try {
+    for (let i = 0; i < picks.length; i++) {
+      progress.value = (i + 1) + ' / ' + picks.length
+      const pick = picks[i]
+      try {
+        const file = await send(pick, active)
+        completed.push(material ? { ...file, code: material.code, label: material.label } : file)
+      } catch (e) {
+        failures.push((pick.name || '第 ' + (i + 1) + ' 份') + ' · ' + errorText(e))
+      }
+      if (!active()) return
+    }
+    if (completed.length && replace) {
+      closePreview()
+      selecting.value = 0
+      emit('change', props.files.map(old => old.id === replace ? { ...completed[0], code: old.code, label: old.label } : old))
+    } else if (completed.length) emit('change', [...props.files, ...completed])
+    if (failures.length) error.value = (completed.length ? '已上传 ' + completed.length + ' 份。' : '') + '未上传 ' + failures.join('、')
+  } finally {
+    progress.value = ''
     uploading.value = false
     emit('busy', false)
   }
@@ -151,16 +188,18 @@ async function add(path: string, size: number, name = '', browserFile?: File, ma
 
 function choose(source: 'message' | 'image' | 'camera', material?: Requirement, replace?: number) {
   if (props.disabled || uploading.value) return
+  const count = source === 'camera' ? 1 : capacity(material, replace)
+  if (count < 1) return
   error.value = ''
   // #ifdef H5
   const input = document.createElement('input')
   input.type = 'file'
+  input.multiple = count > 1
   input.accept = material || replace ? '.pdf,.jpg,.jpeg,.png' : source === 'message' ? '.pdf' : '.jpg,.jpeg,.png'
   input.onchange = async () => {
-    const file = input.files?.[0]
-    if (!file) return
-    const url = URL.createObjectURL(file)
-    try { await add(url, file.size, file.name, file, material, replace) } finally { URL.revokeObjectURL(url) }
+    const picks = Array.from(input.files || [], browserFile => ({ browserFile, size: browserFile.size,
+      name: browserFile.name, path: URL.createObjectURL(browserFile) }))
+    try { await add(picks, material, replace) } finally { picks.forEach(p => URL.revokeObjectURL(p.path)) }
   }
   input.click()
   // #endif
@@ -174,14 +213,13 @@ function choose(source: 'message' | 'image' | 'camera', material?: Requirement, 
       return
     }
     uni.chooseMessageFile({
-      count: 1, type: 'file', extension: ['pdf', 'PDF'],
+      count, type: 'file', extension: ['pdf', 'PDF'],
       success: ({ tempFiles }) => {
-        const selected = tempFiles?.[0]
-        if (!selected?.path || !/\.pdf$/i.test(selected.name)) {
+        if (!tempFiles?.length || tempFiles.some(selected => !selected?.path || !/\.pdf$/i.test(selected.name))) {
           error.value = '请从聊天中选择 PDF 文件。'
           return
         }
-        void add(selected.path, selected.size, selected.name, undefined, material, replace)
+        void add(tempFiles.map(({ path, size, name }) => ({ path, size, name })), material, replace)
       },
       fail,
     })
@@ -190,10 +228,10 @@ function choose(source: 'message' | 'image' | 'camera', material?: Requirement, 
       : material || replace || props.photosOnly ? ['camera', 'album'] : ['album']
     if (typeof wx.chooseMedia === 'function') {
       wx.chooseMedia({
-        count: 1, mediaType: ['image'], sizeType: ['compressed'], sourceType,
+        count, mediaType: ['image'], sizeType: ['compressed'], sourceType,
         success: ({ tempFiles }) => {
-          const file = tempFiles?.[0]
-          if (file?.tempFilePath) void add(file.tempFilePath, file.size, '', undefined, material, replace)
+          if (tempFiles?.length && tempFiles.every(f => f.tempFilePath))
+            void add(tempFiles.map(f => ({ path: f.tempFilePath, size: f.size })), material, replace)
           else fail()
         },
         fail,
@@ -201,11 +239,12 @@ function choose(source: 'message' | 'image' | 'camera', material?: Requirement, 
       return
     }
     uni.chooseImage({
-      count: 1, sizeType: ['compressed'], sourceType,
+      count, sizeType: ['compressed'], sourceType,
       success: ({ tempFiles, tempFilePaths }) => {
-        const file = Array.isArray(tempFiles) ? tempFiles[0] : tempFiles
-        const path = Array.isArray(tempFilePaths) ? tempFilePaths[0] : tempFilePaths
-        if (path && file) void add(path, file.size, '', undefined, material, replace)
+        const selected = Array.isArray(tempFiles) ? tempFiles : [tempFiles]
+        const paths = Array.isArray(tempFilePaths) ? tempFilePaths : [tempFilePaths]
+        if (selected.length && selected.every((f,i) => f && paths[i]))
+          void add(selected.map((f,i) => ({ path: paths[i], size: f.size })), material, replace)
         else fail()
       },
       fail,
@@ -239,7 +278,14 @@ function completeMaterial(code?: string, id?: number) {
   const required = props.rules?.find(r => r.code === code)
   if (required && props.files.length < limit.value) chooseDocument(undefined, required)
 }
-defineExpose({ completeMaterial })
+function previewPrevious(id: number) {
+  const file = props.previousFiles?.find(item => item.id === id)
+  if (file && props.editable && !props.disabled) void preview(file, true)
+}
+function replaceMaterial(id: number) {
+  if (props.editable && props.files.some(item => item.id === id)) chooseDocument(id)
+}
+defineExpose({ completeMaterial, previewPrevious, replaceMaterial })
 
 function remove(id: number) {
   if (props.disabled || uploading.value) return
@@ -255,7 +301,7 @@ function remove(id: number) {
       <text class="hint">{{ files.length }}{{ editable ? ' / ' + limit : '' }} {{ photosOnly ? '张' : '份' }}</text>
     </view>
     <view v-if="editable && photosOnly" class="hint tip">{{ optionalPhotos ? '可附最多 4 张' : '上传 1 至 4 张' }} JPG 或 PNG 照片，每张最多 5 MB。</view>
-    <view v-else-if="editable" class="hint tip">{{ single ? '上传不扣分。' : '每份凭证只选一种材料。' }}支持 PDF、JPG、PNG，每份最多 5 MB。</view>
+    <view v-else-if="editable" class="hint tip">{{ fileHint || (single ? '上传不扣分。' : '支持多选，每张发票单独一个文件。') }}支持 PDF、JPG、PNG，每份最多 5 MB。</view>
     <view v-for="file in files" :key="file.id" class="file">
       <view class="row">
         <button :id="'attachment-' + file.id" class="row info" :disabled="restricted(file)" @tap="preview(file)" hover-class="pressed">
@@ -299,15 +345,15 @@ function remove(id: number) {
         hover-class="pressed" @tap="chooseDocument()">{{ contractFull ? '合同已达上限' : '上传合同' }}</button>
       <view class="hint">上传后自动预审合同。请使用完整清晰的原件。</view>
     </view>
-    <view v-if="uploading" class="hint tip">正在上传凭证，请稍候…</view>
+    <view v-if="uploading" class="hint tip">正在上传 {{ progress }}，请稍候…</view>
     <view v-if="error" class="error">{{ error }}</view>
     <!-- #ifdef H5 -->
     <view v-if="previewUrl" class="preview">
       <view class="between tools">
         <button @tap="closePreview">关闭预览</button>
-        <a :href="previewUrl" :download="previewName">下载凭证</a>
+        <a :href="previewUrl" :download="previewName">{{ heading ? '下载附件' : '下载凭证' }}</a>
       </view>
-      <iframe v-if="previewName.toLowerCase().endsWith('.pdf')" title="报账凭证预览" :src="previewUrl" />
+      <iframe v-if="previewName.toLowerCase().endsWith('.pdf')" :title="(heading || '报账凭证') + '预览'" :src="previewUrl" />
       <img v-else :src="previewUrl" :alt="previewName" />
     </view>
     <!-- #endif -->

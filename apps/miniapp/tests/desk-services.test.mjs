@@ -26,6 +26,10 @@ test('教师快捷服务两行八项，扫描直达发票，兼岗仍能从全�
   assert.deepEqual(results(sections, '待我审批'), [])
   assert.deepEqual(results(catalog('teacher', 'finance').sections, '待我审批'), ['pending'])
   assert.deepEqual(results(catalog('department_head').sections, '请假审批'), ['leaves'])
+  assert.deepEqual(results(catalog('supervising_leader').sections, '请假审批'), ['leaves'])
+  assert.deepEqual(results(catalog('school_leader').sections, '请假审批'), ['leaves'])
+  assert.deepEqual(results(catalog('finance').sections, '请假审批'), [])
+  assert.deepEqual(results(catalog('teacher').sections, '假期额度'), ['leaves'])
 })
 
 test('全部应用按真实岗位授权，维修名册及行政账号不能借搜索访问经费', () => {

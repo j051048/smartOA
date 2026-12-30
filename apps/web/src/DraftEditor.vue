@@ -17,6 +17,8 @@ import { guideInput } from '../../shared/ai-advice'
 import DraftConfirmation from './DraftConfirmation.vue'
 import RepairFiles from './RepairFiles.vue'
 import MaterialPreviews from './MaterialPreviews.vue'
+import CorrectionReplies from './CorrectionReplies.vue'
+import type { CorrectionItem } from '../../shared/correction-items'
 import SentenceFill from './SentenceFill.vue'
 import type { SentenceFields } from '../../miniapp/src/sentence-fill'
 import helperImage from '../../miniapp/src/static/desk-he.png'
@@ -259,7 +261,8 @@ function defaultCode() { return result.value?.requirements.length === 1 ? result
 const scanTypes = [
   { code: 'invoice', label: '发票' }, { code: 'receipt', label: '签收单' }, { code: 'contract', label: '合同' },
 ]
-const materialTypes = computed(() => result.value?.requirements ?? scanTypes)
+const materialTypes = computed(() => result.value?.requirements ?? (form.value?.attachments.some(f => f.code === 'voucher')
+  ? [...scanTypes, { code: 'voucher', label: '报账凭证' }] : scanTypes))
 const requiresReclassification = (code: string) => code && !materialTypes.value.some(r => r.code === code)
 const checklist = computed(() => result.value?.requirements.map(row => {
   const count = form.value?.attachments.filter(file => file.code === row.code).length ?? 0
@@ -273,7 +276,8 @@ function chooseType(file: Material) {
   inferred.value.delete(file.id)
 }
 function applyFields(patch: ScanPatch & Pick<SentenceFields, 'category'>) {
-  if (!form.value || locked.value || checking.value || patch.amount && !toCents(patch.amount)) return
+  // 金额改变时同步取消上一轮预检。旧金额的请求不能吞掉已核对的扫描结果。
+  if (!form.value || locked.value || patch.amount && !toCents(patch.amount)) return
   if ((patch.category || patch.amount) && (repair.value || form.value.repairId)) return
   for (const key of ['title','description','amount'] as const) if (patch[key]) fill.touch(key)
   if (patch.title) form.value.title = patch.title
@@ -384,6 +388,25 @@ async function upload(event: Event, replace?: number, code = '') {
 async function download(file: Material) {
   try { await downloadAttachment(file.id, file.name) }
   catch (e) { ElMessage.error(errorText(e)) }
+}
+
+function original(row: CorrectionItem) {
+  if (!active() || locked.value || previews.value?.opened) return
+  const file = previous.value?.attachments.find(f => f.id === row.attachmentId)
+  if (!file) return
+  if (form.value?.attachments.some(f => f.id === file.id)) {
+    if (previews.value?.locateCorrection(row)) return
+    ElMessage.info('暂无可用的原文标注，正在下载上版原件。')
+  }
+  void download(file)
+}
+function replaceMaterial(id: number) {
+  if (!active() || locked.value || conflict.value || !previous.value?.attachments.some(f => f.id === id)
+    || !form.value?.attachments.some(f => f.id === id)) return
+  top.value?.querySelector<HTMLInputElement>('[data-draft-replace="' + id + '"]')?.click()
+}
+function checkMaterials() {
+  top.value?.querySelector('.materials')?.scrollIntoView({ block: 'start' })
 }
 
 function fields(): DraftFields {
@@ -601,7 +624,7 @@ onBeforeUnmount(() => {
       <div v-if="invoiceScan" class="scan-head">
         <img :src="helperImage" alt="" />
         <div><h3>众小合 · 选票智能填单</h3>
-          <p>上传单张发票，自动补齐空白的金额、标题和事由。已有内容保留，可核对后修改。</p>
+          <p>可一次选多张发票，每张单独一个文件。单张自动补空，多张核对后合并填入。</p>
           <label v-if="!saved && !dirty && drafts.length">继续草稿
             <select id="scan-choose" :disabled="locked" @change="chooseDraft">
               <option value="">新建报账单</option>
@@ -613,8 +636,9 @@ onBeforeUnmount(() => {
         </div>
       </div>
       <div v-if="previous" class="prior">
-        <strong>{{ previous.claimNo }} · 第 {{ previous.revision }} 版退回意见</strong>
-        <p id="draft-reason">{{ reason || '请核对原单材料。' }}</p>
+        <CorrectionReplies :key="loaded" :previous="previous" :reason="reason" :files="form.attachments"
+          :note="form.resubmissionNote" :disabled="locked || conflict || !!previews?.opened"
+          @answer="form.resubmissionNote = $event" @locate="original" @replace="replaceMaterial" @materials="checkMaterials" />
         <AiAdvice v-if="open && !locked" :input="{ scene: 'supplement', claimId: previous.id, revision: previous.revision }" />
         <p v-if="previous.budget">原经费项目为 {{ previous.budget.year }} 年度 · {{ previous.budget.projectName }}，已释放占用。{{ project ? '请核对本次选择。' : '补件时请重新选择项目。' }}</p>
       </div>
@@ -652,6 +676,7 @@ onBeforeUnmount(() => {
           <label>金额（元）
             <input id="draft-amount" v-model="amount" @input="fill.touch('amount')" inputmode="decimal" :disabled="!!repair" placeholder="0.00" />
           </label>
+          <p v-if="form.category==='travel'" class="wide hint warn">已提交差旅事前申请的，请回到「差旅与借款」从原单报销并抵扣借款，避免重复占用经费。</p>
           <label class="wide">报账事由
             <textarea id="draft-description" v-model="form.description" @input="fill.touch('description')" rows="2" maxlength="1000" placeholder="填写具体用途、时间及相关说明"></textarea>
           </label>
@@ -726,7 +751,7 @@ onBeforeUnmount(() => {
           <p v-if="!draftChanges.length">标题、类别、金额、事由和材料均与上一版相同。</p>
         </div>
         <MaterialPreviews v-if="form.attachments.length && !retrying && busy !== '正在提交' && open" ref="previews"
-          :files="form.attachments" :amount="cents" :locked="locked || checking"
+          :files="form.attachments" :amount="cents" :locked="locked"
           :scan-form="scanForm" @apply="applyFields"
           :accepts-contracts="!!result?.requirements.some(r => r.code === 'contract')" />
       </fieldset>

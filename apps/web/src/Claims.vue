@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElButton, ElDrawer, ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowLeft, ArrowRight, Check, CheckCheck, Download, FileSpreadsheet, Inbox, Paperclip, RefreshCw, Search, Undo2 } from '@lucide/vue'
 import { ApiError, downloadArchive, downloadAttachment, errorText, exportLimit, request } from './api'
@@ -9,7 +9,12 @@ import ArchiveDocuments from './ArchiveDocuments.vue'
 import ApprovalBrief from './ApprovalBrief.vue'
 import ClaimFlow from './ClaimFlow.vue'
 import { onAgreement, signLabel, type SignRequest } from '../../shared/claim-flow'
-import { phrases, lateNotice, type Light } from '../../shared/approval-brief'
+import { phrases, lateNotice, type Light, type Brief } from '../../shared/approval-brief'
+import { claimReceipt } from '../../shared/claim-receipt'
+import ReviewBoard from './ReviewBoard.vue'
+import ReviewBatch from './ReviewBatch.vue'
+import ReturnComposer from './ReturnComposer.vue'
+import { loadSummaries, oneSigner, reviewFlag } from './approval-queue'
 import FinanceReview from './FinanceReview.vue'
 import FinanceClearance from './FinanceClearance.vue'
 import RepairFiles from './RepairFiles.vue'
@@ -32,8 +37,52 @@ const page = ref(1)
 const pageSize = 12
 const initial = { keyword: '', category: '', state: '', start: '', end: '' }
 const filters = reactive({ ...initial })
-const matches = computed(() => items.value.filter(item => matchesClaim(item, props.scope, filters)))
+const pending = props.scope === 'pending' && permissions(props.user).reviewer
+const board = ref<InstanceType<typeof ReviewBoard>>()
+const boardIds = ref<Set<number>>()
+const summaries = ref<Record<number,Brief>>({})
+const summaryBusy = ref(false)
+const failures = ref<number[]>([])
+const votes = ref<number[]>([])
+const batching = ref(false)
+const returnState = ref({text:'',active:false,editing:false})
+const receipt = ref<{no:string; result:ReturnType<typeof claimReceipt>}>()
+const matches = computed(() => items.value.filter(item => (!boardIds.value || boardIds.value.has(item.id)) && matchesClaim(item, props.scope, filters)))
 const rows = computed(() => matches.value.slice((page.value - 1) * pageSize, page.value * pageSize))
+const candidates = computed(()=>rows.value.filter(c=>oneSigner(c,props.user.id)))
+const selected = computed(()=>candidates.value.filter(c=>votes.value.includes(c.id)))
+const canSelectAll = computed(()=>!!candidates.value.length && selected.value.length===candidates.value.length)
+const flags = computed(()=>new Map(rows.value.map(c=>[c.id,reviewFlag(c,summaries.value[c.id])])))
+function filterBoard(ids:number[]|null) {
+  boardIds.value=ids ? new Set(ids) : undefined
+  page.value=1
+}
+function inspect(id:number) {
+  const item=items.value.find(c=>c.id===id)
+  if(item && !batching.value) void show(item)
+}
+function refreshAfterBatch(){
+  votes.value=[]
+  receipt.value=undefined
+  emit('decided')
+  void refresh()
+}
+let controller:AbortController|undefined
+let destroyed=false
+onBeforeUnmount(()=>{destroyed=true;controller?.abort();detailRequest++})
+async function fetchSummaries(retry=false) {
+  if (!pending || destroyed) return
+  controller?.abort()
+  const next=new AbortController()
+  controller=next
+  const queue=items.value.filter(c=>mayDecide(c) && (!retry || failures.value.includes(c.id)))
+  if (!retry) summaries.value={}
+  failures.value=[]
+  summaryBusy.value=true
+  await loadSummaries(queue,id=>request<Brief>('claims/'+id+'/brief?compact=true',undefined,undefined,next.signal),
+    ()=>!next.signal.aborted,(id,b)=>{ if(b) summaries.value[id]=b; else failures.value.push(id) })
+  if (!next.signal.aborted) summaryBusy.value=false
+}
 const total = computed(() => matches.value.reduce((value, item) => value + item.amountCents, 0))
 const archive = props.scope === 'archive'
 const exporting = ref(false)
@@ -88,6 +137,7 @@ async function jump(key:Light['key']) {
   stack.value?.querySelector('[data-panel="' + key + '"]')?.scrollIntoView({ block:'start',behavior:'smooth' })
 }
 watch(() => detail.value?.id, () => {
+  returnState.value={text:'',active:false,editing:false}
   adding.value = false
   lights.value = []
   lateBlock.value = allowNext.value = false
@@ -106,16 +156,35 @@ const hasContracts = computed(() => permissions(props.user).business
 const financialStage = computed(() => !!detail.value && detail.value.stage === 2
   && mayReview(props.user) && mayDecide(detail.value))
 const needsReview = computed(() => hasContracts.value && financialStage.value && !contracts.value?.completed)
-const busy = computed(() => saving.value || contracts.value?.submitting || finance.value?.submitting || joint.value?.submitting || clearance.value?.submitting)
+const busy = computed(() => batching.value || saving.value || contracts.value?.submitting || finance.value?.submitting || joint.value?.submitting || clearance.value?.submitting)
 async function canLeave(deciding = false) {
+  if (batching.value) return false
+  if (!deciding && open.value && (returnState.value.editing || returnState.value.active) &&
+    !await ElMessageBox.confirm('已填写的补正要求尚未退回，关闭会丢失。','确认离开？',{confirmButtonText:'放弃并离开',cancelButtonText:'继续填写'}).catch(()=>false)) return false
   return !busy.value && (await finance.value?.canLeave(deciding) ?? true) && (await joint.value?.canLeave(deciding) ?? true) && (await clearance.value?.canLeave() ?? true)
 }
 async function closeDetails(done: () => void) { if (await canLeave()) done() }
 defineExpose({ canLeave })
 let detailRequest = 0
 
-watch(filters, () => { page.value = 1 })
-watch(open, value => { if (!value) detailRequest++ })
+watch(filters, () => { page.value = 1; votes.value=[] })
+watch(page,()=>{votes.value=[]})
+watch(rows,()=>{votes.value=selected.value.map(c=>c.id)})
+watch(open, value => {
+  if (value) return
+  detailRequest++
+  // Recheck the affected card after edits to vouchers, contracts or finance decisions.
+  const c=detail.value
+  const signal=controller?.signal
+  if(!pending || !c || !signal || signal.aborted || saving.value || !mayDecide(c)) return
+  delete summaries.value[c.id]
+  void request<Brief>('claims/'+c.id+'/brief?compact=true',undefined,undefined,signal).then(b=>{
+    if(!signal.aborted && b.id===c.id && b.revision===c.revision) {
+      summaries.value[c.id]=b
+      failures.value=failures.value.filter(id=>id!==c.id)
+    }
+  }).catch(()=>{ if(!signal.aborted && !failures.value.includes(c.id)) failures.value.push(c.id) })
+})
 watch(() => props.noticeClaim, item => {
   if (!item) return
   detailRequest++
@@ -135,12 +204,18 @@ async function exportMatches() {
 }
 
 async function refresh() {
-  if (loading.value) return
+  if (loading.value || batching.value || destroyed) return
+  controller?.abort()
+  summaryBusy.value=false
+  votes.value=[]
+  failures.value=[]
+  summaries.value={}
   loading.value = true
   failure.value = ''
   items.value = []
   try {
     items.value = await request<Claim[]>('claims?scope=' + props.scope)
+    void fetchSummaries()
     page.value = Math.min(page.value, Math.max(1, Math.ceil(matches.value.length / pageSize)))
   } catch (err) { failure.value = errorText(err) }
   finally { loading.value = false }
@@ -197,18 +272,21 @@ async function addSigner(body: SignRequest) {
     } else ElMessage.error(errorText(err))
   } finally { saving.value = false }
 }
-const canNext = computed(() => !!detail.value && mayDecide(detail.value) && detail.value.stage >= 3
+const canNext = computed(() => !!detail.value && mayDecide(detail.value) && detail.value.stage >= 2
+  && !returnState.value.active && !returnState.value.editing && !needsReview.value && !clearance.value?.blocked
   && allowNext.value && !lateBlock.value
   && !detail.value.budget?.warning && matches.value.some(c => c.id !== detail.value?.id))
 async function decide(decision: Decision, next = false) {
   const current = detail.value
   if (!current || !mayDecide(current) || busy.value || adding.value || (decision === 'approved' && (lateBlock.value || needsReview.value || clearance.value?.blocked))) return
-  const body = decisionBody(current.stage, decision, opinion.value)
+  if (returnState.value.editing || (decision==='approved' && returnState.value.active)) return
+  const body = decisionBody(current.stage, decision, returnState.value.active ? returnState.value.text : opinion.value)
   if (!body) {
     opinionError.value = '退回时请填写原因，审批意见最多 500 字。'
     return
   }
   const agree = decision === 'approved'
+  const followingIds=next ? matches.value.filter(c=>c.id!==current.id && mayDecide(c)).map(c=>c.id) : []
   if (!await canLeave(true)) return
   const action = agree ? '同意' : '退回'
   const outcome = onAgreement(current, approvalPath)
@@ -225,12 +303,13 @@ async function decide(decision: Decision, next = false) {
   opinionError.value = ''
   try {
     const saved = await request<Claim>('claims/' + current.id + '/decisions', { ...body, version: current.flow?.version })
+    receipt.value={no:saved.claimNo,result:claimReceipt(saved,approvalPath,decision)}
     ElMessage.success(saved.state === 'archived' ? '终审通过，已自动归档 ' + (saved.archiveNo ?? '')
       : !agree ? '已退回经办人。' : saved.stage === current.stage ? '已同意，等待本环节其他人签署。' : '已同意，转交下一节点。')
     open.value = false
     emit('decided')
     await refresh()
-    const following = next && matches.value.find(c => c.id !== current.id && mayDecide(c))
+    const following = next && items.value.find(c => followingIds.includes(c.id) && mayDecide(c))
     if (following && !open.value) await show(following)
   } catch (err) {
     // 网络中断时不重复提交。重新读取服务端状态供用户核对。
@@ -244,11 +323,22 @@ async function decide(decision: Decision, next = false) {
 </script>
 
 <template>
+  <ReviewBoard v-if="pending" ref="board" :user="user" :items="items" :briefs="summaries"
+    :visible-ids="matches.map(c=>c.id)" :busy="batching || loading" :loading="summaryBusy || loading"
+    :failed="failures" @filter="filterBoard" @open="inspect" @retry="fetchSummaries(true)" />
+  <div v-if="pending && receipt" class="last-result" :class="{returned:receipt.result.warn}" id="decision-result" role="status">
+    <div><b>{{ receipt.result.title }} · {{ receipt.no }}</b>　{{ receipt.result.next }}
+      <div v-if="receipt.result.note">{{ receipt.result.note }}</div>
+    </div>
+    <button v-if="matches.length && !loading" class="text-link" id="result-next" @click="inspect(matches[0].id)">继续审批</button>
+    <button class="text-link" @click="receipt=undefined">收起</button>
+  </div>
   <section class="panel data-panel">
     <div class="panel-title">
       <h2>{{ headings[scope] }}<small>{{ matches.length }} 笔</small></h2>
       <div class="row-actions">
-        <button class="text-link" :disabled="loading" @click="refresh"><RefreshCw :size="15" :class="{ spin: loading }" />刷新</button>
+        <span v-if="pending && rows.length" class="hint batch-hint">勾选本页单据可批量办理 · 会签、加签逐笔处理</span>
+        <button class="text-link" :disabled="loading || batching" @click="refresh"><RefreshCw :size="15" :class="{ spin: loading }" />刷新</button>
         <ElButton v-if="showExport" id="archive-export" type="primary" :disabled="!canExport"
           :loading="exporting" title="导出所有页的筛选结果" @click="exportMatches">
           <FileSpreadsheet v-if="!exporting" :size="16" />导出 Excel（{{ matches.length }} 笔）
@@ -271,8 +361,10 @@ async function decide(decision: Decision, next = false) {
         至
         <input v-model="filters.end" type="date" aria-label="结束日期" :min="filters.start" />
       </div>
-      <button class="text-link" @click="Object.assign(filters, initial)">清空筛选</button>
+      <button class="text-link" @click="Object.assign(filters, initial);board?.reset()">清空筛选</button>
     </div>
+    <ReviewBatch v-if="pending" :selected="selected" :actor="user.id" :briefs="summaries"
+      :disabled="open || loading || batching" @clear="votes=[]" @lock="batching=$event" @complete="refreshAfterBatch" @inspect="inspect" />
     <p v-if="showExport && matches.length > exportLimit" class="warn export-warning">一次最多导出 {{ exportLimit }} 笔，请缩小筛选范围。</p>
     <p v-if="failure" class="error result-placeholder" role="alert">{{ failure }}</p>
     <p v-else-if="loading" class="result-placeholder">正在读取单据…</p>
@@ -284,18 +376,27 @@ async function decide(decision: Decision, next = false) {
     <template v-else>
       <div class="grid-scroll">
         <table class="office-table">
-          <thead><tr><th>报账单</th><th>经办人</th><th>类型</th><th class="money">金额（元）</th>
+          <thead><tr><th><label v-if="pending" class="choose"><input type="checkbox" id="batch-page" aria-label="选择本页可批量办理的单人主审"
+            :disabled="batching || !candidates.length" :checked="canSelectAll" :indeterminate="!!selected.length && !canSelectAll"
+            @change="votes=canSelectAll?[]:candidates.map(c=>c.id)" /></label>报账单</th><th>经办人</th><th>类型</th><th class="money">金额（元）</th>
             <th>{{ archive ? '归档编号' : '当前状态' }}</th><th>{{ archive ? '归档时间' : '提交时间' }}</th><th>操作</th></tr></thead>
           <tbody>
             <tr v-for="item in rows" :key="item.id" :data-claim-id="item.id">
-              <td><strong>{{ item.title }}</strong><small>{{ item.claimNo }} · 第 {{ item.revision }} 版</small></td>
+              <td><div class="subject">
+                <label v-if="pending" class="choose" :title="oneSigner(item,user.id)?'加入批量办理':'会签、加签请单独办理'">
+                  <input type="checkbox" :id="'batch-pick-'+item.id" v-model="votes" :value="item.id" :aria-label="'选择'+item.claimNo" :disabled="batching || !oneSigner(item,user.id)" />
+                </label>
+                <div><strong>{{ item.title }}</strong><small>{{ item.claimNo }} · 第 {{ item.revision }} 版</small></div>
+              </div></td>
               <td>{{ item.submitterName }}<small>{{ item.unitName }}</small></td>
               <td>{{ categories[item.category] }}</td>
               <td class="money">{{ formatAmount(item.amountCents) }}</td>
               <td><template v-if="archive">{{ item.archiveNo }}</template>
-                <span v-else class="tag" :class="item.state">{{ stateLabel(item) }}</span></td>
+                <span v-else class="tag" :class="item.state">{{ stateLabel(item) }}</span>
+                <small v-if="pending" class="flag" :class="flags.get(item.id)?.tone">{{ flags.get(item.id)?.text }}</small>
+              </td>
               <td>{{ localTime(archive && item.archivedAt ? item.archivedAt : item.createdAt) }}</td>
-              <td><button class="action-link claim-open" @click="show(item)">{{ mayDecide(item) ? '审批' : '详情' }}</button></td>
+              <td><button class="action-link claim-open" :disabled="batching" @click="show(item)">{{ mayDecide(item) ? '审批' : '详情' }}</button></td>
             </tr>
           </tbody>
         </table>
@@ -323,7 +424,7 @@ async function decide(decision: Decision, next = false) {
         <p>{{ detail.claimNo }} · 第 {{ detail.revision }} 版 · {{ categories[detail.category] }}</p>
         <strong>¥ {{ formatAmount(detail.amountCents) }}</strong>
       </div>
-      <ArchiveDocuments v-if="open && detail.state==='archived' && detail.archiveNo" :key="'doc-'+detail.id" :claim="detail" :finance="mayReview(user)" />
+      <ArchiveDocuments v-if="open && detail.state==='archived' && detail.archiveNo" :key="'doc-'+user.id+'-'+detail.id" :claim="detail" :finance="mayReview(user)" />
       <ApprovalBrief v-if="open" :key="'brief-'+user.id+'-'+detail.id" ref="brief" :claim="detail"
         :finance="mayReview(user)" :contract="!!hasContracts" @jump="jump" @update="updateLights" />
       <p>{{ detail.unitName }}　{{ detail.submitterName }}　{{ localTime(detail.createdAt) }} 提交</p>
@@ -419,6 +520,9 @@ async function decide(decision: Decision, next = false) {
         <div class="approval-phrases"><button v-for="text in phrases" :key="text" :disabled="busy" @click="usePhrase(text)">{{ text }}</button></div>
         <textarea id="opinion" v-model="opinion" rows="3" maxlength="500" :disabled="saving"
           placeholder="退回时请说明原因，最多 500 字" @input="opinionError = ''"></textarea>
+        <ReturnComposer v-if="financialStage" :key="detail.id+'-'+detail.revision" :claim="detail"
+          :disabled="!!busy || adding" :opinion="opinion" :finance="finance?.result" :contracts="contracts?.report"
+          @change="returnState=$event" />
         <p v-if="opinionError" class="error" role="alert">{{ opinionError }}</p>
         <p v-if="adding" class="warn">请先完成或取消加签。</p>
         <p v-else-if="agreement" :class="agreement.archive ? 'warn' : 'hint'">{{ agreement.message }}</p>
@@ -432,11 +536,11 @@ async function decide(decision: Decision, next = false) {
           <button class="action-link" @click="clearance?.jump()">前往财务处置</button>
         </p>
         <div class="actions">
-          <ElButton id="approve" type="primary" :disabled="busy || adding || lateBlock || needsReview || clearance?.blocked" @click="decide('approved')">
+          <ElButton id="approve" type="primary" :disabled="busy || adding || returnState.active || returnState.editing || lateBlock || needsReview || clearance?.blocked" @click="decide('approved')">
             <CheckCheck v-if="agreement?.archive" :size="17" /><Check v-else :size="17" />同意
           </ElButton>
           <ElButton v-if="canNext" id="approve-next" :disabled="busy || adding" @click="decide('approved',true)">同意并打开下一笔</ElButton>
-          <ElButton id="reject" :disabled="busy || adding" @click="decide('rejected')"><Undo2 :size="17" />退回</ElButton>
+          <ElButton id="reject" :disabled="busy || adding || returnState.editing" @click="decide('rejected')"><Undo2 :size="17" />退回</ElButton>
         </div>
       </div>
     </div>
@@ -444,6 +548,21 @@ async function decide(decision: Decision, next = false) {
 </template>
 
 <style scoped>
+.subject, .last-result {display:flex;align-items:center}
+.choose {display:inline-flex;vertical-align:middle;margin-right:12px}
+.choose input {accent-color:#007368;width:16px;height:16px;cursor:pointer;margin:0}
+.choose input:disabled {cursor:not-allowed}
+tr:has(.choose input:checked){background:#eef8f5}
+.office-table .flag {max-width:190px;white-space:normal;line-height:1.4;background:transparent}
+.batch-hint {font-size:12px;font-weight:400}
+.last-result>div {flex:1}
+@media(max-width:820px){.batch-hint{display:none}.last-result{flex-wrap:wrap}}
+.flag.green,.last-result {color:#006755}
+.flag.red {color:#b22b33}
+.flag.amber,.last-result.returned {color:#934517}
+.last-result {margin-bottom:14px;gap:14px;justify-content:space-between;line-height:1.7;overflow-wrap:anywhere;font-size:14px;background:#e4f5f0;padding:14px 18px;border-radius:12px}
+.last-result.returned {background:#fff4e3;white-space:pre-line}
+.last-result button {flex-shrink:0}
 .review-stack { display:flex; flex-direction:column; }
 .review-panel { min-width:0; scroll-margin-top:15px; }
 .checked-panel { margin:12px 0 0; padding:12px 16px; width:100%; background:#eaf6f1; color:#086b59; border-radius:7px; text-align:left; }
