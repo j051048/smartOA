@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { ElButton, ElDrawer, ElMessage, ElMessageBox } from 'element-plus'
 import { History, ListChecks, Plus, RefreshCw, Trash2 } from '@lucide/vue'
+import PolicyReminders from './PolicyReminders.vue'
 import { ApiError, errorText, request } from './api'
 import { localTime } from './office'
 import { categories, formatAmount, quantityText, type Category } from './reimbursement'
@@ -150,6 +151,7 @@ async function publish(previous?: Policy) {
       <p v-if="failure" class="error result-placeholder" role="alert">{{ failure }}</p>
       <p v-if="loading" class="result-placeholder">正在读取材料规则…</p>
       <fieldset v-else-if="editor" class="form-body editor" :disabled="saving">
+        <PolicyReminders :key="active.version" :version="active.version" @open="category = $event" />
         <div class="policy-mode">
           <div class="row-actions">
             <label class="check"><input id="policy-formal" v-model="editor.formal" type="checkbox" :disabled="active.formal" />按正式制度发布</label>

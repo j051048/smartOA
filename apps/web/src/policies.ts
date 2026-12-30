@@ -1,5 +1,6 @@
 import { categories, requirementError, toCents, type Category, type Requirement } from './reimbursement.ts'
 
+export type PolicyReminder = Pick<Rule, 'category' | 'fromCents' | 'toCents'> & { requesters: number, ruleVersion: number }
 export interface Rule {
   category: Category
   fromCents: number

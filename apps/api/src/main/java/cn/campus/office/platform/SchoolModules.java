@@ -56,6 +56,9 @@ class SchoolModules {
         var before=current(store);
         if(before.version!=change.version) throw conflict("配置已在其他窗口更新，请先重新加载");
         if(change.equals(before)) return before;
+        if(!change.budgets && before.budgets && store.count("""
+            SELECT COUNT(*) FROM campus_pay_item WHERE school_id=1 AND state IN ('pending','ready','paid','reversing')
+            """)>0) throw conflict("请先办结待审批、付款、入账或冲正中的付款单");
         if(change.food && !before.food && store.count("SELECT COUNT(*) FROM campus_food_hall WHERE school_id=1")==0)
             throw conflict("请先在学校食堂名册中登记至少一间食堂，再开通食堂安全");
         store.db.update("""

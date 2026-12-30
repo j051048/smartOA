@@ -2,7 +2,7 @@
 import { computed, defineAsyncComponent, onMounted, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { ElButton, ElDrawer, ElMessage, ElMessageBox } from 'element-plus'
 import {
-  BadgeHelp, Cpu, Landmark, ChevronRight, FilePenLine, Files, FolderOpen, MessagesSquare, Soup, Sparkles, ShoppingBasket,
+  BadgeHelp, Cpu, Landmark, Banknote, ChevronRight, FilePenLine, Files, FolderOpen, MessagesSquare, Soup, Sparkles, ShoppingBasket,
   ListChecks, Menu, PanelLeftClose, PanelLeftOpen, RefreshCw, ShieldCheck, Trash2, X,
   ClipboardList, CheckCheck, Archive, ReceiptText, Users, Network, LogOut, KeyRound, UserRoundCog, Wallet,
   LayoutDashboard, CalendarDays, CalendarPlus, CalendarClock, ListTodo, Bell, Search, ArrowRight, Wrench, Megaphone, ScanLine, ScanText, Workflow, Clock3,
@@ -14,10 +14,11 @@ import RiskCenter from './RiskCenter.vue'
 import Claims from './Claims.vue'
 import Notifications from './Notifications.vue'
 import PoliciesView from './PoliciesView.vue'
+import PolicyReminders from './PolicyReminders.vue'
 import BudgetsView from './BudgetsView.vue'
 import DirectoryView from './DirectoryView.vue'
 import RolesView from './RolesView.vue'
-import { mayReview, notificationScope, permissions, roles, type Claim, type Role, type Scope, type User } from './office'
+import { mayPay, mayReview, notificationScope, permissions, roles, type Claim, type Role, type Scope, type User } from './office'
 import { errorText, request } from './api'
 import { createReadGuard } from './scoped-read'
 import { deskSearch, queues, type DeskRow, type Workbench } from './desk'
@@ -34,6 +35,8 @@ import LeavesView from './LeavesView.vue'
 import AnnouncementsView from './AnnouncementsView.vue'
 
 const VenuesView = defineAsyncComponent(() => import('./VenuesView.vue'))
+const PaymentsView = defineAsyncComponent(() => import('./PaymentsView.vue'))
+const payments = ref<InstanceType<typeof PaymentsView>>()
 const AgentCenter = defineAsyncComponent(() => import('./AgentCenter.vue'))
 const agents = ref<InstanceType<typeof AgentCenter>>()
 const PurchasesView = defineAsyncComponent(() => import('./PurchasesView.vue'))
@@ -92,6 +95,7 @@ const sections = {
       : access.technician ? '接单后请先到场检查。收费维修须待使用部门批准后施工。'
       : access.teacher ? '提交故障说明和现场照片，跟踪维修进度，完工后验收。' : '核对本部门的维修报价、现场照片与费用依据。' },
   archive: { name: '归档台账', group: '经费管理', icon: Archive, description: '查看终审通过的报账单、归档编号与完整审批记录。' },
+  payments: { name: '付款与入账', group: '经费管理', icon: Banknote, description: '从归档单发起付款审批，按实际银行流水登记付款并核对入账。系统不发起银行转账。' },
   budgets: { name: '预算管理', group: '经费管理', icon: Wallet, description: '按年度分配部门和项目经费。采购申请先预占额度，转报账不重复占用，终审通过后扣减。' },
   onboarding: { name:'新校开通',group:'组织管理',icon:ListChecks,description:'选择试办部门，检查首笔报账所需的人员、制度和预算。更新配置后回到这里复检。' },
   maintenance: { name:'后台维护',group:'组织管理',icon:RefreshCw,description:'查看场馆预约的到期情况，核对临时数据的清理范围与最近一次运行结果。' },
@@ -124,6 +128,7 @@ pages.push('calendar')
 if (access.reviewer) pages.push('pending', 'processed')
 if (hasFood) pages.push('purchases')
 if (access.business) pages.push('archive')
+if (mayPay(props.user)) pages.push('payments')
 if (mayReview(props.user)) pages.push('budgets')
 if (access.root) pages.push('onboarding','users','modules','models','maintenance')
 if (access.admin) pages.push('units')
@@ -135,6 +140,7 @@ const modules=ref<Modules>(preset(0,false))
 const settings=ref<InstanceType<typeof SchoolSettings>>()
 const simple=access.teacher && !access.reviewer
 function available(key:string){
+  if (key==='payments') return modules.value.budgets
   return enabled(modules.value,access.root && key==='meals' ? 'food' : key)
 }
 const visiblePages=computed(()=>pages.filter(k=>available(k) && !(access.teacher && k==='expense') &&
@@ -195,6 +201,7 @@ const matchedRows = computed(() => appsOnly.value ? [] : deskSearch(desk.value, 
 const reads = createReadGuard()
 const opens = createReadGuard()
 async function readDesk() {
+  void reminders.value?.refresh()
   void readModules()
   const ticket = reads.begin()
   loading.value = true
@@ -266,6 +273,7 @@ function shortcut(event: KeyboardEvent) {
 }
 const noticeClaim = ref<Claim>()
 const notifications = ref<InstanceType<typeof Notifications>>()
+const reminders = ref<InstanceType<typeof PolicyReminders>>()
 const policies = ref<InstanceType<typeof PoliciesView>>()
 const budgets = ref<InstanceType<typeof BudgetsView>>()
 const risk = ref<InstanceType<typeof RiskCenter>>()
@@ -372,6 +380,7 @@ async function navigate(target: Page, item?: Draft, filter: Role | '' = '', clai
   if (meetings.value && (target !== page.value || focusId || claim) && !await meetings.value.canLeave()) return
   if (page.value === 'policies' && target !== page.value && policies.value && !await policies.value.canLeave()) return
   if (page.value === 'budgets' && target !== page.value && budgets.value && !await budgets.value.canLeave()) return
+  if (payments.value && target !== page.value && !payments.value.canLeave()) return
   if (page.value === 'risk' && target !== page.value && risk.value && !await risk.value.canLeave()) return
   if (approvals.value && target !== page.value && !await approvals.value.canLeave()) return
   if (agents.value && target !== page.value && !await agents.value.canLeave()) return
@@ -531,6 +540,7 @@ onBeforeUnmount(() => {
           <button id="mine-venues" :aria-pressed="application === 'venues'" @click="switchApplications('venues')">场馆预约</button>
           <button v-if="hasFood && (modules.food || desk?.food?.length)" id="mine-food" :aria-pressed="application === 'food'" @click="switchApplications('food')">食安事项</button>
         </div>
+        <PolicyReminders v-if="access.root && (page === 'home' || page === 'todo')" ref="reminders" @open="navigate('policies')" />
         <WorkbenchView v-if="page === 'home' || page === 'todo' || page === 'progress'" :key="page" ref="deskView" :mode="page"
           :data="desk" :user="user" :services="shortcuts" :loading="loading" :failure="failure" :points="simple ? undefined : desk?.agentWallet?.balance"
           @open="openDeskRow" @service="service" @day="openCalendar" @leave="openLeave" @refresh="readDesk" />
@@ -567,6 +577,8 @@ onBeforeUnmount(() => {
           @opened="noticeClaim = undefined" @decided="notifications?.count(); readDesk()" @resume="beginDraft({ previousId: $event })" />
         <PoliciesView v-else-if="page === 'policies'" ref="policies" />
         <BudgetsView v-else-if="page === 'budgets' && mayReview(user)" ref="budgets" />
+        <PaymentsView v-else-if="page === 'payments' && mayPay(user)" ref="payments" :user="user"
+          @claim="id => openRecord({kind:'approval',id})" />
         <DirectoryView v-else-if="page === 'users' || page === 'units'" :key="page + userFilter" :page="page" :user="user" :initial-role="userFilter"
           @configure="importStaff = $event; navigate('approvals')" />
         <RolesView v-else-if="page === 'roles'" :user="user" @manage="navigate('users', undefined, $event)" @configure="navigate('approvals')" />
@@ -685,6 +697,10 @@ onBeforeUnmount(() => {
           <p>在「AI 风控中心」筛选并打开风险记录，选择确认、纠正或排除并提交依据。反馈不代替审批，提交后可撤回并保留历史。</p>
           <h3>如何复核合同？</h3>
           <p>在待审单据的「合同风险复核」中，点击原文摘录对照合同页面，逐项记录结论。完成全部合同复核后再单独审批。材料不清楚时可说明原因并退回。</p>
+        </template>
+        <template v-if="mayPay(user) && modules.budgets">
+          <h3>归档后怎样付款？</h3>
+          <p>在「付款与入账」勾选同一部门的待付款单，指定另一名财务担任出纳。校领导审批后，出纳按银行结果逐笔登记并上传回单，其他财务核对后生成凭证。付款和冲正都保留历史，不会再次扣减报账预算。</p>
         </template>
         <h3>草稿保存在何处？</h3>
         <p v-if="access.teacher">「保存云草稿」会将表单和附件同步到本人账号，其他设备刷新草稿箱后即可续填。同一份草稿请勿两端同时编辑。</p>

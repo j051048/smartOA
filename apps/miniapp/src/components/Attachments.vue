@@ -214,9 +214,10 @@ function choose(source: 'message' | 'image' | 'camera', material?: Requirement, 
   // #endif
 }
 
-function chooseDocument(replace?: number) {
-  const material = replace ? undefined : contractRule.value
-  if ((!replace && (!material || contractFull.value)) || uploading.value || props.disabled) return
+function chooseDocument(replace?: number, required?: Requirement) {
+  const material = replace ? undefined : required ?? contractRule.value
+  if ((!replace && (!material || props.files.filter(f => f.code === material.code).length >= material.max))
+    || uploading.value || props.disabled) return
   // #ifdef H5
   choose('message', material, replace)
   // #endif
@@ -227,6 +228,18 @@ function chooseDocument(replace?: number) {
   })
   // #endif
 }
+
+// 底栏直接补指定材料，仍走原上传校验和同一个类别选择器。
+function completeMaterial(code?: string, id?: number) {
+  if (!props.editable || uploading.value || props.disabled) return
+  if (id && props.files.some(f => f.id === id)) {
+    selecting.value = id
+    return
+  }
+  const required = props.rules?.find(r => r.code === code)
+  if (required && props.files.length < limit.value) chooseDocument(undefined, required)
+}
+defineExpose({ completeMaterial })
 
 function remove(id: number) {
   if (props.disabled || uploading.value) return

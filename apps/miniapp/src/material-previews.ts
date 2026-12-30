@@ -105,7 +105,8 @@ export function editFields(v: Voucher | null): Editable[] {
       const text = fieldValue(field, value == null ? null : String(value))
       const unit = field.endsWith('Cents') || field === 'unitPrice' ? '（元）' : field === 'taxRate' ? '（%）' : ''
       rows.push({ field, lineIndex, id: field + (lineIndex == null ? '' : '-' + lineIndex),
-        initial: text, text, label: fieldLabel({field, lineIndex}) + unit })
+        initial: text, text, label: (invoice && field === 'number' ? '发票号码'
+          : invoice && field === 'totalCents' ? '价税合计' : fieldLabel({field, lineIndex})) + unit })
     }
   }
   const invoice = v.kind === 'invoice'

@@ -67,7 +67,12 @@ final class VoucherChanges {
                 } catch(DateTimeException bad) { throw invalid("日期无效"); }
             }
             case "quantity","unitPrice","taxRate" -> {
-                if(!s.matches(name.equals("quantity")?"[0-9]{1,16}(\\.[0-9]{1,12})?":"[0-9]{1,10}(\\.[0-9]{1,8})?"))
+                String pattern=switch(name) {
+                    case "quantity" -> "[0-9]{1,16}(\\.[0-9]{1,12})?";
+                    case "unitPrice" -> "[0-9]{1,10}(\\.[0-9]{1,16})?";
+                    default -> "[0-9]{1,10}(\\.[0-9]{1,8})?";
+                };
+                if(!s.matches(pattern))
                     throw invalid("数量、单价或税率精度不正确");
                 var decimal=new BigDecimal(s);
                 if(name.equals("quantity") && decimal.signum()<=0 || name.equals("taxRate") && decimal.compareTo(BigDecimal.valueOf(100))>0
@@ -123,6 +128,12 @@ final class VoucherChanges {
             lines.set(edit.index,new Line(name,qty,unit,amount,row.page(),row.evidence(),row.confidence(),
                 row.line(),row.box(),price,tax,rate));
         }
+        if(invoice && head.get("number")!=null && head.get("number").matches("[0-9]{20}") && head.get("invoiceCode")!=null) {
+            if(updates.stream().anyMatch(edit->edit.name.equals("invoiceCode") && edit.value!=null))
+                throw invalid("数电发票只需 20 位发票号码，请清空发票代码");
+            if(!Objects.equals(f.number(),head.get("number")) || head.get("number").equals(head.get("invoiceCode")))
+                head.put("invoiceCode",change(head.get("invoiceCode"),new Field("invoiceCode",null,null),true,deltas));
+        }
         if(deltas.isEmpty()) throw invalid("字段内容没有变化");
         var effective=new Facts(f.kind(),head.get("number"),head.get("invoiceCode"),cents(head.get("totalCents")),
             List.copyOf(lines),f.evidence(),f.issues(),f.engine(),f.pages(),f.textDigest(),
@@ -163,14 +174,16 @@ final class VoucherChanges {
                 notes.add(new Note("missing_quantity",item+"数量缺失或无效。",line.page()));
             if(line.unitPrice()!=null) {
                 var price=new BigDecimal(line.unitPrice());
-                if(price.stripTrailingZeros().scale()>2) notes.add(new Note("price_precision",
-                    item+"单价超过两位小数，按原始精度核算行金额。",line.page()));
+                boolean matches=false;
                 if(amount!=null && line.quantity()!=null) {
                     var computed=new BigDecimal(line.quantity()).multiply(price).setScale(2,RoundingMode.HALF_UP);
-                    if(computed.compareTo(BigDecimal.valueOf(amount,2))!=0)
-                        notes.add(new Note("line_amount_mismatch",item+"数量乘单价为 "+computed.toPlainString()
-                            +" 元，与行金额 "+yuan(amount)+" 元不符。",line.page()));
+                    matches=computed.compareTo(BigDecimal.valueOf(amount,2))==0;
+                    if(!matches) notes.add(new Note("line_amount_mismatch",item+"数量乘单价为 "+computed.toPlainString()
+                        +" 元，与行金额 "+yuan(amount)+" 元不符。",line.page()));
                 }
+                // A VAT unit price can contain fractions of a cent. Keep the same rule as extraction.
+                if(price.stripTrailingZeros().scale()>2 && (!invoice || !matches)) notes.add(new Note("price_precision",
+                    item+"单价超过两位小数，按原始精度核算行金额。",line.page()));
             }
             if(line.taxCents()==null) {
                 allTaxes=false;

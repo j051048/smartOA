@@ -10,7 +10,7 @@ import type { Claim } from './office'
 import { formatAmount } from './reimbursement'
 import { currentReviewError, reviewFailureNotice } from './risk-center'
 import { createReadGuard } from './scoped-read'
-import { editBody, fields, formatValue, layout, type Body } from './voucher'
+import { editBody, fields, formatValue, layout, visibleHeader, type Body } from './voucher'
 
 const props = defineProps<{
   doc: DocumentReview; result: Result; claim: Claim; active: boolean; assigned: boolean; saving: boolean
@@ -149,7 +149,7 @@ defineExpose({ canLeave, locateLine: (key: string) => { select(key); locate(key)
       <p v-else class="tip">蓝框为原文，红框提示金额或单价风险，橙框提示置信度偏低。</p>
       <fieldset :disabled="!!processing || saving || stale">
         <div class="head" :class="{ editing }">
-          <div v-for="item in model.header" :key="item.key" :class="{ current: activeCode === item.key }"
+          <div v-for="item in visibleHeader(model.header, draft)" :key="item.key" :class="{ current: activeCode === item.key }"
             class="cell" :data-field="item.key">
             <button class="voucher-locate" :data-locate="item.key" :disabled="!hasMark(item.key)"
               @click="locate(item.key)">

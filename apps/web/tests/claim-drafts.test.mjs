@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  checkAmount, checkSource, checkSubmission, checkUpload, createDraftRequest, draftPayload, fromClaim, selection, sameContent,
+  checkAmount, checkSource, checkSubmission, checkUpload, createDraftRequest, draftAction, draftPayload, fromClaim, selection, sameContent,
 } from '../src/claim-drafts.ts'
 
 const rule = { category:'procurement', amountCents:12345, ruleVersion:5, canSubmit:false,
@@ -10,6 +10,29 @@ const inputs = { category:rule.category, amountCents:rule.amountCents, ruleVersi
   title:'凭证报销', description:'教研用品', attachments:[{ id:99, name:'凭证.png', size:741, code:'invoice' }] }
 const funds = { required:true, year:2027, version:2, projects:[{ code:'OFFICE', balance:{ availableCents:12345 } }] }
 const selected = { budgetYear:2027, budgetVersion:2, projectCode:'OFFICE' }
+
+test('教师主按钮按阻断项逐步定位，与最后提交校验共用规则', () => {
+  const formal = { ...rule, formal:true, confirmed:true }
+  const draft = { ...inputs, ...selected }
+  const next = (patch, policy = formal, budget = funds) => {
+    const item = { ...draft, ...patch }
+    const action = draftAction(item, policy, budget)
+    assert.equal(action.hint, checkSubmission(item, policy, budget))
+    return action
+  }
+  assert.equal(next({ amountCents:0 }).selector, '#draft-amount')
+  assert.equal(next({ ruleVersion:4 }).kind, 'refresh')
+  assert.equal(next({ title:'' }, { ...formal, confirmed:false }).kind, 'policy')
+  assert.equal(next({ title:' ' }).selector, '#draft-title')
+  assert.equal(next({ description:'' }).selector, '#draft-description')
+  assert.equal(next({ previousId:1 }).selector, '#draft-resubmission-note')
+  assert.equal(next({ attachments:[{ id:42, code:'' }] }).selector, '[data-draft-code="42"]')
+  assert.equal(next({ attachments:[] }).code, 'invoice')
+  assert.equal(next({ attachments:Array(8).fill({ code:'receipt' }) }).kind, 'focus')
+  assert.equal(next({ projectCode:'' }).selector, '#draft-project')
+  assert.equal(next({}, formal, { required:true, projects:[] }).kind, 'budget')
+  assert.equal(next({}).kind, 'submit')
+})
 
 test('正式档未确认只存草稿，补件说明独立保存并参与版本比较', () => {
   const formal = { ...rule, formal: true, confirmed: true }

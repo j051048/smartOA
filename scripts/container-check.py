@@ -154,7 +154,7 @@ def run_live(compose, execute, env, tls, journey):
                     data=json.dumps(dict(address=address, admin=admin)))
         print("PASS proxy, login, service health, queues, offline Paddle inference")
         result = json.loads(job("backup", "backup"))
-        assert result["counts"]["objects"] >= 111 and result["counts"]["migrationVersion"] >= 38
+        assert result["counts"]["objects"] >= 117 and result["counts"]["migrationVersion"] >= 39
         saved = json.loads(job("backup", "verify", result["id"]))
         assert saved["hash"] == result["hash"]
         restored = json.loads(compose("restore", args=["run", "--rm", "-T", "restore", "restore", result["id"]]))

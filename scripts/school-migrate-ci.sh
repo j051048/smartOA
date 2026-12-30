@@ -55,7 +55,7 @@ deny() {
   [[ $message == *'ERROR 1142 '* ]]
 }
 
-for previous in 0 35 36 37; do
+for previous in 0 35 36 37 38; do
   code="ci$previous"
   db="campus_$code"
   app="app_$code"
@@ -84,6 +84,14 @@ for previous in 0 35 36 37; do
     grants audit
     deny "$app" "$CAMPUS_SCHOOL_DB_PASSWORD" "UPDATE campus_flow_snapshot SET school_id=school_id;"
     deny "$app" "$CAMPUS_SCHOOL_DB_PASSWORD" "DELETE FROM campus_flow_rule;"
+    for table in campus_pay_event campus_pay_reference campus_pay_receipt campus_pay_voucher; do
+      deny "$app" "$CAMPUS_SCHOOL_DB_PASSWORD" "UPDATE $table SET school_id=school_id;"
+      deny "$app" "$CAMPUS_SCHOOL_DB_PASSWORD" "DELETE FROM $table;"
+    done
+    for table in campus_pay_batch campus_pay_item; do
+      application "UPDATE $table SET version_no=version_no WHERE FALSE;"
+      deny "$app" "$CAMPUS_SCHOOL_DB_PASSWORD" "DELETE FROM $table;"
+    done
     for table in campus_audit campus_model_policy; do
       deny "$app" "$CAMPUS_SCHOOL_DB_PASSWORD" "UPDATE $table SET school_id=school_id;"
       deny "$app" "$CAMPUS_SCHOOL_DB_PASSWORD" "DELETE FROM $table;"

@@ -87,10 +87,23 @@ async function check(empty=false){
   const deliverySchema=await read("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND "+
     "((table_type='BASE TABLE' AND table_name IN ('campus_finance_handover','campus_maintenance_run','campus_flow_rule','campus_flow_snapshot')) "+
     "OR (table_type='VIEW' AND table_name IN ('campus_finance_responsibility','campus_flow_assignment')))")==='6'
+  const schemaVersion=await migrationVersion()
+  const paymentTables=Number(await read("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND "+
+    "table_type='BASE TABLE' AND table_name IN ('campus_pay_batch','campus_pay_item','campus_pay_reference',"+
+    "'campus_pay_receipt','campus_pay_voucher','campus_pay_event')"))
+  assert.ok(paymentTables===6 || (paymentTables===0 && (!schemaVersion || schemaVersion<39)))
+  let paymentItems=0,paymentReceipts=0,paymentVouchers=0
+  if(paymentTables){
+    const values=await read("SELECT (SELECT COUNT(*) FROM campus_pay_item),(SELECT COUNT(*) FROM campus_pay_receipt),"+
+      "(SELECT COUNT(*) FROM campus_pay_voucher),(SELECT COUNT(*) FROM campus_pay_receipt WHERE content_sha256<>UNHEX(SHA2(payload,256)))")
+    const [items,receipts,vouchers,damaged]=values.split('\t').map(Number)
+    assert.equal(damaged,0)
+    paymentItems=items;paymentReceipts=receipts;paymentVouchers=vouchers
+  }
   const original=restoring && code==='schooltest' && uploads===1
     ? await read('SELECT LOWER(HEX(content_sha256)) FROM campus_upload LIMIT 1'):undefined
-  return {objects:+objects,uploads,bytes,attachments,archives,ledger,purchases,agents,modules,original,deliverySchema,
-    migrationVersion:await migrationVersion()}
+  return {objects:+objects,uploads,bytes,attachments,archives,ledger,purchases,agents,modules,original,
+    paymentItems,paymentReceipts,paymentVouchers,deliverySchema:deliverySchema && paymentTables===6,migrationVersion:schemaVersion}
 }
 
 // Preserve the original view SQL and security mode, while allowing a fresh server to own views.

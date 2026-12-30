@@ -46,27 +46,49 @@ export function selection(options: Options, projectCode: string): Budget | undef
     return { budgetYear: options.year, budgetVersion: options.version, projectCode }
 }
 
-export function checkSubmission(item: DraftFields, rule?: Precheck, funds?: Options) {
-  if (!item.title.trim() || !item.description.trim() || !item.amountCents) return '请填写标题、金额和报账事由。'
+type DraftAction = { label: string; hint: string } & (
+  { kind: 'focus'; selector: string } | { kind: 'upload'; code: string } |
+  { kind: 'policy' | 'refresh' | 'budget' | 'submit' }
+)
+// The primary action and the final validation must agree. Only a clean draft
+// enters the confirmation step. A pending policy can still save an incomplete draft.
+export function draftAction(item: DraftFields, rule?: Precheck, funds?: Options): DraftAction {
+  const focus = (label: string, hint: string, selector: string): DraftAction => ({ kind: 'focus', label, hint, selector })
+  if (!item.amountCents) return focus('填写金额', '请填写报账金额，系统将按金额列出材料清单。', '#draft-amount')
   if (!rule || rule.amountCents !== item.amountCents || rule.category !== item.category || rule.ruleVersion !== item.ruleVersion)
-    return '请重新预检，确认当前材料清单。'
-  if (rule.formal && !rule.confirmed) return '本金额档尚未确认，请先保存云草稿并联系财务。'
-  if (rule.formal && item.previousId && !item.resubmissionNote?.trim()) return '请填写补正说明，回应上次退回意见。'
-  if (item.attachments.some(file => !rule.requirements.some(r => r.code === file.code)))
-    return '请按本次预检清单为每份材料选择类型。'
+    return { kind: 'refresh', label: '重新核对清单', hint: '请刷新材料清单后继续。' }
+  if (rule.formal && !rule.confirmed)
+    return { kind: 'policy', label: '保存并提醒管理员', hint: '学校尚未核定此金额档的材料制度。可先保存云草稿，待管理员核定后再提交。' }
+  if (!item.title.trim()) return focus('填写标题', '请用一句话概括这笔支出。', '#draft-title')
+  if (!item.description.trim()) return focus('填写事由', '请补充实际用途。', '#draft-description')
+  if (rule.formal && item.previousId && !item.resubmissionNote?.trim())
+    return focus('填写补正说明', '请填写补正说明，回应上次退回意见。', '#draft-resubmission-note')
+  const unknown = item.attachments.find(file => !rule.requirements.some(r => r.code === file.code))
+  if (unknown) return focus('选择材料类型', '请为已上传的材料选择类型。', '[data-draft-code="' + unknown.id + '"]')
   for (const r of rule.requirements) {
-    const count = item.attachments.filter(file => file.code === r.code).length
-    if (count < r.min) return '请补充「' + r.label + '」，还缺 ' + (r.min - count) + ' 份。'
-    if (count > r.max) return '「' + r.label + '」最多 ' + r.max + ' 份。'
+    const files = item.attachments.filter(file => file.code === r.code)
+    if (files.length > r.max) return focus('调整材料', '「' + r.label + '」最多 ' + r.max + ' 份，请改类或移除多余材料。',
+      '[data-draft-code="' + files[r.max].id + '"]')
+    if (files.length < r.min) {
+      const hint = '「' + r.label + '」还缺 ' + (r.min - files.length) + ' 份。'
+      if (item.attachments.length >= 8) return focus('调整材料', hint + '已达 8 份上限，请改类或移除多余材料。', '[data-draft-code]')
+      return { kind: 'upload', code: r.code, label: '补充' + r.label, hint }
+    }
   }
-  if (!funds) return '请刷新项目经费后重试。'
+  if (!funds || funds.required && !funds.projects.length)
+    return { kind: 'budget', label: '刷新经费', hint: funds ? '本部门暂无可选项目，请联系财务配置后刷新。' : '请刷新项目经费后重试。' }
   if (funds.required) {
     const project = funds.projects.find(row => row.code === item.projectCode)
     if (!project || item.budgetYear !== funds.year || item.budgetVersion !== funds.version)
-      return '请确认当前年度和经费项目。'
-    if (item.amountCents > project.balance.availableCents) return '当前项目可用额度不足。'
+      return focus('确认经费项目', '请确认当前年度和经费项目。', '#draft-project')
+    if (item.amountCents > project.balance.availableCents)
+      return focus('查看经费', '当前项目额度不足，请改选项目或联系财务。', '#draft-project')
   }
-  return ''
+  return { kind: 'submit', label: '下一步 · 确认提交', hint: '' }
+}
+
+export function checkSubmission(item: DraftFields, rule?: Precheck, funds?: Options) {
+  return draftAction(item, rule, funds).hint
 }
 
 // Only submit identifiers and form fields. Filenames, labels and approval history come from the server.

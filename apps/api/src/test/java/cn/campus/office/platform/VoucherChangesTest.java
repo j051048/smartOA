@@ -48,9 +48,24 @@ class VoucherChangesTest {
         assertTrue(codes(without).contains("missing_line_amount"));
         assertFalse(codes(apply(without,List.of(new Field("amountCents",0,"1"))).facts()).contains("missing_line_amount"));
     }
+    @Test void digitalInvoiceKeepsPrecisePriceAndClearsOldCodeWithHistory() {
+        var old=apply(facts("invoice"),List.of(new Field("invoiceCode",null,"0123456789"))).facts();
+        var updated=apply(old,List.of(new Field("number",null,"26900000001234567891"),
+            new Field("unitPrice",0,"2475.24752475248"),new Field("quantity",0,"1"),new Field("amountCents",0,"247525")));
+        var line=updated.facts().lines().getFirst();
+        assertNull(updated.facts().invoiceCode());
+        assertEquals("0123456789",updated.changes().getLast().before());
+        assertEquals("2475.24752475248",line.unitPrice());
+        assertEquals(247525,line.unitPriceCents());
+        assertFalse(codes(updated.facts()).contains("line_amount_mismatch"));
+        assertFalse(codes(updated.facts()).contains("price_precision"));
+        var wrong=apply(updated.facts(),List.of(new Field("amountCents",0,"247524"))).facts();
+        assertTrue(codes(wrong).containsAll(Set.of("line_amount_mismatch","price_precision")));
+        assertThrows(OfficeError.class,()->apply(updated.facts(),List.of(new Field("invoiceCode",null,"0123456789"))));
+    }
     @Test void rejectsUnsupportedChangesAndInvalidPrecision() {
         for(var f:List.of(new Field("invoiceCode",null,"abcd"),new Field("quantity",1,"2"),
-            new Field("unitPrice",0,"1.000000001"),new Field("unitPrice",0,"1e5"),new Field("quantity",0,"0"),
+            new Field("unitPrice",0,"1.00000000000000001"),new Field("unitPrice",0,"1e5"),new Field("quantity",0,"0"),
             new Field("date",null,"2025-02-29"),new Field("unitPrice",0,"100"),new Field("taxRate",0,"101"),
             new Field("name",0,null),new Field("amountCents",0,"-10")))
             assertThrows(OfficeError.class,()->apply(facts("invoice"),List.of(f)));

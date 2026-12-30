@@ -2,6 +2,7 @@ import { ApiError } from './api.ts'
 import { validEvidence, type Evidence, type levels } from './contract-review.ts'
 import { lineWarning, type DocumentReview, type Issue, type Result, type Source } from './finance-review.ts'
 import { basisLabel, formatAmount } from './reimbursement.ts'
+import { isDigitalInvoice } from '../../shared/scan-fill.ts'
 
 export const fields = {
   number: '单据编号', invoiceCode: '发票代码', date: '日期', buyer: '购买方', seller: '销售方',
@@ -29,6 +30,11 @@ export function formatValue(field: string, value: string | null) {
   if (field.endsWith('Cents')) return formatAmount(Number(value)) + ' 元'
   if (field === 'taxRate') return value + '%'
   return field === 'unitPrice' ? value + ' 元' : value
+}
+
+// The teacher or reviewer may supply the missing number while editing.
+export function visibleHeader(header: Spec[], draft: Record<string, string>) {
+  return isDigitalInvoice(draft.number, draft.invoiceCode) ? header.filter(i => i.field !== 'invoiceCode') : header
 }
 
 function keyOf(field: string, index: number | null) {
@@ -62,7 +68,8 @@ export function layout(doc: DocumentReview, result: Pick<Result, 'history' | 'th
       shown: formatValue(field, initial),
       original: original.has(key) ? formatValue(field, original.get(key)!) : undefined }
   }
-  const available = (field: Field) => invoice || !invoiceOnly.includes(field)
+  const digital = invoice && isDigitalInvoice(doc.number, doc.invoiceCode)
+  const available = (field: Field) => invoice ? !(digital && field === 'invoiceCode') : !invoiceOnly.includes(field)
   const header = head.filter(available).map(field => spec(field, null, doc[field]))
   const lines = doc.lines.map((line, i) => detail.filter(available).map(field => spec(field, i,
     field === 'unitPrice' && line.unitPrice == null && line.unitPriceCents != null ?
@@ -101,7 +108,7 @@ function parse(item: Spec, raw: string, invoice: boolean) {
   }
   if (field === 'quantity' && (!/^\d{1,16}(\.\d{1,12})?$/.test(value) || !/[1-9]/.test(value)))
     invalid('应为正数，最多 16 位整数、12 位小数。')
-  if (field === 'unitPrice' && !/^\d{1,10}(\.\d{1,8})?$/.test(value)) invalid('应为非负数，最多 8 位小数。')
+  if (field === 'unitPrice' && !/^\d{1,10}(\.\d{1,16})?$/.test(value)) invalid('应为非负数，最多 16 位小数。')
   if (field === 'taxRate' && (!/^\d{1,3}(\.\d{1,8})?$/.test(value) || Number(value) > 100))
     invalid('应为 0 到 100 的百分数，最多 8 位小数。')
   if (field === 'invoiceCode' && !/^(\d{10}|\d{12})$/.test(value)) invalid('应填 10 或 12 位数字。')
@@ -127,7 +134,9 @@ export function changedFields(doc: DocumentReview, items: Spec[], draft: Record<
   for (const item of items) {
     const raw = draft[item.key]
     if (raw === undefined || raw.trim() === item.value) continue
-    const value = parse(item, raw, doc.kind === 'invoice')
+    const repeatedNumber = item.field === 'invoiceCode' && doc.kind === 'invoice' && isDigitalInvoice(draft.number ?? doc.number, raw)
+    if (repeatedNumber && !item.value) continue
+    const value = parse(item, repeatedNumber ? '' : raw, doc.kind === 'invoice')
     if (item.field.endsWith('Cents') && value === parse(item, item.value, false)) continue
     changes.push({ field: item.field, lineIndex: item.index, value })
   }

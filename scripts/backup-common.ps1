@@ -165,17 +165,31 @@ SELECT
  (SELECT COUNT(*) FROM campus_purchase_batch),
  (SELECT COUNT(*) FROM campus_purchase_invoice),
  (SELECT COUNT(*) FROM campus_agent_run),
- (SELECT COUNT(*) FROM campus_agent_run WHERE state='refunded')
+ (SELECT COUNT(*) FROM campus_agent_run WHERE state='refunded'),
+ (SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_type='BASE TABLE' AND table_name IN
+   ('campus_pay_batch','campus_pay_item','campus_pay_reference','campus_pay_receipt','campus_pay_voucher','campus_pay_event'))
 '@
     $v = (Invoke-CampusSnapshotClient -Mode Read -Query $sql).Split([char]9)
-    if ($v.Count -ne 19 -or [int]$v[0] -lt 91 -or [int]$v[1] -lt 6 -or $v[2] -ne '0' -or $v[5] -ne '0' -or
+    if ($v.Count -ne 20 -or $v[19] -notin '0','6' -or [int]$v[0] -lt 91 -or [int]$v[1] -lt 6 -or $v[2] -ne '0' -or $v[5] -ne '0' -or
         $v[6] -ne '0' -or $v[11] -ne $v[14]) {
         throw "Schema or attachment check failed. Non-InnoDB=$($v[2]), invalid uploads=$($v[5]), invalid links=$($v[6])."
+    }
+    # Older backups have no payment tables. Check newly stored originals only when all six exist.
+    $payments=@('0','0','0','0')
+    if ($v[19] -eq '6') {
+        $check=@'
+SELECT (SELECT COUNT(*) FROM campus_pay_item),(SELECT COUNT(*) FROM campus_pay_receipt),
+ (SELECT COUNT(*) FROM campus_pay_voucher),
+ (SELECT COUNT(*) FROM campus_pay_receipt WHERE UNHEX(SHA2(payload,256))<>content_sha256)
+'@
+        $payments=(Invoke-CampusSnapshotClient -Mode Read -Query $check).Split([char]9)
+        if ($payments.Count -ne 4 -or $payments[3] -ne '0') {throw 'Payment receipt check failed.'}
     }
     return [ordered]@{
         Tables=[int]$v[0]; Views=[int]$v[1]; Uploads=[int]$v[3]; UploadBytes=[long]$v[4]; Attachments=[int]$v[7]
         Claims=[int]$v[8]; Archives=[int]$v[9]; BudgetEntries=[int]$v[10]; Purchases=[int]$v[11]
         ChineseNames=[int]$v[12]; BudgetJournal=[int]$v[13]
         Batches=[int]$v[15]; Invoices=[int]$v[16]; AgentRuns=[int]$v[17]; Refunds=[int]$v[18]
+        PaymentItems=[int]$payments[0]; PaymentReceipts=[int]$payments[1]; PaymentVouchers=[int]$payments[2]
     }
 }

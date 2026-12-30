@@ -4,6 +4,7 @@ import { request, errorText } from '@/api'
 import { formatCents } from '@/domain'
 import { localTime, type Claim } from '@/office'
 import { correction, editFields, fieldLabel, fieldValue, original, type Editable } from '@/material-previews'
+import { isDigitalInvoice } from '../../../shared/scan-fill'
 import { authorizedReport, billState, editBody, thresholdState, type Bill, type Finance } from '@/finance-audit'
 import ContractViewer from './ContractViewer.vue'
 
@@ -26,11 +27,15 @@ const offset = ref(0)
 const chunk = 10
 const rows = computed(() => doc.value?.lines.slice(offset.value,offset.value + chunk).map((line,i) =>
   ({ line, index: i + offset.value, code: String(doc.value!.evidence.length + i + offset.value), state: thresholdState(line, props.report) })) || [])
-const header = computed(() => doc.value?.state === 'ready' ? editFields(doc.value).filter(f => f.lineIndex == null && f.text) : [])
+const header = computed(() => doc.value?.state === 'ready' ? editFields(doc.value).filter(f => f.lineIndex == null && f.text
+  && (f.field !== 'invoiceCode' || !isDigitalInvoice(doc.value?.number, doc.value?.invoiceCode))) : [])
 const history = computed(() => props.report.history.filter(e => e.attachmentId === opened.value))
 const fields = ref<Editable[]>([])
 const editing = computed(() => fields.value.length > 0)
-const shown = computed(() => fields.value.filter(f => f.lineIndex == null || f.lineIndex >= offset.value && f.lineIndex < offset.value + chunk))
+const digital = computed(() => isDigitalInvoice(fields.value.find(f => f.field === 'number')?.text,
+  fields.value.find(f => f.field === 'invoiceCode')?.text))
+const shown = computed(() => fields.value.filter(f => f.lineIndex == null ? !digital.value || f.field !== 'invoiceCode'
+  : f.lineIndex >= offset.value && f.lineIndex < offset.value + chunk))
 const reason = ref('')
 const failure = ref('')
 const checking = ref(false)

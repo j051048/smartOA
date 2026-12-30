@@ -13,6 +13,9 @@ from unittest.mock import patch
 from PIL import Image, ImageDraw, ImageFont
 
 from services.risk import recognize as reader
+from services.risk.finance_worker import analyse
+from services.risk.joint_worker import report
+from services.risk.tests.digital_invoice_fixture import digital_invoice, invoice_cells, native_pdf
 
 
 def _encode(image, fmt, **options):
@@ -24,30 +27,59 @@ def _encode(image, fmt, **options):
 def _native_pdf():
     # Place the amount first in content-stream order, to exercise row sorting.
     texts = [(350, 500, "￥2575.00"), (45, 500, "价税合计（小写）"), (20, 610, "电子发票")]
-    content = "".join(
-        f"BT /F1 16 Tf {x} {y} Td <{s.encode('utf-16-be').hex()}> Tj ET\n" for x, y, s in texts
-    )
-    objects = [
-        "<< /Type /Catalog /Pages 2 0 R >>",
-        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 850] "
-        "/Resources << /Font << /F1 4 0 R >> >> /Contents 6 0 R >>",
-        "<< /Type /Font /Subtype /Type0 /BaseFont /STSong-Light "
-        "/Encoding /UniGB-UCS2-H /DescendantFonts [5 0 R] >>",
-        "<< /Type /Font /Subtype /CIDFontType0 /BaseFont /STSong-Light "
-        "/CIDSystemInfo << /Registry (Adobe) /Ordering (GB1) /Supplement 4 >> >>",
-        f"<< /Length {len(content)} >>\nstream\n{content}endstream",
-    ]
-    data = "%PDF-1.4\n"
-    xref = "0000000000 65535 f \n"
-    for number, obj in enumerate(objects, 1):
-        xref += f"{len(data):010d} 00000 n \n"
-        data += f"{number} 0 obj\n{obj}\nendobj\n"
-    return (data + f"xref\n0 7\n{xref}trailer\n<< /Size 7 /Root 1 0 R >>\n"
-            f"startxref\n{len(data)}\n%%EOF\n").encode("ascii")
+    return native_pdf(texts)
 
 
 class ReadDocuments(unittest.TestCase):
+    def assert_digital_invoice(self, data, method):
+        source = reader.recognize_bytes(data)
+        self.assertEqual(source["pages"][0]["method"], method)
+        result = analyse(source, "voucher")
+        self.assertEqual(result["issues"], [])
+        self.assertEqual(result["kind"], "invoice")
+        joint = report(data, source["engine"], source["pages"])["fields"]
+        self.assertEqual((joint["kind"], joint["amountCents"], joint["date"]), ("invoice", 250000, "2026-12-29"))
+        self.assertEqual(result["number"], "26900000001234567891")
+        self.assertIsNone(result["invoiceCode"])
+        self.assertEqual(result["date"], "2026-12-29")
+        self.assertEqual((result["buyer"], result["seller"]), ("示范实验学校", "示例商贸部"))
+        evidence = {e["field"]: e for e in result["evidence"]}
+        self.assertLess(evidence["购买方"]["box"][2], evidence["销售方"]["box"][0])
+        self.assertGreater(evidence["发票号码"]["box"][0], .5)
+        self.assertEqual((result["netCents"], result["taxCents"], result["totalCents"]), (247525, 2475, 250000))
+        item, = result["lines"]
+        self.assertEqual((item["name"], item["quantity"], item["unitPrice"]),
+                         ("教学设备运输及安装", "1", "2475.24752475248"))
+        self.assertEqual((item["unitPriceCents"], item["amountCents"], item["taxCents"]), (247525, 247525, 2475))
+        self.assertIn("\n运输及安装", item["evidence"])
+        self.assertEqual(item["box"][3], source["pages"][0]["lines"][item["line"]]["box"][3])
+
+    @unittest.skipUnless(find_spec("pypdfium2"), "requires the isolated OCR environment")
+    def test_native_digital_invoice(self):
+        with patch.object(reader, "_ocr") as ocr:
+            self.assert_digital_invoice(digital_invoice(), "text")
+            ocr.assert_not_called()
+
+    @unittest.skipUnless(os.getenv("CAMPUS_TEST_OCR") == "1", "enable real inference with -Smoke")
+    def test_offline_digital_invoice(self):
+        for scale, size, fmt in [(3, 37, "PNG"), (2, 26, "JPEG")]:
+            font = ImageFont.truetype(str(Path(os.environ["WINDIR"]) / "Fonts/msyh.ttc"), size)
+            image = Image.new("RGB", (915 * scale, 480 * scale), "white")
+            draw = ImageDraw.Draw(image)
+            cells = invoice_cells()
+            if fmt == "JPEG":
+                for x, label in [(14, "购买方信息"), (454, "销售方信息")]:
+                    cells.extend((x, 370 - 12 * i, c) for i, c in enumerate(label))
+                for y in [180, 351, 679, 735, 845]:
+                    draw.line((13, y, 1812, y), fill="red")
+                for x in [13, 65, 900, 970, 1812]:
+                    draw.line((x, 180, x, 351), fill="red")
+            for x, y, s in cells:
+                draw.text((x * scale, (480 - y) * scale), s, font=font, fill="black")
+            with self.subTest(format=fmt), patch("socket.socket.connect", side_effect=OSError) as connect:
+                self.assert_digital_invoice(_encode(image, fmt, quality=84), "ocr")
+                connect.assert_not_called()
+
     def test_rows_keep_columns_and_confidence(self):
         rows = reader._lines([
             reader._Piece("100.00", 0.8, 110, 42, 150, 61),

@@ -201,3 +201,54 @@ def test_blank_party_header_does_not_swallow_the_next_label():
         assert doc["buyer"] is None and doc["seller"] == "供应中心"
     doc = extract([page("电子发票\n购方名称：\n实验学校\n销方：\n名称：办公用品中心")], "invoice")
     assert doc["buyer"] == "实验学校" and doc["seller"] == "办公用品中心"
+
+
+def test_digital_number_and_date_are_strings_and_never_copied_to_code():
+    text = INVOICE.replace("26123456789012345678", "0012 3456 7890 1234 5678")
+    doc = extract([page(text.replace("2026年12月10日", "2026 年 12 月 10 日"))], "voucher")
+    assert (doc["number"], doc["invoiceCode"], doc["date"]) == ("00123456789012345678", None, "2026-12-10")
+    assert not doc["issues"]
+    doc = extract([page(text + "\n发票代码：00123456789012345678")], "invoice")
+    assert doc["invoiceCode"] is None and codes(doc) == {"ambiguous_number"}
+    legacy = INVOICE.replace("26123456789012345678", "00000010\n发票代码：0123456789")
+    doc = extract([page(legacy)], "invoice")
+    assert (doc["number"], doc["invoiceCode"]) == ("00000010", "0123456789")
+
+
+def test_pair_names_must_be_in_invoice_header_and_never_guessed_from_one_name():
+    title, parties = "电子发票（普通发票）", "名 称：实验学校 名 称：示例商贸部"
+    doc = extract([page(title + "\n" + parties + "\n购买方信息 销售方信息")], "voucher")
+    assert (doc["buyer"], doc["seller"]) == ("实验学校", "示例商贸部")
+    assert all(ref["text"] == parties and ref["value"] in parties for ref in doc["evidence"])
+    for text in [title + "\n名称：示例商贸部", title + "\n项目名称 数量 单价 金额\n" + parties,
+                 "签收单\n" + parties, title + "\n名称： 名称：示例商贸部"]:
+        doc = extract([page(text)], "voucher")
+        assert doc["buyer"] is doc["seller"] is None
+
+
+@pytest.mark.parametrize("glued", ["100.0013%13.00", "100.00 13%13.00", "100.00 13 % 13.00"])
+def test_joined_vat_and_long_prices_require_exact_checks(glued):
+    text = INVOICE.replace("2 50.00 100.00 13% 13.00", f"批2 49.9999999999999999 {glued}")
+    doc = extract([page(text)], "invoice")
+    item, = doc["lines"]
+    assert (item["name"], item["quantity"], item["unitPrice"]) == ("打印纸", "2", "49.9999999999999999")
+    assert (item["amountCents"], item["taxCents"], item["unitPriceCents"]) == (10000, 1300, 5000)
+    assert codes(doc) == {"ocr_joined_columns"}
+    for bad in [text.replace(glued, glued[:-5] + "14.00"), text.replace("批2 ", "批3 ")]:
+        assert not extract([page(bad)], "invoice")["lines"]
+
+
+def test_invoice_unit_price_is_not_truncated_or_rounded_before_multiplication():
+    text = INVOICE.replace("2 50.00", "3 33.3333333333333333")
+    doc = extract([page(text)], "voucher")
+    assert not doc["issues"] and doc["lines"][0]["unitPriceCents"] == 3333
+    too_long = text.replace("33.3333333333333333", "33.33333333333333331")
+    doc = extract([page(too_long)], "voucher")
+    assert doc["lines"][0]["unitPrice"] is None and "incomplete_row" in codes(doc)
+
+
+def test_wrapped_item_does_not_take_distant_text_or_adjacent_item():
+    p = page(INVOICE.replace("合 计", "不相关的说明\n*用品*笔 2 1.00 2.00 0% 0.00\n合 计"))
+    p["lines"][6]["box"] = [.05, .70, .13, .72]
+    doc = extract([p], "invoice")
+    assert [line["name"] for line in doc["lines"]] == ["打印纸", "笔"]

@@ -7,9 +7,10 @@ import { createReadGuard } from './scoped-read'
 import { categories, formatAmount, precheck, quantityText, toCents, type Precheck } from './reimbursement'
 import { localTime, type Claim, type User } from './office'
 import type { RepairSource } from './repairs'
-import { checkAmount, checkSource, checkSubmission, checkUpload, fromClaim, selection, sameContent,
+import { checkAmount, checkSource, checkSubmission, checkUpload, draftAction, fromClaim, selection, sameContent,
   type CloudDraft, type DraftFields, type Material, type RepairDraft, type StartDraft } from './claim-drafts'
 import { canStart, createDraftWriter, defaultProject, inferredType } from './draft-sync'
+import { createInvoiceFill } from './invoice-fill'
 import BudgetTrial from './BudgetTrial.vue'
 import AiAdvice from './AiAdvice.vue'
 import { guideInput } from '../../shared/ai-advice'
@@ -68,6 +69,14 @@ const project = ref('')
 const confirmedProject = ref('')
 const budget = ref<InstanceType<typeof BudgetTrial>>()
 const previews = ref<InstanceType<typeof MaterialPreviews>>()
+const supplementFile = ref<HTMLInputElement>()
+const supplementCode = ref('')
+const reminder = ref('')
+const fill = createInvoiceFill()
+const auto = fill.applied
+const scanForm = computed(() => ({
+  title: form.value?.title ?? '', description: form.value?.description ?? '', amount: amount.value, repairId: form.value?.repairId,
+}))
 const retrying = ref(false)
 const locked = computed(() => !!busy.value || retrying.value || stale.value || closing.value)
 const currentProject = computed(() => {
@@ -115,6 +124,16 @@ const showMaterial = (code: string) => result.value?.requirements.find(r => r.co
   scanTypes.find(r => r.code === code)?.label || previous.value?.attachments.find(f => f.code === code)?.label || '待核对'
 const reason = computed(() => previous.value?.records.find(r => r.decision === 'rejected' && r.revision === previous.value?.revision)?.opinion)
 const unconfirmed = computed(() => result.value?.formal && !result.value.confirmed)
+const reminderKey = computed(() => JSON.stringify([form.value?.category, cents.value, result.value?.ruleVersion]))
+const reminded = computed(() => unconfirmed.value && reminder.value === reminderKey.value)
+const action = computed(() => form.value ? draftAction(fields(), result.value, budget.value?.data) : undefined)
+const actionHint = computed(() => {
+  if (conflict.value) return '草稿有变化。请先保留当前修改，再重新载入。'
+  if (retrying.value || busy.value || invoiceScan.value) return ''
+  if (checking.value || budget.value?.busy) return '正在核对材料清单与项目经费…'
+  if (reminded.value) return '已登记管理员待办。学校核定此档制度后，刷新清单即可继续。'
+  return checkAmount(amount.value) || action.value?.hint
+})
 const draftChanges = computed(() => {
   const prior = previous.value, next = form.value
   if (!prior || !next) return []
@@ -224,6 +243,8 @@ async function load() {
 }
 function setForm(item: DraftFields, cloud?: CloudDraft) {
   loaded.value++
+  fill.reset()
+  reminder.value = ''
   saved.value = cloud
   form.value = { ...item, attachments: item.attachments.map(f => ({ ...f })) }
   // A returned claim released its hold. Only restore a choice explicitly saved for this supplement.
@@ -246,6 +267,7 @@ const checklist = computed(() => result.value?.requirements.map(row => {
     count > row.max ? '多选 ' + (count - row.max) + ' 份' : count ? '已选 ' + count + ' 份' : '选交',
     warning: count < row.min || count > row.max }
 }) ?? [])
+const pending = computed(() => checklist.value.filter(r => r.warning))
 function chooseType(file: Material) {
   manualCodes.add(file.id)
   inferred.value.delete(file.id)
@@ -253,6 +275,7 @@ function chooseType(file: Material) {
 function applyFields(patch: ScanPatch & Pick<SentenceFields, 'category'>) {
   if (!form.value || locked.value || checking.value || patch.amount && !toCents(patch.amount)) return
   if ((patch.category || patch.amount) && (repair.value || form.value.repairId)) return
+  for (const key of ['title','description','amount'] as const) if (patch[key]) fill.touch(key)
   if (patch.title) form.value.title = patch.title
   if (patch.description) form.value.description = patch.description
   if (patch.category) form.value.category = patch.category
@@ -260,6 +283,15 @@ function applyFields(patch: ScanPatch & Pick<SentenceFields, 'category'>) {
   if (patch.amount || patch.category) void check()
   if (invoiceScan.value) continueForm()
   ElMessage.success('已填入所选内容，请核对报账信息。')
+}
+function applyAuto(patch: ScanPatch) {
+  if (!form.value) return
+  if (patch.title !== undefined) form.value.title = patch.title
+  if (patch.description !== undefined) form.value.description = patch.description
+  if (patch.amount !== undefined) amount.value = patch.amount
+}
+function undoAuto() {
+  if (!locked.value && !conflict.value) applyAuto(fill.undo(scanForm.value))
 }
 watch([amount, () => form.value?.category], () => {
   clearTimeout(precheckTimer)
@@ -294,9 +326,11 @@ watch(() => budget.value?.data, data => {
     if (clean) snapshot.value = userInput.value
   }
 })
-watch(() => [previews.value?.report, result.value, previews.value?.opened, locked.value], () => {
+watch(() => [previews.value?.report, result.value, previews.value?.opened, locked.value,
+  form.value?.attachments.map(f => [f.id, f.code])], () => {
   if (!active() || !form.value || locked.value || previews.value?.opened || conflict.value) return
   const report = previews.value?.report
+  if (!previous.value && !repair.value) applyAuto(fill.update(scanForm.value, form.value.attachments, report))
   for (const file of form.value.attachments) {
     if (manualCodes.has(file.id)) continue
     const guess = inferred.value.get(file.id)
@@ -311,12 +345,20 @@ watch(() => [previews.value?.report, result.value, previews.value?.opened, locke
   }
 })
 
-async function upload(event: Event, replace?: number) {
+function requestMaterial(code: string) {
+  supplementCode.value = code
+  supplementFile.value?.click()
+}
+async function upload(event: Event, replace?: number, code = '') {
   if (!active() || !form.value || locked.value || conflict.value) return
   const input = event.target as HTMLInputElement
   const files = Array.from(input.files ?? [])
   input.value = ''
   if (!files.length) return
+  if (code && (!result.value || unconfirmed.value || !pending.value.some(r => r.code === code && r.count < r.min))) {
+    failure.value = '所需材料已变化，请按最新清单选择。'
+    return
+  }
   const list = form.value.attachments
   failure.value = checkUpload(files, list.length - Number(replace !== undefined))
   if (failure.value) return
@@ -327,12 +369,15 @@ async function upload(event: Event, replace?: number) {
       body.append('file', original)
       const file = await request<Material>('attachments', body)
       if (!active()) return
+      fill.uploaded(file.id)
       if (replace !== undefined) list.splice(replace, 1, { ...file, code: list[replace].code })
-      else list.push({ ...file, code: defaultCode() })
+      else list.push({ ...file, code: code || defaultCode() })
     }
   } catch (e) { failure.value = errorText(e) }
   finally {
     busy.value = ''
+    if (active() && form.value && !previous.value && !repair.value)
+      applyAuto(fill.update(scanForm.value, form.value.attachments))
     if (active() && dirty.value && !checking.value && !saving.value) void sync()
   }
 }
@@ -398,6 +443,61 @@ function saveOnReturn() {
   if (document.visibilityState === 'hidden' && active() && dirty.value && !locked.value && !saving.value &&
     !syncFailure.value && !conflict.value && !budget.value?.busy) void sync()
 }
+async function resolveConflict() {
+  const draft = saved.value
+  if (!draft) return
+  // A changed budget or policy can also produce a 409. Keep the current
+  // data editable only when the server confirms the exact same cloud draft.
+  const cloud = await request<CloudDraft>('claim-drafts/' + draft.id).catch(() => undefined)
+  if (!active()) return
+  conflict.value = !cloud || cloud.id !== draft.id || cloud.version !== draft.version || !sameContent(cloud, draft)
+  if (!conflict.value) await Promise.all([check(), budget.value?.refresh()])
+}
+async function remindAdmin() {
+  if (!unconfirmed.value || reminded.value || !active() || locked.value || checking.value || conflict.value) return
+  failure.value = ''
+  busy.value = '正在保存草稿'
+  try {
+    if (!await sync() || !saved.value || !active()) return
+    const { id, version } = saved.value
+    busy.value = '正在登记管理员待办'
+    const response = await request<{ state: 'sent' | 'already' | 'ready' | 'changed'; ruleVersion: number }>(
+      'claim-drafts/' + id + '/policy-reminder', { version })
+    if (!active()) return
+    if (response.state === 'sent' || response.state === 'already') {
+      reminder.value = reminderKey.value
+      ElMessage.success(response.state === 'sent' ? '草稿已保存，已提醒管理员核定材料制度。' : '草稿已保存，管理员已有此项待办。')
+    } else {
+      ElMessage.info('材料制度已更新，请核对最新清单。')
+      await check()
+    }
+  } catch (e) {
+    if (!active()) return
+    failure.value = problem(e)
+    if (e instanceof ApiError && e.status === 409) await resolveConflict()
+  } finally { busy.value = '' }
+}
+async function advance() {
+  if (!active() || !form.value || conflict.value || busy.value || closing.value || checking.value || budget.value?.busy) return
+  if (retrying.value) return save(true)
+  failure.value = ''
+  const target = action.value
+  if (!target) return
+  switch (target.kind) {
+    case 'focus': {
+      const field = top.value?.querySelector<HTMLElement>(target.selector === '#draft-project' && changedBudget.value && currentProject.value
+        ? '#draft-project-confirm' : target.selector)
+      field?.scrollIntoView({ block: 'center' })
+      field?.focus({ preventScroll: true })
+      return
+    }
+    case 'refresh': return check()
+    case 'budget': return budget.value?.refresh()
+    case 'policy': return reminded.value ? check() : remindAdmin()
+    case 'upload': return requestMaterial(target.code)
+    case 'submit': return save(true)
+  }
+}
 async function save(submit = false) {
   if (!active() || busy.value || closing.value || conflict.value || !form.value || checking.value || (!submit && retrying.value)) return
   clearTimeout(timer)
@@ -416,7 +516,11 @@ async function save(submit = false) {
       const draft = fields()
       const error = checkSource(draft, repair.value) || checkSubmission(draft, result.value, budget.value?.data)
       if (error) { failure.value = error; return }
-      if (!await sync() || !saved.value || !sameContent(saved.value, draft)) return
+      if (!await sync()) return
+      if (!saved.value || !sameContent(saved.value, draft)) {
+        failure.value = '草稿内容有变化，请核对后重试。'
+        return
+      }
       const alerts = previews.value?.alertCount ?? 0
       const summary = h(DraftConfirmation, { draft, project: budget.value?.project?.name,
         labels: draft.attachments.map(f => showMaterial(f.code)),
@@ -449,7 +553,7 @@ async function save(submit = false) {
     if (!active()) return
     retrying.value = sending && e instanceof ApiError && e.disconnected
     failure.value = retrying.value ? '提交结果未确认，请重试本次提交或前往我的申请核对。' : problem(e)
-    conflict.value = e instanceof ApiError && e.status === 409
+    if (e instanceof ApiError && e.status === 409) await resolveConflict()
   } finally { confirming.value = false; busy.value = '' }
 }
 function stop() {
@@ -497,7 +601,7 @@ onBeforeUnmount(() => {
       <div v-if="invoiceScan" class="scan-head">
         <img :src="helperImage" alt="" />
         <div><h3>众小合 · 选票智能填单</h3>
-          <p>上传发票、签收单或合同。对照原件选择要填入的内容，也可以直接手填。</p>
+          <p>上传单张发票，自动补齐空白的金额、标题和事由。已有内容保留，可核对后修改。</p>
           <label v-if="!saved && !dirty && drafts.length">继续草稿
             <select id="scan-choose" :disabled="locked" @change="chooseDraft">
               <option value="">新建报账单</option>
@@ -519,12 +623,26 @@ onBeforeUnmount(() => {
         <RepairFiles :files="repair.files" />
       </div>
       <fieldset :key="loaded" :disabled="locked">
+        <div v-if="auto" id="draft-auto-summary" role="status">
+          <div class="bar">
+            <strong><Check :size="16" /> 已按发票填入 {{ Object.keys(auto.patch).length }} 项</strong>
+            <button id="draft-auto-undo" class="text-link" :disabled="conflict" @click="undoAuto">撤销自动填写</button>
+          </div>
+          <template v-if="invoiceScan">
+            <p v-if="auto.patch.title || auto.patch.amount">{{ auto.patch.title }} <b v-if="auto.patch.amount">¥ {{ auto.patch.amount }}</b></p>
+            <p v-if="auto.patch.description">{{ auto.patch.description }}</p>
+          </template>
+          <p v-else>请核实金额、用途和报账类型。手动修改的内容会保留。</p>
+        </div>
         <div v-show="!invoiceScan">
-        <SentenceFill mode="claim" :disabled="locked || checking" :repair-locked="!!(repair || form.repairId)"
-          :current="{ title: form.title, category: form.category, description: form.description, amount }" @apply="applyFields" />
+        <details :open="!auto" class="sentence-box">
+          <summary>用一句话填写</summary>
+          <SentenceFill mode="claim" :disabled="locked || checking" :repair-locked="!!(repair || form.repairId)"
+            :current="{ title: form.title, category: form.category, description: form.description, amount }" @apply="applyFields" />
+        </details>
         <div class="form-grid">
           <label class="wide">报账标题
-            <input id="draft-title" v-model="form.title" placeholder="简述此次经费用途" maxlength="100" />
+            <input id="draft-title" v-model="form.title" @input="fill.touch('title')" placeholder="简述此次经费用途" maxlength="100" />
           </label>
           <label>报账类型
             <select id="draft-category" v-model="form.category" :disabled="!!repair">
@@ -532,10 +650,10 @@ onBeforeUnmount(() => {
             </select>
           </label>
           <label>金额（元）
-            <input id="draft-amount" v-model="amount" inputmode="decimal" :disabled="!!repair" placeholder="0.00" />
+            <input id="draft-amount" v-model="amount" @input="fill.touch('amount')" inputmode="decimal" :disabled="!!repair" placeholder="0.00" />
           </label>
           <label class="wide">报账事由
-            <textarea id="draft-description" v-model="form.description" rows="2" maxlength="1000" placeholder="填写具体用途、时间及相关说明"></textarea>
+            <textarea id="draft-description" v-model="form.description" @input="fill.touch('description')" rows="2" maxlength="1000" placeholder="填写具体用途、时间及相关说明"></textarea>
           </label>
           <label v-if="previous" class="wide">补正说明{{ result?.formal ? '（重提必填）' : '' }}
             <textarea id="draft-resubmission-note" v-model="form.resubmissionNote" rows="2" maxlength="1000" placeholder="请逐项回应退回意见，说明补充了哪些材料、哪些内容有改动。"></textarea>
@@ -554,17 +672,27 @@ onBeforeUnmount(() => {
             <button v-if="!invoiceScan" id="draft-precheck" class="text-link" :disabled="checking || !cents" @click="check">
               <RefreshCw :size="14" :class="{ spin: checking }" />{{ checking ? '正在核对' : '刷新清单' }}</button>
           </div>
-          <div v-if="!invoiceScan && result" class="rule">
-            <strong>{{ categories[form.category] }} · ¥ {{ formatAmount(result.amountCents) }} 的材料清单</strong>
-            <div v-for="r in checklist" :key="r.code" class="line">
-              <span>{{ r.label }} · {{ quantityText(r) }}</span>
-              <span :class="{ warn: r.warning }">{{ r.status }}</span>
-            </div>
-            <p v-for="notice in result.notices" :key="notice" class="hint">{{ notice }}</p>
-            <p v-if="form.attachments.some(f => requiresReclassification(f.code))" class="warn">
-              有材料类型与当前清单不符。请按上方清单重选类型，改类后将重新预审。
-            </p>
-            <p v-if="unconfirmed" class="warn">本金额档尚未确认。可以保留草稿，请联系财务确认。</p>
+          <div v-if="!invoiceScan && result" class="rule" :class="{ blocked: unconfirmed }">
+            <strong v-if="unconfirmed" id="draft-policy-note">{{ categories[form.category] }} · ¥ {{ formatAmount(result.amountCents) }} 所属金额档待学校核定，以下清单仅供参考。</strong>
+            <template v-else>
+              <strong v-if="form.attachments.some(f => !f.code || requiresReclassification(f.code))">请先核对下方材料类型</strong>
+              <strong v-else-if="!pending.length">所需材料份数已齐</strong>
+              <div v-for="r in pending" :key="r.code" class="line">
+                <span class="warn">{{ r.label }} · {{ r.status }}</span>
+                <button v-if="r.count < r.min && form.attachments.length < 8" class="text-link" :data-draft-add="r.code"
+                  @click="requestMaterial(r.code)"><Upload :size="14" />补充上传</button>
+              </div>
+            </template>
+            <details>
+              <summary>完整清单和制度说明</summary>
+              <div v-for="r in checklist" :key="r.code" class="line">
+                <span>{{ r.label }} · {{ quantityText(r) }}</span>
+                <span :class="{ warn: r.warning }">{{ r.status }}</span>
+              </div>
+              <p v-for="notice in result.notices" :key="notice" class="hint">{{ notice }}</p>
+            </details>
+            <input ref="supplementFile" type="file" hidden accept=".pdf,.png,.jpg,.jpeg"
+              @change="upload($event, undefined, supplementCode)" />
           </div>
           <p v-else-if="checkFailure" class="hint error">{{ checkFailure }}</p>
           <p v-else-if="!invoiceScan" class="hint">{{ cents ? '正在核对材料清单…' : '填写金额后，将自动列出所需材料。' }}</p>
@@ -591,7 +719,6 @@ onBeforeUnmount(() => {
             <Upload :size="18" />{{ invoiceScan ? '选择票据并识别' : '补充材料' }} <span>JPG、PNG、PDF · 单份 ≤ 5 MB</span>
             <input type="file" id="draft-file" multiple accept=".pdf,.png,.jpg,.jpeg" @change="upload($event)" />
           </label>
-          <p v-if="form.attachments.length" class="hint">请核对每份材料的类型。替换材料后会重新识别。</p>
         </section>
         <div v-if="previous" class="rule">
           <strong>与第 {{ previous.revision }} 版对照</strong>
@@ -600,7 +727,7 @@ onBeforeUnmount(() => {
         </div>
         <MaterialPreviews v-if="form.attachments.length && !retrying && busy !== '正在提交' && open" ref="previews"
           :files="form.attachments" :amount="cents" :locked="locked || checking"
-          :scan-form="{ title: form.title, description: form.description, amount, repairId: form.repairId }" @apply="applyFields"
+          :scan-form="scanForm" @apply="applyFields"
           :accepts-contracts="!!result?.requirements.some(r => r.code === 'contract')" />
       </fieldset>
     </div>
@@ -608,6 +735,7 @@ onBeforeUnmount(() => {
     <template #footer>
       <p v-if="failure" class="issue error" role="alert">{{ failure }}</p>
       <p v-if="syncFailure && syncFailure !== failure" id="draft-sync-error" class="issue error" role="alert">{{ syncFailure }}</p>
+      <p v-if="actionHint && !syncFailure && !failure" id="draft-action-hint" class="issue" :class="{ warn: unconfirmed }" role="status">{{ actionHint }}</p>
       <div class="controls">
         <span v-if="busy" role="status">{{ busy }}…</span>
         <ElButton v-if="!form || conflict" id="draft-refresh-conflict" :disabled="locked || saving" @click="load">重新载入草稿</ElButton>
@@ -617,8 +745,8 @@ onBeforeUnmount(() => {
             @click="save()"><Cloud :size="16" />{{ syncFailure ? '重试保存' : '立即同步' }}</ElButton>
           <ElButton v-if="invoiceScan" id="scan-manual" type="primary" :disabled="locked" @click="continueForm()">
             {{ form.attachments.length ? '下一步 · 核对信息' : '直接手填' }}</ElButton>
-          <ElButton v-else id="draft-submit" type="primary" :disabled="!!busy || checking || budget?.busy || unconfirmed || conflict || closing" @click="save(true)">
-            {{ retrying ? '重试本次提交' : '下一步 · 确认提交' }}</ElButton>
+          <ElButton v-else id="draft-submit" type="primary" :disabled="!!busy || checking || budget?.busy || conflict || closing" @click="advance">
+            {{ retrying ? '重试本次提交' : conflict ? '请重新载入' : checking || budget?.busy ? '正在核对…' : reminded ? '刷新材料清单' : action?.label }}</ElButton>
         </template>
       </div>
     </template>
@@ -634,6 +762,13 @@ onBeforeUnmount(() => {
 #draft-steps [aria-current] { background:var(--teal); color:white; font-weight:600; }
 #draft-version[data-state="saved"] { color:#166851; }
 #draft-version:is([data-state="error"],[data-state="conflict"]) { color:#a13724; }
+#draft-auto-summary { background:#eaf7f2; padding:12px 15px; margin-bottom:14px; border-radius:10px; overflow-wrap:anywhere; }
+#draft-auto-summary strong { display:flex; align-items:center; gap:5px; color:#136752; }
+#draft-auto-summary p { margin-top:4px; font-size:13px; line-height:1.5; }
+#draft-auto-summary b { margin-left:6px; }
+#draft-action-hint { font-size:14px; line-height:1.5; }
+.draft-editor summary { padding:7px 0; font-size:13px; color:var(--teal); cursor:pointer; width:fit-content; }
+.rule.blocked { background:#fff7e9; color:#844e04; }
 .scan-head { margin-top:14px; display:flex; align-items:center; gap:18px; padding:18px; border-radius:14px; background:linear-gradient(110deg,#def4ea,#f2f8e9); }
 .scan-head img { width:clamp(54px,10vw,92px); }
 .scan-head div { min-width:0; overflow-wrap:anywhere; }
@@ -655,6 +790,7 @@ fieldset { min-width:0; border:0; margin-top:18px; }
 label { display:grid; gap:7px; font-weight:600; }
 input:not([type=file]),select,textarea { min-width:0; width:100%; font:inherit; font-weight:400; color:inherit; padding:9px 11px; border:1px solid #d6e1df; background:white; border-radius:8px; }
 input:disabled,select:disabled { color:var(--muted); background:#f6f8f7; }
+input:not([type=file]):focus,select:focus,textarea:focus,.draft-editor :deep(#draft-project:focus) { outline:2px solid var(--teal); outline-offset:2px; }
 textarea { resize:vertical; line-height:1.55; }
 .materials { border-top:1px solid var(--line); margin-top:20px; padding-top:18px; }
 .line,.rule { font-size:13px; }
@@ -673,6 +809,7 @@ textarea { resize:vertical; line-height:1.55; }
 .controls { flex-wrap:wrap; justify-content:flex-end; }
 .controls span { margin-right:auto; }
 .controls .el-button { margin:0; min-height:38px; }
+.controls #draft-submit { max-width:100%; white-space:normal; height:auto; line-height:1.4; overflow-wrap:anywhere; }
 @media(max-width:600px){
   #draft-steps li { font-size:12px; gap:4px; }
   #draft-steps span { width:17px; height:17px; }

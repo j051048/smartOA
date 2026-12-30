@@ -12,7 +12,10 @@ x-business: &business
   CAMPUS_SCHOOL_DB_PASSWORD: ${CAMPUS_SCHOOL_DB_PASSWORD:?set runtime password}
 x-api: &api
   image: ${COMPOSE_PROJECT_NAME}-api:${CAMPUS_RELEASE:-local}
-  build: {context: .., dockerfile: deploy/Dockerfile.api}
+  build:
+    context: ..
+    dockerfile: deploy/Dockerfile.api
+    args: {CAMPUS_BUILD_REVISION: "${CAMPUS_BUILD_REVISION:-}"}
   init: true
   security_opt: ["no-new-privileges:true"]
   cap_drop: [ALL]
@@ -38,6 +41,7 @@ services:
       CAMPUS_HEALTH_DIRECTORY:
       CAMPUS_ADMIN_TOTP_SECRET:
       CAMPUS_AI_ENABLED: ${CAMPUS_AI_ENABLED:-0}
+      CAMPUS_AI_LEGACY_DEFAULT: ${CAMPUS_AI_LEGACY_DEFAULT:-0}
       CAMPUS_AI_BASE_URL:
       CAMPUS_AI_API_KEY:
       CAMPUS_AI_CHAT_MODEL:
@@ -75,7 +79,10 @@ services:
 
   web:
     image: ${COMPOSE_PROJECT_NAME}-web:${CAMPUS_RELEASE:-local}
-    build: {context: .., dockerfile: deploy/Dockerfile.web}
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.web
+      args: {CAMPUS_BUILD_REVISION: "${CAMPUS_BUILD_REVISION:-}"}
     ports: ["127.0.0.1:${CAMPUS_WEB_PORT:-18080}:80"]
     networks: [frontend]
     depends_on:

@@ -22,6 +22,8 @@ export function schoolUI({call,authority,step}){
         const req=route.request(),url=new URL(req.url()),method=req.method()
         if(url.origin!==home || url.username || url.password)return route.abort()
         const permitted=stage==='login'?['/api/v1/auth/login','/api/v1/auth/logout']:stage==='import'?['/api/v1/admin/staff-import/preview','/api/v1/admin/staff-import/confirm']:
+          stage==='supplement'?['/api/v1/attachments','/api/v1/material-previews','/api/v1/claim-drafts/'+data.id,'/api/v1/reimbursements/precheck']:
+          stage==='blocked'?['/api/v1/claim-drafts/'+data.id+'/policy-reminder','/api/v1/claim-drafts/'+data.id,'/api/v1/reimbursements/precheck']:
           stage==='print'?['/api/v1/claims/'+data.id+'/archive-document']:[]
         if(method!=='GET' && !(method==='POST' && permitted.includes(url.pathname))){
           errors.push('write')
@@ -56,7 +58,46 @@ export function schoolUI({call,authority,step}){
       await page.addInitScript(t=>sessionStorage.setItem('campus-office.v1.session',t),token)
       await page.goto(home+'/')
       const capture=name=>page.screenshot({path:'.local/'+name+'.png',animations:'disabled',fullPage:true})
-      if(stage==='print'){
+      if(stage==='supplement'){
+        await page.click('#nav-drafts')
+        await page.click('[data-draft-open="'+data.id+'"]')
+        await page.waitForSelector('[data-draft-add="receipt"]')
+        await page.waitForSelector('#draft-submit:enabled')
+        assert.match(await page.innerText('#draft-submit'),/补充签收单/)
+        await page.locator('[data-draft-add="receipt"]').scrollIntoViewIfNeeded()
+        await capture('teacher-missing')
+        const [chooser]=await Promise.all([page.waitForEvent('filechooser'),page.click('#draft-submit')])
+        const [result]=await Promise.all([
+          page.waitForResponse(r=>r.request().method()==='POST' && r.url().endsWith('/claim-drafts/'+data.id)
+            && r.request().postDataJSON().materialCodes?.[1]==='receipt'),
+          chooser.setFiles({name:'proof-2.pdf',mimeType:'application/pdf',buffer:data.receipt}),
+        ])
+        assert.equal(result.status(),200)
+        await page.waitForSelector('#draft-version[data-state="saved"]')
+        await page.waitForFunction(()=>document.querySelector('#draft-submit:enabled')?.innerText.includes('确认提交'))
+        await capture('teacher-complete')
+      }else if(stage==='blocked'){
+        await page.click('#nav-drafts')
+        await page.click('[data-draft-open="'+data.id+'"]')
+        await page.waitForSelector('#draft-policy-note')
+        await page.waitForSelector('#draft-submit:enabled')
+        assert.equal((await page.innerText('#draft-submit')).trim(),'保存并提醒管理员')
+        await capture('teacher-policy')
+        const [reply]=await Promise.all([
+          page.waitForResponse(r=>r.url().endsWith('/policy-reminder')),
+          page.click('#draft-submit'),
+        ])
+        assert.equal((await reply.json()).state,'already')
+        await page.waitForFunction(()=>document.querySelector('#draft-submit')?.innerText.includes('刷新材料清单'))
+        await capture('teacher-notified')
+      }else if(stage==='reminders'){
+        await page.click('#policy-reminder-open')
+        await page.waitForSelector('#policy-requests .row-actions')
+        assert.match(await page.innerText('#policy-requests'),/1 位教师/)
+        await page.click('#policy-requests button')
+        assert.equal(await page.getAttribute('#policy-category-procurement','aria-pressed'),'true')
+        await capture('school-reminders')
+      }else if(stage==='print'){
         await page.click('#nav-archive')
         await page.fill('#claim-search',data.claimNo)
         await page.click('tr[data-claim-id="'+data.id+'"] button.claim-open')

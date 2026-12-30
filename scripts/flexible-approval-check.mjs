@@ -20,6 +20,7 @@ export async function flexible({api,teacherPassword,center,raw,tokens,find,creat
     for(const r of state.rules) if(r.enabled&&r.unitId===unitId&&r.name.startsWith(name))
       await write({...r,enabled:false})
   }
+  let archived
   try {
     const root={tokens:{root:tokens.root},unitId,ownerId,coId,name}
     execFileSync(process.execPath,['scripts/flow-rule-ui.cjs'],{
@@ -85,7 +86,7 @@ export async function flexible({api,teacherPassword,center,raw,tokens,find,creat
       {stage:1,version:augmented.flow.version,decision:'approved',opinion:'并发通过'})))
     assert.deepEqual(votes.map(v=>v.stage).sort(),[1,2])
     await decide('finance',a,2,409) // A pre-RC2 client cannot silently complete a shortened route.
-    const archived=await vote('finance',a,2)
+    archived=await vote('finance',a,2)
     assert.equal(archived.state,'archived')
     assert.equal(archived.stage,2)
     assert.equal(archived.budget.state,'spent')
@@ -150,4 +151,5 @@ print('PASS flexible claim and workflow response schemas')`
       ['Claim',augmented],['Claim',closed]]),windowsHide:true,stdio:['pipe','inherit','inherit']})
   } finally { await stop() }
   assert.equal((await preview(12850)).steps.length,4)
+  return archived
 }

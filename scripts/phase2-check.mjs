@@ -142,10 +142,12 @@ async function pending(initial) {
 }
 async function mobileForm(version) {
   const p=await page('teacher',true)
-  await p.locator('uni-navigator.hero').tap()
-  await p.locator('input:visible').first().fill('128.50')
-  await p.getByText('材料预检',{exact:true}).tap()
-  await p.locator('.policy').filter({hasText:'V'+version}).waitFor()
+  await p.tap('#desk-submit')
+  await p.tap('#claim-next')
+  await p.fill('#claim-amount input','128.50')
+  await p.tap('#materials-check')
+  await p.tap('#claim-checklist')
+  await p.locator('#claim-files').filter({hasText:'V'+version}).waitFor()
   assert.equal(await p.locator('.requirement').count(),2)
   await p.evaluate(()=>window.scrollTo(0,0))
   await photo(p,'mobile-rules')

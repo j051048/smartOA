@@ -1,7 +1,10 @@
 # Dedicated disposable demo database. Never attach a school database or a WeChat secret.
 services:
   api:
-    build: {context: .., dockerfile: deploy/Dockerfile.api}
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.api
+      args: {CAMPUS_BUILD_REVISION: "${CAMPUS_BUILD_REVISION:-}"}
     restart: unless-stopped
     init: true
     stop_grace_period: 35s
@@ -18,7 +21,10 @@ services:
       database: {}
     volumes: [demo-local:/app/.local]
   web:
-    build: {context: .., dockerfile: deploy/Dockerfile.web}
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.web
+      args: {CAMPUS_BUILD_REVISION: "${CAMPUS_BUILD_REVISION:-}"}
     ports: ["127.0.0.1:${CAMPUS_WEB_PORT:-18081}:80"]
     networks: [frontend]
     depends_on:

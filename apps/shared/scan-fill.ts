@@ -24,7 +24,10 @@ type Item = {
   contract: { partyA: string | null; partyB: string | null } | null
   scan?: ScanCandidate[]
 }
-type Report = { ruleVersion: number; riskVersion: number; items: Item[] }
+type Report = {
+  ruleVersion: number; riskVersion: number; items: Item[]
+  issues?: { code: string; attachmentId?: number | null }[]
+}
 type Plan = { key: string; rows: ScanRow[]; notices: string[] }
 const parties = { partyA: '甲方', partyB: '乙方', buyer: '采购方', seller: '供应方' }
 const contractFields = ['project', ...Object.keys(parties)]
@@ -80,6 +83,41 @@ export function scanPlan(report: Report | undefined | null, form: ScanForm): Pla
   const key = JSON.stringify([form.title, form.description, form.amount, form.repairId, report.ruleVersion, report.riskVersion,
     report.items.map(i => [i.id, i.code, i.taskId, i.version, i.state]), rows])
   return { key, rows, notices }
+}
+
+// A 20-digit number is the entire identifier. A distinct code on a mixed or
+// ambiguous document must remain visible for inspection.
+export function isDigitalInvoice(number?: string | null, invoiceCode?: string | null): boolean {
+  const value = number?.trim() ?? ''
+  return /^[0-9]{20}$/.test(value) && (!invoiceCode?.trim() || invoiceCode.trim() === value)
+}
+
+// Reuse the evidence checks and limits of explicit field adoption. Don't choose
+// between competing invoices, or assume that an unparsed attachment isn't one.
+export function autoInvoicePatch(report: Report | null | undefined, form: ScanForm): ScanPatch {
+  if (form.repairId || !report || report.items.some(i => i.state === 'running' || i.state === 'failed')) return {}
+  const invoices = report.items.filter(i => !i.contract && i.voucher?.kind === 'invoice')
+  if (invoices.length !== 1 || report.items.some(i => i.contract ||
+    (i !== invoices[0] && ['invoice', 'voucher', ''].includes(i.code) && i.voucher?.kind !== 'receipt'))) return {}
+  // An internally inconsistent total may still be useful for comparison, but needs manual adoption.
+  const conflict = report.issues?.some(issue =>
+    (issue.attachmentId == null || issue.attachmentId === invoices[0].id) &&
+    ['ambiguous_amount', 'tax_sum_mismatch', 'line_amount_mismatch', 'line_tax_mismatch',
+      'lines_total_mismatch', 'lines_tax_mismatch'].includes(issue.code))
+  const plan = scanPlan(report, form)
+  const rows = plan.rows.filter(r => !(conflict && r.target === 'amount') &&
+    r.sources.length === 1 && r.sources[0].attachmentId === invoices[0].id &&
+    r.sources[0].page !== null && !r.disabled && !r.current.trim() && !contractFields.includes(r.field))
+  return scanPatch(plan, rows.map(r => r.id), true)
+}
+
+// Never roll back an intervening edit. A no-op is still an intentional undo.
+export function undoInvoicePatch(form: ScanForm, applied: ScanPatch): ScanPatch {
+  const patch: ScanPatch = {}
+  for (const key of ['title', 'description', 'amount'] as const) {
+    if (applied[key] && form[key] === applied[key]) patch[key] = ''
+  }
+  return patch
 }
 
 function contains(description: string, party: string) {

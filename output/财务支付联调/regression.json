@@ -1,0 +1,265 @@
+{
+  "finalGateExitCodes": {
+    "offline-build": 0,
+    "ocr-smoke": 0,
+    "wechat-package": 0,
+    "meeting-qr": 0,
+    "qa": 0,
+    "quality-python": 0,
+    "claim-draft-check--ui": 0,
+    "approval-check--flex--payments": 0,
+    "flow-journal": 0,
+    "material-preview-check--sentences": 0,
+    "material-preview-check--edges": 0,
+    "material-preview-check--scan": 0,
+    "material-preview-check": 0,
+    "material-preview-check--phone": 0,
+    "material-preview-check--desk": 0,
+    "material-preview-check--advice": 0,
+    "material-preview-check--formal": 0,
+    "material-preview-check--formal--edges": 0,
+    "material-preview-check--formal--ui": 0,
+    "material-preview-check--formal--phone": 0,
+    "wechat-check": 0,
+    "repair-partner-check": 0,
+    "food-check": 0,
+    "meal-check": 0,
+    "agent-check": 0,
+    "purchase-check": 0,
+    "settlement-qa": 0,
+    "journal": 0,
+    "package": 0,
+    "deploy": 0,
+    "restart": 0
+  },
+  "historyIncludingRetries": [
+    {
+      "run": "c4afb3e575c445ce83dbd09ff9536e4f",
+      "gates": [
+        {
+          "case": "offline-build",
+          "exit": 0,
+          "seconds": 55.88
+        },
+        {
+          "case": "ocr-smoke",
+          "exit": 0,
+          "seconds": 24.16
+        },
+        {
+          "case": "wechat-package",
+          "exit": 0,
+          "seconds": 0.58
+        },
+        {
+          "case": "meeting-qr",
+          "exit": 0,
+          "seconds": 4.84
+        },
+        {
+          "case": "qa",
+          "exit": 0,
+          "seconds": 1.05
+        },
+        {
+          "case": "quality-python",
+          "exit": 0,
+          "seconds": 1.55
+        },
+        {
+          "case": "claim-draft-check--ui",
+          "exit": 0,
+          "seconds": 25.46
+        },
+        {
+          "case": "approval-check--flex--payments",
+          "exit": 0,
+          "seconds": 32.18
+        },
+        {
+          "case": "flow-journal",
+          "exit": 0,
+          "seconds": 5.69
+        },
+        {
+          "case": "material-preview-check--sentences",
+          "exit": 0,
+          "seconds": 5.62
+        },
+        {
+          "case": "material-preview-check--edges",
+          "exit": 0,
+          "seconds": 13.25
+        },
+        {
+          "case": "material-preview-check--scan",
+          "exit": 0,
+          "seconds": 22.45
+        },
+        {
+          "case": "material-preview-check",
+          "exit": 0,
+          "seconds": 11.9
+        },
+        {
+          "case": "material-preview-check--phone",
+          "exit": 1,
+          "seconds": 21.32
+        }
+      ]
+    },
+    {
+      "run": "4dbabc2b78ba4020841a1d6820a0636f",
+      "gates": [
+        {
+          "case": "material-preview-check--edges",
+          "exit": 0,
+          "seconds": 13.26
+        },
+        {
+          "case": "material-preview-check--scan",
+          "exit": 0,
+          "seconds": 22.05
+        },
+        {
+          "case": "material-preview-check",
+          "exit": 0,
+          "seconds": 10.46
+        },
+        {
+          "case": "material-preview-check--phone",
+          "exit": 1,
+          "seconds": 92.79
+        }
+      ]
+    },
+    {
+      "run": "69665ba42805441e8691b240e8fcbb08",
+      "gates": [
+        {
+          "case": "material-preview-check--edges",
+          "exit": 0,
+          "seconds": 13.56
+        },
+        {
+          "case": "material-preview-check--scan",
+          "exit": 0,
+          "seconds": 21.78
+        },
+        {
+          "case": "material-preview-check",
+          "exit": 0,
+          "seconds": 9.95
+        },
+        {
+          "case": "material-preview-check--phone",
+          "exit": 0,
+          "seconds": 21.27
+        },
+        {
+          "case": "material-preview-check--desk",
+          "exit": 0,
+          "seconds": 64.31
+        },
+        {
+          "case": "material-preview-check--advice",
+          "exit": 0,
+          "seconds": 62.93
+        },
+        {
+          "case": "material-preview-check--formal",
+          "exit": 0,
+          "seconds": 13.75
+        },
+        {
+          "case": "material-preview-check--formal--edges",
+          "exit": 0,
+          "seconds": 36.77
+        },
+        {
+          "case": "material-preview-check--formal--ui",
+          "exit": 0,
+          "seconds": 23.48
+        },
+        {
+          "case": "material-preview-check--formal--phone",
+          "exit": 0,
+          "seconds": 20.43
+        }
+      ]
+    },
+    {
+      "run": "423ad559a64d44f09903026c585bdd51",
+      "gates": [
+        {
+          "case": "wechat-check",
+          "exit": 0,
+          "seconds": 33.55
+        },
+        {
+          "case": "repair-partner-check",
+          "exit": 0,
+          "seconds": 19.76
+        },
+        {
+          "case": "food-check",
+          "exit": 0,
+          "seconds": 13.38
+        },
+        {
+          "case": "meal-check",
+          "exit": 0,
+          "seconds": 9.85
+        },
+        {
+          "case": "agent-check",
+          "exit": 0,
+          "seconds": 19.03
+        },
+        {
+          "case": "purchase-check",
+          "exit": 0,
+          "seconds": 27.95
+        },
+        {
+          "case": "settlement-qa",
+          "exit": 0,
+          "seconds": 7.93
+        },
+        {
+          "case": "journal",
+          "exit": 0,
+          "seconds": 4.61
+        }
+      ]
+    },
+    {
+      "run": "03b0ba1075bd4f1192aba2500fa2d595",
+      "gates": [
+        {
+          "case": "package",
+          "exit": 0,
+          "seconds": 0.7
+        },
+        {
+          "case": "deploy",
+          "exit": 0,
+          "seconds": 55.41
+        },
+        {
+          "case": "restart",
+          "exit": 0,
+          "seconds": 41.05
+        }
+      ]
+    }
+  ],
+  "artifactSha256": {
+    "pay-approve.png": "a91d298901422e9ed889dcf1d746dd3df40f49f211fb7c33cdf8f248838b2920",
+    "pay-create.png": "630a2b31b76d78e873f91f8d9261ab4419460d965382701f6eb20ca196511da7",
+    "pay-post.png": "16c194230bc641d41d755feed4d158cc42c7102a3b860de2243dbf2311cc477b",
+    "pay-reconciled.png": "1f30468db8146fbc0ed5598e59929164f23db9754be9bccb6e3dcc71f646f785",
+    "pay-register.png": "808c523f2eb7c03e4b4d31162bf19acac243d3e97c03967fa6b48774679ae95d",
+    "payment-ledger.xlsx": "d0ac2bd4200c64c4ac0e49f10fd46f2fc5a9fffae8574ecefe3de53371c20ceb"
+  }
+}

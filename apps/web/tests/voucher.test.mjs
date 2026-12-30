@@ -4,7 +4,7 @@ import { effectScope } from 'vue'
 import { setToken, downloadReview } from '../src/api.ts'
 import { usePageImage } from '../src/contract-review.ts'
 import { validate } from '../src/finance-review.ts'
-import { layout, editBody, formatValue, priceLocation } from '../src/voucher.ts'
+import { layout, editBody, formatValue, priceLocation, visibleHeader } from '../src/voucher.ts'
 
 const anchor = { page: 2, line: 6, box: [.2, .3, .65, .46], confidence: .95 }
 const doc = { id: 18, state: 'ready', kind: 'invoice', pages: 2, totalCents: 124422, number: '01234567',
@@ -17,6 +17,21 @@ const review = { status: 'warning', canEdit: true, requiresManualReview: true, s
   documents: [doc], history: [], issues: [] }
 const values = layout(doc, review)
 const form = (fields, version = review) => editBody(version, doc, values.items, fields, ' 核对第 2 页印刷内容 ')
+
+test('数电票只显示完整号码，旧票及冲突代码仍能复核，长小数单价修正不丢精度', () => {
+  const number = '26123456789012345678'
+  const showsCode = invoice => layout({ ...doc, ...invoice }, review).header.some(f => f.key === 'invoiceCode')
+  assert.ok(showsCode({}))
+  assert.ok(showsCode({ number, invoiceCode:'0000123456' }))
+  assert.ok(!showsCode({ number }))
+  assert.ok(!showsCode({ number, invoiceCode:number }))
+  assert.ok(!visibleHeader(values.header, { number }).some(f => f.key === 'invoiceCode'))
+  assert.deepEqual(form({ number, invoiceCode:number }).changes, [{ field:'number', lineIndex:null, value:number }])
+  const unit = '2475.2475247524752475'
+  assert.equal(form({ 'line-0-unitPrice':unit }).changes[0].value, unit)
+  assert.throws(() => form({ 'line-0-unitPrice':unit + '0' }))
+  assert.throws(() => form({ 'line-0-taxRate':'1.123456789' }))
+})
 
 test('双向定位保留原始证据、页码和行号，阈值边界为红框', () => {
   assert.equal(validate(review, claim), review)

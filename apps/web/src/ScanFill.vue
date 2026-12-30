@@ -13,7 +13,9 @@ const selected = ref<string[]>([])
 const applying = ref(false)
 const conflict = computed(() => scanConflict(plan.value, selected.value))
 const preview = computed(() => scanPatch(plan.value, selected.value, true))
-const available = computed(() => plan.value.rows.some(r => !r.disabled))
+const choices = computed(() => plan.value.rows.filter(r => !r.disabled))
+const cautions = computed(() => [...new Set(plan.value.rows.filter(r => r.disabled && !['与当前金额相同','与当前内容相同','事由已包含该主体'].includes(r.disabled))
+  .map(r => r.label + ' · ' + r.disabled))])
 function clear() {
   confirmed.value = false
   selected.value = []
@@ -47,16 +49,16 @@ async function apply() {
 </script>
 
 <template>
-  <section v-if="plan.rows.length" id="scan-fill" aria-labelledby="scan-heading">
-    <h3 id="scan-heading"><ScanLine :size="18" />AI 扫描填单</h3>
-    <p>逐项勾选并核对原件。所选字段将替换当前内容，合同双方名称追加到事由。经费项目需单独选择。</p>
+  <section v-if="choices.length || cautions.length || plan.notices.length" id="scan-fill" aria-labelledby="scan-heading">
+    <h3 id="scan-heading"><ScanLine :size="18" />扫描建议{{ choices.length ? ' · 可选 ' + choices.length + ' 项' : '' }}</h3>
+    <p v-if="choices.length">仅勾选要替换的内容。{{ choices.some(r => ['partyA','partyB','buyer','seller'].includes(r.field)) ? '合同双方名称将追加到事由。' : '' }}</p>
     <p v-for="notice in plan.notices" :key="notice" class="warning">{{ notice }}</p>
-    <div v-for="row in plan.rows" :key="row.id" class="field" :class="{ chosen: selected.includes(row.id) }">
+    <p v-for="message in cautions" :key="message" class="warning">{{ message }}</p>
+    <div v-for="row in choices" :key="row.id" class="field" :class="{ chosen: selected.includes(row.id) }">
       <label>
         <input v-model="selected" :value="row.id" type="checkbox" :data-scan-field="row.field"
-          :disabled="!!row.disabled || locked || applying" />
+          :disabled="locked || applying" />
         {{ row.label }}
-        <small v-if="row.disabled">{{ row.disabled }}</small>
       </label>
       <div class="compare">
         <span>当前　{{ row.current || '未填写' }}</span>
@@ -72,7 +74,7 @@ async function apply() {
     </div>
     <p v-if="conflict" class="warning" role="alert">{{ conflict }}</p>
     <p v-else-if="preview.description" class="merged" aria-live="polite">采纳后事由　{{ preview.description }}</p>
-    <div v-if="available" class="actions">
+    <div v-if="choices.length" class="actions">
       <label class="confirm">
         <input id="scan-confirm" v-model="confirmed" type="checkbox" :disabled="locked || applying || !selected.length || !!conflict" />
         我已对照原件核实所选内容
@@ -84,7 +86,7 @@ async function apply() {
       </ElButton>
     </div>
   </section>
-  <p v-else-if="report.items.some(i => i.contract || i.voucher?.kind === 'invoice')" class="fallback">
+  <p v-else-if="!plan.rows.length && report.items.some(i => i.contract || i.voucher?.kind === 'invoice')" class="fallback">
     暂无可填入的扫描结果。请核对材料类型及原件，或手工填写。
   </p>
 </template>

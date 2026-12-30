@@ -1,6 +1,7 @@
 // Launch with material-preview-check.mjs --desk. All business traffic stays in the isolated preview pilot.
 import { strict as assert } from 'node:assert'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 const require=createRequire(import.meta.url)
@@ -95,25 +96,27 @@ export async function verifyDesk({raw,port,tokens,files}){
     await m.waitForSelector('#scan-choose')
     await photo(m,'mobile-scan')
     step='mobile invoice OCR'
-    const [chooser]=await Promise.all([m.waitForEvent('filechooser'),m.tap('#attachment-image')])
+    const number='2690000'+Date.now()
+    const pdf=execFileSync('python',['-B','-m','services.risk.tests.digital_invoice_fixture',number],{windowsHide:true})
+    const [chooser]=await Promise.all([m.waitForEvent('filechooser'),m.tap('#attachment-pdf')])
     // The intercepted multipart request must carry the actual file bytes across origins.
-    await post(m,/\/attachments$/,()=>chooser.setFiles({name:'invoice.png',mimeType:'image/png',buffer:readFileSync(files['invoice.png'])}))
-    const amount='[id^="scan-pick-"][id$="-amountCents"]'
-    await m.waitForSelector(amount,{timeout:85000})
-    await m.tap(amount)
-    await m.tap('[id^="scan-pick-"][id$="-description"]')
-    await m.tap('#scan-confirm')
+    const draft=await autoSave(m,data=>data.amountCents===250000&&!!data.description&&!!data.title,
+      ()=>post(m,/\/attachments$/,()=>chooser.setFiles({name:'teaching.pdf',mimeType:'application/pdf',buffer:pdf})))
+    await m.waitForSelector('#scan-undo')
+    assert.match(await m.innerText('#scan-fill'),/教学设备运输及安装/)
+    assert.match(await m.innerText('#scan-fill'),/2500\.00/)
     await m.locator('#scan-fill').evaluate(el=>el.scrollIntoView({block:'center'}))
     await photo(m,'mobile-check')
-    const draft=await autoSave(m,data=>data.amountCents===200000&&!!data.description,
-      ()=>post(m,/reimbursements\/precheck$/,()=>m.tap('#scan-apply')))
+    await m.tap('#scan-manual')
     await m.waitForSelector('#claim-step-2.active')
     await m.waitForSelector('#draft-saved')
-    assert.equal(Number(await m.inputValue('#claim-amount input')),2000)
-    assert.equal(await m.inputValue('#claim-title input'),'')
-    assert.equal(draft.amountCents,200000)
+    assert.equal(Number(await m.inputValue('#claim-amount input')),2500)
+    assert.equal(await m.inputValue('#claim-title input'),'教学设备运输及安装费用报账')
+    assert.equal(draft.description,'报销教学设备运输及安装费用')
+    await photo(m,'mobile-digital-invoice')
+    assert.equal(draft.amountCents,250000)
     assert.ok(draft.description && draft.attachments.length===1)
-    console.log('PASS H5 catalog search, scan, invoice OCR, explicit amount and description, cloud save')
+    console.log('PASS H5 catalog search, scan, digital PDF automatic title, total and description, cloud save')
     await m.close()
 
     step='mobile draft selection'
@@ -124,6 +127,7 @@ export async function verifyDesk({raw,port,tokens,files}){
     await mobile.waitForSelector('#attachment-'+draft.attachments[0].id)
     await mobile.tap('#scan-manual')
     await mobile.waitForSelector('#claim-step-2.active')
+    await mobile.fill('#claim-title input','')
     await mobile.tap('#sentence-example')
     await mobile.tap('#sentence-parse')
     await mobile.waitForSelector('#sentence-title')
@@ -134,7 +138,7 @@ export async function verifyDesk({raw,port,tokens,files}){
     await mobile.waitForSelector('#draft-saved')
     await mobile.waitForFunction(()=>document.querySelector('#claim-title input')?.value==='采购实验课用品')
     assert.equal(await mobile.inputValue('#claim-title input'),'采购实验课用品')
-    assert.equal(Number(await mobile.inputValue('#claim-amount input')),2000)
+    assert.equal(Number(await mobile.inputValue('#claim-amount input')),2500)
     assert.equal(await mobile.inputValue('#claim-description textarea'),draft.description)
     await mobile.close()
     console.log('PASS mobile draft selection and autosave, sentence did not replace scanned amount')
@@ -176,7 +180,7 @@ export async function verifyDesk({raw,port,tokens,files}){
     assert.equal(saved.id,draft.id)
     assert.ok(saved.version>edited.version)
     assert.equal(await w.inputValue('#draft-title'),'采购教学展示台')
-    assert.equal(Number(await w.inputValue('#draft-amount')),2000)
+    assert.equal(Number(await w.inputValue('#draft-amount')),2500)
     assert.equal(await w.inputValue('#draft-description'),draft.description)
     step='web submission'
     const claim=await post(w,/\/submit$/,async()=>{
@@ -185,7 +189,7 @@ export async function verifyDesk({raw,port,tokens,files}){
       await w.waitForSelector('#draft-confirmation')
       await w.click('.el-message-box .el-button--primary')
     })
-    assert.equal(claim.amountCents,200000)
+    assert.equal(claim.amountCents,250000)
     assert.equal(claim.attachments[0].id,draft.attachments[0].id)
     assert.equal(claim.budget.state,'held')
     await w.waitForSelector('.claim-summary')
@@ -210,6 +214,29 @@ export async function verifyDesk({raw,port,tokens,files}){
     step='approval'
     let accepted
     for(const [i,role] of ['head','finance','leader','principal'].entries()){
+      if(role==='finance'){
+        const path='claims/'+claim.id
+        const preview=await raw(role,path+'/material-previews')
+        assert.equal(preview.items[0].reused,true)
+        const review=await raw(role,path+'/review'), [doc]=review.documents
+        assert.ok(doc.cached && review.canEdit)
+        assert.equal(doc.number,number)
+        assert.equal(doc.invoiceCode,null)
+        assert.deepEqual([doc.buyer,doc.seller,doc.date],['示范实验学校','示例商贸部','2026-12-29'])
+        assert.deepEqual([doc.netCents,doc.taxCents,doc.totalCents],[247525,2475,250000])
+        assert.equal(doc.lines.length,1)
+        assert.match(doc.lines[0].name,/教学设备运输及安装/)
+        assert.equal(doc.lines[0].unitPrice,'2475.24752475248')
+        assert.equal(doc.lines[0].amountCents,247525)
+        assert.ok(doc.lines[0].box?.length===4)
+        const corrected=await raw(role,path+'/review/corrections',{baseVersion:review.editVersion,sourceToken:review.sourceToken,
+          attachmentId:doc.id,changes:[{field:'name',lineIndex:0,value:'生活服务 · 教学设备运输及安装'}],reason:'测试按原件整理分类与品名'})
+        assert.equal(corrected.editVersion,1)
+        assert.equal(corrected.documents[0].lines[0].unitPrice,doc.lines[0].unitPrice)
+        assert.equal(corrected.invoiceTotalCents,250000)
+        assert.ok(!corrected.issues.some(i=>['price_precision','line_amount_mismatch'].includes(i.code)))
+        console.log('PASS 20 digit identifier without code, both parties, wrapped line, exact price, finance reuse and correction')
+      }
       accepted=await raw(role,'claims/'+claim.id+'/decisions',{stage:i+1,decision:'approved',opinion:'教学用品采购联调，已核对票据'})
     }
     assert.equal(accepted.state,'archived')
@@ -221,14 +248,13 @@ export async function verifyDesk({raw,port,tokens,files}){
     await home.click('#home-scan')
     await home.waitForSelector('#draft-file',{state:'attached'})
     await post(home,/\/attachments$/,()=>home.setInputFiles('#draft-file',{name:'invoice.png',mimeType:'image/png',buffer:readFileSync(files['invoice.png'])}))
-    await home.waitForSelector('[data-scan-field="amountCents"]',{timeout:85000})
-    await home.check('[data-scan-field="amountCents"]')
-    await home.check('#scan-confirm')
-    await post(home,/reimbursements\/precheck$/,()=>home.click('#scan-apply'))
+    await home.waitForSelector('#draft-auto-summary',{timeout:85000})
+    await home.click('#scan-manual')
     await home.waitForSelector('#draft-steps[data-step="2"]')
     await home.waitForSelector('#draft-version[data-state="saved"]')
     assert.equal(Number(await home.inputValue('#draft-amount')),2000)
-    assert.equal(await home.inputValue('#draft-title'),'')
+    assert.ok((await home.inputValue('#draft-title')).trim())
+    await photo(home,'web-auto')
     await home.close()
     step='mobile new claim sentence'
     const fresh=await page(true)

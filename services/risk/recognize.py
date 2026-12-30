@@ -48,6 +48,15 @@ class _Piece(NamedTuple):
         return self.bottom - self.top
 
 
+def _span(pieces, width, height):
+    bounds = (min(p.left for p in pieces), min(p.top for p in pieces),
+              max(p.right for p in pieces), max(p.bottom for p in pieces))
+    text = "".join(p.text for p in pieces)
+    score = sum(p.score * len(p.text) for p in pieces) / len(text)
+    return {"text": text, "confidence": round(score, 4),
+            "box": [v / d for v, d in zip(bounds, (width, height) * 2)]}
+
+
 def _lines(pieces: list[_Piece], width: float, height: float, *, native=False):
     # PDFium returns individual glyphs and Paddle returns word groups. Rebuild
     # visual rows before interpreting columns, regardless of PDF object order.
@@ -64,22 +73,19 @@ def _lines(pieces: list[_Piece], width: float, height: float, *, native=False):
     lines = []
     for row in rows:
         row.sort(key=lambda p: p.left)
-        words = [row[0].text]
-        for prev, piece in zip(row, row[1:]):
+        cuts = [0]
+        for index, (prev, piece) in enumerate(zip(row, row[1:]), 1):
             gap = piece.left - prev.right
             if not native or gap > min(prev.height, piece.height) * 0.18:
-                words.append(" ")
-            words.append(piece.text)
-        left = min(p.left for p in row)
-        top = min(p.top for p in row)
-        right = max(p.right for p in row)
-        bottom = max(p.bottom for p in row)
-        score = sum(p.score * len(p.text) for p in row) / sum(len(p.text) for p in row)
-        lines.append({
-            "text": "".join(words),
-            "confidence": round(score, 4),
-            "box": [v / d for v, d in zip((left, top, right, bottom), (width, height) * 2)],
-        })
+                cuts.append(index)
+        line = _span(row, width, height)
+        if len(cuts) > 1:
+            # Retain exact glyph / OCR group bounds for side-by-side invoice fields.
+            cells = [_span(row[a:b], width, height) for a, b in zip(cuts, cuts[1:] + [len(row)])]
+            line["text"] = " ".join(cell["text"] for cell in cells)
+            if len(cells) <= 64:
+                line["cells"] = cells
+        lines.append(line)
     if sum(len(line["text"]) + 1 for line in lines) > MAX_PAGE_CHARACTERS + 1:
         raise RecognitionError("document_too_large")
     return lines
@@ -262,6 +268,9 @@ def recognize_bytes(data: bytes) -> dict:
 def main() -> int:
     try:
         result = recognize_bytes(sys.stdin.buffer.read(MAX_DOCUMENT_BYTES + 1))
+        for page in result["pages"]:
+            for line in page["lines"]:
+                line.pop("cells", None)  # internal layout only, preserve the CLI contract
     except RecognitionError as exc:
         result = {"code": exc.code}
     sys.stdout.buffer.write(json.dumps(result, ensure_ascii=False, allow_nan=False).encode("utf-8"))

@@ -17,8 +17,9 @@ type EditBody = {
 // totalCents 合计金额、netCents 未税金额、taxCents 票面税额。
 // lineIndex 从 0 起表示明细，可改 name、quantity、unitPrice、amountCents、taxRate、taxCents。
 // 仅发票可改 invoiceCode、buyer、seller、netCents、taxCents、taxRate。
-// 所有 *Cents 输入是整数字符串分（前端按元编辑，0-999999999999 分）。unitPrice 输入以元为单位的小数字符串，最多 8 位小数，unitPriceCents 自动按分四舍五入。quantity 正十进制，整数最多16位，小数最多12位。taxRate 为百分数，例如 "13"，0-100，最多8位小数。
-// date 修正值格式 YYYY-MM-DD。发票号码为 8 或 20 位数字，发票代码为 10 或 12 位数字。name/buyer/seller 最多 120 字，单据编号最多 64 字。
+// 所有 *Cents 输入是整数字符串分（前端按元编辑，0-999999999999 分）。unitPrice 输入以元为单位的小数字符串，最多 16 位小数，unitPriceCents 自动按分四舍五入。quantity 正十进制，整数最多16位，小数最多12位。taxRate 为百分数，例如 "13"，0-100，最多8位小数。
+// date 修正值格式 YYYY-MM-DD。发票号码以字符串保留 8 或 20 位数字。20 位数电发票无需另填代码，旧票有代码时为 10 或 12 位数字。name/buyer/seller 最多 120 字，单据编号最多 64 字。
+// 数量乘单价后按分四舍五入。与发票行金额一致时，高精度单价本身不产生精度提醒。
 // 重算保留各独立填写金额，数量×单价与明细金额、明细与票面、税额合计及报账金额不相符都提示，不静默改动金额。
 ```
 

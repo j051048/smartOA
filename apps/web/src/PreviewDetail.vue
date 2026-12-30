@@ -9,7 +9,8 @@ import PreviewHistory from './PreviewHistory.vue'
 import { levels } from './contract-review'
 import { correction, previewLayout, warningLocation, type Preview, type Report } from './material-previews'
 import { formatAmount } from './reimbursement'
-import type { ScanSource } from '../../shared/scan-fill'
+import { visibleHeader } from './voucher'
+import { isDigitalInvoice, type ScanSource } from '../../shared/scan-fill'
 
 const props = defineProps<{ item: Preview; report: Report; amount: number; risk?: string; source?: ScanSource }>()
 const emit = defineEmits<{ dismiss: [reload: boolean] }>()
@@ -20,13 +21,16 @@ const contract = item.contract
 const banner = contract ? contractBanner(contract.findings) : item.voucher ? {
   text:voucherBanner(item.voucher.lines,report), tone:item.voucher.lines.some(l => lineAlert(l,report)) ? 'high' : 'manual',
 } : undefined
-const groups = model ? [model.header, ...model.lines] : []
 const values = ref(Object.fromEntries((model?.items ?? []).map(f => [f.key, f.value])))
+const groups = computed(() => model ? [visibleHeader(model.header, values.value), ...model.lines] : [])
 const reason = ref('')
 const saving = ref(false)
 const stale = ref(false)
 const error = ref('')
-const dirty = computed(() => !!reason.value.trim() || !!model?.items.some(f => f.value !== values.value[f.key].trim()))
+const edited = computed(() => !!model?.items.some(f => f.value !== values.value[f.key].trim()))
+const dirty = computed(() => !!reason.value.trim() || edited.value)
+const confirmOnly = computed(() => model && !dirty.value)
+const digital = computed(() => item.voucher?.kind === 'invoice' && isDigitalInvoice(values.value.number, values.value.invoiceCode))
 const marks: Mark[] = contract ? contract.findings.flatMap(finding => finding.evidence.map((e, i) =>
   ({ key: finding.code + '-' + i, e, finding }))) : model?.marks ?? []
 const active = ref(props.source ? marks.find(m => m.e.page === props.source?.page && m.e.text === props.source.text)?.key ?? ''
@@ -77,7 +81,7 @@ async function save() {
   error.value = ''
   saving.value = true
   try {
-    const body = correction(item, model, values.value, reason.value)
+    const body = correction(item, model, values.value, confirmOnly.value ? '已对照原件核对，未修改票据字段。' : reason.value)
     const result = await request<{ ok: boolean }>('material-previews/' + item.taskId + '/corrections', body)
     if (!result.ok) throw new ApiError('保存结果未确认，请刷新。')
     if (disposed) return
@@ -122,8 +126,9 @@ async function save() {
             <p class="note">条款需要修改时，请更正合同原件后替换上传。核对说明不会改写合同。</p>
           </template>
           <template v-else-if="model">
-            <h3>{{ item.voucher?.kind === 'invoice' ? '发票' : '签收单' }}字段核对</h3>
-            <p>点击定位标记可对照原件。请按原件修正识别偏差，金额以元填写。</p>
+            <h3>{{ digital ? '数电发票' : item.voucher?.kind === 'invoice' ? '发票' : '签收单' }}字段核对</h3>
+            <p v-if="digital">20 位发票号码已包含完整编号，无需另填发票代码。</p>
+            <p v-else>点击定位标记可对照原件，金额以元填写。</p>
             <fieldset v-for="(group,i) in groups" :key="i" :disabled="saving || stale" :class="{ focused: i && active === 'line-' + (i-1) }">
               <legend v-if="i">
                 <button v-if="marks.some(m => m.key === 'line-' + (i-1))" class="locate" :data-preview-locate="'line-' + (i-1)"
@@ -135,6 +140,7 @@ async function save() {
                 <button v-if="!i && marks.some(m => m.finding.code === f.field)" class="locate" :data-preview-locate="f.field"
                   @click="locate(f.field)"><ScanLine :size="15" />{{ f.label }}</button>
                 <span v-else>{{ f.label }}</span><small v-if="f.unit">（{{ f.unit }}）</small>
+                <small v-if="f.field === 'invoiceCode'"> 仅旧版票面有代码时填写</small>
                 <input v-model="values[f.key]" :data-preview-field="f.key" :aria-label="(i ? '第 ' + i + ' 项' : '') + f.label"
                   :placeholder="f.field === 'date' ? 'YYYY-MM-DD' : '待核对'" maxlength="120" :class="{ modified: f.value !== values[f.key] }" />
                 <small v-if="f.original">原识别　{{ f.original }}</small>
@@ -152,7 +158,7 @@ async function save() {
     </div>
     <template #footer>
       <div class="notes">
-        <label for="preview-reason">核对说明 <small>保存时必填，随材料同步给财务</small></label>
+        <label for="preview-reason">核对说明 <small>{{ edited ? '已修改字段，请填写修正依据' : model ? '没有改动时可直接确认' : '需要补充说明时填写' }}</small></label>
         <textarea id="preview-reason" v-model="reason" rows="2" :disabled="saving || stale" maxlength="500"
           placeholder="填写修正依据或需要财务关注的情况，最多 500 字" />
         <p v-if="error" role="alert" class="error">{{ error }} <span v-if="stale">请保留必要内容，再关闭并刷新。</span></p>
@@ -160,8 +166,8 @@ async function save() {
           <small>修正单独保存。新增或替换的附件仍需保存云草稿。</small>
           <div>
             <ElButton id="preview-close" :disabled="saving" @click="close">{{ stale ? '关闭并刷新' : '返回草稿' }}</ElButton>
-            <ElButton id="preview-save" type="primary" :loading="saving" :disabled="stale || !reason.trim()" @click="save">
-              {{ model ? '保存并重新核算' : '保存说明' }}</ElButton>
+            <ElButton id="preview-save" type="primary" :loading="saving" :disabled="stale || (!confirmOnly && !reason.trim())" @click="save">
+              {{ confirmOnly ? '已核对，无需修改' : edited ? '保存并重新核算' : '保存说明' }}</ElButton>
           </div>
         </div>
       </div>

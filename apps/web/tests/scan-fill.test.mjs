@@ -1,8 +1,39 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { scanConflict, scanPatch, scanPlan } from '../../shared/scan-fill.ts'
+import { autoInvoicePatch, undoInvoicePatch, isDigitalInvoice, scanConflict, scanPatch, scanPlan } from '../../shared/scan-fill.ts'
 import { checkSubmission, draftPayload } from '../src/claim-drafts.ts'
 import { toCents } from '../src/reimbursement.ts'
+
+test('数电号码可独立使用，票面冲突时保留不同的代码供核查', () => {
+  const number = '26880000001234567890'
+  assert.ok(isDigitalInvoice(number))
+  assert.ok(isDigitalInvoice(number, number))
+  assert.ok(!isDigitalInvoice(number, '000123456789'))
+  assert.ok(!isDigitalInvoice('12345678'))
+})
+
+test('自动填空、保留人工修改，混合材料、错误、低可信和锁定金额回退手选', () => {
+  const empty = { title: '', description: '', amount: '' }
+  const preview = { ...report, items: [invoice] }
+  const patch = autoInvoicePatch(preview, empty)
+  assert.deepEqual(patch, { amount: '99.99', title: '白板费用报账', description: '报销白板费用' })
+  assert.deepEqual(undoInvoicePatch({ ...patch, title: '已修改' }, patch), { amount: '', description: '' })
+  assert.deepEqual(autoInvoicePatch(preview, { ...empty, title:'不覆盖', amount:'200' }), { description:'报销白板费用' })
+  for (const other of [contract, { ...invoice, id: 5 }, { ...invoice, state: 'running' }, { ...invoice, state: 'failed' }])
+    assert.deepEqual(autoInvoicePatch({ ...preview, items:[invoice, other] }, empty), {})
+  assert.deepEqual(autoInvoicePatch(preview, { ...empty, repairId: 6 }), {})
+  assert.deepEqual(autoInvoicePatch({ ...preview, items: [{ ...invoice, scan: invoice.scan.map(s => ({ ...s, page: null })) }] }, empty), {})
+})
+
+test('票面勾稽不符仅留金额待核对，单价预警和其他附件的问题不影响准确金额', () => {
+  const empty = { title: '', description: '', amount: '' }
+  const preview = { ...report, items: [invoice] }
+  const issue = { code:'tax_sum_mismatch', attachmentId:invoice.id }
+  assert.deepEqual(autoInvoicePatch({ ...preview, issues: [issue] }, empty),
+    { title:'白板费用报账', description:'报销白板费用' })
+  assert.equal(autoInvoicePatch({ ...preview, issues: [{ ...issue, attachmentId:6 },
+    { ...issue, code:'unit_price_at_or_above_limit' }] }, empty).amount, '99.99')
+})
 
 const form = { amount: '500', title: '手写标题', description: '手写事由' }
 const invoice = {

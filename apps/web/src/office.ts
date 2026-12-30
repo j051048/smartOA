@@ -87,6 +87,9 @@ export function permissions(user: User) {
 export function mayReview(user: User) {
   return permissions(user).business && user.roles.includes('finance')
 }
+export function mayPay(user: User) {
+  return permissions(user).business && (user.roles.includes('finance') || user.roles.includes('school_leader'))
+}
 export function mayExport(user: User, scope: Scope) {
   return scope === 'archive' && mayReview(user)
 }

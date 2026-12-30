@@ -173,6 +173,11 @@ def extract(pages):
             heading = _compact(row.text)
             if len(heading) > 80 or REFERENCE.search(heading):
                 continue
+            # Digital invoices often print the number on the title's baseline.
+            # Keep the complete original row as evidence for the material kind.
+            title = re.sub(r"发票号码:?[0-9]{20}$", "", heading)
+            if title != heading and HEADING["invoice"].fullmatch(title):
+                headings.setdefault("invoice", row)
             for kind, pattern in HEADING.items():
                 if pattern.fullmatch(heading) or any(pattern.fullmatch(part) for part in re.split("[和与及、+]", heading)):
                     headings.setdefault(kind, row)

@@ -110,6 +110,7 @@ class DirectoryApi {
         ApprovalRouting.checkChanges(store,proposed);
         MealDuties.checkDirectory(store,proposed);
         PurchaseBook.checkDirectory(store,proposed);
+        PaymentBook.checkDirectory(store,proposed);
         if(store.count("""
             SELECT COUNT(*) FROM campus_leave WHERE school_id=1 AND state IN ('pending','approved','closing')
               AND ((approver_id=? AND (unit_id<>? OR ?=0)) OR (owner_id=? AND ?=0))

@@ -12,14 +12,18 @@ async function run() {
   const p=await browser.newPage({viewport:{width:1490,height:1210},serviceWorkers:'block'})
   p.setDefaultTimeout(16000)
   p.on('pageerror',()=>error='page script error')
+  p.on('response',response=>{
+    const u=new URL(response.url())
+    if(u.origin===home && u.pathname.startsWith('/api/v1/') && !response.ok())
+      error='HTTP '+response.status()+' '+u.pathname
+  })
   await p.route('**/*',async route=>{
     const r=route.request(),u=new URL(r.url())
     if(u.origin!==home||u.username||u.password)return route.abort()
     if(u.pathname.startsWith('/api/v1/')){
       if(r.method()!=='GET' && !(r.method()==='POST' && u.pathname==='/api/v1/claims/'+id+'/archive-document'))return route.abort()
-      const response=await route.fetch({maxRedirects:0})
-      if(!response.ok())error='HTTP '+response.status()+' '+u.pathname
-      return route.fulfill({response})
+      // Use the actual same-origin test API. No second request context can outlive the page.
+      return route.continue()
     }
     const file=path.resolve(dist,u.pathname==='/'?'index.html':u.pathname.slice(1))
     if(!file.startsWith(dist+path.sep)||!fs.existsSync(file))return route.abort()
@@ -53,6 +57,9 @@ async function run() {
   await p.goto(home+'/?verify=1#archive/'+id+'/'+archiveNo)
   await p.waitForSelector('#archive-print')
   assert.ok((await p.innerText('.el-drawer__body')).includes(archiveNo))
+  // The drawer becomes visible before the authenticated evidence thumbnails complete.
+  // Wait for network completion with a deadline before inspecting the response statuses.
+  await p.waitForLoadState('networkidle',{timeout:16000})
   assert.equal(error,'')
   console.log('PASS archive access, four approvals, A4 print, authenticated QR target, marked PDF pages',pages)
 }

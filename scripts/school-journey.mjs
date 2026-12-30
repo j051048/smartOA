@@ -11,6 +11,7 @@ const people=[
   ['teacher','黄老师','实验中心','经办教师'],['head','王主任','实验中心','部门负责人'],
   ['finance','郑会计','校办','财务人员'],['leader','董副校长','校办','分管领导'],
   ['principal','曾校长','校办','校领导'],['other','张老师','校办','经办教师'],
+  ['cashier','刘出纳','校办','财务人员'],
 ]
 const approvers=people.slice(1,5)
 const hash=data=>createHash('sha256').update(data).digest('hex')
@@ -189,8 +190,31 @@ export async function verifySchoolJourney({call,authority,admin,staff,expected,s
     step('formal policy')
     const [pending]=await api('root','admin/material-policies')
     assert.ok(pending.formal && pending.rules.length===5 && pending.rules.every(r=>!r.confirmed))
+    step('teacher policy reminder')
+    const waiting=await api('teacher','claim-drafts',{category:'procurement',title:'',description:'',amountCents,
+      requestId:randomUUID(),ruleVersion:pending.version,attachmentIds:[],materialCodes:[]})
+    const reminder='claim-drafts/'+waiting.id+'/policy-reminder', current={version:waiting.version}
+    const inbox='admin/material-policies/reminders'
+    await api('teacher',inbox,undefined,403)
+    await api('finance',inbox,undefined,403)
+    await api('other',reminder,current,403)
+    await api('teacher',reminder,{version:waiting.version+1},409)
+    await api('teacher',reminder,{...current,category:'repair'},400)
+    assert.deepEqual(await api('root',inbox),[])
+    const states=await Promise.all([1,2].map(()=>api('teacher',reminder,current)))
+    assert.deepEqual(states.map(x=>x.state).sort(),['already','sent'])
+    const band=pending.rules.find(r=>r.category==='procurement')
+    assert.deepEqual(await api('root',inbox),[{category:'procurement',fromCents:band.fromCents,toCents:band.toCents,
+      requesters:1,ruleVersion:pending.version}])
+    if(screen){
+      await screen('blocked',tokens.teacher,{id:waiting.id})
+      current.version=(await api('teacher','claim-drafts/'+waiting.id)).version
+      await screen('reminders',tokens.root)
+    }
     const policy=await api('root','admin/material-policies',{baseVersion:pending.version,formal:true,confirmFormal:true,
       name:'隔离验收五类材料制度',basis:'合成演练，仅供学校模式验收',rules:rules(pending)})
+    assert.deepEqual(await api('root',inbox),[])
+    assert.deepEqual(await api('teacher',reminder,current),{state:'ready',ruleVersion:policy.version})
     const configured=await setup()
     assert.ok(configured.confirmed===5 && configured.budgetEnabled && !configured.budgetPublished && !unit(configured).ready)
     step('budget publication')
@@ -204,9 +228,24 @@ export async function verifySchoolJourney({call,authority,admin,staff,expected,s
     const file=async i=>(await api('teacher','attachments',upload(pdfs[i-1],'proof-'+i+'.pdf'))).id
     const invoice=await file(1)
     const submit=async(receipt,change={})=>{
-      const draft=await api('teacher','claim-drafts',{category:'procurement',title:'实验耗材采购',description:'隔离验收合成凭证',
-        requestId:randomUUID(),ruleVersion:policy.version,amountCents,budgetYear:budget.year,budgetVersion:budget.version,projectCode,
-        attachmentIds:[invoice,receipt],materialCodes:['invoice','receipt'],...change})
+      const details={category:'procurement',title:'实验耗材采购',description:'隔离验收合成凭证',
+        requestId:randomUUID(),ruleVersion:policy.version,amountCents,budgetYear:budget.year,budgetVersion:budget.version,projectCode}
+      const body={...details,attachmentIds:[invoice,receipt],materialCodes:['invoice','receipt'],...change}
+      let draft
+      if(change.previousId)draft=await api('teacher','claim-drafts',body)
+      else if(!screen)draft=await api('teacher','claim-drafts/'+waiting.id,{...body,...current})
+      else{
+        step('same draft after confirmation, add missing receipt')
+        const path='claim-drafts/'+waiting.id
+        const partial=await api('teacher',path,{...details,...current,attachmentIds:[invoice],materialCodes:['invoice']})
+        await api('teacher',path+'/submit',{version:partial.version},400)
+        assert.equal((await api('finance','budgets')).balance.heldCents,0)
+        await screen('supplement',tokens.teacher,{id:waiting.id,receipt:pdfs[1]})
+        draft=await api('teacher',path)
+        assert.equal(draft.id,waiting.id)
+        assert.ok(draft.version>partial.version)
+        assert.deepEqual(draft.attachments.map(x=>x.code),['invoice','receipt'])
+      }
       const path='claim-drafts/'+draft.id+'/submit'
       await api('other',path,{version:draft.version},403)
       const claim=await api('teacher',path,{version:draft.version})
@@ -221,7 +260,8 @@ export async function verifySchoolJourney({call,authority,admin,staff,expected,s
     step('school rule, snapshot and resubmission')
     const active=(await api('root',rulePath,{...rule,reason:'合成小额采购路径'})).rules.find(r=>r.name===ruleName)
     assert.ok(active?.enabled && active.version===1)
-    const first=await submit(await file(2))
+    const first=await submit(screen?undefined:await file(2))
+    await api('teacher',reminder,current,409)
     previous=first.id
     assert.equal(first.flow.ruleName,ruleName)
     assert.deepEqual(first.flow.steps.map(s=>s.stage),[1,2])
@@ -284,6 +324,39 @@ export async function verifySchoolJourney({call,authority,admin,staff,expected,s
   assert.ok(comparisons.items.some(c=>c.reason===reason && c.note===note && c.files.some(f=>f.change==='kept') && c.files.some(f=>f.change==='replaced')))
   const review=await api('finance','claims/'+id+'/clearance')
   assert.ok(review.outstanding===0 && review.history.some(h=>h.item.key==='receipt-'+claim.attachments[1].id))
+  // Exercise the same restricted school account before backup and on the restored server.
+  // Never issue a second payment when verifying recovery.
+  step('school payments')
+  const pay=()=>api('finance','payments')
+  const bankRef='TEST-'+claim.archiveNo
+  const proof=samplePdf(bankRef)
+  if(!expected){
+    const day=(await center()).now.slice(0,10)
+    const {id:batchId}=await api('finance','payments/batches',{
+      revisionIds:[id],cashierId:ids.cashier,requestId:randomUUID(),note:'隔离学校演练'})
+    const batch=(await api('principal','payments')).batches.find(b=>b.id===batchId)
+    assert.ok(batch?.canApprove && batch.totalCents===amountCents)
+    await api('principal','payments/batches/'+batchId+'/decision',{version:batch.version,approve:true,opinion:'已核对归档'})
+    const item=async()=>(await pay()).batches[0].items[0]
+    const path='payments/items/'+batch.items[0].id+'/'
+    await api('cashier',path+'register',{version:(await item()).version,success:true,bankRef,bankAmountCents:amountCents,paidOn:day})
+    const data=upload(proof,'bank.pdf')
+    data.set('version',String((await item()).version))
+    await api('cashier',path+'receipt',data)
+    await api('finance',path+'post',{version:(await item()).version,entryDate:day,debitCode:'实验耗材',creditCode:'银行存款',summary:claim.title})
+  }
+  step('verify bank receipt and four ledgers')
+  const paid=await pay()
+  const receiptPath='payments/items/'+paid.batches[0].items[0].id+'/receipt'
+  assert.ok((await api('finance',receiptPath)).equals(proof))
+  for(const who of ['teacher','root','other'])await api(who,receiptPath,undefined,403)
+  const row=paid.claims.find(c=>c.id===id)
+  assert.equal(row.status,'posted')
+  assert.deepEqual([row.budgetCents,row.amountCents,row.paidCents,row.voucherCents],Array(4).fill(amountCents))
+  assert.equal(paid.vouchers.length,1)
+  assert.equal(paid.vouchers[0].amountCents,amountCents)
+  assert.equal(paid.batches[0].items[0].bankRef,bankRef)
+  assert.ok((await api('finance','payments/export')).subarray(0,2).equals(Buffer.from('PK')))
   step('verify budget journal')
   const budget=await api('finance','budgets?year='+claim.budget.year)
   for(const b of [budget.balance,budget.units[0].balance,budget.units[0].projects[0].balance])
@@ -320,7 +393,7 @@ export async function verifySchoolJourney({call,authority,admin,staff,expected,s
   step('logout and compare')
   for(const who of ['root',...names])await api(who,'auth/logout',{})
   await api('teacher','attachments/'+originals[0],undefined,401)
-  const digest=hash(JSON.stringify([sheet,old,comparisons,review.history,budget,ledger,ids,pdfs.map(hash),notices,quality.dataset.digest]))
+  const digest=hash(JSON.stringify([sheet,old,comparisons,review.history,budget,ledger,paid,hash(proof),ids,pdfs.map(hash),notices,quality.dataset.digest]))
   if(expected)assert.equal(digest,expected.digest)
   return {id,previous,digest,bytes:pdfs.reduce((n,f)=>n+f.length,0)}
 }

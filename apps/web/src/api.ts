@@ -127,6 +127,17 @@ export async function downloadArchive(ids: number[]) {
   return download('claims/archive/export', '归档台账.xlsx', { ids })
 }
 
+export function downloadPayments() {
+  return download('payments/export', '会计凭证与四方对账.xlsx', undefined,
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+}
+
+export async function downloadBankReceipt(id: number, name: string) {
+  if (!Number.isSafeInteger(id) || id <= 0 || !/\.(pdf|png|jpe?g)$/i.test(name)) throw new ApiError('回单编号或文件类型无效。')
+  const mime = /\.pdf$/i.test(name) ? 'application/pdf' : /\.png$/i.test(name) ? 'image/png' : 'image/jpeg'
+  return download('payments/items/' + id + '/receipt', name, undefined, mime)
+}
+
 async function download(path: string, name: string, body?: object, mime?: string) {
   const session = token
   if (!session) throw new ApiError('请重新登录后下载。')

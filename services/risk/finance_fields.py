@@ -10,18 +10,21 @@ finance_tools.py::InvoiceOCRTool. No network, model or accounting writes.
 import math
 import re
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal, localcontext
 from functools import cached_property
 
 MIN_SCORE = 0.85  # nexus-ai-kuaiji intelligence/provider.py paddle_min_score
 MAX_ROWS = 500
 MAX_CENTS = 999_999_999_999
-NUM = r"(?:0|[1-9][0-9]{0,9}|[1-9][0-9]{0,2}(?:,[0-9]{3}){1,3})(?:\.[0-9]{1,8})?"
+INTEGER = r"(?:0|[1-9][0-9]{0,9}|[1-9][0-9]{0,2}(?:,[0-9]{3}){1,3})"
+NUM = INTEGER + r"(?:\.[0-9]{1,8})?"
+PRICE = INTEGER + r"(?:\.[0-9]{1,16})?"
+QUANTITY = INTEGER + r"(?:\.[0-9]{1,12})?"
 MONEY = re.compile(r"(?:0|[1-9][0-9]{0,9})(?:\.[0-9]{1,2})?")
 VALUE = re.compile(rf"(?<![.\w,+-]){NUM}(?![.0-9a-zA-Z,%])", re.ASCII)
-UNIT = r"(?:台|个|盒|套|件|本|包|箱|支|张|把|条|册|组|瓶|双|米|袋|只|份|人|次|公斤|千克|kg)"
+UNIT = r"(?:批|台|个|盒|套|件|本|包|箱|支|张|把|条|册|组|瓶|双|米|袋|只|份|人|次|公斤|千克|kg)"
 PREFIX = r"\s*[:=]?\s*(?:人民币|RMB|CNY)?\s*[¥]?\s*"
 INVOICE = re.compile(r"电子发票|普通发票|专用发票|增值税发票|数电发票|^发票(?:$|[(:])")
 RECEIPT = re.compile(r"签收单|签收表|验收单|验收表|收货单|送货单|入库单|领用单|签收清单|收据")
@@ -31,7 +34,7 @@ NUMBER = re.compile(rf"({INVOICE_NO}|发票代码|{RECEIPT_NO}|^(?:编号|号码
                     r"([0-9](?:[ \t]?[0-9]){2,19}|[A-Za-z0-9][A-Za-z0-9_/-]{2,63})"
                     r"(?![A-Za-z0-9_/-]|[ \t]+[0-9])")
 DATE = re.compile(r"(开票日期|签收日期|验收日期|(?<![\u3400-\u9fff])日期)\s*:?\s*"
-                  r"([0-9]{4}[年./-][0-9]{1,2}[月./-][0-9]{1,2}日?)(?![0-9])")
+                  r"([0-9]{4}\s*[年./-]\s*[0-9]{1,2}\s*[月./-]\s*[0-9]{1,2}(?:\s*日)?)(?![0-9])")
 PARTY_LABEL = r"(?:购买方|购方|购货单位|销售方|销方|开票单位|供货单位|供应商)"
 PARTY_PREFIX = r"(?:信息)?\s*:?\s*(?:名称\s*:?\s*)?"
 PARTY = re.compile(rf"({PARTY_LABEL})(?>{PARTY_PREFIX})([^:;,\n]{{2,100}}?)"
@@ -52,6 +55,7 @@ class Row:
     score: float
     line: int
     box: tuple[float, float, float, float] | None
+    reading: str | None = None  # layout-aware reading order, never substituted in the evidence
 
     def location(self):
         return {"page": self.page, "line": self.line, "box": list(self.box) if self.box else None,
@@ -59,17 +63,17 @@ class Row:
 
     @cached_property
     def text(self):
-        text = unicodedata.normalize("NFKC", self.raw).replace("−", "-")
+        text = unicodedata.normalize("NFKC", self.reading or self.raw).replace("−", "-")
         text = re.sub(r",(?![0-9])", ";", text)
         # Preserve the table's unit column even when both adjacent cells are Chinese.
-        return re.sub(rf"(?<=[\u3400-\u9fff])\s+(?!{UNIT}\s+[0-9])(?=[\u3400-\u9fff])", "", text)
+        return re.sub(rf"(?<=[\u3400-\u9fff])\s+(?!{UNIT}\s*[0-9])(?=[\u3400-\u9fff])", "", text)
 
-    def join(self, other):
+    def join(self, other, separator="\n"):
         # Keep the original fragments and use the weakest score (ocr._binding).
         a, b = self.box, other.box
         merged = None if not a or not b else (min(a[0], b[0]), min(a[1], b[1]),
                                               max(a[2], b[2]), max(a[3], b[3]))
-        return Row(self.page, self.raw + "\n" + other.raw, min(self.score, other.score), self.line, merged)
+        return Row(self.page, self.raw + separator + other.raw, min(self.score, other.score), self.line, merged)
 
     def quote(self, value):
         """Locate source characters even when OCR spaced the letters of a name."""
@@ -93,11 +97,74 @@ def _box(values):
     return (x1, y1, x2, y2) if x1 < x2 and y1 < y2 else None
 
 
+def _cell_group(cells):
+    row = cells[0]
+    for c in cells[1:]:
+        row = row.join(c, " ")
+    return row
+
+
+def _layout_rows(page):
+    """Use opposite halves of a VAT invoice header, never infer a role from one bare name."""
+    default = 1.0 if page["method"] == "text" else 0.0
+    header = False
+    for n, line in enumerate(page["lines"], 1):
+        for part in line["text"].splitlines():
+            if not part.strip():
+                continue
+            row = Row(page["page"], part.strip(), float(line.get("confidence", default)), n, _box(line.get("box")))
+            if INVOICE.search(row.text) or re.search(r"发票号码\s*:?\s*[0-9]{20}", row.text):
+                header = True
+            if re.search("项目名称|单价|价税合计", row.text):
+                header = False
+            if not header:
+                yield row
+                continue
+            cells = line.get("cells", [])
+            if cells and " ".join(c["text"] for c in cells) == row.raw:
+                cells = [Row(row.page, c["text"], c["confidence"], n, _box(c["box"])) for c in cells]
+            else:
+                cells = []
+            # Numbers alongside a large title should highlight only the number's block.
+            split = next((i for i, c in enumerate(cells) if re.match("发票号码|发票代码|开票日期", c.text)), 0)
+            if split and any(INVOICE.search(c.text) for c in cells[:split]):
+                yield _cell_group(cells[:split])
+                yield _cell_group(cells[split:])
+                continue
+            if row.text.count("名称") != 2 or re.search(PARTY_LABEL, row.text):
+                yield row
+                continue
+            if cells and all(c.box for c in cells):
+                # Short vertical labels such as 购 and 销 may be grouped with either name.
+                cells = [c for c in cells if not (c.text in "购买销售方信息" and
+                         (c.box[0] < .04 or .46 <= c.box[0] <= .53))]
+                groups = ([c for c in cells if c.box[0] < .5], [c for c in cells if c.box[0] >= .5])
+                sides = [_cell_group(group) for group in groups if group]
+                if len(sides) == 2 and all(re.match(r"^[购买销售方信息]?名称\s*:?", s.text) for s in sides):
+                    for role, side in zip(("购买方", "销售方"), sides):
+                        yield replace(side, reading=role + side.text[side.text.index("名称"):])
+                    continue
+            elif re.fullmatch(r"名称\s*:.{2,100}?名称\s*:.{2,100}", row.text):
+                # Some OCR engines return both sides as a single block.
+                left, right = row.text[2:].split("名称")
+                yield replace(row, reading=f"购买方名称{left} 销售方名称{right}")
+                continue
+            yield row
+
+
+def _continuation(row, following):
+    """Only a nearby left-column fragment can extend a wrapped service description."""
+    a, b = row.box, following.box
+    return (a and b and abs(a[0] - b[0]) <= .035 and b[2] <= .29
+            and 0 <= b[1] - a[1] <= (a[3] - a[1]) * 2.3
+            and re.match(r"^\*[^*]+\*\S+\s", row.text) and "%" in row.text
+            and re.fullmatch(r"[\u3400-\u9fffA-Za-z()、及/-]{1,48}", following.text)
+            and not re.search("合计|备注|名称|开票|税额|发票|收款|签收|金额", following.text))
+
+
 def _rows(page):
     """Fold native PDF cells split across lines, never across page boundaries."""
-    default = 1.0 if page["method"] == "text" else 0.0
-    rows = [Row(page["page"], part.strip(), float(line.get("confidence", default)), n, _box(line.get("box")))
-            for n, line in enumerate(page["lines"], 1) for part in line["text"].splitlines() if part.strip()]
+    rows = list(_layout_rows(page))
     i = 0
     while i < len(rows):
         row = rows[i]
@@ -127,7 +194,7 @@ def _rows(page):
                 row = row.join(rows[i])
                 i += 1
             end = i
-            while end < min(i + 5, len(rows)) and re.fullmatch(rf"¥?\s*{NUM}[%元]?", rows[end].text):
+            while end < min(i + 5, len(rows)) and re.fullmatch(rf"¥?\s*{PRICE}[%元]?", rows[end].text):
                 end += 1
             if end - i >= 3:
                 for cell in rows[i:end]:
@@ -142,6 +209,10 @@ def _rows(page):
             if next_field[1] in ("金额", "小计") and not re.search(r"数量|单价", row.text):
                 break
             row = row.join(rows[i])
+            i += 1
+        if i < len(rows) and _continuation(row, rows[i]):
+            name, rest = row.text.split(maxsplit=1)
+            row = replace(row.join(rows[i]), reading=name + rows[i].text + " " + rest)
             i += 1
         yield row
 
@@ -160,25 +231,36 @@ def _rounded(value):
     return int(value.to_integral_value(rounding=ROUND_HALF_UP))
 
 
+def _line_cents(quantity, price):
+    # Multiply before rounding. VAT invoices often carry long tax-exclusive prices.
+    with localcontext() as context:
+        context.prec = 60
+        return _rounded(Decimal(quantity.replace(",", "")) * Decimal(price.replace(",", "")) * 100)
+
+
 def _restore_rate(text, columns):
     """Recover a joined amount/rate only with two independent arithmetic checks."""
     if columns != ["数量", "单价", "金额", "税率", "税额"] or "%" not in text:
         return text
-    parts = text.split()
+    split = re.sub(r"(?<=[0-9])\s+%", "%", text)
+    split = re.sub(r"(?<=%)(?=[0-9])", " ", split)
+    parts = split.split()
     if len(parts) < 5:
         return text
     joined = re.fullmatch(r"([0-9]{1,10}\.[0-9]{2})(0|[1-9][0-9]?)%", parts[-2])
-    if not joined:
+    if joined:
+        parts[-2:-1] = [joined[1], joined[2] + "%"]
+    elif split == text:
         return text
-    quantity, price, _, tax = parts[-4:]
-    if not all(re.fullmatch(NUM, v) for v in (quantity, price, tax)):
+    quantity, price, net, rate, tax = parts[-5:]
+    if not (re.fullmatch(QUANTITY, quantity) and re.fullmatch(PRICE, price)
+            and re.fullmatch(rf"{NUM}%", rate) and re.fullmatch(NUM, net) and re.fullmatch(NUM, tax)):
         return None
-    amount = _money(joined[1])
-    expected = Decimal(quantity.replace(",", "")) * Decimal(price.replace(",", "")) * 100
-    if (not amount or _rounded(expected) != amount
-            or _rounded(Decimal(joined[2]) * amount / 100) != _money(tax)):
+    amount = _money(net)
+    if (not amount or _line_cents(quantity, price) != amount
+            or _rounded(Decimal(rate[:-1].replace(",", "")) * amount / 100) != _money(tax)):
         return None
-    return " ".join([*parts[:-2], joined[1], joined[2] + "%", tax])
+    return " ".join(parts)
 
 
 def _item(text, columns):
@@ -190,7 +272,7 @@ def _item(text, columns):
         name, cells = text[:labels[0].start()], {}
         for i, label in enumerate(labels):
             end = labels[i + 1].start() if i + 1 < len(labels) else len(text)
-            match = re.match(rf"{PREFIX}({NUM})(?![.0-9a-zA-Z,])", text[label.end():end])
+            match = re.match(rf"{PREFIX}({PRICE})(?![.0-9a-zA-Z,])", text[label.end():end])
             key = label[0][:2]
             cells["金额" if key == "小计" else key] = match[1] if match else ""
     elif labels or re.search(r"合计|总计|小写|日期|编号|发票|电话|税号|签收人", text):
@@ -208,7 +290,7 @@ def _item(text, columns):
             cells["数量"] = re.sub(rf"{UNIT}$", "", cells["数量"])
         if not re.search(r"[A-Za-z\u3400-\u9fff]", name):
             return None
-        if not columns and not all(re.fullmatch(rf"{NUM}[%元]?", v) for v in cells.values()):
+        if not columns and not all(re.fullmatch(rf"{PRICE}[%元]?", v) for v in cells.values()):
             return None
         if not any(re.fullmatch(rf"{NUM}元?", v) for v in cells.values()):
             return None
@@ -218,7 +300,8 @@ def _item(text, columns):
     values = {}
     for key, value in cells.items():
         suffix = {"税率": "%?", "金额": "元?", "单价": "元?", "税额": "元?"}.get(key, "")
-        if re.fullmatch(rf"{NUM}{suffix}", value):
+        digits = {"单价": PRICE, "数量": QUANTITY}.get(key, NUM)
+        if re.fullmatch(rf"{digits}{suffix}", value):
             values[key] = value.rstrip("%元").replace(",", "")
     return name, values
 
@@ -244,6 +327,9 @@ class _Document:
         data = _money(value) if money else value
         if field in (self.identifier, "发票代码"):
             data = re.sub(r"\s+", "", value)
+            if field == "发票代码" and not re.fullmatch("[0-9]{10}(?:[0-9]{2})?", data):
+                self.issue("ambiguous_number", "发票代码与票面格式不符，请核对是否为数电发票号码", row.page)
+                return
             if " " in value and len(data) not in (8, 10, 12, 20):
                 self.issue("ambiguous_number", f"{field}含多段数字，请核对原件", row.page)
                 return
@@ -295,6 +381,9 @@ class _Document:
             if label in ("日期", field) or (self.kind == "receipt" and label == "验收日期"):
                 self.record(field if label == "日期" else label, value, row)
         for label, value in PARTY.findall(row.text):
+            # Vertical captions may be returned as their own "购买方信息 销售方信息" OCR row.
+            if re.fullmatch(rf"{PARTY_LABEL}{PARTY_PREFIX}", value.strip()):
+                continue
             if re.match(r"^(?:纳税|统一社会|税号|地址|电话|银行|账号|开户|联系人|签章|盖章|签字|编号|代码|名称$|信息$)", value.strip()):
                 continue
             field = "购买方" if label in ("购买方", "购方", "购货单位") else "销售方"
@@ -357,11 +446,11 @@ class _Document:
             cents = None
         if not name or not quantity or Decimal(quantity) <= 0 or cents is None or amount is None:
             self.issue("incomplete_row", "明细名称、数量、单价或金额缺失或异常，请人工核对", row.page)
-        if price and _money(price) is None:
+        matches = quantity and price and amount is not None and _line_cents(quantity, price) == amount
+        if price and _money(price) is None and (self.kind != "invoice" or not matches or cents is None):
             self.issue("price_precision", "单价超过分位精度或金额范围，行金额按原文核算，请核对单价", row.page)
-        if quantity and price and amount is not None:
-            if _rounded(Decimal(quantity) * Decimal(price) * 100) != amount:
-                self.issue("line_amount_mismatch", "明细数量乘单价与行金额不符", row.page)
+        if quantity and price and amount is not None and not matches:
+            self.issue("line_amount_mismatch", "明细数量乘单价与行金额不符", row.page)
         if rate and amount is not None and tax is not None:
             if _rounded(Decimal(rate) * amount / 100) != tax:
                 self.issue("line_tax_mismatch", "明细税率与行税额不符", row.page)
@@ -378,6 +467,8 @@ class _Document:
                 self.issue("low_confidence", "OCR 置信度偏低，请对照原件复核", row.page)
             self.metadata(row)
             text = row.text
+            if columns:
+                text = re.sub(rf"\s+({UNIT})(?=[0-9])", r" \1 ", text)
             if "单价" in text and ("金额" in text or "小计" in text) and not re.search(r"[0-9]", text):
                 columns = ["金额" if label.startswith("小计") else label[:2] for label in ITEM_LABEL.findall(text)]
                 continue
@@ -385,7 +476,7 @@ class _Document:
             item = _item(restored, columns) if restored else None
             if item:
                 if restored != text:
-                    self.issue("ocr_joined_columns", "金额与税率粘连，已按表头和算式拆分，请核对原件", row.page)
+                    self.issue("ocr_joined_columns", "税率栏间距异常，已按表头和金额复算后分列，请核对原件", row.page)
                 self.add_item(row, *item)
             else:
                 self.summary(row, columns)

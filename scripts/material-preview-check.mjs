@@ -333,7 +333,9 @@ async function main(){
     assert.ok(existsSync(testClasses))
     launcher.splice(0,2,'-Dcampus.qa-advice=true','-Dloader.path='+testClasses,'-cp',jar,
       'org.springframework.boot.loader.launch.PropertiesLauncher')
-    Object.assign(env,{CAMPUS_AI_ENABLED:'1',CAMPUS_AI_REQUESTS_PER_MINUTE:'180',CAMPUS_AI_TIMEOUT_SECONDS:'2',CAMPUS_AI_CHAT_MODEL:'advice-fixture-'+key().slice(0,8)})
+    // The preview fixture models an existing 035 installation with its old default
+    // route enabled before a policy has been published in the model center.
+    Object.assign(env,{CAMPUS_AI_ENABLED:'1',CAMPUS_AI_LEGACY_DEFAULT:'1',CAMPUS_AI_REQUESTS_PER_MINUTE:'180',CAMPUS_AI_TIMEOUT_SECONDS:'2',CAMPUS_AI_CHAT_MODEL:'advice-fixture-'+key().slice(0,8)})
   }
   const child=spawn(resolve('.local/jdk-25.0.5.1+2/bin/java.exe'),[
     formal?'-Dcampus.isolated-formal=true':'-Dcampus.isolated-previews=true',...launcher,'--spring.profiles.active=local','--server.address=127.0.0.1',

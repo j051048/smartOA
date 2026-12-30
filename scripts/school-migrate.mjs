@@ -16,7 +16,7 @@ export function requireThat(ok,reason){if(!ok)throw new Refusal(reason)}
 export function options(args,env){
   const [action,flag]=args
   requireThat(['check','plan','apply'].includes(action) && args.length<=2 &&
-    (flag===undefined || /^--baseline=03[2345678]$/.test(flag)), 'usage: check | plan | apply [--baseline=032|033|034|035|036|037|038]')
+    (flag===undefined || /^--baseline=03[2-9]$/.test(flag)), 'usage: check | plan | apply [--baseline=032|033|034|035|036|037|038|039]')
   const {CAMPUS_SCHOOL_CODE:code='',CAMPUS_SCHOOL_DB_PORT:port='',CAMPUS_SCHOOL_DB_HOST:host='127.0.0.1',
     CAMPUS_SCHOOL_MIGRATION_USER:user='',CAMPUS_SCHOOL_MIGRATION_PASSWORD:secret='',
     CAMPUS_MYSQL_BIN:bin='',CAMPUS_SCHOOL_DB_CA:ca='',CAMPUS_SCHOOL_DB_TLS:tls=ca?'VERIFY_IDENTITY':'REQUIRED'}=env
@@ -48,7 +48,7 @@ export function scripts(){
   const dir=join(root,'infra','mysql','init')
   const files=readdirSync(dir,{withFileTypes:true}).filter(f=>/\.sql$/i.test(f.name))
     .sort((a,b)=>a.name<b.name?-1:1)
-  requireThat(files.length>=38,'incomplete migration bundle')
+  requireThat(files.length>=39,'incomplete migration bundle')
   return files.map(({name},i)=>{
     const version=i+1
     requireThat(files[i].isFile() && /^\d{3}_[a-z0-9_]+\.sql$/.test(name) &&
@@ -199,6 +199,32 @@ async function inspect(query,config,bundle,version,objects){
         AND view_definition LIKE '%campus_approval_record%');`)
     requireThat(flow==='2\t4\t1','approval schema drift at version '+pad(version))
   }
+  if(version>=39){
+    const wanted=[
+      'campus_pay_batch\tschool_id,request_id',
+      'campus_pay_batch\tschool_id,batch_no',
+      'campus_pay_item\tschool_id,active_revision',
+      'campus_pay_item\tschool_id,batch_id,revision_id',
+      'campus_pay_reference\tschool_id,bank_ref',
+      'campus_pay_reference\tschool_id,item_id,kind',
+      'campus_pay_receipt\titem_id',
+      'campus_pay_receipt\tschool_id,content_sha256',
+      'campus_pay_voucher\tschool_id,voucher_no',
+      'campus_pay_voucher\tschool_id,item_id,direction'
+    ]
+    const keys=await query(`SELECT table_name,GROUP_CONCAT(column_name ORDER BY seq_in_index)
+      FROM information_schema.statistics WHERE table_schema=DATABASE() AND non_unique=0 AND
+        LEFT(table_name,11)='campus_pay_'
+      GROUP BY table_name,index_name HAVING SUM(sub_part IS NOT NULL OR column_name IS NULL)=0;`)
+    requireThat(wanted.every(key=>keys.includes(key)),'payment index drift at version '+pad(version))
+    const [checked]=await query(`SELECT COUNT(*) FROM information_schema.table_constraints
+      WHERE table_schema=DATABASE() AND constraint_type='CHECK' AND enforced='YES' AND (
+        (table_name='campus_pay_item' AND constraint_name='ck_pay_active') OR
+        (table_name='campus_pay_batch' AND constraint_name='ck_pay_separation') OR
+        (table_name='campus_pay_reference' AND constraint_name='ck_pay_reference_amount') OR
+        (table_name='campus_pay_voucher' AND constraint_name='ck_pay_direction'));`)
+    requireThat(checked==='4','payment constraint drift at version '+pad(version))
+  }
 }
 
 const createHistory=`CREATE TABLE campus_schema_history (
@@ -236,7 +262,7 @@ export async function run(config,bundle,query){
     current=validateHistory(rows,bundle)
     if(baseline)requireThat(rows.filter(r=>r.split('\t')[3]==='baseline').length===baseline,'unexpected baseline')
   }else if(objects.size){
-    requireThat(baseline,'untracked schema: explicitly verify and supply --baseline=032, 033, 034, 035, 036, 037 or 038')
+    requireThat(baseline,'untracked schema: explicitly verify and supply --baseline=032, 033, 034, 035, 036, 037, 038 or 039')
     current=baseline
   }else requireThat(!baseline,'cannot baseline an empty database')
   await inspect(query,config,bundle,current,objects)

@@ -59,7 +59,7 @@ function panel(api){
     scanForm: { title:'原题', amount:'', description:'已有手填事由' } })
   const script=readFileSync(new URL('../src/components/MaterialPreviews.vue',import.meta.url),'utf8')
     .split('<script setup lang="ts">')[1].split('</script>')[0]
-  const { outputText } = ts.transpileModule(script + '\nexport { report, refresh, cancel, toggle, selected, view, stale, failure, edit, save, cancelEdit, fields, reason, applyScan, pick, picks, confirmed, plan, conflict, scanHint, scanView, locate }', {
+  const { outputText } = ts.transpileModule(script + '\nexport { report, refresh, cancel, toggle, selected, view, stale, failure, edit, save, cancelEdit, fields, reason, applyScan, pick, picks, confirmed, plan, conflict, scanHint, scanView, locate, shown, digital, modified, choices, summaries }', {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
   })
   const app = { props, patches:[] }
@@ -76,11 +76,51 @@ function panel(api){
 }
 const report = i => ({ items:[i], issues:[] })
 
+test('数电票只显示号码，核对无误可直接留痕，改动仍须填写依据，传统票保留代码', async () => {
+  const number = '12345678123456789012'
+  const invoice = { ...item, voucher: { ...voucher, number, invoiceCode: number } }
+  const records = []
+  const app = panel({ previewMaterials: () => report(invoice), correctMaterial: (_, body) => records.push(body) })
+  await app.timer()
+  app.edit(invoice)
+  assert.equal(app.digital.value, true)
+  assert.ok(!app.shown.value.some(f => f.field === 'invoiceCode'))
+  assert.equal(app.shown.value.find(f => f.field === 'number').label, '发票号码')
+  await app.save()
+  assert.equal(records[0].changes.length, 0)
+  assert.match(records[0].reason, /无误/)
+  app.edit({ ...item, voucher: { ...voucher, number: '12345678', invoiceCode: '123456789012' } })
+  assert.equal(app.digital.value, false)
+  assert.ok(app.shown.value.some(f => f.field === 'invoiceCode'))
+  app.shown.value.find(f => f.id === 'unitPrice-0').text = '1.1234567890123456'
+  assert.equal(app.modified.value, true)
+  await app.save()
+  assert.equal(records.length, 1)
+  app.reason.value = '按原件修正单价'
+  await app.save()
+  assert.equal(records[1].changes[0].value, '1.1234567890123456')
+  app.cleanup()
+})
+
 const scanned = { ...item, scan: [
   { field:'amountCents', value:'1110', page:2, text:evidence.text },
   { field:'title', value:'发票标题', page:2, text:'教学用品 3 x 3.70' },
   { field:'description', value:'教学用品采购', page:2, text:'教学用品 3 x 3.70' },
 ] }
+
+test('相同字段不重复展示，低置信度在原文详情保留，金额预警直接可见', async () => {
+  const issues = ['low_confidence', 'incomplete_row', 'missing_rows', 'high_price'].map(code => ({
+    attachmentId: 5, code, message: code, level: code === 'high_price' ? 'warning' : 'manual_review',
+  }))
+  const app = panel({ previewMaterials: () => ({ items: [scanned], issues }) })
+  app.props.scanForm = { title: '发票标题', amount: '11.1', description: '教学用品采购' }
+  await app.timer()
+  assert.equal(app.choices.value.length, 0)
+  assert.equal(app.summaries.value[0].brief.length, 1)
+  assert.equal(app.summaries.value[0].brief[0].code, 'high_price')
+  assert.equal(app.summaries.value[0].issues.length, 4)
+  app.cleanup()
+})
 const contract = { ...item, id:6, name:'合同.pdf', taskId:41, code:'contract', voucher:null,
   contract:{ findings:[], partyA:'示范学校', partyB:'教学用品中心' }, scan:[
     { field:'project', value:'校园采购', page:1, text:'项目名称 校园采购' },

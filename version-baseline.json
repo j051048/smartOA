@@ -2,15 +2,15 @@
   "release": "1.0.0-rc.2",
   "miniVersionCode": "100",
   "api": {
-    "version": "0.27.0",
-    "paths": 157,
-    "sha256": "728c2df46810571f8c42da80fa5bac3271b60d8f64bf12b5278357c4994084be"
+    "version": "0.30.0",
+    "paths": 168,
+    "sha256": "3b5f8730171bf5c5cb45f9ccce9b9b0c043078144cc2c60bc57d49666baa7c5e"
   },
   "database": {
-    "version": 38,
-    "tables": 103,
+    "version": 39,
+    "tables": 109,
     "views": 7,
-    "columns": 968,
+    "columns": 1034,
     "historyTable": "campus_schema_history",
     "migrations": {
       "001_campus_core.sql": "b15b653183839e14075d5b099ef685d27ad9bbbb5abdc765629693e926fbe3e7",
@@ -50,7 +50,8 @@
       "035_ai_advice.sql": "3f0244f19d79269fa5a84093cbe7414df4031955f6f1d963541941443c3deff9",
       "036_model_center.sql": "5c030a8177deea365caf6a41576a9eebfe0c1b63caa2a246f55dc67f9804b9ac",
       "037_model_quality.sql": "48d2c2f0f21b04831626381e2b0e2d54ee3f9998d5ec5d5d866ad921d94d9a8f",
-      "038_flexible_approval.sql": "53754225c2db88d30901216d390b73c73b9cfc33ae4772a20317afd87315dd64"
+      "038_flexible_approval.sql": "53754225c2db88d30901216d390b73c73b9cfc33ae4772a20317afd87315dd64",
+      "039_finance_payments.sql": "b41da4d6459897b57136ae6a375e4f2b7458f7b766b71178382199cf041b98dd"
     }
   },
   "inputs": {

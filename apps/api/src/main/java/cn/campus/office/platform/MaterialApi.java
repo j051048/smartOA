@@ -21,6 +21,12 @@ class MaterialApi {
         return catalog.history();
     }
 
+    @GetMapping("/reminders") @Transactional(readOnly=true)
+    public Object reminders(@AuthenticationPrincipal Ticket ticket) {
+        if(!ticket.user().has("super_admin")) throw OfficeError.forbidden();
+        return catalog.reminders();
+    }
+
     @PostMapping @Transactional
     public Object publish(@AuthenticationPrincipal Ticket ticket,@RequestBody Map<String,Object> data) {
         var actor=store.writing(ticket.token(),true);

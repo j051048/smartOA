@@ -91,7 +91,7 @@ export async function compiledClaimPhoto(api, path, size) {
     require: name => imports[name],
   })
   const props = { editable: true, files: [], rules: [] }
-  const render = compiled.setup(props, { emit(name, items) { if (name === 'change') changed = items } })
+  const render = compiled.setup(props, { expose() {}, emit(name, items) { if (name === 'change') changed = items } })
   render(props, [])[action]()
   assert.ok(upload, '未触发附件上传')
   const attachment = await upload

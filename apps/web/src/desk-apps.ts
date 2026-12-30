@@ -7,7 +7,8 @@ export function shortcutOrder(user: User, _hasAgents = true) {
   if (root) return ['onboarding','users','approvals','agents','policies','meals','risk','announcements','meetings','venues','repairs']
   if (admin) return ['announcements','meetings','venues','repairs','food','units','todo','calendar','create']
   if (teacher) return ['claim','leaves','repairs','venues',reviewer?'pending':'announcements','meetings','food','mine','calendar','todo']
-  if (mayReview(user)) return ['pending','processed','budgets','risk','archive','announcements','meetings','venues']
+  if (mayReview(user)) return ['pending','processed','budgets','payments','risk','archive','announcements','meetings','venues']
+  if (reviewer && user.roles.includes('school_leader')) return ['pending','processed','payments','archive','announcements','meetings','venues','calendar']
   if (reviewer) return ['pending','processed','leaves','repairs','food','archive','announcements','meetings','venues','calendar','create']
   return ['todo','calendar','create','messages']
 }
@@ -28,6 +29,7 @@ const aliases: Record<string,string> = {
   food: '食安 食品安全 餐厅 食堂自查 问题反馈 整改派单 验收 复核 超时催办 统计公示 众小合',
   meals: '食堂安全 陪餐 排班 调班 陪餐记录 食安 督办 众小合',
   purchases: '采购 事前申请 预算预占 合同审核 食堂采购 批次对账 到货验收 发票核销 转报账',
+  payments: '财务支付 待付款 批量付款 付款审批 出纳 银行回单 付款登记 会计凭证 冲正 四方对账',
   drafts: '草稿箱', progress: '申请进度 在途', notices: '收件箱', announcements: '通知回执',
   calendar: '日历', repairs: '维修', venues: '场地', leaves: '销假',
 }

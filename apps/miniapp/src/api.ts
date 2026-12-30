@@ -441,6 +441,11 @@ export function updateClaimDraft(id: number, input: SaveDraft & { version: numbe
   return request<CloudDraft>('/claim-drafts/' + id, input)
 }
 
+export function remindClaimPolicy(id: number, version: number) {
+  return request<{ state: 'sent' | 'already' | 'ready' | 'changed'; ruleVersion: number }>(
+    '/claim-drafts/' + id + '/policy-reminder', { version })
+}
+
 export function deleteClaimDraft(id: number, input: { version: number }) {
   return request<{ ok: true }>('/claim-drafts/' + id + '/discard', input)
 }

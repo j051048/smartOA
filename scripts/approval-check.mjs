@@ -31,7 +31,12 @@ async function raw(user,path,body,expected=200,method=body?'POST':'GET'){
   const response=await fetch(origin+path,{method,headers,body:body instanceof FormData?body:body?JSON.stringify(body):undefined,
     signal:AbortSignal.timeout(60000),redirect:'error'})
   const data=response.headers.get('content-type')?.includes('json')?await response.json():Buffer.from(await response.arrayBuffer())
-  assert.equal(response.status,expected,user+' '+path+' '+response.status+' '+(data.message||''))
+  const info=user+' '+path+' '+response.status+' '+(data.message||'')
+  if(Array.isArray(expected)){
+    assert.ok(expected.includes(response.status),info)
+    return {status:response.status,data}
+  }
+  assert.equal(response.status,expected,info)
   return data
 }
 async function setup(child){
@@ -247,9 +252,23 @@ print('PASS OpenAPI import and approval center')`
     for(const [index,who] of ['newhead','finance','newleader','principal'].entries())await decide(who,item,index+1)
     assert.equal((await raw('teacher','claims/'+item.id)).state,'archived')
   }
+  let payable=archive
   if(process.argv.includes('--flex')){
     const {flexible}=await import('./flexible-approval-check.mjs')
-    await flexible({api,teacherPassword:passwords.get("teacher"),center,raw,tokens,find,create,decide,tasks,shift,batch,unitId,headId,agentId,financeId,rows})
+    payable=await flexible({api,teacherPassword:passwords.get("teacher"),center,raw,tokens,find,create,decide,tasks,shift,batch,unitId,headId,agentId,financeId,rows})
+  }
+  if(process.argv.includes('--payments')){
+    const {payments}=await import('./payment-check.mjs')
+    // This fixture user submitted "own". A temporary second role tests the
+    // applicant exclusion independently of the ordinary finance role gate.
+    const agent=await raw('agent','auth/me')
+    const financeRole=async enable=>{
+      await raw('root','admin/users/'+agentId,{
+        name:agent.name,unitId,roles:enable?[...agent.roles,'finance']:agent.roles,enabled:true,
+      },200,'PUT')
+      tokens.agent=(await raw(null,'auth/login',{username:rows[1][0],password:rows[1][4]})).token
+    }
+    await payments({origin,raw,tokens,find,center,shift,unitId,financeId,schoolId,payable,d,e,own,financeRole})
   }
   if(process.argv.includes('--bulk')){
     const hundred=workbook(template,Array.from({length:100},(_,i)=>row('bulk'+i,'样例教师'+i,'经办教师')))
@@ -282,4 +301,4 @@ async function main(){
     if(child.exitCode===null)child.kill()
   }
 }
-main().catch(err=>{console.error(err.message,err.stack?.split('\n').filter(l=>l.includes('approval-')).slice(0,3));process.exitCode=1})
+main().catch(err=>{console.error(err.message,err.stack?.split('\n').filter(l=>/approval-|payment-/.test(l)).slice(0,4));process.exitCode=1})

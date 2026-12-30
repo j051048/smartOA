@@ -122,7 +122,7 @@ if (!device) {
 
 // Fire the compiled camera, album, and chat buttons, not a copy of their handlers.
 const template = read('components/Attachments.wxml')
-let component, selection, changed
+let component, selection, changed, exposed
 const staged = new Set()
 const storage = {
   copyFile(opts) {
@@ -137,6 +137,7 @@ const vendor = {
   ref: value => ({ value }), computed: fn => ({ get value() { return fn() } }),
   e: (...items) => Object.assign({}, ...items), f: (rows, fn) => rows.map(fn), unref: v => v, o: handler => handler, t: String,
   index: {
+    showActionSheet: opts => opts.success({ tapIndex: 0 }),
     chooseMessageFile: opts => { selection = opts },
     getFileSystemManager: () => storage,
     getImageInfo: opts => opts.success({ type: 'jpeg' }),
@@ -151,7 +152,7 @@ const wx = {
 vendor.wx$1 = wx
 runInNewContext(read('components/Attachments.js'), { wx, require: key => imports[key] })
 const props = { editable: true, files: [], rules: [] }
-const render = component.setup(props, { emit(name, value) { if (name === 'change') changed = value } })
+const render = component.setup(props, { expose(actions) { exposed = actions }, emit(name, value) { if (name === 'change') changed = value } })
 function click(kind) {
   changed = selection = undefined
   const tag = template.match(new RegExp('<button[^>]*id="attachment-' + kind + '"[^>]*>'))?.[0]
@@ -181,6 +182,15 @@ for (const kind of ['camera', 'image', 'pdf']) {
   assert.equal(changed[0].id, 7)
   assert.equal(staged.size, 0)
 }
+props.rules = [{ code: 'receipt', label: '签收单', min: 1, max: 2 }]
+selection = changed = undefined
+exposed.completeMaterial('receipt')
+selection.success({ tempFiles: [{ path: 'wxfile://tmp/receipt.pdf', name: '签收单.pdf', size: 120 }] })
+await tick()
+assert.equal(uploaded(), 'wxfile://tmp/receipt.pdf')
+await tick()
+assert.equal(changed[0].code, 'receipt')
+assert.equal(changed[0].label, '签收单')
 click('pdf').success({ tempFiles: [{ path: 'wxfile://tmp/opaque', name: '合同.pdf', size: 120 }] })
 await tick()
 assert.equal(staged.size, 1)

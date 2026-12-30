@@ -21,9 +21,11 @@ class ClaimDraftApi {
     private final RepairOrders repairs;
     private final ObjectMapper json;
     private final MaterialPreviews previews;
+    private final MaterialCatalog catalog;
 
     ClaimDraftApi(OfficeStore store,ClaimSubmissions claims,ClaimAccess access,RepairOrders repairs,ObjectMapper json,
-                  MaterialPreviews previews) {
+                  MaterialPreviews previews,MaterialCatalog catalog) {
+        this.catalog=catalog;
         this.previews=previews;
         this.store=store; this.claims=claims; this.access=access; this.repairs=repairs; this.json=json;
     }
@@ -214,6 +216,15 @@ class ClaimDraftApi {
         var claim=claims.post(actor,draft.submission(store.randomString(24)),id);
         close(actor.id(),id,claim.id());
         return claim;
+    }
+
+    @PostMapping("/{id}/policy-reminder")
+    public Object remind(@AuthenticationPrincipal Ticket ticket,@PathVariable long id,@RequestBody Map<String,Object> body) {
+        var actor=writer(ticket);
+        var draft=own(actor.id(),id);
+        draft.active();
+        draft.current(new Fields(body).only("version").id("version"));
+        return catalog.remind(actor.id(),draft.form);
     }
 
     @PostMapping("/{id}/discard")

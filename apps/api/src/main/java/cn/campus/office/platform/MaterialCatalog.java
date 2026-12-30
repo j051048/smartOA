@@ -64,6 +64,38 @@ public class MaterialCatalog {
     }
     List<Policy> history() { return load(false).stream().map(Edition::policy).toList(); }
 
+    record Reminder(String category,long fromCents,long toCents,int requesters,int ruleVersion) {}
+    record ReminderResult(String state,int ruleVersion) {}
+    private static String requestKey(Rule r) { return "policy.request."+r.category()+"."+r.fromCents(); }
+
+    // The draft writer already holds the school read lock and the teacher row lock.
+    ReminderResult remind(long user,DraftInput.Form form) {
+        if(form.amountCents()<=0 || form.ruleVersion()==null) throw invalid("请先保存金额并核对当前材料清单");
+        var edition=current();
+        int version=edition.policy.version;
+        var rule=edition.match(form.category(),form.amountCents());
+        if(!edition.policy.formal || rule.confirmed()) return new ReminderResult("ready",version);
+        if(form.ruleVersion()!=version) return new ReminderResult("changed",version);
+        String key=requestKey(rule);
+        if(store.count("""
+            SELECT COUNT(*) FROM campus_audit WHERE school_id=1 AND event_code=? AND object_id=? AND actor_id=?
+            """,key,edition.id,user)>0) return new ReminderResult("already",version);
+        store.audit(user,key,edition.id);
+        return new ReminderResult("sent",version);
+    }
+
+    List<Reminder> reminders() {
+        var edition=current();
+        if(!edition.policy.formal || edition.policy.rules.stream().allMatch(Rule::confirmed)) return List.of();
+        var counts=new HashMap<String,Integer>();
+        store.db.query("""
+            SELECT event_code,COUNT(DISTINCT actor_id) FROM campus_audit
+            WHERE school_id=1 AND event_code LIKE 'policy.request.%' AND object_id=? GROUP BY event_code
+            """,rs->{ counts.put(rs.getString(1),rs.getInt(2)); },edition.id);
+        return edition.policy.rules.stream().filter(r->!r.confirmed() && counts.containsKey(requestKey(r)))
+            .map(r->new Reminder(r.category(),r.fromCents(),r.toCents(),counts.get(requestKey(r)),edition.policy.version)).toList();
+    }
+
     public boolean ready() {
         return store.count("""
             SELECT COUNT(*) FROM campus_material_release f JOIN campus_rule_version v

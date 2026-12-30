@@ -8,12 +8,14 @@ import * as domain from '../src/domain.ts'
 import * as office from '../src/office.ts'
 import * as budget from '../src/budget.ts'
 import * as repairs from '../src/repairs.ts'
+import * as scan from '../../shared/scan-fill.ts'
+import * as previews from '../src/material-previews.ts'
 
 // 运行页面的实际表单逻辑，手动触发防抖定时器，控制响应返回顺序。
 function form(api, draft) {
   const script = readFileSync(new URL('../src/pages/precheck/index.vue', import.meta.url), 'utf8')
     .split('<script setup lang="ts">')[1].split('</script>')[0]
-  const { outputText } = ts.transpileModule(script + '\nexport { amount, category, result, checking, files, updateFiles, submit, error, chooseProject, estimate, budgetIssue, refreshBudget, project, storeDraft, repair, loadError, title, description, syncDraft, reload, conflict, cloud, rejection, resubmissionNote, applyScan, scanMessage, scanForm, fileRules, step, showFiles, continueForm, review, dirty, autoBusy, saveError, recognize, previewEpoch }', {
+  const { outputText } = ts.transpileModule(script + '\nexport { amount, category, result, checking, files, updateFiles, submit, error, chooseProject, estimate, budgetIssue, refreshBudget, project, storeDraft, repair, loadError, title, description, syncDraft, reload, conflict, cloud, rejection, resubmissionNote, applyScan, scanMessage, scanForm, fileRules, step, showFiles, continueForm, review, dirty, autoBusy, saveError, recognize, previewEpoch, autoFill, automatic, undoScan, advance, guide, attachments, primaryLabel }', {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
   })
   const page = { user: { id: 1, roles: ['teacher'] } }
@@ -24,6 +26,8 @@ function form(api, draft) {
     '@/office': office,
     '@/budget': budget,
     '@/repairs': repairs,
+    '@/material-previews': previews,
+    '../../../../shared/scan-fill': scan,
     '@/api': { listClaimDrafts: () => [], getBudgetOptions: () => ({ required: false }), ...api, errorText: err => err.message, requireUser: () => page.user, currentUser: () => page.user },
     '@/draft': { readDraft: () => draft, discardDraft() { page.discarded = true }, saveDraft(d) { page.saved = d } },
     '@/routing': { confirmAction: (_, text) => { page.confirmation = text; return true }, openDetail(id) { page.opened = id } },
@@ -43,6 +47,122 @@ function form(api, draft) {
 const voucher = { code: 'voucher', label: '凭证', min: 1, max: 8 }
 const invoice = { code: 'invoice', label: '发票', min: 1, max: 2 }
 const policy = { ruleVersion: 1, requirements: [voucher] }
+
+function scanned(id, code = '', cents = '250000', version = 1) {
+  return { items: [{ id, code, taskId: 51, pages: 1, state: 'ready', version, name: 'invoice.pdf',
+    voucher: { kind: 'invoice', totalCents: Number(cents) }, scan: [
+      { field: 'amountCents', value: cents, page: 1, text: '价税合计' },
+      { field: 'title', value: '运维服务报账', page: 1, text: '运维服务' },
+      { field: 'description', value: '采购运维服务', page: 1, text: '运维服务' },
+    ] }] }
+}
+
+test('新上传发票自动补全，缺件直接指定签收单上传，齐件后才能确认提交', async () => {
+  const receipt = { code: 'receipt', label: '签收单', min: 1, max: 2 }
+  const submitted = []
+  const page = form({
+    precheck: () => ({ ...policy, requirements: [invoice, receipt] }),
+    submitClaim(data) { submitted.push(data); return { id: 123 } },
+  })
+  await page.load({ scan: 'invoice' })
+  page.updateFiles([{ id: 50 }])
+  page.autoFill(scanned(51))
+  assert.equal(page.amount.value, '')
+  page.recognize(50, 'invoice')
+  page.autoFill(scanned(50))
+  assert.equal(page.amount.value, '2500.00')
+  assert.equal(page.title.value, '运维服务报账')
+  assert.equal(page.description.value, '采购运维服务')
+  await page.timer()
+  await page.advance()
+  assert.equal(page.primaryLabel.value, '补传签收单')
+  page.attachments.value = { completeMaterial: code => { assert.equal(code, 'receipt'); page.updateFiles([...page.files.value, { id: 82, code }]) } }
+  await page.advance()
+  assert.equal(page.step.value, 2)
+  assert.equal(page.primaryLabel.value, '下一步 · 确认提交')
+  await page.advance()
+  assert.equal(page.step.value, 3)
+  assert.equal(submitted.length, 0)
+  await page.submit()
+  assert.equal(submitted[0].amountCents, 250000)
+  assert.deepEqual([...submitted[0].materialCodes], ['invoice', 'receipt'])
+})
+
+test('人工清空、修改、撤销、换票、二次核对和多票到达均不覆盖手填字段', async () => {
+  const page = form({ precheck: () => policy })
+  await page.load({})
+  page.title.value = '已手动输入'
+  page.title.value = ''
+  page.updateFiles([{ id: 80 }])
+  page.autoFill(scanned(80))
+  assert.equal(page.title.value, '')
+  page.description.value = '经办教师填写'
+  page.autoFill(scanned(80, '', '3500', 2))
+  assert.equal(page.amount.value, '35.00')
+  page.undoScan()
+  page.autoFill(scanned(80, '', '3600', 3))
+  assert.equal(page.amount.value, '')
+  page.updateFiles([{ id: 81 }])
+  page.autoFill(scanned(81))
+  assert.equal(page.amount.value, '2500.00')
+  page.updateFiles([{ id: 82 }])
+  assert.equal(page.amount.value, '')
+  page.autoFill(scanned(81))
+  assert.equal(page.amount.value, '')
+  page.autoFill(scanned(82))
+  page.updateFiles([{ id: 82 }, { id: 83 }])
+  page.autoFill({ items: [...scanned(82).items, ...scanned(83).items] })
+  assert.equal(page.amount.value, '')
+  assert.equal(page.description.value, '经办教师填写')
+  assert.equal(page.title.value, '')
+})
+
+test('未核定档无须先填标题事由，保存指定版本并提醒一次，核定后回到必填项', async () => {
+  const requests = []
+  let confirmed = false
+  const page = form({
+    precheck: () => ({ ...policy, ruleVersion: confirmed ? 7 : 6, formal: true, confirmed }),
+    createClaimDraft(data) { requests.push(data.ruleVersion); return cloud },
+    remindClaimPolicy(id, version) { requests.push([id, version]); return { state: 'already', ruleVersion: 6 } },
+  })
+  await page.load({})
+  await page.advance()
+  page.amount.value = '2500.00'
+  await page.timer()
+  assert.equal(page.primaryLabel.value, '保存并提醒管理员')
+  await page.advance()
+  assert.deepEqual(requests, [6, [23, 3]])
+  assert.equal(page.primaryLabel.value, '重新检查制度')
+  await page.advance()
+  assert.equal(requests.length, 2)
+  assert.equal(page.step.value, 2)
+  confirmed = true
+  await page.advance()
+  assert.equal(page.primaryLabel.value, '填写报账标题')
+  await page.advance()
+  assert.equal(page.anchor, '#claim-title')
+})
+
+test('草稿保存失败不发提醒，重试遇到制度变更只刷新清单，不代为提交', async () => {
+  let saved = false, count = 0
+  const page = form({
+    precheck: () => ({ ...policy, formal: true, confirmed: !!count, ruleVersion: count + 1 }),
+    createClaimDraft() { if (!saved) throw new Error('断网'); return cloud },
+    remindClaimPolicy() { count++; return { state: 'changed', ruleVersion: 2 } },
+  })
+  await page.load({})
+  page.continueForm()
+  page.amount.value = '100'
+  await page.timer()
+  await page.advance()
+  assert.match(page.saveError.value, /断网/)
+  assert.equal(count, 0)
+  saved = true
+  await page.advance()
+  assert.equal(count, 1)
+  assert.equal(page.step.value, 2)
+  assert.equal(page.result.value.ruleVersion, 2)
+})
 
 test('维修草稿带入最终批复，照片不抵报账材料，本机保存和退回重提延续同一工单', async () => {
   const repair = { id: 26, no: 'WX-0026', amountCents: 42000, files: [{ id: 2, name: '完工.png', size: 100 }] }

@@ -26,6 +26,9 @@ UNION ALL SELECT 'attachments',COUNT(*) FROM campus_attachment
 UNION ALL SELECT 'purchases',COUNT(*) FROM campus_purchase
 UNION ALL SELECT 'batches',COUNT(*) FROM campus_purchase_batch
 UNION ALL SELECT 'invoices',COUNT(*) FROM campus_purchase_invoice
+UNION ALL SELECT 'payment_items',COUNT(*) FROM campus_pay_item
+UNION ALL SELECT 'payment_receipts',COUNT(*) FROM campus_pay_receipt
+UNION ALL SELECT 'payment_vouchers',COUNT(*) FROM campus_pay_voucher
 UNION ALL SELECT 'agent_runs',COUNT(*) FROM campus_agent_run
 UNION ALL SELECT 'refunds',COUNT(*) FROM campus_agent_run WHERE state='refunded'
 UNION ALL SELECT 'bad_owner_or_revision',COUNT(*) FROM campus_claim_revision c
@@ -100,6 +103,44 @@ UNION ALL SELECT 'bad_budget_phase',COUNT(*) FROM campus_claim_revision c
    OR (h.id IS NOT NULL AND (h.kind<>'hold' OR h.actor_id<>c.submitter_id OR p.unit_id IS NULL OR p.unit_id<>c.unit_id
      OR NOT (t.kind <=> CASE c.state WHEN 'approved' THEN 'spend' WHEN 'rejected' THEN 'release' ELSE NULL END)
      OR t.budget_year<>h.budget_year OR t.version_no<>h.version_no OR t.project_code<>h.project_code))
+UNION ALL SELECT 'bad_payment_batch',COUNT(*) FROM campus_pay_batch b
+ LEFT JOIN (SELECT school_id,batch_id,COUNT(*) n,SUM(amount_cents) total FROM campus_pay_item
+   GROUP BY school_id,batch_id) i ON i.school_id=b.school_id AND i.batch_id=b.id
+ WHERE i.n IS NULL OR i.n>50 OR b.total_cents<>i.total OR b.creator_id=b.cashier_id
+    OR b.approver_id IN (b.creator_id,b.cashier_id) OR b.decision_by IN (b.creator_id,b.cashier_id)
+    OR (b.state='pending')<>(b.decision_by IS NULL)
+UNION ALL SELECT 'bad_payment_source',COUNT(*) FROM campus_pay_item i
+ JOIN campus_pay_batch b ON b.school_id=i.school_id AND b.id=i.batch_id
+ JOIN campus_claim_revision c ON c.school_id=i.school_id AND c.id=i.revision_id
+ LEFT JOIN campus_archive a ON a.school_id=i.school_id AND a.revision_id=i.revision_id
+ LEFT JOIN campus_budget_entry p ON p.school_id=i.school_id AND p.revision_id=i.revision_id AND p.phase=2
+ WHERE a.revision_id IS NULL OR c.state<>'approved' OR p.id IS NULL OR p.kind<>'spend'
+    OR c.amount_cents<>i.amount_cents OR c.unit_id<>b.unit_id
+    OR c.submitter_id IN (b.creator_id,b.cashier_id,b.approver_id,b.decision_by)
+    OR (b.state='pending')<>(i.state='pending') OR (b.state='rejected')<>(i.state='rejected')
+    OR NOT (i.active_revision <=> IF(i.state IN ('rejected','failed','reversed'),NULL,i.revision_id))
+UNION ALL SELECT 'bad_payment_book',COUNT(*) FROM campus_pay_item i
+ JOIN campus_pay_batch b ON b.school_id=i.school_id AND b.id=i.batch_id
+ JOIN campus_claim_revision c ON c.school_id=i.school_id AND c.id=i.revision_id
+ LEFT JOIN campus_pay_reference p ON p.school_id=i.school_id AND p.item_id=i.id AND p.kind='payment'
+ LEFT JOIN campus_pay_reference r ON r.school_id=i.school_id AND r.item_id=i.id AND r.kind='reversal'
+ LEFT JOIN campus_pay_receipt t ON t.school_id=i.school_id AND t.item_id=i.id
+ LEFT JOIN campus_pay_voucher v ON v.school_id=i.school_id AND v.item_id=i.id AND v.direction=1
+ LEFT JOIN campus_pay_voucher x ON x.school_id=i.school_id AND x.item_id=i.id AND x.direction=-1
+ WHERE (p.id IS NOT NULL)<>(i.state IN ('paid','posted','reversing','reversed'))
+    OR (p.id IS NULL)<>(i.paid_on IS NULL) OR p.actor_id<>b.cashier_id
+    OR p.amount_cents<>i.amount_cents OR r.amount_cents<>p.amount_cents
+    OR (t.item_id IS NOT NULL AND (p.id IS NULL OR t.actor_id<>b.cashier_id OR UNHEX(SHA2(t.payload,256))<>t.content_sha256))
+    OR (i.state='posted' AND v.id IS NULL)
+    OR (v.id IS NOT NULL AND (i.state NOT IN ('posted','reversing','reversed') OR t.item_id IS NULL
+        OR v.actor_id IN (b.cashier_id,b.decision_by,b.approver_id,c.submitter_id)
+        OR v.amount_cents<>i.amount_cents OR v.entry_date<i.paid_on))
+    OR (r.id IS NOT NULL)<>(i.state='reversed') OR (r.id IS NULL)<>(i.reverse_on IS NULL)
+    OR (i.state IN ('reversing','reversed') AND (i.reverse_by IS NULL OR COALESCE(i.reverse_reason,'')=''))
+    OR r.actor_id IN (i.reverse_by,b.cashier_id,b.creator_id,c.submitter_id)
+    OR (x.id IS NOT NULL)<>(i.state='reversed' AND v.id IS NOT NULL)
+    OR (x.id IS NOT NULL AND (x.original_id<>v.id OR x.amount_cents<>v.amount_cents
+        OR x.debit_code<>v.debit_code OR x.credit_code<>v.credit_code OR x.entry_date<>i.reverse_on))
 UNION ALL SELECT 'bad_purchase',COUNT(*) FROM campus_purchase_current p
  WHERE p.held_cents<>COALESCE((SELECT SUM(CASE f.kind WHEN 'hold' THEN CAST(f.amount_cents AS SIGNED)
    ELSE -CAST(f.amount_cents AS SIGNED) END) FROM campus_purchase_fund f WHERE f.school_id=p.school_id AND f.purchase_id=p.id),0)
@@ -163,4 +204,4 @@ if ($counts.Count -ne ([regex]::Matches($sql,"(?m)^(?:UNION ALL )?SELECT '")).Co
 $invalid=@($counts.Keys | Where-Object { $_.StartsWith('bad_') -and $counts[$_] -gt 0 })
 if ($invalid.Count) { throw ('Reconciliation failed: '+(($invalid | ForEach-Object { "$_=$($counts[$_])" }) -join ', ')) }
 $summary=($counts.Keys | Where-Object { !$_.StartsWith('bad_') } | ForEach-Object { "$_=$($counts[$_])" }) -join ', '
-Write-Output "PASS local archive, procurement and credit ledger $port ($summary)"
+Write-Output "PASS local archive, payment, procurement and credit ledger $port ($summary)"

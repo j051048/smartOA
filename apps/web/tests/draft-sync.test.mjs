@@ -6,6 +6,7 @@ import ts from 'typescript'
 import * as vue from 'vue'
 import * as drafts from '../src/claim-drafts.ts'
 import * as sync from '../src/draft-sync.ts'
+import * as invoice from '../src/invoice-fill.ts'
 import * as money from '../src/reimbursement.ts'
 import * as api from '../src/api.ts'
 import * as guards from '../src/scoped-read.ts'
@@ -135,7 +136,7 @@ async function editor(request,target={category:'procurement',amountCents:0}){
     vue:{...vue,onMounted:()=>{},onBeforeUnmount:cb=>{state.unmount=cb}},
     'element-plus':{ ElMessage:{success:()=>{}},ElMessageBox:{confirm:async()=>true} },
     './api':{...api,request,sessionGeneration:()=>generation},
-    './scoped-read':guards,'./claim-drafts':drafts,'./draft-sync':sync,
+    './scoped-read':guards,'./claim-drafts':drafts,'./draft-sync':sync,'./invoice-fill':invoice,
     './reimbursement':{...money,precheck:async input=>({...rule,...input})},
     './DraftConfirmation.vue':{default:{}},
   }
