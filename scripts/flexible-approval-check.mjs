@@ -122,8 +122,11 @@ export async function flexible({api,teacherPassword,center,raw,tokens,find,creat
       input:JSON.stringify(print),windowsHide:true,stdio:['pipe','inherit','inherit']})
     await decide('finance',a,2,409)
     console.log('PASS pinned two-level route, handover, miniapp add signer, convergent parallel approvals, budget and archive print',archived.archiveNo)
+    // With --timer the same agent may have finished a delegation this minute.
+    // Use the server's current minute so adjacent intervals touch without overlapping.
+    const start=(await center()).now
     const proxy=await center('/delegates',{unitId,stage:1,userId:coId,agentId,
-      start:shift(changed.now,-1),end:shift(changed.now,12),reason:name})
+      start,end:shift(start,12),reason:name})
     const d=proxy.delegates.find(x=>x.reason===name)
     assert.equal(tasks(proxy,b).find(t=>t.kind==='co').effectiveId,agentId)
     await decide('head',b,1,403)
