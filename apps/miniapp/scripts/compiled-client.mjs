@@ -12,11 +12,12 @@ const accounts = new URL(releaseQA
   ? '../../../.local/verification/release/pilot/.local/campus-accounts.txt'
   : '../../../.local/campus-accounts.txt', import.meta.url)
 
-export function teacherAccount() {
-  const teacher = readFileSync(accounts, 'utf8').replace(/^\uFEFF/, '').split(/\r?\n/)
+export function teacherAccount(source = readFileSync(accounts, 'utf8')) {
+  const teacher = source.replace(/^\uFEFF/, '').split(/\r?\n/)
     .map(line => line.split('\t')).find(fields => fields[0] === 'teacher')
   assert.ok(teacher?.[1])
-  return teacher
+  // Extra columns are staff metadata. Never forward them to password or OTP parameters.
+  return [teacher[0], teacher[1]]
 }
 
 // Feed an image decoder's result through the compiled WeChat scan adapter. No camera or network here.
