@@ -4,7 +4,7 @@ import {existsSync} from 'node:fs'
 import {join} from 'node:path'
 import {createRequire} from 'node:module'
 
-const runtime=join(process.env.USERPROFILE,'.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright')
+const runtime=join(process.env.USERPROFILE??process.env.HOME??'.','.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright')
 const {chromium}=createRequire(import.meta.url)(existsSync(runtime)?runtime:'playwright')
 
 export function schoolUI({call,authority,step}){
@@ -12,7 +12,7 @@ export function schoolUI({call,authority,step}){
   assert.equal(home,'https://school.test:18486')
   return async (stage,token,data={})=>{
     step('UI '+stage)
-    const browser=await chromium.launch({channel:'msedge',headless:true,args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND']})
+    const browser=await chromium.launch({channel:process.platform==='win32'?'msedge':undefined,headless:true,args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND']})
     try{
       const page=await browser.newPage({viewport:{width:1480,height:1080},serviceWorkers:'block'})
       page.setDefaultTimeout(15000)
@@ -21,7 +21,7 @@ export function schoolUI({call,authority,step}){
       await page.route('**/*',async route=>{
         const req=route.request(),url=new URL(req.url()),method=req.method()
         if(url.origin!==home || url.username || url.password)return route.abort()
-        const permitted=stage==='import'?['/api/v1/admin/staff-import/preview','/api/v1/admin/staff-import/confirm']:
+        const permitted=stage==='login'?['/api/v1/auth/login','/api/v1/auth/logout']:stage==='import'?['/api/v1/admin/staff-import/preview','/api/v1/admin/staff-import/confirm']:
           stage==='print'?['/api/v1/claims/'+data.id+'/archive-document']:[]
         if(method!=='GET' && !(method==='POST' && permitted.includes(url.pathname))){
           errors.push('write')
@@ -33,8 +33,26 @@ export function schoolUI({call,authority,step}){
         if(body)headers['content-length']=body.length
         const result=await call(url.pathname+url.search,{method,headers,body})
         if(url.pathname.startsWith('/api/v1/') && result.status!==200)errors.push(result.status)
-        return route.fulfill({status:result.status,body:result.body,contentType:result.headers['content-type']})
+        const csp=result.headers['content-security-policy']
+        return route.fulfill({status:result.status,body:result.body,contentType:result.headers['content-type'],
+          headers:csp?{'content-security-policy':csp}:{}})
       })
+      if(stage==='login'){
+        await page.goto(home+'/')
+        await page.fill('#username',data.username)
+        await page.fill('#password',data.password)
+        await page.click('#login')
+        await page.fill('#new-password',data.newPassword)
+        assert.equal(await page.evaluate(()=>sessionStorage.getItem('campus-office.v1.session')),null)
+        await page.fill('#repeat-password',data.newPassword)
+        await page.click('#login')
+        await page.waitForFunction(()=>!!sessionStorage.getItem('campus-office.v1.session'))
+        const auth=await page.evaluate(()=>sessionStorage.getItem('campus-office.v1.session'))
+        const result=await call('/api/v1/auth/logout',{method:'POST',headers:{Authorization:'Bearer '+auth}})
+        assert.equal(result.status,200)
+        assert.deepEqual(errors,[])
+        return
+      }
       await page.addInitScript(t=>sessionStorage.setItem('campus-office.v1.session',t),token)
       await page.goto(home+'/')
       const capture=name=>page.screenshot({path:'.local/'+name+'.png',animations:'disabled',fullPage:true})

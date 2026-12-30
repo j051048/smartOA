@@ -27,6 +27,8 @@ export function options(args,env){
   requireThat(host.length<=253 && host.split('.').every(label=>
     /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label)),'invalid database host')
   requireThat(tls===(ca?'VERIFY_IDENTITY':'REQUIRED'),'TLS mode must match CA configuration')
+  requireThat(host==='127.0.0.1' || ca || env.CAMPUS_ALLOW_TEST_DB_TLS==='1',
+    'remote school databases require a trusted CA and VERIFY_IDENTITY')
   requireThat(/^[a-z][a-z0-9_]{2,31}$/i.test(user) && user.toLowerCase()!=='root' &&
     user!==env.CAMPUS_SCHOOL_DB_USER && user!==env.CAMPUS_SCHOOL_BACKUP_USER && secret.length,
     'dedicated migration credentials required')

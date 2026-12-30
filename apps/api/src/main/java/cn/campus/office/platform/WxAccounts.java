@@ -62,6 +62,8 @@ class WxAccounts {
         if(rows.isEmpty()) throw conflict("请先使用校园账号登录，在「我的」中绑定微信");
         var user=store.user(rows.getFirst());
         if(!user.enabled() || user.roles().isEmpty()) throw forbidden();
+        if(store.changeRequired(user.id()) || sessions.requiresOtp(user))
+            throw new OfficeError(403,"此账号请使用校园账号登录，完成密码或动态验证码核验");
         return sessions.issue(user,"wx_login");
     }
 

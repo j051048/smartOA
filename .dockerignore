@@ -30,6 +30,8 @@
 !scripts/school-backup.mjs
 !scripts/school-backup-plan.mjs
 !scripts/school-snapshot.mjs
+!scripts/school-watch.mjs
+!scripts/school-replica.mjs
 !scripts/school-grants.mjs
 !scripts/school-migrate.mjs
 !deploy/

@@ -118,7 +118,9 @@ test('folder, school and artifact identity fail closed',t=>{
 test('TLS required for network, restore cannot override the loopback endpoint or select root',t=>{
   const env={CAMPUS_SCHOOL_DB_HOST:'mysql-school',CAMPUS_SCHOOL_DB_PORT:'3306',
     CAMPUS_SCHOOL_BACKUP_USER:'backup_user',CAMPUS_SCHOOL_BACKUP_PASSWORD:'test-only'}
-  const args=mysqlConnection(env,true,false)
+  assert.throws(()=>mysqlConnection(env,true,false))
+  assert.throws(()=>mysqlConnection({...env,CAMPUS_ALLOW_TEST_DB_TLS:'true'},true,false))
+  const args=mysqlConnection({...env,CAMPUS_ALLOW_TEST_DB_TLS:'1'},true,false)
   assert.ok(args.includes('--host=mysql-school') && args.includes('--ssl-mode=REQUIRED'))
   assert.ok(!args.join(' ').includes('test-only'))
   assert.ok(mysqlConnection(env,false,false).includes('--host=127.0.0.1'))
@@ -132,7 +134,7 @@ test('TLS required for network, restore cannot override the loopback endpoint or
     {CAMPUS_SCHOOL_DB_TLS:'DISABLED'},{CAMPUS_SCHOOL_DB_TLS:'VERIFY_IDENTITY'},
     {CAMPUS_SCHOOL_DB_CA:ca,CAMPUS_SCHOOL_DB_TLS:'REQUIRED'},{CAMPUS_SCHOOL_DB_PORT:'13386',CAMPUS_SCHOOL_CODE:'schooltest'},
     {CAMPUS_SCHOOL_DB_HOST:'host/other'},{CAMPUS_SCHOOL_DB_HOST:'mysql:3306'},{CAMPUS_SCHOOL_DB_CA:'missing'}])
-    assert.throws(()=>mysqlConnection({...env,...overrides},true,false))
+    assert.throws(()=>mysqlConnection({...env,CAMPUS_ALLOW_TEST_DB_TLS:'1',...overrides},true,false))
 })
 test('CAMPUS01 compatibility and fail-closed authentication without logging secrets',t=>{
   const folder=directory(t),id=backupId(start),plain=Buffer.from("SELECT 'fixture';\n")

@@ -6,6 +6,7 @@ from pathlib import Path
 import secrets
 import subprocess
 import time
+from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
 PROJECT = "campusqa" + secrets.token_hex(6)
@@ -21,7 +22,7 @@ def fixture():
                CAMPUS_SCHOOL_DB_HOST="private-db", CAMPUS_SCHOOL_DB_ACCOUNT_HOST="%",
                CAMPUS_SCHOOL_DB_USER="school_api", CAMPUS_SCHOOL_DB_ADMIN_USER="root",
                CAMPUS_SCHOOL_MIGRATION_USER="school_migrate", CAMPUS_SCHOOL_BACKUP_USER="school_read",
-               CAMPUS_SCHOOL_NAME="交付验收学校", CAMPUS_SCHOOL_ADMIN="school_admin",
+               CAMPUS_SCHOOL_NAME="隔离验收学校", CAMPUS_SCHOOL_ADMIN="school_admin",
                CAMPUS_SCHOOL_ADMIN_NAME="验收配置员", CAMPUS_RESTORE_ID="fresh",
                CAMPUS_DEMO_NETWORK=PROJECT + "-demo", CAMPUS_DEMO_DB_HOST="demo-db", CAMPUS_WEB_PORT="0",
                CAMPUS_DB_CA_FILE=str(ROOT / "deploy/nginx.conf"))  # config-only stand-in, never mounted
@@ -29,6 +30,7 @@ def fixture():
         env["CAMPUS_SCHOOL_" + key] = secrets.token_hex(24)
     import base64
     env["CAMPUS_SCHOOL_BACKUP_KEY"] = base64.b64encode(secrets.token_bytes(32)).decode()
+    env["CAMPUS_ADMIN_TOTP_SECRET"] = base64.b32encode(secrets.token_bytes(20)).decode()
     env["CAMPUS_MYSQL_PASSWORD"] = secrets.token_hex(24)
     for prefix in ("", "A_", "B_", "C_"):
         env["CAMPUS_AI_" + prefix + "API_KEY"] = secrets.token_hex(24)
@@ -45,6 +47,9 @@ def config(compose):
         for service, roles in expected.items():
             env = school[service].get("environment", {})
             assert {k for k in env if k.endswith("_PASSWORD")} == {"CAMPUS_SCHOOL_" + role + "_PASSWORD" for role in roles}
+            assert ("CAMPUS_ADMIN_TOTP_SECRET" in env) == (service == "api")
+            if service != "web":
+                assert env["CAMPUS_ALLOW_TEST_DB_TLS"] == "0"
             assert ("CAMPUS_SCHOOL_BACKUP_KEY" in env) == (service == "backup")
             for prefix in ("", "A_", "B_", "C_"):
                 assert bool(env.get("CAMPUS_AI_" + prefix + "API_KEY")) == (service == "api")
@@ -68,16 +73,42 @@ def config(compose):
     print("PASS compose school, private CA, demo, job credentials, model isolation, restore isolation")
 
 
-def run_live(compose, execute, env):
+def certificates(folder):
+    """Disposable CA + DNS-only leaf. Never mount signer private keys in a container."""
+    def openssl(*args):
+        subprocess.run(["openssl", *args], check=True, cwd=folder, timeout=30,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    mounts = folder / "tls"
+    mounts.mkdir()
+    for name in ("issuer", "untrusted"):
+        openssl("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=" + name,
+                "-addext", "basicConstraints=critical,CA:TRUE",
+                "-keyout", name + ".key", "-out", "tls/" + name + ".crt")
+    openssl("req", "-new", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=private-db",
+            "-keyout", "tls/server.key", "-out", "server.csr")
+    (folder / "extensions").write_text("subjectAltName=DNS:private-db\nextendedKeyUsage=serverAuth\n")
+    openssl("x509", "-req", "-in", "server.csr", "-CA", "tls/issuer.crt", "-CAkey", "issuer.key",
+            "-CAcreateserial", "-days", "2", "-extfile", "extensions", "-out", "tls/server.crt")
+    # The parent is a private 0700 temp folder. MySQL uses a different UID in the test container.
+    mounts.chmod(0o755)
+    for file in mounts.iterdir():
+        file.chmod(0o444)
+    return mounts
+
+
+def run_live(compose, execute, env, tls, journey):
     def docker(*args, **kwargs):
         return execute(["docker", "--context", "default", *args], **kwargs)
 
     def school(*args, **kwargs):
-        return compose("school", args=list(args), **kwargs)
+        return compose("school", "ca", args=list(args), **kwargs)
 
     def job(*args, **kwargs):
         return school("run", "--rm", "--no-deps", "-T", *args, **kwargs)
 
+    # Test MFA separately in the Windows rehearsal. Use a fresh school for the browser pass.
+    env.pop("CAMPUS_ADMIN_TOTP_SECRET")
+    env["CAMPUS_DB_CA_FILE"] = str(tls / "issuer.crt")
     docker("info")
     school("--profile", "*", "build", "api", "web", "migrate", "backup", verbose=True)
     # Never use an existing DB, a shared network, a fixed host port or host volume.
@@ -86,24 +117,41 @@ def run_live(compose, execute, env):
         env.update(MYSQL_DATABASE="campus_containertest", MYSQL_ROOT_HOST="%",
                    MYSQL_ROOT_PASSWORD=env["CAMPUS_SCHOOL_DB_ADMIN_PASSWORD"])
         docker("run", "--rm", "-d", "--name", DATABASE, "--network", NETWORK, "--network-alias", "private-db",
+               "--network-alias", "wrong-db", "--mount", f"type=bind,src={tls},dst=/tls,readonly",
                "-e", "MYSQL_DATABASE", "-e", "MYSQL_ROOT_PASSWORD", "-e", "MYSQL_ROOT_HOST",
                "--health-cmd=mysqladmin ping --protocol=tcp --silent", "--health-interval=3s",
-               "--health-start-period=90s", "mysql:8.4", "--require-secure-transport=ON")
+               "--health-start-period=90s", "mysql:8.4", "--require-secure-transport=ON",
+               "--ssl-ca=/tls/issuer.crt", "--ssl-cert=/tls/server.crt", "--ssl-key=/tls/server.key")
         for _ in range(60):
             if docker("inspect", "-f", "{{.State.Health.Status}}", DATABASE).strip() == "healthy":
                 break
             time.sleep(2)
         else:
             raise RuntimeError("isolated database failed readiness")
+        env["MYSQL_PWD"] = env["MYSQL_ROOT_PASSWORD"]
+        for host, issuer, accepted in [("private-db", "issuer", True), ("wrong-db", "issuer", False),
+                                       ("private-db", "untrusted", False)]:
+            docker("exec", "-e", "MYSQL_PWD", DATABASE, "mysql", "--no-defaults", "--protocol=tcp", "-uroot",
+                   "--host=" + host, "--ssl-mode=VERIFY_IDENTITY", "--ssl-ca=/tls/" + issuer + ".crt",
+                   "-e", "SELECT 1", tls_error=not accepted)
+        del env["MYSQL_PWD"]
+        print("PASS valid CA and rejection of wrong DNS name and unknown CA")
         job("grants", "prepare")
         job("migrate", "plan")
         job("migrate", "apply")
         job("migrate", "check")
         job("grants", "activate")
+        job("grants", "audit")
         job("initialize", "--initialize-school")
         print("PASS isolated accounts, migration, initialization")
         school("--profile", "ops", "up", "-d", "--no-build", "--wait", "--wait-timeout", "300")
-        school("exec", "-T", "api", "python3", "-B", "-c", PROBE, data=env["CAMPUS_SCHOOL_INITIAL_PASSWORD"])
+        admin = secrets.token_hex(24)
+        school("exec", "-T", "api", "python3", "-B", "-c", PROBE,
+               data=json.dumps([env["CAMPUS_SCHOOL_INITIAL_PASSWORD"], admin]))
+        if journey:
+            address = school("port", "web", "80").strip()
+            execute(["node", "scripts/container-journey.mjs"], verbose=True,
+                    data=json.dumps(dict(address=address, admin=admin)))
         print("PASS proxy, login, service health, queues, offline Paddle inference")
         result = json.loads(job("backup", "backup"))
         assert result["counts"]["objects"] >= 109 and result["counts"]["migrationVersion"] >= 37
@@ -133,7 +181,10 @@ def call(path, body=None, token=None):
     with http.urlopen(req,timeout=15) as res: return json.load(res)
 status=call('status')
 assert status['mode']=='school' and not status['rulesReady']
-token=call('auth/login',dict(username='school_admin',password=sys.stdin.read()))['token']
+password, new = json.load(sys.stdin)
+credentials=dict(username='school_admin',password=password)
+assert call('auth/login',credentials)=={'passwordChangeRequired': True}
+token=call('auth/login',dict(credentials,newPassword=new))['token']
 health=call('admin/runtime-health',token=token)
 assert health['status']=='ok' and len(health['queues'])==4
 quality=call('admin/models/quality',token=token)
@@ -150,14 +201,18 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--compose", help="standalone docker-compose for offline config only")
     parser.add_argument("--live", action="store_true", help="build and run disposable fixtures in local Docker")
+    parser.add_argument("--journey", action="store_true", help="also run Chromium first-school acceptance with --live")
     args = parser.parse_args()
-    if not __debug__ or (args.live and args.compose):
+    if not __debug__ or (args.live and args.compose) or (args.journey and not args.live):
         parser.error("use standard Python and the local Docker CLI for live checks")
     env = fixture()
 
-    def execute(cmd, data=None, check=True, verbose=False):
+    def execute(cmd, data=None, check=True, verbose=False, tls_error=False):
         result = subprocess.run(cmd, cwd=ROOT, env=env, text=True, encoding="utf8", input=data,
                                 stdout=None if verbose else subprocess.PIPE, stderr=None if verbose else subprocess.PIPE)
+        if tls_error:
+            assert result.returncode and "ERROR 2026" in result.stderr, "Expected a MySQL TLS rejection"
+            return
         if check and result.returncode:
             # Never echo environment, config, input or application responses.
             raise SystemExit("Container gate failed: " + " ".join(cmd[:10]) + " (exit " + str(result.returncode) + ")")
@@ -173,7 +228,8 @@ def main():
     cli = args
     config(compose)
     if args.live:
-        run_live(compose, execute, env)
+        with TemporaryDirectory(prefix="campus-rc1-") as folder:
+            run_live(compose, execute, env, certificates(Path(folder)), args.journey)
 
 
 if __name__ == "__main__":

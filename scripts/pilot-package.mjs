@@ -1,4 +1,5 @@
 import {readFileSync,writeFileSync,mkdirSync,copyFileSync,readdirSync,lstatSync} from 'node:fs'
+import {sourceVersion} from './release-baseline.mjs'
 import {join,resolve,dirname} from 'node:path'
 import {createHash} from 'node:crypto'
 import {fileURLToPath} from 'node:url'
@@ -70,7 +71,10 @@ export function pack(name){
       copy(join(folder,file),'services/'+service+'/'+file)
   }
   copy(join(root,'contracts/campus-api.openapi.json'),'openapi.json')
-  const index={name,created:new Date().toISOString(),platform:process.platform,tools:runtimeHash(),files:manifest(dir)}
+  const source=sourceVersion()
+  if(process.env.CAMPUS_RC_VERIFY==='1')assert.ok(source.clean,'Candidate requires a clean checkout')
+  copy(join(root,'version-baseline.json'),'version-baseline.json')
+  const index={name,source,created:new Date().toISOString(),platform:process.platform,tools:runtimeHash(),files:manifest(dir)}
   writeFileSync(join(dir,'manifest.json'),JSON.stringify(index,null,2),{flag:'wx'})
   return verify(name)
 }
@@ -79,6 +83,12 @@ export function verify(name){
   assert.ok(!lstatSync(dir).isSymbolicLink())
   const index=JSON.parse(readFileSync(join(dir,'manifest.json'),'utf8'))
   const files=manifest(dir)
+  if(files['version-baseline.json'] || index.source){
+    const saved=JSON.parse(readFileSync(join(dir,'version-baseline.json'),'utf8'))
+    assert.equal(index.source.release,saved.release)
+    assert.equal(index.source.baseline,createHash('sha256').update(readFileSync(join(dir,'version-baseline.json'),'utf8').replaceAll('\r\n','\n')).digest('hex'))
+    if(process.env.CAMPUS_RC_VERIFY==='1')assert.deepEqual(index.source,sourceVersion())
+  }
   assert.equal(index.name,name)
   assert.equal(index.platform,process.platform)
   assert.deepEqual(index.tools,runtimeHash(),'Runtime changed. Rebuild the release.')

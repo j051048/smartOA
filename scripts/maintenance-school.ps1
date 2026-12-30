@@ -26,6 +26,18 @@ function Test-MaintenanceSchool([hashtable]$AdminHeaders) {
             return $out.Result.Trim()
         }finally{if(!$mysqlProc.HasExited){$mysqlProc.Kill()}}
     }
+    # Limit lockout tests to a synthetic user after comparing the restored snapshot.
+    $badLogin=@{username='qa_other';password=[guid]::NewGuid().ToString('N')}|ConvertTo-Json -Compress
+    foreach($i in 1..6){
+        $reply=Invoke-WebRequest "$origin/auth/login" -ContentType application/json -Body $badLogin -Method Post -NoProxy -MaximumRedirection 0 -SkipHttpErrorCheck -TimeoutSec 10
+        if(($i -lt 6 -and $reply.StatusCode -ne 401) -or ($i -eq 6 -and $reply.StatusCode -ne 429)){throw 'Account lockout missing.'}
+    }
+    $logged=Invoke-MaintenanceFixtureSql @'
+SELECT SUM(event_code='login_failed')>=5 AND SUM(event_code='login_locked')=1 FROM campus_audit a
+JOIN campus_user u ON a.school_id=u.school_id AND a.actor_id=u.id WHERE u.staff_code='qa_other';
+'@
+    if($logged -ne '1'){throw 'Missing failed authentication audit.'}
+    Write-Host 'PASS temporary account lockout and failed login audit'
     $options=@{Headers=$AdminHeaders;MaximumRedirection=0;NoProxy=$true;TimeoutSec=12}
     $endpoint="$origin/admin/maintenance"
     function Invoke-MaintenanceAction([string]$action) {

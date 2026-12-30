@@ -18,7 +18,7 @@ function Test-SchoolHttps($ExpectedProof) {
         $stdout=$proc.StandardOutput.ReadToEndAsync()
         $stderr=$proc.StandardError.ReadToEndAsync()
         $settings=@{cert=$cert.ExportCertificatePem();key=$rsa.ExportPkcs8PrivateKeyPem();web=$WebRoot;
-            admin=$firstSecret;staff=$staffSecret;expected=$ExpectedProof;ui=($OnboardingUI -and !$ExpectedProof)}
+            admin=$adminSecret;staff=$staffSecret;expected=$ExpectedProof;ui=($OnboardingUI -and !$ExpectedProof)}
         $proc.StandardInput.WriteLine(($settings|ConvertTo-Json -Depth 6 -Compress))
         $proc.StandardInput.Close()
         if(!$proc.WaitForExit(180000)){throw 'HTTPS self-check failed during timeout.'}
@@ -71,6 +71,23 @@ function Test-SchoolRecovery($proof) {
         $checked=& $backup -Action verify -Directory $scheduledDir -BackupId $firstScheduled.id
         if($checked.hash -cne $health.hash){throw 'Scheduled backup digest mismatch.'}
         Write-Host 'PASS scheduled school backup, same-slot replay, offline health and authenticated read-back'
+        # Separate, ACL-protected destination. Never use a live external backup mount in a rehearsal.
+        $replica=Join-Path $homePath '.local/replica'
+        . "$PSScriptRoot/backup-common.ps1"
+        New-CampusProtectedDirectory $replica
+        $start=New-SchoolProcess (Get-Command node.exe -CommandType Application|Select-Object -First 1).Source
+        $start.ArgumentList.Add((Join-Path $PSScriptRoot 'school-replica.mjs'))
+        $start.Environment['CAMPUS_SCHOOL_CODE']='schooltest'
+        $start.Environment['CAMPUS_SCHOOL_BACKUP_KEY']=$key
+        $start.Environment['CAMPUS_BACKUP_ROOT']=$folder
+        $start.Environment['CAMPUS_REPLICA_ROOT']=$replica
+        $proc=[Diagnostics.Process]::Start($start)
+        try{
+            if(!$proc.WaitForExit(120000) -or $proc.ExitCode -ne 0){throw 'Replica verification failed.'}
+            $copied=$proc.StandardOutput.ReadToEnd()|ConvertFrom-Json
+            if(!$copied.created -or $copied.id -cne $firstScheduled.id){throw 'Unexpected replica identity.'}
+        }finally{if(!$proc.HasExited){$proc.Kill($true)};$proc.Dispose()}
+        Write-Host 'PASS isolated encrypted replica, no database credentials and two authenticated reads'
         $argsIn=@{Directory=$folder;BackupId=$saved.id}
         $verified=& $backup -Action verify @argsIn
         if($verified.hash -cne $saved.hash){throw 'Read-back failed.'}
@@ -93,13 +110,13 @@ function Test-SchoolRecovery($proof) {
         $blocked=$false
         try{$null=& $backup -Action verify -BackupId $saved.id -Directory $copy}catch{if($_.Exception.Message -notlike '*backup authentication*'){throw};$blocked=$true}
         if(!$blocked){throw 'Damaged copy accepted.'}
-        $recovered=& $backup -Action restore @argsIn
+        $recovered=& $backup -Action restore -Directory (Join-Path $replica 'schooltest') -BackupId $firstScheduled.id
         $counts=$recovered.counts
-        if($recovered.hash -cne $saved.hash -or $counts.bytes -ne $proof.bytes -or $counts.uploads -ne 3 -or
+        if($recovered.hash -cne $firstScheduled.hash -or $counts.bytes -ne $proof.bytes -or $counts.uploads -ne 3 -or
             $counts.attachments -ne 4 -or $counts.archives -ne 1 -or $counts.ledger -ne 4 -or
             $counts.modules -ne 2 -or !$counts.deliverySchema -or $counts.objects -lt 109 -or
             $counts.migrationVersion -lt 37){throw 'Restored schema, SQL or uploaded bytes differ.'}
-        Write-Host "PASS school backup, wrong school, wrong key and tamper rejection, isolated restore, matching SQL and PDF SHA-256. $($counts.objects) objects, $($saved.protectedBytes) encrypted bytes, $($saved.elapsedSeconds)s backup, $($recovered.elapsedSeconds)s restore."
+        Write-Host "PASS school backup, wrong school, wrong key and tamper rejection, isolated restore, matching SQL and PDF SHA-256. $($counts.objects) objects, $($firstScheduled.protectedBytes) encrypted bytes, $($firstScheduled.elapsedSeconds)s backup, $($recovered.elapsedSeconds)s restore."
         $recoveryId=$recovered.RestoreId
         if($recoveryId -cnotmatch '^[0-9a-f]{32}$'){throw 'Invalid school recovery identity.'}
         $env:CAMPUS_SCHOOL_BACKUP_KEY=$null
@@ -107,6 +124,9 @@ function Test-SchoolRecovery($proof) {
             & $mysqlScript -Action start -SchoolRestore $recoveryId -SchoolRestoreCode schooltest
             Initialize-SchoolDatabase $recoveryId
             Start-SchoolJar 'restored' $proof
+            Start-SchoolJar 'mfa'
+            Start-SchoolJar 'missing-factor'
+            Write-Host 'PASS restart rejected after loss of configured administrator factor'
         }finally{& $mysqlScript -Action stop -SchoolRestore $recoveryId}
     }finally{foreach($k in $previous.Keys){[Environment]::SetEnvironmentVariable($k,$previous[$k])}}
 }

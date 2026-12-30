@@ -23,6 +23,7 @@ export function mysqlConnection(env,linux,restoring){
   const user=restoring?'campus_app':env.CAMPUS_SCHOOL_BACKUP_USER
   const ca=restoring?undefined:env.CAMPUS_SCHOOL_DB_CA
   const tls=ca?'VERIFY_IDENTITY':'REQUIRED'
+  if(host!=='127.0.0.1' && !ca)assert.equal(env.CAMPUS_ALLOW_TEST_DB_TLS,'1')
   if(!restoring && env.CAMPUS_SCHOOL_DB_TLS!==undefined)assert.equal(env.CAMPUS_SCHOOL_DB_TLS,tls)
   assert.match(user,/^[a-zA-Z][a-zA-Z0-9_]{2,31}$/)
   assert.notEqual(user.toLowerCase(),'root')
@@ -59,13 +60,13 @@ export function settings(env){
 // The date of the most recent scheduled run. A fresh deployment immediately takes a baseline.
 export function slot(time,hour){return new Date(time+(8-hour)*HOUR).toISOString().slice(0,10)}
 
-function save(folder,file,data){
+export function save(folder,file,data){
   const dest=join(folder,file)
   const tmp=dest+'.'+randomUUID()+'.partial'
   writeFileSync(tmp,JSON.stringify(data)+'\n',{mode:0o600,flag:'wx',flush:true})
   renameSync(tmp,dest)
 }
-function read(folder,file){
+export function read(folder,file){
   const path=join(folder,file)
   if(!existsSync(path))return
   const f=lstatSync(path)
@@ -141,4 +142,7 @@ export function lastBackup(folder,now=Date.now()){
 }
 export function checkHealth(folder,now=Date.now()){
   try{lastBackup(folder,now);return true}catch{return false}
+}
+export function replicaHealth(folder,now=Date.now()){
+  try{return !!valid(folder,read(folder,'.replica.json'),now)}catch{return false}
 }

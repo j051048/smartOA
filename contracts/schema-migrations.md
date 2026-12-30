@@ -13,12 +13,12 @@
 | `CAMPUS_SCHOOL_CODE` | 3 至 32 位，以小写字母开头，后续限小写字母、数字、下划线。拒绝 office、pilot、campus_pilot。 |
 | `CAMPUS_SCHOOL_DB_HOST` | 数据库主机名或 IPv4，省略时为 127.0.0.1。容器内显式填写数据库服务地址。 |
 | `CAMPUS_SCHOOL_DB_PORT` | 必填。项目日常、演示与恢复测试端口受保护。13386 仅限回环地址的 schooltest 合成库。 |
-| `CAMPUS_SCHOOL_DB_TLS`、`CAMPUS_SCHOOL_DB_CA` | 默认 REQUIRED，加密但不校验服务器身份。正式跨主机连接使用 VERIFY_IDENTITY，挂载可信 CA 的 PEM 文件并传入客户端可读的绝对路径，主机名与证书须匹配。只传 CA 时自动启用 VERIFY_IDENTITY。 |
+| `CAMPUS_SCHOOL_DB_TLS`、`CAMPUS_SCHOOL_DB_CA` | 本机 127.0.0.1 可用 REQUIRED。其他主机须挂载可信 CA 的 PEM 文件并传入客户端可读的绝对路径，使用 VERIFY_IDENTITY，主机名与证书须匹配。只传 CA 时自动启用 VERIFY_IDENTITY。仅隔离的合成数据验收可显式设置 `CAMPUS_ALLOW_TEST_DB_TLS=1` 在无 CA 时使用 REQUIRED。 |
 | `CAMPUS_SCHOOL_MIGRATION_USER`、`CAMPUS_SCHOOL_MIGRATION_PASSWORD` | 专用迁移身份，拒绝 root。仅注入授权与迁移任务，不传给 API 与备份容器。凭据通过环境传给子进程，避免写进命令行、镜像与日志。限制宿主机上查看进程环境的权限。 |
 
 ## 新校三账号授权
 
-预先创建的专属空库可使用 [school-grants.mjs](../scripts/school-grants.mjs)。已有账号和存量库由 DBA 逐一核查及授权，直接进入下节的迁移步骤。此脚本仅适用于还没有创建任何业务表和三组账号的新校。
+[授权工具](../scripts/school-grants.mjs)的 `prepare`、`activate` 仅用于新建专库。存量库完成迁移和新增表授权后，用 `audit` 检查权限。发现超额权限时按下面的存量库流程复核。
 
 授权任务需要四组凭据，分别为 `CAMPUS_SCHOOL_DB_ADMIN_USER/PASSWORD`、`CAMPUS_SCHOOL_DB_USER/PASSWORD`、`CAMPUS_SCHOOL_BACKUP_USER/PASSWORD`、`CAMPUS_SCHOOL_MIGRATION_USER/PASSWORD`。斜线表示两项变量，例如 `CAMPUS_SCHOOL_DB_ADMIN_USER` 与 `CAMPUS_SCHOOL_DB_ADMIN_PASSWORD`。管理员应能创建用户、检查授权、读取本库并转授所需权限。三个新账号的口令长度为 16 至 255 个字符，均需独立随机生成，无控制字符。仅授权任务使用管理员凭据。迁移任务只需迁移身份。
 
@@ -36,8 +36,19 @@ node scripts/school-grants.mjs activate
 使用 [迁移镜像](../deploy/Dockerfile.migrate) 时，默认入口为 `school-migrate.mjs`，迁移和检查任务传入 `apply` 或 `check` 即可。两个授权任务分别将入口覆盖为 `/usr/local/bin/node`，运行参数为 `/app/scripts/school-grants.mjs prepare` 或 `/app/scripts/school-grants.mjs activate`。
 
 1. `prepare` 检查专库为空，创建三组必须使用 SSL 的账号，仅迁移账号得到建表和视图迁移权限。遇到同名同来源账号会报错。脚本根据 MySQL 的 `partial_revokes` 设置处理库级授权中的所有下划线。
-2. 迁移完成后，`activate` 核对版本和空学校状态、应用与备份账号尚未授权、三个账号的登录身份与来源。应用及备份账号都获得本库读取和查看视图权限，应用账号按业务表获得写权限，其中评测样本和任务可新增与更新，评测费用关联只可新增。两者均不能写入迁移历史。后续版本增加业务表时需为新表补充应用写权限。
+2. 迁移完成后，`activate` 核对版本和空学校状态、应用与备份账号尚未授权、三个账号的登录身份与来源。应用及备份账号均获得本库读取和查看视图权限。应用账号逐表授权并自动复查，备份账号无写权限。两者均不能写入迁移历史。后续版本新增业务表时需逐表核对写权限。
 3. 授权成功后执行[首次建校](school-deployment.md)。授权操作已提交的语句不会自动回滚。中断时先核对数据库及各账号的实际授权，禁止在已有账号上直接重放。授权工具不修改已有密码，不删除账号，不支持生产重置。
+
+## RC1 历史记录保护与存量库复查
+
+应用账号可以读和追加 20 张历史表，包括审计日志、审批记录、归档、经费流水、移交、票据修正、制度与模型版本、各业务事件和评测费用关联。数据库拒绝应用对这些表直接更新或删除。模型回退写入新版本，旧记录保持原值。建议队列、调用计量、评价、评测样本和任务 5 张表允许插入和更新，禁止删除。完整名单见授权脚本的 `appendOnly` 与 `noDelete`。此措施限制应用身份，仍须独立控制数据库管理员、迁移账号和备份副本，并做异地留存。
+
+1. DBA 完成备份恢复验证，在维护窗口停止业务写入，核对校码、账号来源、备份和迁移账号。先按下节完成到 037 的迁移并为新增表补齐必要权限。授权工具沿用新校同一组环境变量。迁移账号可锁定，复查只验证应用和备份账号实际匹配的来源。
+2. 执行 `node scripts/school-grants.mjs audit`。命令检查结构、校码、历史和实际授权，仅读取数据。发现受保护表超额写权限、缺必要权限或不支持的授权形态时非零退出。核对本校账号的 `SHOW GRANTS`，不要将原始授权记录发往公共日志。
+3. 确认为本工具支持的逐表授权且已获授权收窄后，执行 `node scripts/school-grants.mjs harden --confirm=campus_example`，将示例完整库名替换为当前学校专库名。校码不符时拒绝操作。只撤销受保护表多余的应用更新、删除权限，不创建账号、不补权、不修改数据。已执行的授权语句会独立提交。发生中断应先复查，再按剩余权限处理。正常重复执行收窄数为零。
+4. 再跑 `audit` 并重新建立业务连接，核对审批、预算流水、审计追加与备份。容器使用 `grants` 任务传递相同操作和参数。不要在新校建库前运行存量复查。
+
+该检查要求标准库级 SELECT、SHOW VIEW 和逐表写权限。角色、强制角色、全库写、跨库、列级、转授权以及非标准备份权限均需 DBA 单独核定。工具遇到这些情况会拒绝自动收窄。存量版若给应用账号整库写权限，需先由 DBA 改成逐表授权。迁移账号本身的权限范围须由 DBA 另行检查。
 
 ## 迁移顺序
 
@@ -82,6 +93,9 @@ node scripts/school-migrate.mjs check
 ```sh
 node --test scripts/school-migrate.test.mjs
 pwsh -NoProfile -File scripts/school-migrate.test.ps1
+bash scripts/school-migrate-ci.sh
 ```
 
 第一条检查版本、参数、TLS、授权范围与异常历史，不访问数据库。第二条需在 Windows 上运行 PowerShell 7.2+，依赖项目已缓存的 MySQL 8.4.13.1 压缩包，独占 127.0.0.1 的 13386 端口。七个随机目录分别验证空库、032／034／035／036 升级、037 基线登记及撤去 ALTER 权限导致的中断。036 升级后须保留已结算连接测试的 Token 和费用，037 接管后还验证样本去重索引漂移会被拒绝。还检查锁冲突、重复执行、学校身份、摘要和列漂移。加 `-GrantsOnly` 只跑新校流程，含应用修改历史表、备份写入业务表、备份修改模型调用日志、应用改写评测费用关联、迁移账号跨相似库名建表等拒绝测试。实例在每个场景结束时停止，演练数据保留在 `.local/verification/school`。请与其他学校模式演练串行执行。
+
+`-GrantsOnly` 还覆盖存量授权偏差、只读复查、显式收窄、重复执行和历史写入正反例。`-RcUpgrades` 单独跑 035、036 升级。第三条在 Linux Docker 测试机自建一次性网络与 MySQL 8.4 容器，构建交付迁移镜像，验证空库、035、036、权限正反例、授权收窄和重复升级。不映射宿主端口，不传入正式凭据。结束时仅清理本次随机命名的测试资源。

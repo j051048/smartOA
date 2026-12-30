@@ -67,7 +67,7 @@ class RepairOfficialApi {
             INSERT INTO campus_official_oauth
                 (school_id,user_id,provider_version,app_id,state_hash,session_hash,expires_at)
             VALUES(1,?,?,?,?,?,?)
-            """,user,version,gateway.appId(),store.tokenHash(state),store.tokenHash(ticket.token()),Timestamp.from(expiry));
+            """,user,version,gateway.appId(),store.tokenHash(state),store.sessionHash(ticket.token()),Timestamp.from(expiry));
         return new Start(gateway.authorize(state),expiry.toString());
     }
 
@@ -125,7 +125,7 @@ class RepairOfficialApi {
             SELECT challenge_hash FROM campus_official_oauth WHERE school_id=1 AND user_id=? AND app_id=?
               AND provider_version=? AND session_hash=? AND expires_at>UTC_TIMESTAMP(3)
               AND challenge_hash IS NOT NULL AND attempts<5 FOR UPDATE
-            """,String.class,user,gateway.appId(),version,store.tokenHash(ticket.token()));
+            """,String.class,user,gateway.appId(),version,store.sessionHash(ticket.token()));
         if(hashes.isEmpty()) throw new WrongChallenge();
         if(!store.passwords.matches(code,hashes.getFirst())) {
             store.db.update("UPDATE campus_official_oauth SET attempts=attempts+1 WHERE school_id=1 AND user_id=?",user);

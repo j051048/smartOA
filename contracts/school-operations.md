@@ -9,7 +9,7 @@
 | 仅提供给备份服务的配置 | 要求 |
 | --- | --- |
 | `CAMPUS_SCHOOL_CODE`、`CAMPUS_SCHOOL_DB_HOST`、`CAMPUS_SCHOOL_DB_PORT` | 学校校码、内网主机名和 MySQL 实际监听端口，通常为 3306 |
-| `CAMPUS_SCHOOL_DB_CA`、`CAMPUS_SCHOOL_DB_TLS` | 无 CA 时仅允许 REQUIRED。建议通过 CA 文件绝对路径指向只读挂载的证书并配置 VERIFY_IDENTITY，以验证服务端身份和主机名。未指定 TLS 模式时根据 CA 自动选择 |
+| `CAMPUS_SCHOOL_DB_CA`、`CAMPUS_SCHOOL_DB_TLS` | 跨机必须提供 CA 文件绝对路径，只读挂载并使用 VERIFY_IDENTITY 校验主机名。回环连接未提供 CA 时使用 REQUIRED。隔离测试专用的 `CAMPUS_ALLOW_TEST_DB_TLS=1` 禁止带到学校环境 |
 | `CAMPUS_SCHOOL_BACKUP_USER`、`CAMPUS_SCHOOL_BACKUP_PASSWORD` | 限定来源，仅对本校库授予 SELECT、SHOW VIEW，核对库名中下划线已转义。使用独立账号 |
 | `CAMPUS_SCHOOL_BACKUP_KEY` | 每校独立的随机 32 字节密钥，标准 Base64。密钥历史与加密异地副本分开保管 |
 | `CAMPUS_BACKUP_HOUR`、`CAMPUS_BACKUP_RETENTION_DAYS` | 北京时间整点 0 至 23，默认 2。保留天数 0 至 3650，默认 7，0 停用自动清理 |
@@ -53,7 +53,7 @@ docker run --rm --network none --env-file /etc/smartoa/recovery.env \
 2. 验证错误域名、不受信证书、跨域、私有文件访问、过大请求及匿名访问会被拒绝。经 HTTPS 新建两个部门，下载真实 Excel 模板，在内存中填入六名合成人员，分预览和确认两步导入。每个账号分别登录，检查教师和超级管理员的操作边界。
 3. 核对开通向导从未就绪到可试办的变化。保存四个不同的审批人，发布五类合成材料清单，由财务发布本年度部门及项目额度。演练里的金额、材料要求仅用于验证接口。
 4. 教师通过草稿提交 128.50 元的采购报账。部门初审、财务退回后核对预算释放。保留原发票并替换签收单，再提交时检查沿用原单号且版次递增。依次验证部门、财务、分管领导和校领导审批。财务处置未完成时通过操作应受阻，完成手工核对后再放行。核对审批单打印数据、两版材料差异、归档号以及两次预占、一次释放、一次扣减。
-5. 停止本次 API，用仅具备 SELECT 和 SHOW VIEW 的账号手动备份，再连续执行两次计划备份，确认同一时段只生成一份自动副本。关闭本次源库，移除密钥后检查计划备份状态，重新注入密钥后独立验证两份成品。故意换校码、换密钥和修改副本，验证均被拒绝。向端口 13396 的新空库恢复，核对表和视图、原件引用及全库导出摘要。
+5. 停止本次 API，用仅具备 SELECT 和 SHOW VIEW 的账号手动备份，再连续执行两次计划备份，确认同一时段只生成一份自动副本。关闭本次源库，移除密钥后检查计划备份状态，重新注入密钥后独立验证两份成品。将计划备份复制到同机另一受限目录并分别认证两份密文。故意换校码、换密钥和修改副本，验证均被拒绝。只从独立副本向端口 13396 的新空库恢复，核对表和视图、原件引用及全库导出摘要。这一步不包含跨主机切换。
 6. 在恢复库新建受限应用账号，重启 `school` 服务。所有账号重新登录，复查开通状态、审批人、历史版本、签字、打印接口、财务处置、预算流水和越权拒绝。逐字节下载核对三份原件，并与源库的业务摘要比对。首次提交和补件重提都会重复请求验证幂等性。核对恢复后站内消息编号、状态与原记录一致，退回和归档各通知一次。此步骤只在隔离实验库执行，单独运行 `school-backup.ps1 -Action restore` 不会启动应用。
 7. 检查源库默认禁止删除。仅在独立恢复演练实例上开启清理，并在完成上述比对后构造过期样本。等待预约定时任务实际执行，再重放同步和清理，核对会议关联、退回及归档凭证、草稿、人工修正记录与审计。详见[后台维护与预约自动更新](maintenance.md)。
 
@@ -110,6 +110,30 @@ pwsh.exe -NoProfile -NonInteractive -File .\scripts\school-backup.ps1 -Action he
 - 两条命令的 `-Directory` 均表示备份根目录，默认 `.local/school-backups`。自动副本和状态按校码分目录保存。手动 `backup`、`verify` 和 `restore` 仍直接使用传入目录。验证或恢复自动副本时，将 `-Directory` 设为含校码的实际子目录。
 - 两端共用 `CAMPUS_BACKUP_HOUR` 和 `CAMPUS_BACKUP_RETENTION_DAYS`，默认为北京时间 2 点及保留 7 天。首次运行立即备份。同一校码目录内的并发任务由独占文件锁拦截。重复调用成功返回最近编号及 `created=False`，失败会以非零状态退出，下次调用重新尝试。清理异常会保留已完成的新备份，下一轮成功备份后重试清理。
 - 将两条命令的非零退出码都纳入告警。健康检查不连接数据库，返回最近的编号、摘要和字节数，仅检查调度记录、时效及文件大小。另用 `verify` 认证内容并定期执行隔离恢复。
+
+## 异地加密副本
+
+使用 Node 22 以上的 [school-replica.mjs](../scripts/school-replica.mjs)。在学校批准的独立存储已挂载且核实挂载身份后运行。由每校单独的定时任务在自动备份成功后执行，禁止重叠。只向该任务注入校码 `CAMPUS_SCHOOL_CODE`、相应的 `CAMPUS_SCHOOL_BACKUP_KEY`、源根目录 `CAMPUS_BACKUP_ROOT`、目标根目录 `CAMPUS_REPLICA_ROOT`。根目录均须为已存在的绝对路径，互不嵌套，每个根目录下按校码分子目录。Windows 预设仅限运维账号的 ACL，Linux 要求目录属于当前账号且权限为 0700。
+
+```sh
+node scripts/school-replica.mjs
+```
+
+容器也可通过现有备份镜像单独执行。以下示例的受限环境文件只含校码与备份密钥。源卷预先存在，异地挂载已就绪，目标属于镜像的 mysql 用户。不要把密钥、数据库连接口令或备份管理文件混入镜像和异地存储。
+
+```sh
+docker volume inspect "${BACKUP_VOLUME:?}" >/dev/null
+docker run --rm --network none --read-only --cap-drop ALL --no-healthcheck \
+  --entrypoint /usr/local/bin/node --env-file /etc/smartoa/replica.env \
+  -e CAMPUS_BACKUP_ROOT=/backups -e CAMPUS_REPLICA_ROOT=/mirror \
+  -v "$BACKUP_VOLUME:/backups:ro" \
+  --mount "type=bind,src=${REPLICA_MOUNT:?},dst=/mirror" \
+  "${BACKUP_IMAGE:?}" /app/scripts/school-replica.mjs
+```
+
+脚本只接收最近 27 小时内健康的计划备份。复用原有认证和流式解压工具核对源与目标的校码、文件名、字节数和完整 SQL 摘要。只复制密文和本次验证标记 `.replica.json`，不传输数据库凭据、不生成明文备份。成功事件为 `school_replica_verified`。同名文件会再次认证，既不覆盖也不自动清理。失败退出码为 1，输出 `school_replica_failed`，加入值班告警。损坏或中断后保留原副本，先核查挂载和密钥，再由授权人员隔离损坏文件后重试，或使用下一次有效快照。
+
+副本任务不负责远端存储的版本保护和保留期。由学校配置独立权限、容量与保管周期。用[运行监测](runtime-health.md)持续检查备份与副本的新鲜度。每次恢复演练记录快照时间、故障时刻、恢复后最后一笔已核实交易时间、业务恢复时间和账务差异，分别计算数据丢失窗口与停机时间。按学校目标再确定是否需要日志回放或托管快照。
 
 ## 离线校验和独立空库恢复
 

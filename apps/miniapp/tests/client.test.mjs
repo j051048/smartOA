@@ -42,6 +42,27 @@ function client() {
   return { api, drafts: modules['./draft'], storage, transport, login }
 }
 
+test('学校首次改密与动态码挑战不能进入工作台，验证后才保存内存会话', async () => {
+  const { api, transport, storage } = client()
+  transport.handle = req => {
+    assert.equal(req.header.Authorization, undefined)
+    req.success({ statusCode: 200, data: { passwordChangeRequired: true, otpRequired: true } })
+  }
+  const challenge = await api.login('staff01', 'old')
+  assert.ok(challenge.passwordChangeRequired && challenge.otpRequired)
+  assert.equal(api.currentUser(), undefined)
+  await assert.rejects(api.request('/auth/me'), /登录/)
+  transport.handle = req => {
+    assert.equal(req.data.newPassword, 'personal-one')
+    assert.equal(req.data.otp, '012345')
+    assert.equal(req.header.Authorization, undefined)
+    req.success({ statusCode: 200, data: { user: { id: 1, roles: ['super_admin'], enabled: true }, token: 'test' } })
+  }
+  assert.equal((await api.login('staff01', 'old', 'personal-one', '012345')).id, 1)
+  assert.equal(api.currentUser()?.id, 1)
+  assert.equal(storage.size, 0)
+})
+
 test('智能审核建议复用登录令牌，关闭时可取消微信请求，换号后拒绝旧响应', async () => {
   const { login, api, transport } = client()
   const body = { scene: 'supplement', claimId: 3, revision: 2 }

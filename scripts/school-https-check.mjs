@@ -31,6 +31,9 @@ try{
   const res=await call('/')
   assert.equal(res.status,200)
   assert.ok(res.headers['strict-transport-security'])
+  assert.ok(res.headers['content-security-policy'].includes("frame-ancestors 'none'"))
+  assert.equal(res.headers['x-content-type-options'],'nosniff')
+  assert.equal(res.headers['referrer-policy'],'no-referrer')
   const js=res.body.toString().match(/<script[^>]+src="(\/assets\/[^"]+)"/)[1]
   assert.equal((await call(js)).status,200)
   for(const path of ['/.local/mysql-local.json','/api.jar','/server.key','/assets/a.js.map'])

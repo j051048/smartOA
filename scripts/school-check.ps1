@@ -109,13 +109,16 @@ function Initialize-SchoolDatabase([string]$RecoveryId) {
         $schema=@(Get-ChildItem -LiteralPath (Join-Path $base 'infra/mysql/init') -Filter '*.sql' -File |Sort-Object Name)
         if($schema.Count -lt 37){throw 'Incomplete schema.'}
     }
+    # Restores and the quick bootstrap use the same per-table policy as new schools.
+    $rights=@(& node (Join-Path $PSScriptRoot 'school-migrate-fixture.mjs'))
+    if($LASTEXITCODE -ne 0 -or $rights.Count -lt 102){throw 'School rehearsal grants missing.'}
     $proc=[Diagnostics.Process]::Start($start)
     $out=$proc.StandardOutput.ReadToEndAsync()
     $err=$proc.StandardError.ReadToEndAsync()
     try{
         foreach($f in $schema){$proc.StandardInput.WriteLine([IO.File]::ReadAllText($f.FullName))}
-        $proc.StandardInput.WriteLine("CREATE USER 'school_service'@'127.0.0.1' IDENTIFIED BY '$serviceSecret';")
-        $proc.StandardInput.WriteLine('GRANT SELECT,INSERT,UPDATE,DELETE,SHOW VIEW ON `campus\_schooltest`.* TO ''school_service''@''127.0.0.1'';')
+        $proc.StandardInput.WriteLine("CREATE USER 'school_service'@'127.0.0.1' IDENTIFIED BY '$serviceSecret' REQUIRE SSL;")
+        foreach($statement in $rights){$proc.StandardInput.WriteLine($statement)}
         $proc.StandardInput.Close()
         if(!$proc.WaitForExit(60000) -or $proc.ExitCode -ne 0){
             $code=[regex]::Match($err.Result,'ERROR [0-9]+').Value
@@ -128,11 +131,18 @@ function Start-SchoolJar([string]$operation,$expectedProof){
     $start.Environment['CAMPUS_SCHOOL_CODE']='schooltest'
     $start.Environment['CAMPUS_SCHOOL_DB_USER']='school_service'
     $start.Environment['CAMPUS_SCHOOL_DB_PASSWORD']=$serviceSecret
-    $start.Environment['CAMPUS_SCHOOL_DB_PORT']=if($operation -eq 'restored'){'13396'}else{'13386'}
+    $start.Environment['CAMPUS_SCHOOL_DB_PORT']=if($operation -in 'restored','mfa','missing-factor'){'13396'}else{'13386'}
     $start.Environment['CAMPUS_RISK_PORT']='18287'
     if($Operations){
         $start.Environment['CAMPUS_ENV']='school'
         $start.Environment['CAMPUS_CONTAINER']='true'
+    }
+    if($operation -eq 'mfa'){
+        # Independent, ephemeral second factor only for the first-run challenge.
+        $otpKey=[Security.Cryptography.RandomNumberGenerator]::GetBytes(20)
+        $bits=($otpKey | ForEach-Object {[Convert]::ToString($_,2).PadLeft(8,'0')}) -join ''
+        $factor=(0..31 | ForEach-Object {'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'[[Convert]::ToInt32($bits.Substring($_*5,5),2)]}) -join ''
+        $start.Environment['CAMPUS_ADMIN_TOTP_SECRET']=$factor
     }
     if($operation -eq 'restored'){
         $start.Environment['CAMPUS_MAINTENANCE_PURGE']='true'
@@ -156,9 +166,9 @@ function Start-SchoolJar([string]$operation,$expectedProof){
     $out=$proc.StandardOutput.ReadToEndAsync()
     $err=$proc.StandardError.ReadToEndAsync()
     try{
-        if($operation -in 'setup','duplicate','bad-halls','bad-wechat','empty','no-profile'){
+        if($operation -in 'setup','duplicate','bad-halls','bad-wechat','empty','no-profile','missing-factor'){
             if(!$proc.WaitForExit(35000)){throw 'Unexpected server start.'}
-            $expected=@{'bad-halls'='Duplicate school hall name.';'no-profile'='Use the school profile';setup='School initialized.';duplicate='School already initialized.';'bad-wechat'='Incomplete WeChat';empty='Expected one initialized school'}
+            $expected=@{'missing-factor'='School administrator TOTP previously active.';'bad-halls'='Duplicate school hall name.';'no-profile'='Use the school profile';setup='School initialized.';duplicate='School already initialized.';'bad-wechat'='Incomplete WeChat';empty='Expected one initialized school'}
             if($Operations){$expected['no-profile']='Deployment environment and active profiles disagree.'}
             if((($proc.ExitCode -eq 0) -ne ($operation -eq 'setup')) -or !($out.Result+$err.Result).Contains($expected[$operation])){
                 throw 'Unexpected setup outcome.'
@@ -171,7 +181,7 @@ function Start-SchoolJar([string]$operation,$expectedProof){
             if($proc.HasExited){throw 'API stopped early.'}
             try{
                 $status=Invoke-RestMethod "$origin/status" -MaximumRedirection 0 -NoProxy -TimeoutSec 2
-                if($status.status -eq 'ok' -and $status.mode -eq 'school' -and $status.rulesReady -eq ($operation -eq 'restored')){$ready=$true;break}
+                if($status.status -eq 'ok' -and $status.mode -eq 'school' -and $status.rulesReady -eq ($operation -in 'restored','mfa')){$ready=$true;break}
             }catch{}
             Start-Sleep -Milliseconds 400
         }
@@ -179,7 +189,25 @@ function Start-SchoolJar([string]$operation,$expectedProof){
         if(!$ready -or $listener.Count -ne 1 -or $listener[0].LocalAddress -ne '127.0.0.1' -or $listener[0].OwningProcess -ne $proc.Id){throw 'Isolated school API not ready.'}
         if(Test-Path -LiteralPath (Join-Path $homePath '.local/campus-accounts.txt')){throw 'Pilot credentials created.'}
         $opts=@{MaximumRedirection=0;NoProxy=$true;TimeoutSec=5}
-        $login=@{username='school_admin';password=$firstSecret}|ConvertTo-Json -Compress
+        $login=@{username='school_admin';password=$adminSecret}|ConvertTo-Json -Compress
+        if($operation -eq 'start'){
+            $fields=@{username='school_admin';password=$firstSecret}
+            $challenge=Invoke-RestMethod "$origin/auth/login" -Method Post -ContentType application/json -Body ($fields|ConvertTo-Json -Compress) @opts
+            if(!$challenge.passwordChangeRequired -or $challenge.token){throw 'Challenge expected.'}
+            $fields.newPassword=$adminSecret
+            $login=$fields|ConvertTo-Json -Compress
+        }
+        if($operation -eq 'mfa'){
+            $challenge=Invoke-RestMethod "$origin/auth/login" -Method Post -ContentType application/json -Body $login @opts
+            if(!$challenge.otpRequired -or $challenge.token){throw 'OTP challenge expected.'}
+            $fields=@{username='school_admin';password=$adminSecret}
+            $step=[long][Math]::Floor([DateTimeOffset]::UtcNow.ToUnixTimeSeconds()/30)
+            $mac=[Security.Cryptography.HMACSHA1]::HashData($otpKey,[BitConverter]::GetBytes([Net.IPAddress]::HostToNetworkOrder($step)))
+            $offset=$mac[-1] -band 15
+            $integer=[Net.IPAddress]::NetworkToHostOrder([BitConverter]::ToInt32($mac,$offset)) -band 0x7fffffff
+            $fields.otp=($integer%1000000).ToString('D6')
+            $login=$fields|ConvertTo-Json -Compress
+        }
         if($operation -eq 'restored'){
             $result=Test-SchoolHttps $expectedProof
             if($result.digest -cne $expectedProof.digest){throw 'Original and restored business data differ.'}
@@ -195,6 +223,14 @@ function Start-SchoolJar([string]$operation,$expectedProof){
         if($anonymous.StatusCode -ne 401){throw 'Unexpected anonymous access.'}
         $auth=Invoke-RestMethod "$origin/auth/login" -Method Post -ContentType application/json -Body $login @opts
         $headers=@{Authorization='Bearer '+$auth.token}
+        if($operation -eq 'mfa'){
+            $replay=@{username='school_admin';password=$adminSecret;otp=$fields.otp}|ConvertTo-Json -Compress
+            $again=Invoke-WebRequest "$origin/auth/login" -Method Post -ContentType application/json -Body $replay -SkipHttpErrorCheck @opts
+            if(!$auth.token -or $again.StatusCode -ne 401){throw 'OTP replay should fail.'}
+            $null=Invoke-RestMethod "$origin/auth/logout" -Method Post -Headers $headers @opts
+            Write-Host 'PASS administrator second factor and single-use challenge'
+            return
+        }
         $directory=Invoke-RestMethod "$origin/admin/directory" -Headers $headers @opts
         if($directory.users.Count -ne 1 -or $directory.units.Count -ne 1 -or $directory.users[0].roles[0] -ne 'super_admin' -or
             $directory.units[0].name -ne '隔离验收学校'){throw 'Unexpected initial users.'}
@@ -224,7 +260,8 @@ function Start-SchoolJar([string]$operation,$expectedProof){
         if($Operations -and $operation -eq 'restart'){$script:sample=Test-SchoolHttps}
     }catch{
         if(!$proc.HasExited){$proc.Kill();$proc.WaitForExit()}
-        $diagnostic=($out.Result+$err.Result).Replace($firstSecret,'***').Replace($serviceSecret,'***').Replace($staffSecret,'***')
+        $diagnostic=($out.Result+$err.Result).Replace($firstSecret,'***').Replace($serviceSecret,'***').Replace($staffSecret,'***').Replace($adminSecret,'***')
+        if($factor){$diagnostic=$diagnostic.Replace($factor,'***')}
         [IO.File]::WriteAllText((Join-Path $homePath ".local/$operation.log"),$diagnostic)
         if($_.Exception.Message -match '^HTTPS self-check failed during [a-zA-Z0-9 ]+\.$'){throw}
         if($_.InvocationInfo.ScriptName -like '*maintenance-school.ps1'){
@@ -240,6 +277,7 @@ function Start-SchoolJar([string]$operation,$expectedProof){
 $migrationSecret=[Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
 $readSecret=[Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
 $firstSecret=[Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(24))
+$adminSecret=[Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(24))
 $staffSecret=[Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
 $serviceSecret=[Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
 try{

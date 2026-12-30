@@ -6,6 +6,7 @@ import Workspace from './Workspace.vue'
 import InstallApp from './InstallApp.vue'
 import { errorText, hasSession, request, setToken } from './api'
 import { passwordHint, validPassword, type User } from './office'
+import type { LoginChallenge, LoginResponse } from '../../shared/login'
 
 const user = ref<User>()
 const username = ref('')
@@ -18,9 +19,12 @@ const busy = ref(false)
 const restoring = ref(hasSession())
 const error = ref('')
 const passwordError = ref('')
+const challenge = ref<LoginChallenge>()
+const otp = ref('')
 
 function clearSecrets() {
   password.value = currentPassword.value = newPassword.value = repeated.value = ''
+  otp.value = ''
   passwordError.value = ''
 }
 
@@ -29,6 +33,7 @@ function leave(message = '') {
   user.value = undefined
   changing.value = false
   username.value = ''
+  challenge.value = undefined
   error.value = message
   clearSecrets()
   ElMessage.closeAll()
@@ -56,19 +61,38 @@ async function login() {
     error.value = '请输入账号和密码。'
     return
   }
+  const change = challenge.value?.passwordChangeRequired
+  const factor = challenge.value?.otpRequired
+  if (change && (!validPassword(newPassword.value) || newPassword.value === password.value || repeated.value !== newPassword.value)) {
+    error.value = !validPassword(newPassword.value) ? passwordHint : newPassword.value === password.value
+      ? '新密码应与当前密码不同。' : '两次输入的新密码不一致。'
+    return
+  }
+  if (factor && !/^[0-9]{6}$/.test(otp.value)) {
+    error.value = '请输入身份验证器中的 6 位动态验证码。'
+    return
+  }
   busy.value = true
   try {
-    const result = await request<{token: string; user: User}>('auth/login', {
+    const result = await request<LoginResponse<User>>('auth/login', {
       username: username.value.trim(), password: password.value,
+      ...(change && { newPassword: newPassword.value }), ...(factor && { otp: otp.value }),
     })
+    if (!('token' in result)) {
+      if (result.passwordChangeRequired || result.otpRequired) challenge.value = result
+      else { clearSecrets(); error.value = '账号信息无效，请返回登录重试。' }
+      return
+    }
+    clearSecrets()
+    challenge.value = undefined
     if (!result.token || !result.user?.enabled) {
       error.value = '账号不可用，请联系管理员。'
       return
     }
     setToken(result.token)
     user.value = result.user
-  } catch (err) { error.value = errorText(err) }
-  finally { busy.value = false; clearSecrets() }
+  } catch (err) { clearSecrets(); error.value = errorText(err) }
+  finally { busy.value = false }
 }
 
 async function logout() {
@@ -111,18 +135,31 @@ async function changePassword() {
         <p>处理待办，跟进报账，安排每一天。</p>
       </section>
       <form class="login-form" @submit.prevent="login">
-        <h2>账号登录</h2>
-        <p class="login-pwa-note">无需安装微信，浏览器可直接用校园账号（职工账号）和密码登录，也可安装到桌面使用。</p>
+        <h2>{{ challenge?.passwordChangeRequired ? '设置个人密码' : challenge ? '管理员身份验证' : '账号登录' }}</h2>
+        <p v-if="challenge?.passwordChangeRequired" class="login-pwa-note" role="status">首次使用或密码重置后，请先设置个人密码。{{ passwordHint }}</p>
+        <p v-else-if="!challenge" class="login-pwa-note">无需安装微信，浏览器可直接用校园账号（职工账号）和密码登录，也可安装到桌面使用。</p>
         <label for="username">职工账号</label>
-        <ElInput id="username" v-model="username" name="username" autocomplete="username" maxlength="32"
+        <ElInput id="username" v-model="username" :disabled="busy || !!challenge" name="username" autocomplete="username" maxlength="32"
           placeholder="请输入账号" size="large" :prefix-icon="UserRound" />
-        <label for="password">密码</label>
-        <ElInput id="password" v-model="password" name="password" type="password" autocomplete="current-password"
-          show-password placeholder="请输入密码" size="large" :prefix-icon="LockKeyhole" />
+        <label for="password">{{ challenge?.passwordChangeRequired ? '当前密码' : '密码' }}</label>
+        <ElInput id="password" v-model="password" :disabled="busy" name="password" type="password" autocomplete="current-password"
+          :show-password="!challenge" placeholder="请输入密码" size="large" :prefix-icon="LockKeyhole" />
+        <template v-if="challenge?.passwordChangeRequired">
+          <label for="new-password">新密码</label>
+          <ElInput id="new-password" v-model="newPassword" :disabled="busy" type="password" autocomplete="new-password" />
+          <label for="repeat-password">重复新密码</label>
+          <ElInput id="repeat-password" v-model="repeated" :disabled="busy" type="password" autocomplete="new-password" />
+        </template>
+        <template v-if="challenge?.otpRequired">
+          <label for="otp">动态验证码</label>
+          <ElInput id="otp" v-model="otp" :disabled="busy" inputmode="numeric" autocomplete="one-time-code"
+            maxlength="6" placeholder="请输入身份验证器中的 6 位数字" />
+        </template>
         <p v-if="error" class="error hint" role="alert">{{ error }}</p>
         <ElButton id="login" type="primary" native-type="submit" size="large" :loading="busy">
-          登录工作台 <ArrowRight :size="17" />
+          {{ challenge?.passwordChangeRequired ? '修改密码并登录' : '登录工作台' }} <ArrowRight :size="17" />
         </ElButton>
+        <ElButton v-if="challenge" :disabled="busy" native-type="button" @click="leave()">返回账号登录</ElButton>
         <div class="login-note"><KeyRound :size="16" /><p>请使用学校分配的校园账号。<br />如忘记密码，请联系学校管理员。</p></div>
       </form>
     </div>

@@ -22,19 +22,21 @@ Coolify 可维持 Web、API、MySQL 独立资源。两个应用以仓库根目�
 python3 -B scripts/container-check.py
 ```
 
-已有独立 Compose 可执行文件时可追加 `--compose /绝对路径/docker-compose`。有本机 Linux Docker 引擎后，使用以下命令构建并演练。请预留镜像、依赖和模型下载空间，避免在正式宿主机试跑。
+已有独立 Compose 可执行文件时可追加 `--compose /绝对路径/docker-compose`。有本机 Linux Docker 引擎和 OpenSSL 后，使用以下命令构建并演练。请预留镜像、依赖和模型下载空间，避免在正式宿主机试跑。
 
 ```sh
 python3 -B scripts/container-check.py --live
 ```
 
-脚本只用本机默认 Docker 上下文，为此次运行生成项目名、内网、临时 MySQL 8.4 和随机口令。执行新校授权、迁移、建校、Web 代理登录、运行检查、合成数字 OCR、自动备份状态、手动备份验真和无网络新卷恢复。退出时仅清理本轮项目、数据库、临时卷及镜像标签，不清理共享构建缓存。真机、正式域名、外部消息与校方数据仍需独立验收。
+脚本只用本机默认 Docker 上下文，为此次运行生成项目名、内网、临时 MySQL 8.4 和随机口令。生成临时签发机构及私钥，核对受信连接、错误主机名和错误 CA 拒绝，再执行新校授权复查、迁移、建校、首次强制改密、Web 代理登录、运行检查、合成数字 OCR、自动备份状态、手动备份验真和无网络新卷恢复。加上 `--journey` 后，用 CI 相同的 Chromium、Playwright、中文字体和 openpyxl 运行开校导入、退补四审与打印。退出时仅清理本轮项目、数据库、临时卷及镜像标签，不清理共享构建缓存。真机、正式域名、外部消息与校方数据仍需独立验收。
+
+容器 Web 仅在入口传入 `X-Forwarded-Proto: https` 时发送 HSTS。只允许受信任的 HTTPS 入口访问 Web，入口应覆盖客户端传来的协议头。验收首页、静态文件、API 和错误响应的 CSP、禁止嵌套、缓存和来源策略。学校如启用动态验证码，按[账号安全](account-security.md)向 API 单独提供动态码密钥。备份和恢复不携带该密钥，接管启动时单独提供。
 
 ## 首次交付
 
 1. DBA 创建空库 `campus_<校码>`，字符集 utf8mb4，排序规则 utf8mb4_0900_ai_ci。为学校准备独立的数据库网络、可在容器中解析的主机名。确认目标为空和来源网段正确。数据库账号授权工具仅适用于新校，已有学校参考下一节。
 2. 参考 [配置模板](../deploy/school.env.example)，复制到仓库外仅运维账号可读的位置，填好唯一发布标签与运行时配置。示例将建校阶段的受限文件记为 `/secure/opening.env`。涉及口令的值用单引号包裹以避免 Compose 插值。三组账号独立，使用不同的随机强密码。`CAMPUS_SCHOOL_DB_ACCOUNT_HOST` 对应数据库看到的客户端来源，须覆盖授权、迁移、API 与备份任务。备份密钥用每校独立随机 32 字节的标准 Base64，单独托管历史版本。
-3. 跨主机正式连接配好 `CAMPUS_DB_CA_FILE`，指向仓库外公共 CA 文件，证书须覆盖数据库域名。命令中保留 `compose.ca.yml`，此时所有客户端强制 VERIFY_IDENTITY。API 启动时复制 JVM 信任库并临时加入该 CA。仅在独立可信测试网允许省略第二个 `-f`，此时 REQUIRED 强制加密但不验证服务器身份。涉及凭据时用 `config -q`，避免把渲染后的配置贴进日志。
+3. 跨主机正式连接配好 `CAMPUS_DB_CA_FILE`，指向仓库外公共 CA 文件，证书须覆盖数据库域名。命令中保留 `compose.ca.yml`，此时所有客户端强制 VERIFY_IDENTITY。API 启动时复制 JVM 信任库并临时加入该 CA。只有隔离合成测试可显式设置 `CAMPUS_ALLOW_TEST_DB_TLS=1` 并省略第二个 `-f`，此时 REQUIRED 只加密。正式配置应始终保留 CA 文件和主机名校验。涉及凭据时用 `config -q`，避免把渲染后的配置贴进日志。
 4. 在受控终端执行以下步骤。示例变量 SCHOOL_PROJECT 表示同一所学校的固定 Compose 项目名。确认部署终端无同名环境变量覆盖文件配置。各任务只接收各自需要的凭据。
 
 ```sh

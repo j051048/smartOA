@@ -74,6 +74,8 @@ public final class SchoolRuntime implements SmartInitializingSingleton {
         String host=host(read,"CAMPUS_SCHOOL_DB_HOST");
         String tls=Objects.requireNonNullElse(read.apply("CAMPUS_SCHOOL_DB_TLS"),"REQUIRED");
         require(Set.of("REQUIRED","VERIFY_IDENTITY").contains(tls),"School MySQL requires TLS.");
+        require(host.equals("127.0.0.1") || tls.equals("VERIFY_IDENTITY") || "1".equals(read.apply("CAMPUS_ALLOW_TEST_DB_TLS")),
+            "Remote school databases require TLS identity verification.");
         if(read.apply("CAMPUS_SCHOOL_DB_CA")!=null) require(tls.equals("VERIFY_IDENTITY"),"Verify school DB identity when using a CA.");
         String user=required(read,"CAMPUS_SCHOOL_DB_USER");
         require(user.matches("[a-zA-Z][a-zA-Z0-9_]{2,31}") && !user.equalsIgnoreCase("root"),"Use a dedicated database user.");
@@ -150,6 +152,7 @@ public final class SchoolRuntime implements SmartInitializingSingleton {
             store.count("SELECT COUNT(*) FROM campus_school WHERE id=1 AND code=?",code)==1,
             "Expected one initialized school matching this instance.");
         require(materials.current().policy().formal(),"A school requires a formal material policy.");
+        verifyAdminFactor(store);
         risk.current();
         // Leave messaging entirely disabled unless the operator provides configuration.
         boolean hasWx=List.of("APP_ID","SECRET","TODO_TEMPLATE","PROGRESS_TEMPLATE").stream()
@@ -158,6 +161,19 @@ public final class SchoolRuntime implements SmartInitializingSingleton {
             .anyMatch(k->env.containsProperty("CAMPUS_OFFICIAL_"+k));
         require(!hasWx || wx.enabled() && wx.config().templates().size()==2,"Incomplete WeChat subscription configuration.");
         require(!hasOfficial || hasWx && official.enabled(),"Incomplete repair official account configuration.");
+    }
+
+    // Once a successful TOTP login exists, deployments and restores must provide a key.
+    static void verifyAdminFactor(OfficeStore store) {
+        if(store.factor.enabled()) {
+            require(store.count("""
+                SELECT COUNT(DISTINCT user_id) FROM campus_role_grant WHERE school_id=1 AND role_code='super_admin'
+                """)==1,"Administrator TOTP requires exactly one school super administrator.");
+        } else {
+            require(store.count("""
+                SELECT EXISTS(SELECT 1 FROM campus_audit WHERE school_id=1 AND event_code='admin_otp_used')
+                """)==0,"School administrator TOTP previously active. Supply the current or rotated administrator TOTP secret.");
+        }
     }
 
     // The optional JSON array is only read by the one-time initializer. No sample names or duty grants.

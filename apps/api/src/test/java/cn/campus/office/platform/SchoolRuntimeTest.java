@@ -50,6 +50,9 @@ class SchoolRuntimeTest {
     @Test void containerRequiresDedicatedTlsDatabaseAndConsistentMode() {
         var env=school().withProperty("CAMPUS_CONTAINER","true").withProperty("CAMPUS_ENV","school")
             .withProperty("server.address","0.0.0.0").withProperty("CAMPUS_SCHOOL_DB_HOST","db.school-1.internal");
+        assertThrows(IllegalStateException.class,()->SchoolRuntime.url(env::getProperty));
+        env.setProperty("CAMPUS_SCHOOL_DB_TLS","VERIFY_IDENTITY");
+        assertTrue(SchoolRuntime.url(env::getProperty).endsWith("sslMode=VERIFY_IDENTITY"));
         env.setProperty("spring.datasource.url",SchoolRuntime.url(env::getProperty));
         SchoolRuntime.check(env);
         for(String host:new String[]{"db:3306","db,db2","db?","db/public","db..internal","-db","db@evil"})

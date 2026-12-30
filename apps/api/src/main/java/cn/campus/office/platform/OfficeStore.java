@@ -3,6 +3,8 @@ package cn.campus.office.platform;
 import java.nio.charset.StandardCharsets;
 import java.security.*;
 import java.util.*;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.env.Environment;
 import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
@@ -19,7 +21,15 @@ class OfficeStore {
     final JdbcTemplate db;
     final BCryptPasswordEncoder passwords=new BCryptPasswordEncoder(11);
     private final SecureRandom random=new SecureRandom();
-    OfficeStore(JdbcTemplate db) { this.db=db; }
+    final boolean school;
+    final AdminFactor factor;
+    OfficeStore(JdbcTemplate db) { this(db,null); }
+    @Autowired
+    OfficeStore(JdbcTemplate db,Environment env) {
+        this.db=db;
+        school=env!=null && env.matchesProfiles("school");
+        factor=new AdminFactor(school,env==null?null:env.getProperty("CAMPUS_ADMIN_TOTP_SECRET"));
+    }
 
     record Account(long id,String username,String name,long unitId,String unitName,List<String> roles,boolean enabled) {
         boolean has(String role) { return roles.contains(role); }
@@ -77,10 +87,22 @@ class OfficeStore {
         return authorization.substring(7);
     }
     byte[] tokenHash(String token) { return digest(token.getBytes(StandardCharsets.US_ASCII)); }
+    byte[] sessionHash(String token) {
+        byte[] hash=tokenHash(token);
+        return school?factor.sessionHash(hash):hash;
+    }
+    // A school credential starts as temporary. The latest self-service change must follow any reset.
+    boolean changeRequired(long user) {
+        return school && count("""
+            SELECT COALESCE(MAX(IF(event_code='change_password',id,NULL)),0)
+                <= COALESCE(MAX(IF(event_code='reset_password',id,NULL)),0)
+            FROM campus_audit WHERE school_id=1 AND object_id=? AND event_code IN ('change_password','reset_password')
+            """,user)==1;
+    }
     Account actor(String token) {
         List<Long> ids=db.queryForList("""
             SELECT user_id FROM campus_session WHERE school_id=1 AND token_hash=? AND expires_at>UTC_TIMESTAMP(3)
-            """,Long.class,tokenHash(token));
+            """,Long.class,sessionHash(token));
         if(ids.isEmpty()) throw expired();
         Account user=user(ids.getFirst());
         if(!user.enabled() || user.roles().isEmpty()) throw expired();

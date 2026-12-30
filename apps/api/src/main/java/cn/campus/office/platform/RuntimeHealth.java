@@ -1,6 +1,8 @@
 package cn.campus.office.platform;
 
 import cn.campus.office.risk.ReceiptPreview;
+import java.io.IOException;
+import java.nio.file.*;
 import java.time.Instant;
 import java.util.*;
 import java.util.function.BooleanSupplier;
@@ -28,6 +30,7 @@ class RuntimeHealth {
     private final int ageSeconds,failures;
     private Report latest;
     private final Map<String,Instant> announced=new HashMap<>();
+    private Path heartbeat;
 
     @Autowired
     RuntimeHealth(OfficeStore store,ReceiptPreview risk,
@@ -49,8 +52,37 @@ class RuntimeHealth {
         return sample(Instant.now());
     }
 
+    @Value("${CAMPUS_HEALTH_DIRECTORY:}")
+    void heartbeatDirectory(String directory) {
+        if(directory.isBlank()) return;
+        var path=Path.of(directory);
+        if(!path.isAbsolute() || !Files.isDirectory(path,LinkOption.NOFOLLOW_LINKS) || !Files.isWritable(path))
+            throw new IllegalArgumentException("运行监测需要可写的专用绝对目录");
+        heartbeat=path;
+    }
+
     @Scheduled(initialDelay=12000,fixedDelay=60000)
-    public void monitor() { sample(Instant.now()); }
+    public void monitor() {
+        var report=sample(Instant.now());
+        if(heartbeat==null) return;
+        // A local monitor must not need administrator credentials or access to business records.
+        try {
+            var json=new StringJoiner(",", "{\"at\":"+Instant.parse(report.checkedAt()).toEpochMilli()+",\"alerts\":[","]}");
+            for(var code:report.alerts()) {
+                if(!code.matches("database|risk|ocr|(preview|finance|contract|joint)_(slow|failures)"))
+                    throw new IOException();
+                json.add("\""+code+"\"");
+            }
+            var temporary=Files.createTempFile(heartbeat,".runtime-",".partial");
+            try {
+                Files.writeString(temporary,json.toString());
+                Files.move(temporary,heartbeat.resolve("runtime-health.json"),
+                    StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
+            } finally { Files.deleteIfExists(temporary); }
+        } catch(IOException | SecurityException unavailable) {
+            LOG.warn("event=runtime_heartbeat_failed type={}",unavailable.getClass().getSimpleName());
+        }
+    }
 
     // Coalesce dashboard refreshes and the scheduled check. No transaction is held across probes.
     synchronized Report sample(Instant now) {

@@ -50,7 +50,8 @@ export async function verifySchoolJourney({call,authority,admin,staff,expected,s
   const tokens={},ids={},names=people.map(([who])=>who)
   const credentials=who=>who==='root'?{username:'school_admin',password:admin}:
     {username:'qa_'+who,password:createHmac('sha256',staff).update(who).digest('hex')}
-  async function api(who,path,data,status=200){
+  const temporary=who=>({...credentials(who),password:createHmac('sha256',staff).update('temporary:'+who).digest('hex')})
+  async function api(who,path,data,status=200,method){
     const headers={Origin:'https://'+authority}
     if(who)headers.Authorization='Bearer '+tokens[who]
     let body
@@ -65,7 +66,7 @@ export async function verifySchoolJourney({call,authority,admin,staff,expected,s
       }
       headers['Content-Length']=body.length
     }
-    const result=await call('/api/v1/'+path,{method:body?'POST':'GET',body,headers})
+    const result=await call('/api/v1/'+path,{method:method??(body?'POST':'GET'),body,headers})
     if(result.status!==status)step(path.split('?')[0].replace(/[^a-zA-Z0-9]/g,' ')+' HTTP '+result.status)
     assert.equal(result.status,status)
     if(status!==200)return
@@ -73,7 +74,22 @@ export async function verifySchoolJourney({call,authority,admin,staff,expected,s
     return result.headers['content-type']?.includes('application/json')?JSON.parse(result.body):result.body
   }
   async function login(who){
+    if(!expected && who!=='root'){
+      const first=temporary(who)
+      const challenge=await api(null,'auth/login',first)
+      assert.deepEqual(challenge,{passwordChangeRequired:true})
+      const change={...first,newPassword:credentials(who).password}
+      if(screen && who==='teacher')await screen('login',null,change)
+      else{
+        const result=await api(null,'auth/login',change)
+        assert.ok(result.token)
+        tokens[who]=result.token
+        await api(who,'auth/logout',{})
+      }
+      await api(null,'auth/login',first,401)
+    }
     const session=await api(null,'auth/login',credentials(who))
+    assert.ok(session.token)
     tokens[who]=session.token
     const me=await api(who,'auth/me')
     assert.equal(me.username,credentials(who).username)
@@ -117,7 +133,7 @@ export async function verifySchoolJourney({call,authority,admin,staff,expected,s
     }
     step('XLSX staff import')
     const rows=people.map(([who,name,department,role])=>{
-      const {username,password}=credentials(who)
+      const {username,password}=temporary(who)
       return [username,name,codes[department],role,password,'是']
     })
     const sheet=workbook(await api('root','admin/staff-import/template'),rows)
@@ -132,6 +148,25 @@ export async function verifySchoolJourney({call,authority,admin,staff,expected,s
   }
   step('staff logins and isolation')
   for(const who of names)await login(who)
+  if(!expected){
+    step('revoke both sessions on disable and reset')
+    const key='admin/users/'+ids.other
+    const {name,unitId,roles}=await api('other','auth/me')
+    const profile={name,unitId,roles,enabled:true}
+    const edit=patch=>api('root',key,{...profile,...patch},200,'PUT')
+    const checkRevoked=async patch=>{
+      tokens.second=(await api(null,'auth/login',credentials('other'))).token
+      await edit(patch)
+      for(const who of ['other','second'])await api(who,'auth/me',undefined,401)
+    }
+    await checkRevoked({enabled:false})
+    await api(null,'auth/login',credentials('other'),401)
+    await edit({})
+    tokens.other=(await api(null,'auth/login',credentials('other'))).token
+    await checkRevoked({password:temporary('other').password})
+    await api(null,'auth/login',credentials('other'),401)
+    await login('other')
+  }
   for(const path of ['admin/directory','admin/onboarding','admin/maintenance','admin/approval-center','admin/staff-import/template',qualityPath,'budgets'])
     await api('teacher',path,undefined,403)
   await api('root','budgets',undefined,403)

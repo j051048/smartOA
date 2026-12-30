@@ -1,7 +1,7 @@
 #requires -Version 7.2
 # Local offline rehearsal. Only fresh dedicated school fixtures on 13386.
 [CmdletBinding()]
-param([switch]$GrantsOnly)
+param([switch]$GrantsOnly,[switch]$RcUpgrades)
 $ErrorActionPreference='Stop'
 $base=Split-Path $PSScriptRoot -Parent
 $launcher=Join-Path $PSScriptRoot 'mysql.ps1'
@@ -58,7 +58,7 @@ function Test-Run([string]$Mode,[string]$Baseline,[string]$Failure,[int]$Applied
     $p.Environment['CAMPUS_SCHOOL_MIGRATION_USER']='school_migrate'
     $p.Environment['CAMPUS_SCHOOL_MIGRATION_PASSWORD']=$secret
     $p.Environment['CAMPUS_MYSQL_BIN']=Split-Path $client -Parent
-    $provision=$Mode -in 'prepare','activate'
+    $provision=$Mode -in 'prepare','activate','audit','harden'
     if($provision){
         $p.Environment['CAMPUS_SCHOOL_DB_ADMIN_USER']='root'
         $p.Environment['CAMPUS_SCHOOL_DB_ADMIN_PASSWORD']=$cfg.rootPassword
@@ -69,6 +69,7 @@ function Test-Run([string]$Mode,[string]$Baseline,[string]$Failure,[int]$Applied
         $p.ArgumentList.Add((Join-Path $PSScriptRoot 'school-grants.mjs'))
     }else{$p.ArgumentList.Add($migration)}
     $p.ArgumentList.Add($Mode)
+    if($Mode -eq 'harden'){$p.ArgumentList.Add('--confirm=campus_schooltest')}
     if($Baseline){$p.ArgumentList.Add("--baseline=$Baseline")}
     $proc=[Diagnostics.Process]::Start($p)
     try {
@@ -122,6 +123,22 @@ function Test-MigrationScenario([int]$Version,[switch]$DenyAlter){
             Test-Run 'prepare' '' 'empty database'
             Test-Run 'activate'
             Test-Run 'activate' '' 'fresh app'
+            Test-Run 'audit'
+            foreach($table in 'campus_audit','campus_model_policy','campus_archive','campus_approval_record','campus_budget_entry'){
+                $null=Invoke-IsolatedSql "SELECT * FROM $table; INSERT INTO $table SELECT * FROM $table WHERE FALSE;" school_service $service
+                Invoke-IsolatedSql "UPDATE $table SET school_id=school_id WHERE FALSE;" school_service $service -Denied
+                Invoke-IsolatedSql "DELETE FROM $table WHERE FALSE;" school_service $service -Denied
+                Invoke-IsolatedSql "INSERT INTO $table SELECT * FROM $table WHERE FALSE;" school_read $readOnlySecret -Denied
+            }
+            $null=Invoke-IsolatedSql "GRANT UPDATE,DELETE ON campus_schooltest.campus_audit TO 'school_service'@'127.0.0.1'; GRANT DELETE ON campus_schooltest.campus_model_policy TO 'school_service'@'127.0.0.1';"
+            Test-Run 'audit' '' 'excess writes on 2'
+            $null=Invoke-IsolatedSql "UPDATE campus_audit SET school_id=school_id WHERE FALSE;" school_service $service
+            Test-Run 'harden'
+            Test-Run 'harden'
+            Test-Run 'audit'
+            Invoke-IsolatedSql "DELETE FROM campus_model_policy WHERE FALSE;" school_service $service -Denied
+            Invoke-IsolatedSql "UPDATE campus_audit SET school_id=school_id WHERE FALSE;" school_service $service -Denied
+            Write-Host 'PASS append-only history, existing grant drift detected, idempotent hardening and verification'
             $null=Invoke-IsolatedSql "SELECT * FROM campus_schema_history; UPDATE campus_school SET code=code WHERE 1=0;" school_service $service
             $null=Invoke-IsolatedSql "SELECT * FROM campus_schema_history; SHOW CREATE VIEW campus_flow_assignment;" school_read $readOnlySecret
             # Exercise the queue's table grants without creating a school, a user or a job.
@@ -191,6 +208,12 @@ VALUES(1,1,1,'probe','a','QA','sample',2,'2026-01-01',120,360,20400,137,11,'OK',
         }
         Write-Host "PASS migration from $Version, verified history and no-op rerun"
     }finally {& $launcher -Action stop -SchoolTest $schoolId}
+}
+if($RcUpgrades){
+    if($GrantsOnly){throw 'Choose either GrantsOnly or RcUpgrades.'}
+    Test-MigrationScenario 35
+    Test-MigrationScenario 36
+    return
 }
 Test-MigrationScenario 0
 if($GrantsOnly){return}

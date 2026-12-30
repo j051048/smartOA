@@ -31,7 +31,7 @@ def configure(env, args):
     require(env["CAMPUS_OCR_MAX_CONCURRENCY"] in ("1", "2", "3", "4", "5"), "invalid OCR limit")
     if mode == "demo":
         require(not any(k.startswith(("CAMPUS_SCHOOL_", "CAMPUS_WECHAT_", "CAMPUS_OFFICIAL_",
-                                      "CAMPUS_AI_API_")) for k in env), "demo credential boundary")
+                                      "CAMPUS_AI_", "CAMPUS_ADMIN_TOTP_")) for k in env), "demo credential boundary")
         require(env.get("CAMPUS_MYSQL_PASSWORD") and env.get("CAMPUS_DEMO_DB_HOST"), "demo database")
         env.setdefault("CAMPUS_DEMO_DB_PORT", "3306")
     else:
@@ -42,6 +42,9 @@ def configure(env, args):
         require(env.get("CAMPUS_SCHOOL_DB_HOST"), "school database")
         env.setdefault("CAMPUS_SCHOOL_DB_PORT", "3306")
         ca = env.get("CAMPUS_SCHOOL_DB_CA")
+        require(ca or env["CAMPUS_SCHOOL_DB_HOST"] == "127.0.0.1" or
+                env.get("CAMPUS_ALLOW_TEST_DB_TLS") == "1", "remote MySQL requires a trusted CA")
+        require(not args or "CAMPUS_ADMIN_TOTP_SECRET" not in env, "remove admin factor from initialization")
         tls = "VERIFY_IDENTITY" if ca else "REQUIRED"
         require(env.setdefault("CAMPUS_SCHOOL_DB_TLS", tls) == tls, "check MySQL CA and TLS mode")
         if ca:

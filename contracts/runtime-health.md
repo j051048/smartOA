@@ -39,3 +39,31 @@
 | `*_failures` | 查找 `event=document_worker_failure`，区分启动、超时、进程退出、管道和输出上限，再从有权限的业务页面核对失败材料。 |
 
 队列前缀依次为 `preview`、`finance`、`contract`、`joint`。单项统计包括 `queued`、`running`、`failed` 和 `oldestSeconds`。更新时间按数据库 UTC 时钟计算。任务重试成功后会从当前失败数中移除。告警不会自动重提单据、改变审批结论或删除数据。
+
+## 独立巡检与值班通知
+
+[school-watch.mjs](../scripts/school-watch.mjs) 是可单独运行的 Node 22 脚本。由学校的计划任务或定时器每分钟执行一次，每个探针禁止重叠运行。建议从另一台机器独立探测正式 HTTPS 入口，应用机另做队列、磁盘和备份检查。独立检查调度器的存活和最近一次输出，避免整机停机时本机告警一起中断。监测任务只需要下表中指定的配置，无需管理员令牌、数据库登录或备份密钥。
+
+| 环境变量 | 用法 |
+| --- | --- |
+| `CAMPUS_SCHOOL_CODE` | 学校代码，用于选择本地状态与副本目录，不随通知外发 |
+| `CAMPUS_WATCH_URL` | 学校入口的 HTTPS 源地址，无路径、用户信息或查询串。请求固定的 `/api/v1/status`，校验服务标识和学校模式。仅回环地址允许 HTTP |
+| `CAMPUS_WATCH_STATE` | 每个探针独立的可写持久化绝对目录。预先创建并限制权限，Linux 需本人所有且 0700 |
+| `CAMPUS_HEALTH_DIRECTORY` | 可选。对 API 进程和监测进程分别指定映射到同一专用目录的绝对路径。API 应有写权限，监测器只读。未设置时不启用队列心跳文件 |
+| `CAMPUS_BACKUP_ROOT`、`CAMPUS_REPLICA_ROOT` | 可选。只读的定时备份与[加密副本](school-operations.md)根目录。验证记录、文件大小和 27 小时时效，内容认证由备份及转存任务执行 |
+| `CAMPUS_WATCH_DISK`、`CAMPUS_WATCH_MIN_MIB` | 可选。检查指定绝对路径所在卷的可用空间，默认下限 2,048 MiB |
+| `CAMPUS_WATCH_CERT_DAYS` | 可选。默认提前 14 天提醒。使用内部 CA 时由运维为监测进程提供可信 CA，例如 Node 的 `NODE_EXTRA_CA_CERTS` |
+| `CAMPUS_WATCH_HOOK`、`CAMPUS_WATCH_TOKEN` | 默认仅本机输出。经授权后可为每校指定独立的 HTTPS JSON 接收器与可选 Bearer 令牌，明文 HTTP 仅限本机回环中继。禁止跟随重定向。密钥仅注入监测进程 |
+
+在仓库根目录执行。下列第一条仅做合成测试，第二条使用运维提供的配置执行一次。
+
+```sh
+node --test scripts/school-watch.test.mjs scripts/school-backup.test.mjs
+node scripts/school-watch.mjs
+```
+
+API 启用心跳后会将 UTC 毫秒时间戳与固定告警码原子写入 `runtime-health.json`。目录必须预先创建并具有写权限，禁止与 Web 静态目录共用。容器使用独立挂载目录，运行 API 的 UID 10001 可写，同用户的本机探针可读。探针超过三分钟未收到有效心跳就报告 `heartbeat_stale`，在缺少可靠数据时保留已经发现的队列异常。恢复后以最新一轮为准。未启用该文件时原有后台监测与日志照常工作。
+
+其他告警包括 `service_down`、`certificate_invalid`、`certificate_expiring`、`disk_low`、`disk_unavailable`、`backup_failed`、`backup_stale`、`backup_retention`、`backup_unavailable`、`replica_unavailable`、`state_invalid` 和 `notification_failed`。入口和通知请求均限时五秒，响应上限为 16 KiB。先在隔离环境演练停机、磁盘不足、跨校备份、告警接收失败和恢复。
+
+首次发现、状态变化及故障持续每 15 分钟发送一次。外发字段只有 `event=school_health`、UTC 毫秒 `at`、当前异常 `alerts` 和恢复项 `recovered`。不附带请求地址、业务数据、身份或日志。接收端应返回 2xx 并按学校渠道与状态幂等处理。响应只代表接收器已应答，正式值班仍需人工确认到达。失败保留待报告项并在下一轮重试。退出码 0 表示健康，2 表示存在告警，1 表示监测执行或发送失败。监测器故障由独立调度器报警。

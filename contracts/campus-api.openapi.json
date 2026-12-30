@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "校园智慧办公 · 本地联调接口",
-    "version": "0.25.0",
+    "version": "0.26.0",
     "description": "本地示范学校的合成数据联调。除服务状态、登录和微信公开配置外均需 Bearer 会话。正式制度需超级管理员按校方依据确认后发布。JSON 金额使用人民币分。模型管理中的已用、预占及调用费用使用人民币元的十进制字符串，单价和月限额仍以分为单位。工作台日期、通知截止日、请假与返岗时段、日程、场馆预约时段及会议注明的本地时间按北京时间。创建与更新时间戳为 UTC。"
   },
   "servers": [{"url": "http://127.0.0.1:8080"}],
@@ -1093,8 +1093,8 @@
       "post": {
         "tags": ["会话"],
         "operationId": "login",
-        "summary": "登录本机试点账号",
-        "description": "同一启用账号连续 5 次密码错误后锁定 5 分钟。登录成功返回账号信息及会话令牌。",
+        "summary": "校园账号登录与首次改密",
+        "description": "同一启用账号连续 5 次密码或动态码错误后锁定 5 分钟。学校首次使用和重置密码后必须设置个人密码。启用动态码的超级管理员需额外核验身份。收到补充验证要求时，不签发令牌，带上原账号和密码及指定字段重新提交。",
         "security": [],
         "requestBody": {
           "required": true,
@@ -1104,9 +1104,9 @@
         },
         "responses": {
           "200": {
-            "description": "登录本机试点账号成功",
+            "description": "账号信息和令牌，或仍需完成的改密与验证步骤",
             "content": {
-              "application/json": {"schema": {"$ref": "#/components/schemas/Session"}}
+              "application/json": {"schema": {"oneOf": [{"$ref": "#/components/schemas/Session"}, {"$ref": "#/components/schemas/LoginChallenge"}]}}
             }
           },
           "400": {"$ref": "#/components/responses/BadRequest"},
@@ -4631,7 +4631,18 @@
         "required": ["username", "password"],
         "properties": {
           "username": {"$ref": "#/components/schemas/Code"},
-          "password": {"$ref": "#/components/schemas/Password"}
+          "password": {"$ref": "#/components/schemas/Password"},
+          "newPassword": {"$ref": "#/components/schemas/NewPassword"},
+          "otp": {"type": "string", "pattern": "^[0-9]{6}$", "writeOnly": true}
+        }
+      },
+      "LoginChallenge": {
+        "type": "object",
+        "additionalProperties": false,
+        "minProperties": 1,
+        "properties": {
+          "passwordChangeRequired": {"type": "boolean", "const": true},
+          "otpRequired": {"type": "boolean", "const": true}
         }
       },
       "Session": {

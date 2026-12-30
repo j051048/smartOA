@@ -32,6 +32,7 @@ async function snapshot(action,id,dir=folder,password){
   if(action!=='backup')archive(dir,id)
   const childEnv={...system,CAMPUS_SCHOOL_CODE:code,CAMPUS_SCHOOL_BACKUP_KEY:key(env.CAMPUS_SCHOOL_BACKUP_KEY)}
   if(action==='backup'){
+    if(env.CAMPUS_ALLOW_TEST_DB_TLS==='1')childEnv.CAMPUS_ALLOW_TEST_DB_TLS='1'
     for(const name of ['DB_HOST','DB_PORT','BACKUP_USER','BACKUP_PASSWORD','DB_CA','DB_TLS']){
       const k='CAMPUS_SCHOOL_'+name
       if(env[k])childEnv[k]=env[k]

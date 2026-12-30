@@ -7,10 +7,13 @@ RUN mkdir -p /backups /recovery \
     && chown mysql:mysql /backups /recovery && chmod 0700 /backups /recovery
 WORKDIR /app
 COPY scripts/school-backup.mjs scripts/school-backup-plan.mjs scripts/school-snapshot.mjs /app/scripts/
+COPY scripts/school-watch.mjs scripts/school-replica.mjs /app/scripts/
 USER mysql
 RUN /usr/local/bin/node --check scripts/school-backup.mjs \
     && /usr/local/bin/node --check scripts/school-snapshot.mjs \
     && /usr/local/bin/node --check scripts/school-backup-plan.mjs \
+    && /usr/local/bin/node --check scripts/school-watch.mjs \
+    && /usr/local/bin/node --check scripts/school-replica.mjs \
     && /usr/bin/mysql --version && /usr/bin/mysqldump --version && /usr/sbin/mysqld --version
 HEALTHCHECK --interval=1m --timeout=10s --start-period=15m --retries=2 \
   CMD ["/usr/local/bin/node","/app/scripts/school-backup.mjs","health"]

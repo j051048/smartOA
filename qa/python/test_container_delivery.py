@@ -1,14 +1,42 @@
 """Exercise the image entry point without a daemon, network, credentials or subprocesses."""
 import os
 import unittest
+import runpy
+import shutil
+import subprocess
+from tempfile import TemporaryDirectory
+from pathlib import Path
 from unittest.mock import patch, MagicMock
 from deploy import container_api as entry
 
 
 class ContainerRuntime(unittest.TestCase):
-    school = dict(CAMPUS_ENV="school", CAMPUS_SCHOOL_DB_HOST="school-db",
+    school = dict(CAMPUS_ENV="school", CAMPUS_SCHOOL_DB_HOST="127.0.0.1",
                   CAMPUS_SCHOOL_DB_PASSWORD="synthetic")
     demo = dict(CAMPUS_ENV="demo", CAMPUS_DEMO_DB_HOST="demo-db", CAMPUS_MYSQL_PASSWORD="synthetic")
+
+    def test_remote_requires_verified_identity_unless_explicit_rehearsal(self):
+        remote = self.school | {"CAMPUS_SCHOOL_DB_HOST": "school-db"}
+        with self.assertRaises(SystemExit):
+            entry.configure(dict(remote), [])
+        trusted = remote | {"CAMPUS_SCHOOL_DB_CA": os.path.abspath(__file__)}
+        entry.configure(trusted, [])
+        self.assertEqual(trusted["CAMPUS_SCHOOL_DB_TLS"], "VERIFY_IDENTITY")
+        entry.configure(remote | {"CAMPUS_ALLOW_TEST_DB_TLS": "1"}, [])
+        with self.assertRaises(SystemExit):
+            entry.configure(self.demo | {"CAMPUS_ADMIN_TOTP_SECRET": "test"}, [])
+
+    @unittest.skipUnless(shutil.which("openssl"), "OpenSSL CLI needed for disposable container CA")
+    def test_certificate_fixture_matches_only_the_intended_database(self):
+        probe = runpy.run_path(str(Path(__file__).resolve().parents[2] / "scripts/container-check.py"))
+        with TemporaryDirectory() as tmp:
+            tls = probe["certificates"](Path(tmp))
+            self.assertFalse((tls / "issuer.key").exists())
+            for host, ca, ok in (("private-db", "issuer", True), ("wrong-db", "issuer", False),
+                                 ("private-db", "untrusted", False)):
+                result = subprocess.run(["openssl", "verify", "-verify_hostname", host, "-CAfile",
+                                         ca + ".crt", "server.crt"], cwd=tls, capture_output=True)
+                self.assertEqual(result.returncode == 0, ok)
 
     def test_explicit_profiles_and_no_legacy_dsn(self):
         for mode, expected in [(self.demo, "1"), (self.school, "2")]:

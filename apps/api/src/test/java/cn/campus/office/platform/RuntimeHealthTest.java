@@ -1,6 +1,7 @@
 package cn.campus.office.platform;
 
 import java.nio.file.Path;
+import java.nio.file.Files;
 import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -9,6 +10,25 @@ import static cn.campus.office.platform.LocalDocumentProcess.Queue.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class RuntimeHealthTest {
+    @Test void publishesOnlyTimeAndAlertCodes(@org.junit.jupiter.api.io.TempDir Path root) throws Exception {
+        var health=new RuntimeHealth(()->List.of(new RuntimeHealth.Queue("joint",10,1,3,608)),
+            ()->true,()->false,600,3);
+        var file=root.resolve("runtime-health.json");
+        health.monitor();
+        assertFalse(Files.exists(file));
+        assertThrows(IllegalArgumentException.class,()->health.heartbeatDirectory("relative"));
+        health.heartbeatDirectory(root.toString());
+        health.monitor();
+        var stamp=Instant.parse(health.sample(Instant.now()).checkedAt()).toEpochMilli();
+        assertEquals("{\"at\":"+stamp+",\"alerts\":[\"ocr\",\"joint_slow\",\"joint_failures\"]}",Files.readString(file));
+        var healthy=new RuntimeHealth(List::of,()->true,()->true,600,3);
+        healthy.heartbeatDirectory(root.toString());
+        healthy.monitor();
+        assertTrue(Files.readString(file).endsWith("\"alerts\":[]}"));
+        Files.delete(file);
+        Files.delete(root);
+        assertDoesNotThrow(healthy::monitor);
+    }
     private static OfficeSecurity.Ticket account(String role,boolean enabled) {
         return new OfficeSecurity.Ticket("unused",new OfficeStore.Account(1,"name","name",1,"unit",List.of(role),enabled));
     }

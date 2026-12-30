@@ -1,6 +1,7 @@
 import { isPrecheck, isStatus, type Category } from './domain'
 import { isBudgetOptions } from './budget'
 import type { Schedule, ScheduleInput, Workbench } from './workbench'
+import type { LoginResponse } from '../../shared/login'
 import type { Attachment, Claim, Decision, Notice, Scope, SubmitInput, User } from './office'
 import type { CloudDraft, SaveDraft } from './draft'
 import type { ContractReport } from './contracts'
@@ -89,8 +90,14 @@ export function request<T>(path: string, data?: object, authenticated = true, la
 
 async function signIn(path: string, credentials: object) {
   const attempt = ++loginAttempt
-  const result = await request<Session>(path, credentials, false)
+  const result = await request<LoginResponse<User>>(path, credentials, false)
   if (attempt !== loginAttempt) throw new Error('当前账号已切换。')
+  if (!('token' in result)) {
+    session = undefined
+    if (path === '/auth/login' && (result.passwordChangeRequired || result.otpRequired))
+      return result
+    throw new Error('账号信息无效，暂时无法登录。')
+  }
   if (!result.token || !result.user?.enabled || !Array.isArray(result.user.roles)) {
     throw new Error('账号信息无效，暂时无法登录。')
   }
@@ -98,8 +105,8 @@ async function signIn(path: string, credentials: object) {
   return result.user
 }
 
-export function login(username: string, password: string) {
-  return signIn('/auth/login', { username, password })
+export function login(username: string, password: string, newPassword?: string, otp?: string) {
+  return signIn('/auth/login', { username, password, ...(newPassword && { newPassword }), ...(otp && { otp }) })
 }
 
 export function getWechatConfig() {

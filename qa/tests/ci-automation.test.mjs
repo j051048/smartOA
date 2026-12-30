@@ -41,6 +41,10 @@ test('测试自动化：持续集成覆盖全部测试入口，QA matrix 与标�
     'npm run build:h5',
     'pytest -q services/risk/tests services/paddle_ocr/tests qa/python',
     'scripts/check-sources.py',
+    'node --test scripts/*.test.mjs',
+    'node scripts/release-baseline.mjs --clean',
+    'bash scripts/school-migrate-ci.sh',
+    'python -B scripts/container-check.py --live --journey',
   ]) {
     assert.ok(workflow.includes(command), `CI missing test entry: ${command}`);
   }
@@ -51,12 +55,12 @@ test('质量门禁：聚合全部上游任务，无论成功失败都运行并�
   assert.ok(gateIndex > 0, 'quality-gate job missing');
   const gate = workflow.slice(gateIndex);
   assert.match(gate, /if:\s*always\(\)/);
-  assert.match(gate, /needs:\s*\[backend,\s*web,\s*miniapp,\s*services,\s*qa,\s*sources\]/);
+  assert.match(gate, /needs:\s*\[backend,\s*web,\s*miniapp,\s*services,\s*qa,\s*sources,\s*release,\s*delivery\]/);
   assert.match(gate, /timeout-minutes:\s*\d+/);
-  for (const job of ['backend', 'web', 'miniapp', 'services', 'qa', 'sources']) {
+  for (const job of ['backend', 'web', 'miniapp', 'services', 'qa', 'sources', 'release', 'delivery']) {
     assert.match(gate, new RegExp(`needs\\.${job}\\.result`), `quality gate ignores ${job}`);
   }
-  assert.match(gate, /for result in "\$BACKEND" "\$WEB" "\$MINIAPP" "\$SERVICES" "\$QA" "\$SOURCES"; do/);
+  assert.match(gate, /for result in "\$BACKEND" "\$WEB" "\$MINIAPP" "\$SERVICES" "\$QA" "\$SOURCES" "\$RELEASE" "\$DELIVERY"; do/);
   assert.ok(gate.includes('if [ "$result" != "success" ]') && gate.includes('exit 1'));
 });
 

@@ -82,6 +82,7 @@ export async function startGateway({host,bind=loopback,port=443,apiPort=8080,cer
   const server=createServer({key,cert,minVersion:'TLSv1.2',requestTimeout:45000,headersTimeout:15000},(req,res)=>{
     res.setHeader('Strict-Transport-Security','max-age=31536000')
     res.setHeader('X-Content-Type-Options','nosniff')
+    res.setHeader('Content-Security-Policy',"default-src 'self'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; worker-src 'self' blob:; frame-src 'self' blob:")
     res.setHeader('X-Frame-Options','DENY')
     res.setHeader('Referrer-Policy','no-referrer')
     res.setHeader('Cache-Control','no-store')
