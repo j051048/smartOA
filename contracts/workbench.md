@@ -33,6 +33,7 @@ type Workbench = {today:string,pending:DeskClaim[],mine:DeskClaim[],tasks:Schedu
 - [智能体中心](agents.md)读取 agentWallet 展示本月余额，无消费账户时返回 null。积分不计入待办或申请。
 - meetingTasks 为本人待落实或退回补充的[纪要任务](meetings.md)，发布人看到待验收、逾期未反馈和须改派的事项。它与签到分开计数，已验收任务仅在业务列表或搜索中展示。
 - GET /workbench 返回 Workbench。pending 为待本人审批，mine 为本人提交的最新各报账，tasks 为本人勾选了加入待办且未完成的日程，按日期时间升序。todayCount 含当天未取消日程和已批准的有效假期片段。统一待办汇总 pending、mine 中可重提的记录、tasks、待签到会议、待回执通知及 repairs、leaves 和 bookings 中的待办。food 只返回本人提交和当前待本人处理的食安行，分别进入我的申请与待办。meals 只计本人当天未填报的班次。陪餐异常转入食安事项后，班次退出待办，工单进度在 food 中计一次。我的申请还包含 mine 及本人报修、请假和预约。未读通知独立显示。
+- `latestDraft` 仅供有报账草稿权限的教师接续使用。按本人、当前学校、活动状态通过 `ix_draft_inbox` 取最近更新的一条，同一时间取编号最大的记录。仅含 `id`、`title`、`category`、`updatedAt` 和标识退回补件的 `returned`。无可用草稿时为空。草稿不计入待办或申请进度，点击时按编号重新核验权限并读取最新版本，不从首页摘要恢复表单。
 - 请假片段的 leaveId 为原申请 id，日程 id 为负数。个人日历按天显示，日末可为 24:00。点击后查看请假原单，不能通过日程接口修改或删除。普通日程 leaveId 为 null。
 - GET /schedules?from=2026-12-01&to=2027-01-08 包含两端最多 62 天，返回 Schedule[]，含已完成、排除已取消。按 date/start/id 排序。
 - POST /schedules 传 ScheduleInput 加 requestId（12–64 位 A-Za-z0-9_-，重试同一请求幂等），返回 Schedule。POST /schedules/{id} 传 ScheduleInput 加 version，返回 Schedule。POST /schedules/{id}/state 传 {version:number,state:'done'|'open'|'cancelled'}，完成、重新打开返回 Schedule，取消后返回 {ok:true}。版本过期或重复状态 409，按最新数据刷新。已完成先重新打开再编辑，可直接取消。取消不恢复。

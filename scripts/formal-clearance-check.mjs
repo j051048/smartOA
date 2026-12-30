@@ -403,8 +403,22 @@ export async function verifyFormal({api,raw,ready,key,sampleBudget,port,tokens,d
   const sealed=await raw('newFinance',evidence)
   assert.equal(sealed.state,'sealed')
   await retried(retry.id)
-  for(let i=0;i<20 && !(await task(retry.id))?.needsReview;i++)await pause(500)
-  assert.equal((await task(retry.id))?.state,'archived')
+  // A failed retry can pass through two notifications (waiting and terminal). Wait for the
+  // terminal fingerprint, otherwise opening the form can race the follow-up worker's next poll.
+  let previous,ready
+  for(let i=0;i<40;i++){
+    const row=await task(retry.id)
+    if(row?.needsReview && row.state==='archived'){
+      const detail=await check(retry.id)
+      if(!detail.waiting && detail.late && row.version===previous?.version){ ready=row; break }
+      if(!previous || row.version!==previous.version)previous=row
+      await pause(3600)
+    }else{
+      previous=undefined
+      await pause(500)
+    }
+  }
+  assert.ok(ready,'follow-up version did not settle')
   execFileSync(process.execPath,['scripts/formal-clearance-ui.cjs'],{input:JSON.stringify({
     port,token:tokens.root,id:retry.id,claimNo:retry.claimNo,handoverTo:target.id
   }),stdio:['pipe','inherit','inherit'],windowsHide:true})

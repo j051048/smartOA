@@ -11,6 +11,7 @@ import * as repairs from '../src/repairs.ts'
 import * as scan from '../../shared/scan-fill.ts'
 import * as previews from '../src/material-previews.ts'
 import * as replies from '../src/correction-replies.ts'
+import * as teacherEntry from '../../shared/teacher-entry.ts'
 
 // 运行页面的实际表单逻辑，手动触发防抖定时器，控制响应返回顺序。
 function form(api, draft) {
@@ -29,6 +30,7 @@ function form(api, draft) {
     '@/repairs': repairs,
     '@/material-previews': previews,
     '@/correction-replies': replies,
+    '../../../../shared/teacher-entry': teacherEntry,
     '../../../../shared/scan-fill': scan,
     '@/api': { listClaimDrafts: () => [], getBudgetOptions: () => ({ required: false }), ...api, errorText: err => err.message, requireUser: () => page.user, currentUser: () => page.user },
     '@/draft': { readDraft: () => draft, discardDraft() { page.discarded = true }, saveDraft(d) { page.saved = d } },
@@ -60,6 +62,23 @@ function scanned(id, code = '', cents = '250000', version = 1) {
     ] }] }
 }
 
+test('首页续填只读取指定草稿，不把缺失、错号或无版本的返回当成新草稿', async () => {
+  for (const linked of [null, { id:22,version:1 }, { id:23,version:0 }]) {
+    const page = form({ getClaimDraft: id => { assert.equal(id,23); return linked } })
+    await page.load({ cloudId:'23' })
+    assert.match(page.loadError.value, /草稿信息有变化/)
+    assert.equal(page.cloud.value, undefined)
+    assert.equal(page.saveTimer, undefined)
+  }
+  const switched = form({ getClaimDraft: async () => cloud })
+  const load = switched.load({ cloudId:'23' })
+  switched.user = { id:2, roles:['teacher'] }
+  await load
+  assert.match(switched.loadError.value, /登录身份已变化/)
+  assert.equal(switched.title.value,'')
+  assert.equal(switched.cloud.value,undefined)
+})
+
 test('新上传发票自动补全，缺件直接指定签收单上传，齐件后才能确认提交', async () => {
   const receipt = { code: 'receipt', label: '签收单', min: 1, max: 2 }
   const submitted = []
@@ -68,7 +87,9 @@ test('新上传发票自动补全，缺件直接指定签收单上传，齐件�
     submitClaim(data) { submitted.push(data); return { id: 123 } },
   })
   await page.load({ scan: 'invoice' })
+  assert.equal(page.primaryLabel.value, '直接手填')
   page.updateFiles([{ id: 50 }])
+  assert.equal(page.primaryLabel.value, '下一步 · 核对信息')
   page.autoFill(scanned(51))
   assert.equal(page.amount.value, '')
   page.recognize(50, 'invoice')
@@ -78,7 +99,7 @@ test('新上传发票自动补全，缺件直接指定签收单上传，齐件�
   assert.equal(page.description.value, '采购运维服务')
   await page.timer()
   await page.advance()
-  assert.equal(page.primaryLabel.value, '补传签收单')
+  assert.equal(page.primaryLabel.value, '补充签收单')
   page.attachments.value = { completeMaterial: code => { assert.equal(code, 'receipt'); page.updateFiles([...page.files.value, { id: 82, code }]) } }
   await page.advance()
   assert.equal(page.step.value, 2)
@@ -135,7 +156,7 @@ test('未核定档无须先填标题事由，保存指定版本并提醒一次�
   assert.equal(page.primaryLabel.value, '保存并提醒管理员')
   await page.advance()
   assert.deepEqual(requests, [6, [23, 3]])
-  assert.equal(page.primaryLabel.value, '重新检查制度')
+  assert.equal(page.primaryLabel.value, '刷新材料清单')
   await page.advance()
   assert.equal(requests.length, 2)
   assert.equal(page.step.value, 2)
@@ -644,6 +665,21 @@ test('另一端已更新，保存冲突保留本地修改，用户确认后恢�
   assert.equal(page.result.value, undefined)
   await page.timer()
   assert.equal(page.result.value.ruleVersion, 1)
+})
+
+test('首页继续补件直达核对页，沿用当前云端版本与退回意见', async () => {
+  const page = form({
+    getClaimDraft: () => ({ ...cloud, previousId:42, title:'跨端补件', version:6 }),
+    getClaim: () => ({ ...cloud, id:42, state:'rejected', submitterId:1, canResubmit:true,
+      records:[{ decision:'rejected', opinion:'补签收单' }] }),
+    listClaimDrafts: () => { throw new Error('已有编号，无需加载草稿列表') },
+  })
+  await page.load({ cloudId:'23' })
+  assert.equal(page.loadError.value,'')
+  assert.equal(page.step.value,2)
+  assert.equal(page.cloud.value.version,6)
+  assert.equal(page.title.value,'跨端补件')
+  assert.equal(page.rejection.value,'补签收单')
 })
 
 test('补件优先继续同源云草稿，按当前分类保存后提交该版本，超时重试不再修改草稿', async () => {

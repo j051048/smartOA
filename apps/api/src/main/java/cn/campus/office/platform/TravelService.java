@@ -61,7 +61,7 @@ class TravelService {
             SELECT COUNT(*) FROM campus_travel WHERE school_id=1 AND owner_id=? AND start_day<=? AND end_day>=?
               AND state NOT IN ('cancelled','closed','rejected')
             """,actor.id(),form.end(),form.start())>0)throw conflict("该时段已有未办结的出差申请");
-        var route=Routing.assign(actor,store.accounts(null),routing.route(actor.unitId()).approvers(),List.of(1,2,4),Set.of());
+        var route=Routing.assign(actor,store.approvers(),routing.route(actor.unitId()).approvers(),List.of(1,2,4),Set.of());
         var hold=budgets.reservePurchase(actor,form.amount(),form.budget());
         String no="CL-"+UUID.randomUUID().toString().replace("-","").substring(0,12).toUpperCase(Locale.ROOT);
         db.update("""

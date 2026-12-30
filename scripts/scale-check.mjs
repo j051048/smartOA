@@ -1,0 +1,120 @@
+// Offline, synthetic records only. Started by scale-check.ps1 inside the dedicated 13416 fixture.
+import assert from 'node:assert/strict'
+import {spawn,spawnSync} from 'node:child_process'
+import {existsSync,openSync,readFileSync,writeFileSync} from 'node:fs'
+import {resolve} from 'node:path'
+import {createServer} from 'node:net'
+import {setTimeout as sleep} from 'node:timers/promises'
+import {once} from 'node:events'
+import {createHash} from 'node:crypto'
+
+const base=process.argv.includes('--baseline')
+const dir='.local/verification/scale',pilot=dir+'/pilot',local=pilot+'/.local'
+const cfg=JSON.parse(readFileSync(local+'/mysql-local.json','utf8'))
+assert.equal(cfg.port,13416)
+assert.equal(cfg.database,'campus_office')
+assert.equal(cfg.username,'campus_app')
+const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>!/^(CAMPUS_|MYSQL|SPRING_|JAVA_TOOL_OPTIONS|JDK_JAVA_OPTIONS|LOADER_)/i.test(k)))
+const jar=resolve('.local/verification/release/',base?'bundles/rc3-8256330/api.jar':'target/campus-api.jar')
+const report={artifact:createHash('sha256').update(readFileSync(jar)).digest('hex'),started:new Date().toISOString(),metrics:{}}
+if(base)assert.equal(report.artifact,'cc45616e786d68ac9cf7601caef8e8c86f419672324fe63cb6db15db74d4e075','Unexpected RC3 reference artifact')
+function sql(input){
+  const op=spawnSync(resolve('.local/mysql-8.4.13.1-winx64/bin/mysql.exe'),[
+    '--no-defaults','--no-login-paths','--protocol=TCP','--host=127.0.0.1','--port=13416','--user=campus_app',
+    '--database=campus_office','--ssl-mode=REQUIRED','--default-character-set=utf8mb4','--local-infile=0','--batch','-N','--raw'
+  ],{env:{...env,MYSQL_PWD:cfg.password},windowsHide:true,input,encoding:'utf8',timeout:420000})
+  if(op.status!==0)throw Error(op.stderr?.slice(-480)||'mysql fixture unavailable')
+  return op.stdout.trim()
+}
+// Windows MySQL may encode a non-ASCII datadir with the system code page.
+const uuid=readFileSync(local+'/mysql-instance/data/auto.cnf','utf8').match(/server-uuid=([a-f0-9-]{36})/i)?.[1]
+assert.ok(uuid && sql('SELECT @@server_uuid')===uuid,'Wrong MySQL fixture')
+assert.equal(sql('SELECT @@port'),'13416')
+function seed(){
+  assert.equal(sql("SELECT code FROM campus_school WHERE id=1"),'CAMPUS_PILOT')
+  const seeded=Number(sql("SELECT COUNT(*) FROM campus_org_unit WHERE code LIKE 'SCALE!_%' ESCAPE '!'"))
+  const done=Number(sql("SELECT COUNT(*) FROM campus_archive WHERE claim_no LIKE 'BX-S%'"))
+  assert.ok([0,100].includes(seeded)&&done%10000===0&&done<=100000)
+  const [prep,batch]=readFileSync('scripts/scale-data.sql','utf8').replaceAll('\r','').split('-- BATCH')
+  if(!seeded) assert.equal(sql('SELECT COUNT(*) FROM campus_claim_revision'),'0')
+  let query=seeded?prep.split('START TRANSACTION;')[0]:prep
+  for(let i=done;i<100000;i+=10000)query+='\nSET @offset='+i+';\n'+batch
+  if(done<100000)sql(query)
+  const counts=sql(`SELECT (SELECT COUNT(*) FROM campus_user WHERE id BETWEEN 10000 AND 19999),
+    (SELECT COUNT(*) FROM campus_archive WHERE claim_no LIKE 'BX-S%'),
+    (SELECT COUNT(*) FROM campus_approval_record WHERE revision_id BETWEEN 100000 AND 199999)`)
+  assert.equal(counts,'10000\t100000\t400000')
+  console.log('PASS 100 departments, 10000 teachers, 100000 legacy archives, 400000 decisions')
+}
+function summary(samples,elapsed) {
+  samples.sort((a,b)=>a-b)
+  const quantile=q=>Math.round(samples[Math.ceil(samples.length*q)-1])
+  return {samples:samples.length,p50ms:quantile(.5),p95ms:quantile(.95),maxMs:quantile(1),perSecond:+(1000*samples.length/elapsed).toFixed(2)}
+}
+async function measure(name,count,workers,fn,warmup=true) {
+  if(warmup)await fn(0)
+  const times=[],start=performance.now()
+  let next=0
+  await Promise.all(Array.from({length:workers},async()=>{
+    while(next<count){
+      const i=next++,t=performance.now()
+      await fn(i)
+      times.push(performance.now()-t)
+    }
+  }))
+  const stats=report.metrics[name]={workers,...summary(times,performance.now()-start)}
+  console.log('PASS',name,JSON.stringify(stats))
+}
+async function run(){
+  const portProbe=createServer().listen(0,'127.0.0.1')
+  await once(portProbe,'listening')
+  const {port}=portProbe.address()
+  await new Promise(ok=>portProbe.close(ok))
+  const log=openSync(dir+'/api.log','w')
+  const child=spawn(resolve('.local/jdk-25.0.5.1+2/bin/java.exe'),['-Xmx640m','-jar',jar,
+    '--spring.profiles.active=local','--server.address=127.0.0.1','--server.port='+port,'--campus.risk.port=18417',
+    '--spring.datasource.url=jdbc:mysql://127.0.0.1:13416/campus_office?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&sslMode=REQUIRED'
+  ],{env:{...env,CAMPUS_MYSQL_PASSWORD:cfg.password},cwd:pilot,stdio:['ignore',log,log],windowsHide:true})
+  const tokens={}
+  async function api(who,path,body,expected=200){
+    const data=body instanceof FormData
+    const r=await fetch('http://127.0.0.1:'+port+'/api/v1/'+path,{method:body?'POST':'GET',redirect:'error',
+      headers:{...who?{Authorization:'Bearer '+tokens[who]}:{},...body&&!data?{'Content-Type':'application/json'}:{}},
+      body:data?body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(90000)})
+    const value=r.headers.get('content-type')?.includes('json')?await r.json():Buffer.from(await r.arrayBuffer())
+    assert.ok([expected].flat().includes(r.status),who+' '+path+' HTTP '+r.status+' '+(value?.message||''))
+    return Array.isArray(expected)?{status:r.status,value}:value
+  }
+  try {
+    const accounts=local+'/campus-accounts.txt'
+    for(let n=0;n<180;n++){
+      assert.equal(child.exitCode,null,'Check isolated scale/api.log')
+      if(existsSync(accounts))try{if((await api(null,'status')).mode==='local')break}catch{}
+      await sleep(300)
+    }
+    assert.equal((await api(null,'status')).mode,'local')
+    seed()
+    const passwords=new Map(readFileSync(accounts,'utf8').trim().split(/\r?\n/).map(l=>l.split('\t')))
+    for(const username of ['root','teacher','other','head','finance','leader','principal']){
+      tokens[username]=(await api(null,'auth/login',{username,password:passwords.get(username)})).token
+    }
+    await measure('directory',5,1,async()=>assert.ok((await api('root','admin/directory')).users.length>=10200))
+    await measure('onboarding',5,1,async()=>{
+      const report=await api('root','admin/onboarding')
+      const units=report.units.filter(u=>u.name.startsWith('压测部门'))
+      assert.equal(units.length,100)
+      assert.ok(units.every(u=>u.teachers===100&&u.routed===100&&u.coverage.passed===u.coverage.total&&u.coverage.total>=500))
+    })
+    await measure('route',50,10,async i=>{
+      const r=await api('root','admin/approval-center/preview',{ownerId:10000+i,category:'service',amountCents:1200})
+      assert.deepEqual(r.steps.map(s=>s.stage),[1,2,3,4])
+    })
+    await measure('teacherWorkbench',8,2,async()=>assert.ok((await api('teacher','workbench')).pending))
+    if(!base){
+      await (await import('./scale-actions.mjs')).verify({api,measure,sql,report})
+      await (await import('./scale-ui.mjs')).verifyUI({port,tokens,dir,report})
+    }
+    writeFileSync(dir+'/'+(base?'baseline':'results')+'.json',JSON.stringify(report,null,2)+'\n')
+  }finally{if(child.exitCode===null){child.kill();await once(child,'exit')}}
+}
+run().catch(e=>{console.error(e.message,e.stack?.split('\n').filter(l=>l.includes('scale-')).slice(0,4));process.exitCode=1})

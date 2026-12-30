@@ -48,7 +48,8 @@ test('跨业务同号分别保留，已办归档去重，摘要不含财务附�
       assert.equal(path,'schedules?from=2026-11-30&to=2027-01-29')
       return [task, {...task,id:5,leaveId:12}, {...task,id:9,title:'已完成的日程', state:'done'}]
     }
-    if (path.startsWith('claims?')) return [archived]
+    if (path==='claims?scope=processedOpen') return []
+    if (path==='claims/archive/page?page=1&size=100') return {items:[archived]}
     if (path==='meetings/mine') return [{id:4,phase:'closed',status:'present',opens:today+'T09:00',closes:today+'T11:00'}]
     if (path==='announcements/inbox') return [{id:4,ackAt:when,overdue:false}]
     if (path==='repairs') throw Error('测试部分失败')
@@ -88,7 +89,7 @@ test('关闭搜索或切换账号即停止发起新的读取，不发表先前�
 test('本人已归档单据从我的申请进入，保留历史接口补充的归档编号', async () => {
   const user = actor('teacher')
   const own = {...claim, state:'archived', canResubmit:false, submitterId:user.id}
-  const jobs = searchJobs(user, core, today, async path => path==='claims?scope=archive' ? [{...own, archiveNo:'DA-ABC'}] : [])
+  const jobs = searchJobs(user, core, today, async path => path==='claims/archive/page?page=1&size=100' ? {items:[{...own, archiveNo:'DA-ABC'}]} : [])
   const result = await loadSearch(jobs, () => true)
   const records = searchRecords({...desk, mine:[own]}, jobs, result.rows)
   assert.equal(selectResults(records, 'DA-ABC', 'claim')[0].kind, 'application')

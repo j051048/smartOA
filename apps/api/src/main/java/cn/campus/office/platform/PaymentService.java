@@ -80,7 +80,7 @@ class PaymentService {
             reserved.add(c.submitterId());
             sum=Math.addExact(sum,c.amountCents());
         }
-        long principal=Routing.assign(actor,store.accounts(null),routing.route(unit).approvers(),List.of(4),reserved).getFirst().id();
+        long principal=Routing.assign(actor,store.approvers(),routing.route(unit).approvers(),List.of(4),reserved).getFirst().id();
         store.db.update("""
             INSERT INTO campus_pay_batch(school_id,batch_no,unit_id,creator_id,cashier_id,approver_id,request_id,request_hash,total_cents,state,note)
             VALUES(1,?,?,?,?,?,?,?,?,'pending',?)

@@ -38,7 +38,7 @@ class ClaimsApi {
         var actor=ticket.user();
         if(actor.has("administrator") || actor.has("super_admin") ||
             ("mine".equals(scope) && !actor.has("teacher")) ||
-            (Set.of("pending","processed").contains(scope) && Collections.disjoint(actor.roles(),OfficeStore.STEPS)))
+            (Set.of("pending","processed","processedOpen").contains(scope) && Collections.disjoint(actor.roles(),OfficeStore.STEPS)))
             throw forbidden();
         if("detail".equals(scope)) throw invalid("请选择有效的单据范围");
         return access.list(ticket.user(),scope,null);

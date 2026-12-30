@@ -1,0 +1,147 @@
+{
+  "artifact": "32bbf4c90cdfa9b8a1db35045c937dc573bb21d4a77995c61abd7492232f9a70",
+  "started": "2026-12-30T08:32:41.927Z",
+  "metrics": {
+    "directory": {
+      "workers": 1,
+      "samples": 5,
+      "p50ms": 63,
+      "p95ms": 71,
+      "maxMs": 71,
+      "perSecond": 15.84
+    },
+    "onboarding": {
+      "workers": 1,
+      "samples": 5,
+      "p50ms": 391,
+      "p95ms": 419,
+      "maxMs": 419,
+      "perSecond": 2.54
+    },
+    "route": {
+      "workers": 10,
+      "samples": 50,
+      "p50ms": 13,
+      "p95ms": 19,
+      "maxMs": 21,
+      "perSecond": 662.7
+    },
+    "teacherWorkbench": {
+      "workers": 2,
+      "samples": 8,
+      "p50ms": 131,
+      "p95ms": 166,
+      "maxMs": 166,
+      "perSecond": 14.43
+    },
+    "submit": {
+      "workers": 8,
+      "samples": 32,
+      "p50ms": 160,
+      "p95ms": 289,
+      "maxMs": 319,
+      "perSecond": 41.7
+    },
+    "stage1": {
+      "workers": 32,
+      "samples": 32,
+      "p50ms": 48,
+      "p95ms": 73,
+      "maxMs": 73,
+      "perSecond": 428.8
+    },
+    "stage2": {
+      "workers": 32,
+      "samples": 32,
+      "p50ms": 49,
+      "p95ms": 76,
+      "maxMs": 76,
+      "perSecond": 413.84
+    },
+    "stage3": {
+      "workers": 32,
+      "samples": 32,
+      "p50ms": 35,
+      "p95ms": 65,
+      "maxMs": 65,
+      "perSecond": 481.82
+    },
+    "sameFinal": {
+      "workers": 64,
+      "samples": 64,
+      "p50ms": 183,
+      "p95ms": 267,
+      "maxMs": 276,
+      "perSecond": 228.57
+    },
+    "stage4": {
+      "workers": 31,
+      "samples": 31,
+      "p50ms": 334,
+      "p95ms": 606,
+      "maxMs": 624,
+      "perSecond": 49.62
+    },
+    "downloadBurst": {
+      "workers": 8,
+      "samples": 8,
+      "p50ms": 18,
+      "p95ms": 75,
+      "maxMs": 75,
+      "perSecond": 106.74
+    },
+    "firstPage": {
+      "workers": 2,
+      "samples": 10,
+      "p50ms": 152,
+      "p95ms": 185,
+      "maxMs": 185,
+      "perSecond": 12.33
+    },
+    "lastPage": {
+      "workers": 1,
+      "samples": 5,
+      "p50ms": 137,
+      "p95ms": 148,
+      "maxMs": 148,
+      "perSecond": 7.17
+    },
+    "lookup": {
+      "workers": 1,
+      "samples": 5,
+      "p50ms": 340,
+      "p95ms": 507,
+      "maxMs": 507,
+      "perSecond": 2.64
+    },
+    "processed": {
+      "workers": 1,
+      "samples": 5,
+      "p50ms": 590,
+      "p95ms": 616,
+      "maxMs": 616,
+      "perSecond": 1.69
+    },
+    "excel2000": {
+      "workers": 1,
+      "samples": 2,
+      "p50ms": 604,
+      "p95ms": 673,
+      "maxMs": 673,
+      "perSecond": 1.57
+    }
+  },
+  "packages": {
+    "bytes": 1105268,
+    "completed": 2,
+    "busy": 6,
+    "retry": true
+  },
+  "web": {
+    "directory": 50,
+    "expandedDepartment": 50,
+    "archive": 12,
+    "processed": 12,
+    "exactMatch": 1
+  }
+}

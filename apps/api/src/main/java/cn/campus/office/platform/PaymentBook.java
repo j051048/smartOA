@@ -162,7 +162,7 @@ class PaymentBook {
         boolean finance=actor.has("finance");
         var visible=new LinkedHashMap<Long,Batch>();
         for(var g:groups(actor,null)) if(g.visible(actor)) visible.put(g.batch.id,g.batch);
-        var cashiers=finance?store.accounts(null).stream().filter(a->a.id()!=actor.id() && Routing.qualified(a,2,0))
+        var cashiers=finance?store.approvers().stream().filter(a->a.id()!=actor.id() && Routing.qualified(a,2,0))
             .map(a->new Cashier(a.id(),a.name())).toList():List.<Cashier>of();
         List<Voucher> vouchers=finance?vouchers(null):List.of();
         var events=store.db.query("""

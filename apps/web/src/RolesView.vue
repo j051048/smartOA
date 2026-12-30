@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, shallowRef, reactive, watch } from 'vue'
 import { ElButton, ElDrawer } from 'element-plus'
 import { ArrowRight, ChevronRight, RefreshCw, UserRoundCog } from '@lucide/vue'
 import { request, errorText } from './api'
 import { permissions, roles, unitTree, type Directory, type Role, type User } from './office'
-import { checkUnit } from './routing'
+import { prepareRouting } from './routing'
+import DirectoryPager from './DirectoryPager.vue'
 import type { Center } from './approval-center'
 
 const props = defineProps<{ user: User }>()
@@ -20,7 +21,7 @@ const descriptions: Record<Role, [string, string]> = {
   administrator: ['行政办公与报修', '查看部门目录、派单与管理维保，发布通知和会议，维护场馆与审批预约'],
   super_admin: ['全校组织与账号', '管理部门、账号、审批配置、场馆预约与维保，发布试点材料规则、行政通知和会议'],
 }
-const directory = ref<Directory>({ users: [], units: [] })
+const directory = shallowRef<Directory>({ users: [], units: [] })
 const configured = ref<Center['routes']>([])
 const selected = ref<Role>('teacher')
 const membersOpen = ref(false)
@@ -32,10 +33,23 @@ const summary = computed(() => (Object.keys(roles) as Role[]).map(role => {
   return { role, members, enabled: members.filter(person => person.enabled).length }
 }))
 const people = computed(() => summary.value.find(item => item.role === selected.value)?.members ?? [])
-const coverage = computed(() => unitTree(directory.value.units).map(unit => {
-  const routes = checkUnit(unit.id, directory.value.users, configured.value.find(row => row.unitId === unit.id)?.approvers)
-  return { unit, routes, blocked: routes.filter(route => route.issue).length }
-}))
+const memberPage=ref(1)
+const size=50
+const expanded=reactive(new Set<number>())
+const unitPages=reactive<Record<number,number>>({})
+watch([membersOpen,selected],()=>{memberPage.value=1})
+function toggleUnit(id:number,event:Event) {
+  if((event.target as HTMLDetailsElement).open) expanded.add(id)
+  else expanded.delete(id)
+}
+const coverage = computed(() => {
+  const check=prepareRouting(directory.value.users)
+  const routesByUnit=new Map(configured.value.map(row=>[row.unitId,row.approvers]))
+  return unitTree(directory.value.units).map(unit => {
+    const routes=check(unit.id,routesByUnit.get(unit.id))
+    return {unit,routes,blocked:routes.filter(route=>route.issue).length}
+  })
+})
 
 async function refresh() {
   if (!permissions(props.user).root || loading.value) return
@@ -46,6 +60,8 @@ async function refresh() {
       request<Directory>('admin/directory'),
       checking.value ? request<Center>('admin/approval-center') : undefined,
     ])
+    expanded.clear()
+    for(const key of Object.keys(unitPages))delete unitPages[Number(key)]
     directory.value = info
     configured.value = center?.routes ?? []
   }
@@ -91,7 +107,7 @@ onMounted(refresh)
       </div>
       <div v-else class="routes">
         <p v-if="!coverage.length">暂无部门。</p>
-        <details v-for="{ unit, routes, blocked } in coverage" :key="unit.id" :data-route-unit="unit.id">
+        <details v-for="{ unit, routes, blocked } in coverage" :key="unit.id" :data-route-unit="unit.id" @toggle="toggleUnit(unit.id,$event)">
           <summary>
             <ChevronRight :size="17" /><strong>{{ unit.name }}</strong>
             <span class="tag" :class="!routes.length ? 'neutral' : blocked ? 'amber' : ''">
@@ -100,8 +116,9 @@ onMounted(refresh)
             <small>默认流程适用 {{ routes.length - blocked }} / {{ routes.length }} 人</small>
           </summary>
           <p v-if="!routes.length" class="hint">分配并启用经办教师后，可按经办人检查默认四级审批安排。</p>
-          <ul v-else>
-            <li v-for="route in routes" :key="route.owner.id">
+          <ul v-else-if="expanded.has(unit.id)">
+            <li v-if="routes.length>size"><DirectoryPager :model-value="unitPages[unit.id] || 1" @update:model-value="unitPages[unit.id]=$event" :total="routes.length" :size="size" /></li>
+            <li v-for="route in routes.slice(((unitPages[unit.id]||1)-1)*size,(unitPages[unit.id]||1)*size)" :key="route.owner.id">
               <span>{{ route.owner.name }}（{{ route.owner.username }}）</span>
               <span v-if="route.issue" class="warn">{{ route.issue }}</span>
               <span v-else>{{ route.reviewers.map(u => u.name).join(' → ') }}</span>
@@ -115,7 +132,8 @@ onMounted(refresh)
   <ElDrawer v-model="membersOpen" :title="roles[selected] + ' · ' + people.length + ' 人'" size="min(450px, 100%)">
     <p>{{ descriptions[selected][0] }}　{{ descriptions[selected][1] }}</p>
     <div v-if="!people.length" class="empty"><h3>当前角色暂无成员</h3></div>
-    <div v-for="person in people" :key="person.id" class="list-row member">
+    <DirectoryPager v-model="memberPage" :total="people.length" :size="size" />
+    <div v-for="person in people.slice((memberPage-1)*size,memberPage*size)" :key="person.id" class="list-row member">
       <div><h3>{{ person.name }}</h3><p>{{ person.username }} · {{ person.unitName }}</p></div>
       <span class="tag" :class="{ neutral: !person.enabled }">{{ person.enabled ? '已启用' : '已停用' }}</span>
     </div>

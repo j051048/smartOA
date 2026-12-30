@@ -13,24 +13,25 @@ class ApprovalRouting {
     ApprovalRouting(OfficeStore store) { this.store=store; }
 
     record Route(long unitId,int version,List<Long> approvers) {}
-    List<Route> routes() {
+    List<Route> routes() { return routes(null); }
+    private List<Route> routes(Long unit) {
         return store.db.query("""
             SELECT u.id,COALESCE(r.version_no,0),r.head_id,r.finance_id,r.leader_id,r.principal_id
             FROM campus_org_unit u LEFT JOIN campus_flow_route r ON r.school_id=u.school_id AND r.unit_id=u.id
-            WHERE u.school_id=1 ORDER BY u.id
-            """,(rs,n)->new Route(rs.getLong(1),rs.getInt(2),Arrays.asList(rs.getObject(3,Long.class),
-                rs.getObject(4,Long.class),rs.getObject(5,Long.class),rs.getObject(6,Long.class))));
+            WHERE u.school_id=1
+            """+(unit==null?"ORDER BY u.id":"AND u.id=?"),(rs,n)->new Route(rs.getLong(1),rs.getInt(2),Arrays.asList(rs.getObject(3,Long.class),
+                rs.getObject(4,Long.class),rs.getObject(5,Long.class),rs.getObject(6,Long.class))),unit==null?new Object[0]:new Object[]{unit});
     }
     Route route(long unit) {
-        return routes().stream().filter(r->r.unitId()==unit).findFirst().orElseThrow(()->invalid("请选择有效部门"));
+        return routes(unit).stream().findFirst().orElseThrow(()->invalid("请选择有效部门"));
     }
     List<Account> purchase(Account owner) {
-        return Routing.assign(owner,store.accounts(null),route(owner.unitId()).approvers(),List.of(1,2),Set.of());
+        return Routing.assign(owner,store.approvers(),route(owner.unitId()).approvers(),List.of(1,2),Set.of());
     }
     Account head(Account owner) { return head(owner.id(),owner.unitId()); }
     Account head(long ownerId,long unitId) {
         Long id=route(unitId).approvers().getFirst();
-        return store.accounts(id).stream().filter(a->a.id()!=ownerId && Routing.qualified(a,1,unitId))
+        return (id==null?store.approvers():store.accounts(id)).stream().filter(a->a.id()!=ownerId && Routing.qualified(a,1,unitId))
             .findFirst().orElseThrow(()->conflict("请先配置本部门其他在岗负责人，申请人不能自审"));
     }
     Account candidate(long id,int stage,long unitId) {

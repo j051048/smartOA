@@ -21,6 +21,7 @@ import type { MeetingRow, MeetingDetail } from './meetings'
 import type { MeetingTask, MeetingTaskDetail, TaskDecision } from '../../shared/meeting-tasks'
 import type { Kind, Messages, RepairLanding, SubscriptionRequest, WxConfig, WxMessage, WxStatus } from './wechat'
 import type { Availability, VenueCatalog, SlotInput, SlotCheck, BookingInput, BookingDecision, BookingRow, Booking } from './venues'
+import { archivePath, type ArchivePage } from '../../shared/archive-query.ts'
 
 let endpoint = (import.meta.env.VITE_CAMPUS_API_BASE_URL || 'http://127.0.0.1:8080').replace(/\/+$/, '')
 // #ifdef H5
@@ -442,7 +443,11 @@ export function downloadContractPage(id: number, attachmentId: number, page: num
   return download('/claims/' + id + '/contracts/' + attachmentId + '/pages/' + page)
 }
 
-export function listClaims(scope: Scope) {
+export function listArchived(page:number,size:number,keyword:string,snapshot=0,terms=false,processed=false) {
+  return request<ArchivePage>('/'+archivePath(page,size,{keyword},snapshot,terms,processed))
+}
+
+export function listClaims(scope: Scope|'processedOpen') {
   return request<Claim[]>('/claims?scope=' + scope)
 }
 

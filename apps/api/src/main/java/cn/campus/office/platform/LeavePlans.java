@@ -56,7 +56,7 @@ class LeavePlans {
             files(old.id(),old.revision()).stream().map(File::id).toList():ids(f);
         if(estimate.proofRequired() && proofs.isEmpty()) throw invalid("请先上传本次请假的证明材料");
         for(long file:proofs) OfficeFiles.lock(store,owner.id(),file,old==null?0:old.id());
-        var people=Routing.assign(owner,store.accounts(null),routing.route(owner.unitId()).approvers(),estimate.stages(),Set.of());
+        var people=Routing.assign(owner,store.approvers(),routing.route(owner.unitId()).approvers(),estimate.stages(),Set.of());
         return new Draft(q,people,proofs);
     }
     void freeze(long id,int revision,Draft draft) {

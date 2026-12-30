@@ -36,10 +36,12 @@ class LedgerTest {
         }
     };
     private final LedgerApi api=new LedgerApi(store,new ClaimAccess(store,null) {
-        @Override List<Claim> archivedSelection(Account actor,Set<Long> selection) {
+        @Override List<LedgerRow> archivedSelection(Account actor,Set<Long> selection) {
             assertSame(current,actor);
             reads++;
-            return archives.stream().filter(c->selection.contains(c.id())).toList();
+            return archives.stream().filter(c->selection.contains(c.id())).map(c->new LedgerRow(c.id(),c.claimNo(),
+                c.revision(),c.submitterName(),c.unitName(),c.category(),c.amountCents(),c.title(),c.description(),c.state(),
+                c.createdAt(),c.archivedAt(),c.archiveNo(),c.attachments().size(),c.records(),c.budget())).toList();
         }
     },null);
 
@@ -90,6 +92,17 @@ class LedgerTest {
         assertEquals(0,reads);
         rejected(403,Map.of("ids",IntStream.rangeClosed(1,2000).boxed().toList()));
         assertEquals(1,reads);
+    }
+
+    @Test void malformedExportVolumesFailWithoutReadingOrAuditing() {
+        rejected(400,Map.of("filter",Map.of("batch",1,"snapshot",1),"ids",List.of(1)));
+        rejected(400,Map.of("filter",Map.of("batch",1)));
+        rejected(400,Map.of("filter",Map.of("batch",0,"snapshot",1)));
+        rejected(400,Map.of("filter",Map.of("batch",1,"snapshot","123")));
+        rejected(400,Map.of("filter",Map.of("batch",1,"snapshot",1,"terms","档案")));
+        current=PilotTest.person(9,1,"teacher");
+        rejected(403,Map.of("filter",Map.of("batch",1,"snapshot",1)));
+        assertEquals(0,reads);
     }
 
     @Test void mixedSelectionsFailWithoutPartialExportOrAudit() {

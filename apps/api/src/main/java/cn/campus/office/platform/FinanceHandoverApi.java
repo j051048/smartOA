@@ -37,7 +37,7 @@ class FinanceHandoverApi {
             SELECT c.id,c.claim_no,c.revision_no,c.current_stage,IF(ar.revision_id IS NULL,c.state,'archived') AS state,
                    signer.actor_name,w.owner_id,u.display_name,u.staff_code,c.submitter_id,
                    w.change_id,c.lock_version,w.checked_sources,w.notified_sources,w.monitoring,
-                   (SELECT GROUP_CONCAT(CONCAT(a.principal_id,',',a.user_id) ORDER BY a.stage)
+                   (SELECT GROUP_CONCAT(CONCAT(a.principal_id,',',a.user_id) ORDER BY a.stage,a.slot)
                       FROM campus_flow_assignment a
                       WHERE a.school_id=w.school_id AND a.revision_id=w.revision_id AND a.stage<>2) AS other_steps
             FROM campus_finance_responsibility w
@@ -63,7 +63,7 @@ class FinanceHandoverApi {
             },id==null?new Object[0]:new Object[]{id});
     }
     private Board board() {
-        var people=store.accounts(null).stream().filter(FinanceHandoverApi::eligible)
+        var people=store.approvers().stream().filter(FinanceHandoverApi::eligible)
             .map(a->new Person(a.id(),a.name(),a.username(),a.unitName())).toList();
         var rows=tasks(null,people.stream().map(Person::id).collect(Collectors.toSet()));
         rows.sort(Comparator.comparing(Task::available).thenComparing(t->!t.needsReview()));

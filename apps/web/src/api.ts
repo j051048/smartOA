@@ -33,7 +33,7 @@ async function send(path: string, body?: object, method = body ? 'POST' : 'GET',
   let response: Response
   try {
     // 批量导入计算密码哈希，电子档案逐份校验、打包，两者均可能耗时。
-    const slow = path === 'admin/staff-import/confirm' || /^claims\/\d+\/archive-(?:document|evidence)(?:\/|$)/.test(path)
+    const slow = path === 'admin/staff-import/confirm' || path === 'claims/archive/export' || /^claims\/\d+\/archive-(?:document|evidence)(?:\/|$)/.test(path)
     const timeout = AbortSignal.timeout(slow ? 120_000 : 15_000)
     response = await fetch('/api/v1/' + path, {
       method, headers, body: multipart ? body : body ? JSON.stringify(body) : undefined,
@@ -121,6 +121,10 @@ export async function downloadReview(id: number, claimNo: string, revision: numb
 }
 
 export const exportLimit = 2000
+export async function downloadArchiveBatch(body:object, batch:number, count:number) {
+  const name = count > 1 ? '归档台账-第' + batch + '卷.xlsx' : '归档台账.xlsx'
+  return download('claims/archive/export', name, body, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+}
 export async function downloadArchive(ids: number[]) {
   if (!ids.length || ids.length > exportLimit || new Set(ids).size !== ids.length
     || ids.some(id => !Number.isSafeInteger(id) || id <= 0))

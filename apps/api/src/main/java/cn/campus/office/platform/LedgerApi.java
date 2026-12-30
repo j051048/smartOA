@@ -3,6 +3,7 @@ package cn.campus.office.platform;
 import java.util.*;
 import org.springframework.context.annotation.Profile;
 import org.springframework.http.*;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
@@ -50,14 +51,23 @@ class LedgerApi {
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new Document(school,c,0,""));
     }
 
+    @GetMapping("/api/v1/claims/archive/page")
+    @Transactional(readOnly=true,isolation=org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
+    public ArchiveQuery.Page page(@AuthenticationPrincipal Ticket ticket,@RequestParam Map<String,String> query) {
+        return ArchiveQuery.read(new NamedParameterJdbcTemplate(store.db),ticket.user(),query);
+    }
+
     @PostMapping(value="/api/v1/claims/archive/export",consumes=MediaType.APPLICATION_JSON_VALUE)
-    @Transactional
+    @Transactional(isolation=org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
     public ResponseEntity<byte[]> export(@AuthenticationPrincipal Ticket ticket,@RequestBody Map<String,Object> body) {
         var actor=store.writing(ticket.token(),false);
         if(!actor.has("finance") || actor.has("administrator") || actor.has("super_admin")) throw forbidden();
 
-        var ids=new HashSet<Long>();
-        for(var id:new Fields(body).only("ids").list("ids",2000)) {
+        Set<Long> ids=new HashSet<>();
+        if(new Fields(body).data().containsKey("filter")){
+            new Fields(body).only("filter");
+            ids=ArchiveQuery.exportIds(new NamedParameterJdbcTemplate(store.db),actor,body.get("filter"));
+        } else for(var id:new Fields(body).only("ids").list("ids",ArchiveQuery.BATCH)) {
             if(!ids.add(Fields.positive(id))) throw invalid("请勿重复选择同一张归档单");
         }
         // Keep the archive's order. A stale or inaccessible selection fails as a whole.
@@ -66,7 +76,7 @@ class LedgerApi {
             || c.archiveNo()==null || c.archivedAt()==null)) throw forbidden();
 
         byte[] workbook=LedgerWorkbook.render(selected);
-        store.auditBatch(actor.id(),"archive_export",selected.stream().map(ClaimAccess.Claim::id).toList());
+        store.auditBatch(actor.id(),"archive_export",selected.stream().map(ClaimAccess.LedgerRow::id).toList());
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).contentType(XLSX)
             .header(HttpHeaders.CONTENT_DISPOSITION,"attachment; filename=\"campus-ledger.xlsx\"")
             .body(workbook);

@@ -125,7 +125,7 @@ class TravelBook {
             UNION SELECT finance_id FROM campus_travel WHERE school_id=1 AND id=?
             UNION SELECT principal_id FROM campus_travel WHERE school_id=1 AND id=?
             """,Long.class,trip.row.id,trip.row.id,trip.row.id,trip.row.id));
-        return store.accounts(null).stream().filter(trip::candidate).filter(a->!reserved.contains(a.id())).toList();
+        return store.approvers().stream().filter(trip::candidate).filter(a->!reserved.contains(a.id())).toList();
     }
     List<Row> list(Account actor,boolean desk) {
         if(!PurchaseBook.member(actor))return List.of();

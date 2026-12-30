@@ -2,7 +2,8 @@
 import { computed, nextTick, onMounted, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElButton, ElDrawer, ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowLeft, ArrowRight, Check, CheckCheck, Download, FileSpreadsheet, Inbox, Paperclip, RefreshCw, Search, Undo2 } from '@lucide/vue'
-import { ApiError, downloadArchive, downloadAttachment, errorText, exportLimit, request } from './api'
+import { ApiError, downloadArchiveBatch, downloadAttachment, errorText, exportLimit, request } from './api'
+import { archiveAmount, archiveExport, archivePath, type ArchivePage, type ArchiveRow } from '../../shared/archive-query'
 import { approvalPath, categories, formatAmount } from './reimbursement'
 import { fundingStates } from './budgets'
 import ArchiveDocuments from './ArchiveDocuments.vue'
@@ -48,11 +49,11 @@ const batching = ref(false)
 const returnState = ref({text:'',active:false,editing:false})
 const receipt = ref<{no:string; result:ReturnType<typeof claimReceipt>}>()
 const matches = computed(() => items.value.filter(item => (!boardIds.value || boardIds.value.has(item.id)) && matchesClaim(item, props.scope, filters)))
-const rows = computed(() => matches.value.slice((page.value - 1) * pageSize, page.value * pageSize))
-const candidates = computed(()=>rows.value.filter(c=>oneSigner(c,props.user.id)))
+const currentRows = computed(() => matches.value.slice((page.value - 1) * pageSize, page.value * pageSize))
+const candidates = computed(()=>currentRows.value.filter(c=>oneSigner(c,props.user.id)))
 const selected = computed(()=>candidates.value.filter(c=>votes.value.includes(c.id)))
 const canSelectAll = computed(()=>!!candidates.value.length && selected.value.length===candidates.value.length)
-const flags = computed(()=>new Map(rows.value.map(c=>[c.id,reviewFlag(c,summaries.value[c.id])])))
+const flags = computed(()=>new Map(currentRows.value.map(c=>[c.id,reviewFlag(c,summaries.value[c.id])])))
 function filterBoard(ids:number[]|null) {
   boardIds.value=ids ? new Set(ids) : undefined
   page.value=1
@@ -85,11 +86,20 @@ async function fetchSummaries(retry=false) {
 }
 const total = computed(() => matches.value.reduce((value, item) => value + item.amountCents, 0))
 const archive = props.scope === 'archive'
+const paged = archive || props.scope === 'processed'
+const ledger = ref<ArchivePage>()
+const rows = computed(() => paged ? ledger.value?.items ?? [] : currentRows.value)
+const count = computed(() => paged ? ledger.value?.total ?? 0 : matches.value.length)
+const batch = ref(1)
+const volumes = computed(() => Math.ceil(count.value/exportLimit))
+const validVolume = computed(() => Number.isInteger(batch.value) && batch.value > 0 && batch.value <= volumes.value)
+const volumeStart = computed(() => (batch.value-1)*exportLimit+1)
+const volumeEnd = computed(() => Math.min(batch.value*exportLimit,count.value))
+const amountText = computed(() => paged ? archiveAmount(ledger.value?.totalCents??'0') : formatAmount(total.value))
 const exporting = ref(false)
 const showExport = mayExport(props.user, props.scope)
 const canExport = computed(() => showExport && !loading.value && !exporting.value
-  && matches.value.length > 0 && matches.value.length <= exportLimit
-  && matches.value.every(item => item.state === 'archived'))
+  && !!ledger.value?.snapshot && validVolume.value)
 const open = ref(false)
 const detail = ref<Claim>()
 const detailError = ref('')
@@ -167,7 +177,19 @@ async function closeDetails(done: () => void) { if (await canLeave()) done() }
 defineExpose({ canLeave })
 let detailRequest = 0
 
-watch(filters, () => { page.value = 1; votes.value=[] })
+let debounce: ReturnType<typeof setTimeout> | undefined
+onBeforeUnmount(() => clearTimeout(debounce))
+watch(filters, () => {
+  page.value = 1
+  votes.value=[]
+  if (!paged) return
+  clearTimeout(debounce)
+  controller?.abort()
+  ledger.value=undefined
+  failure.value=''
+  loading.value=true
+  debounce=setTimeout(()=>void refresh(),220)
+}, {flush:'sync'})
 watch(page,()=>{votes.value=[]})
 watch(rows,()=>{votes.value=selected.value.map(c=>c.id)})
 watch(open, value => {
@@ -196,14 +218,42 @@ watch(() => props.noticeClaim, item => {
 onMounted(refresh)
 
 async function exportMatches() {
-  if (!canExport.value) return
+  if (!canExport.value || !ledger.value) return
   exporting.value = true
-  try { await downloadArchive(matches.value.map(item => item.id)) }
+  try { await downloadArchiveBatch(archiveExport(filters,ledger.value,batch.value,exportLimit), batch.value, volumes.value) }
   catch (err) { ElMessage.error(errorText(err)) }
   finally { exporting.value = false }
 }
 
+async function readArchive(target:number,snapshot=0) {
+  clearTimeout(debounce)
+  controller?.abort()
+  const query=new AbortController()
+  controller=query
+  if (!snapshot) batch.value=1
+  loading.value=true
+  failure.value=''
+  try {
+    if (filters.end && filters.start>filters.end) { ledger.value=undefined;return }
+    const response=await request<ArchivePage>(archivePath(target,pageSize,filters,snapshot,false,!archive),undefined,undefined,query.signal)
+    if(query.signal.aborted)return
+    if(snapshot && ledger.value && ledger.value.total!==response.total) {
+      ledger.value=undefined
+      failure.value='记录已变化，请刷新后重新查看。'
+      return
+    }
+    ledger.value=response
+    page.value=response.page
+  } catch(err) {
+    if(!query.signal.aborted){ledger.value=undefined;failure.value=errorText(err)}
+  } finally { if(!query.signal.aborted)loading.value=false }
+}
+function turnPage(direction:number) {
+  if(paged)void readArchive(page.value+direction,ledger.value?.snapshot)
+  else page.value+=direction
+}
 async function refresh() {
+  if(paged && !destroyed)return readArchive(1)
   if (loading.value || batching.value || destroyed) return
   controller?.abort()
   summaryBusy.value=false
@@ -221,10 +271,10 @@ async function refresh() {
   finally { loading.value = false }
 }
 
-function stateLabel(item: Claim) {
+function stateLabel(item: Claim|ArchiveRow) {
   return item.state === 'in_review' ? '待' + approvalPath[item.stage - 1] + '审批' : statuses[item.state]
 }
-async function show(item: Claim) {
+async function show(item: Claim|ArchiveRow) {
   const current = ++detailRequest
   detail.value = undefined
   detailError.value = opinionError.value = opinion.value = ''
@@ -247,8 +297,8 @@ async function download(file: Attachment) {
   finally { downloading.value = 0 }
 }
 
-function mayDecide(item: Claim) {
-  return props.scope === 'pending' && item.state === 'in_review' && item.canDecide
+function mayDecide(item: Claim|ArchiveRow) {
+  return props.scope === 'pending' && item.state === 'in_review' && 'canDecide' in item && item.canDecide
     && item.submitterId !== props.user.id
 }
 async function addSigner(body: SignRequest) {
@@ -335,19 +385,23 @@ async function decide(decision: Decision, next = false) {
   </div>
   <section class="panel data-panel">
     <div class="panel-title">
-      <h2>{{ headings[scope] }}<small>{{ matches.length }} 笔</small></h2>
+      <h2>{{ headings[scope] }}<small>{{ count }} 笔</small></h2>
       <div class="row-actions">
         <span v-if="pending && rows.length" class="hint batch-hint">勾选本页单据可批量办理 · 会签、加签逐笔处理</span>
         <button class="text-link" :disabled="loading || batching" @click="refresh"><RefreshCw :size="15" :class="{ spin: loading }" />刷新</button>
+        <label v-if="showExport && volumes>1" class="volume">第
+          <input v-model.number="batch" aria-label="导出卷号" type="number" min="1" :max="volumes" :disabled="exporting || loading" />
+          / {{ volumes }} 卷
+        </label>
         <ElButton v-if="showExport" id="archive-export" type="primary" :disabled="!canExport"
-          :loading="exporting" title="导出所有页的筛选结果" @click="exportMatches">
-          <FileSpreadsheet v-if="!exporting" :size="16" />导出 Excel（{{ matches.length }} 笔）
+          :loading="exporting" :title="volumes>1?'导出当前卷的筛选结果':'导出所有页的筛选结果'" @click="exportMatches">
+          <FileSpreadsheet v-if="!exporting" :size="16" />导出 Excel（{{ validVolume ? volumeEnd-volumeStart+1 : 0 }} 笔）
         </ElButton>
       </div>
     </div>
     <div class="filters">
       <label class="search-box"><Search :size="16" /><input id="claim-search" v-model="filters.keyword" type="search"
-        placeholder="单号、标题、经办人或部门" aria-label="搜索报账单" /></label>
+        :maxlength="paged ? 120 : undefined" placeholder="单号、标题、经办人或部门" aria-label="搜索报账单" /></label>
       <select v-model="filters.category" aria-label="按报账类型筛选">
         <option value="">全部类型</option>
         <option v-for="(name, key) in categories" :key="key" :value="key">{{ name }}</option>
@@ -365,12 +419,16 @@ async function decide(decision: Decision, next = false) {
     </div>
     <ReviewBatch v-if="pending" :selected="selected" :actor="user.id" :briefs="summaries"
       :disabled="open || loading || batching" @clear="votes=[]" @lock="batching=$event" @complete="refreshAfterBatch" @inspect="inspect" />
-    <p v-if="showExport && matches.length > exportLimit" class="warn export-warning">一次最多导出 {{ exportLimit }} 笔，请缩小筛选范围。</p>
+    <p v-if="showExport && volumes>1" class="export-warning">
+      每卷最多 {{ exportLimit }} 笔，按归档时间从新到旧排列。
+      <span v-if="validVolume">当前卷含第 {{ volumeStart }} 至 {{ volumeEnd }} 笔，修改卷号可导出其余记录。</span>
+      <span v-else class="warn">请填写 1 至 {{ volumes }} 的整数。</span>
+    </p>
     <p v-if="failure" class="error result-placeholder" role="alert">{{ failure }}</p>
     <p v-else-if="loading" class="result-placeholder">正在读取单据…</p>
     <p v-else-if="filters.end && filters.start > filters.end" class="error result-placeholder">结束日期不能早于起始日期。</p>
     <div v-else-if="!rows.length" class="empty">
-      <Inbox :size="42" /><h3>{{ items.length ? '没有符合筛选条件的单据' : '暂无' + headings[scope] }}</h3>
+      <Inbox :size="42" /><h3>{{ items.length || (paged && Object.values(filters).some(Boolean)) ? '没有符合筛选条件的单据' : '暂无' + headings[scope] }}</h3>
       <p v-if="scope === 'mine' && !items.length">从报账草稿或微信小程序提交后，可在这里查看进度。</p>
     </div>
     <template v-else>
@@ -383,8 +441,8 @@ async function decide(decision: Decision, next = false) {
           <tbody>
             <tr v-for="item in rows" :key="item.id" :data-claim-id="item.id">
               <td><div class="subject">
-                <label v-if="pending" class="choose" :title="oneSigner(item,user.id)?'加入批量办理':'会签、加签请单独办理'">
-                  <input type="checkbox" :id="'batch-pick-'+item.id" v-model="votes" :value="item.id" :aria-label="'选择'+item.claimNo" :disabled="batching || !oneSigner(item,user.id)" />
+                <label v-if="pending" class="choose" :title="candidates.some(c=>c.id===item.id)?'加入批量办理':'会签、加签请单独办理'">
+                  <input type="checkbox" :id="'batch-pick-'+item.id" v-model="votes" :value="item.id" :aria-label="'选择'+item.claimNo" :disabled="batching || !candidates.some(c=>c.id===item.id)" />
                 </label>
                 <div><strong>{{ item.title }}</strong><small>{{ item.claimNo }} · 第 {{ item.revision }} 版</small></div>
               </div></td>
@@ -402,11 +460,11 @@ async function decide(decision: Decision, next = false) {
         </table>
       </div>
       <div class="table-footer">
-        <span>筛选合计　<strong>¥ {{ formatAmount(total) }}</strong></span>
-        <div v-if="matches.length > pageSize" class="row-actions">
-          <button class="icon-link" aria-label="上一页" :disabled="page === 1" @click="page--"><ArrowLeft /></button>
-          {{ page }} / {{ Math.ceil(matches.length / pageSize) }}
-          <button class="icon-link" aria-label="下一页" :disabled="page * pageSize >= matches.length" @click="page++"><ArrowRight /></button>
+        <span>筛选合计　<strong>¥ {{ amountText }}</strong></span>
+        <div v-if="count > pageSize" class="row-actions">
+          <button class="icon-link" aria-label="上一页" :disabled="page === 1" @click="turnPage(-1)"><ArrowLeft /></button>
+          {{ page }} / {{ Math.ceil(count / pageSize) }}
+          <button class="icon-link" aria-label="下一页" :disabled="page * pageSize >= count" @click="turnPage(1)"><ArrowRight /></button>
         </div>
       </div>
     </template>
@@ -548,6 +606,8 @@ async function decide(decision: Decision, next = false) {
 </template>
 
 <style scoped>
+.volume{display:flex;align-items:center;gap:6px;font-size:14px}
+.volume input{width:76px;border:1px solid var(--line);border-radius:8px;padding:7px;background:white;font:inherit;color:inherit}
 .subject, .last-result {display:flex;align-items:center}
 .choose {display:inline-flex;vertical-align:middle;margin-right:12px}
 .choose input {accent-color:#007368;width:16px;height:16px;cursor:pointer;margin:0}

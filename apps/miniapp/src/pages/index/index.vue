@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { onHide, onPullDownRefresh, onShow } from '@dcloudio/uni-app'
-import { categories } from '@/domain'
+import { categories, categoryLabels } from '@/domain'
+import { greeting as deskGreeting, recentDraft } from '../../../../shared/teacher-entry'
 import { baseURL, currentUser, errorText, getMe, getWorkbench, requireUser, unreadCount } from '@/api'
 import { canReview, repairRole, roleNames } from '@/office'
 import { agentAccess, foodAccess, deskCatalog, deskRoles, withFavorites } from '@/desk-services'
@@ -40,6 +41,11 @@ const business = computed(() => reviewer.value || teacher.value)
 const hasApplications = computed(() => business.value || user.value && foodAccess(user.value))
 const repairs = computed(() => user.value && repairRole(user.value))
 const desk = ref<Workbench>()
+const recent = computed(() => teacherView.value && recentDraft(desk.value?.latestDraft,categoryLabels,desk.value?.today))
+function resumeDraft() {
+  if (!recent.value || !ready.value || user.value?.id !== currentUser()?.id) return
+  uni.navigateTo({ url: '/pages/precheck/index?cloudId=' + recent.value.id })
+}
 const day = computed(() => desk.value?.today || chinaDay())
 const todo = computed(() => priorityTasks(desk.value))
 const progress = computed(() => mine(desk.value).filter(row => isInProgress(row.kind, row.item)).length)
@@ -85,8 +91,7 @@ async function refresh() {
     favorites.value = undefined
   }
   ready.value = false
-  const hour = new Date(Date.now() + 8 * 3600000).getUTCHours()
-  greeting.value = hour < 6 ? '夜深了' : hour < 12 ? '上午好' : hour < 18 ? '下午好' : '晚上好'
+  greeting.value = deskGreeting()
   busy.value = true
   choosing.value = false
   error.value = ''
@@ -95,8 +100,8 @@ async function refresh() {
   saved.value = false
   try {
     const [me,config] = await Promise.all([getMe(),getModules()])
-    if(id===sequence) modules.value=config
-    if (id !== sequence) return
+    if (id !== sequence || me.id !== active.id || currentUser()?.id !== active.id) return
+    modules.value=config
     user.value = me
     const prefs = deskPreferences(baseURL, me)
     view.value = prefs.view()
@@ -105,10 +110,10 @@ async function refresh() {
     if (!hasApplications.value) tab.value = 'todo'
     if (teacher.value) saved.value = !!readDraft()
     if (business.value) {
-      void unreadCount().then(r => { if (id === sequence) claimUnread.value = r.unread }).catch(() => {})
+      void unreadCount().then(r => { if (id === sequence && currentUser()?.id === active.id) claimUnread.value = r.unread }).catch(() => {})
     }
     const data = await getWorkbench()
-    if (id !== sequence) return
+    if (id !== sequence || currentUser()?.id !== active.id) return
     desk.value = data
     updateBadge(data)
   } catch (e) {
@@ -201,6 +206,13 @@ onPullDownRefresh(async () => {
           </view>
         </view>
         <DeskServices v-if="catalog && ready" :catalog="catalog" />
+        <button v-if="recent" id="desk-resume" :data-id="recent.id" class="row" @tap="resumeDraft" hover-class="pressed">
+          <image src="/static/desk-doc.png" mode="aspectFit" />
+          <view class="resume-body"><view class="resume-title">{{ recent.title }}</view>
+            <view class="hint">{{ recent.stamp }}</view>
+          </view>
+          <text>{{ recent.label }} ›</text>
+        </button>
         <view v-if="desk && reviewStage" class="role-note">
           {{ viewTitle }} · 本岗有 {{ rolePending.length }} 笔报账待审
         </view>
@@ -245,6 +257,10 @@ onPullDownRefresh(async () => {
 .desk { --brand: #086aba; --ink: #15354c; --muted: #546c7e; --mist: #e7f3ff; --line: #e2ebf3; background: #f3f7fb; color:var(--ink); min-height:100vh; }
 .top { background: white; padding: 0 26rpx; box-sizing: content-box; height: 95rpx; border-bottom: 1px solid var(--line); }
 .brand { font-size: 32rpx; font-weight: 700; }
+#desk-resume { margin-top:20rpx; background:#eff8f6; border-radius:20rpx; padding:18rpx; gap:14rpx; color:var(--brand); font-size:26rpx; line-height:1.45; }
+#desk-resume image { width:38rpx; height:38rpx; }
+.resume-body { flex:1; min-width:0; text-align:left; }
+.resume-title { color:var(--ink); white-space:nowrap; text-overflow:ellipsis; overflow:hidden; font-weight:600; }
 .mark, .avatar, .controls button, .inbox { display: flex; align-items: center; justify-content: center; }
 .mark { width: 58rpx; height: 58rpx; border-radius: 16rpx; margin-right: 14rpx; background: var(--brand); }
 .mark image { width: 50rpx; height: 50rpx; }

@@ -2,6 +2,8 @@ package cn.campus.office.platform;
 
 import java.io.*;
 import java.math.BigDecimal;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.*;
 import java.util.zip.*;
 import org.springframework.web.util.HtmlUtils;
@@ -11,12 +13,40 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 final class ArchivePackage implements Closeable {
     private final ZipOutputStream out;
     private final StringBuilder sums=new StringBuilder();
-    ArchivePackage(OutputStream output) { out=new ZipOutputStream(output,UTF_8); }
+    private final byte[] buffer=new byte[64*1024];
+    private final MessageDigest digest;
+    ArchivePackage(OutputStream output) {
+        try { digest=MessageDigest.getInstance("SHA-256"); }
+        catch(NoSuchAlgorithmException unavailable) { throw new IllegalStateException(unavailable); }
+        out=new ZipOutputStream(new BufferedOutputStream(output,64*1024),UTF_8);
+    }
     void put(String path,byte[] data) throws IOException {
+        out.setLevel(Deflater.DEFAULT_COMPRESSION);
         out.putNextEntry(new ZipEntry(path));
         out.write(data);
         out.closeEntry();
         sums.append(ArchiveEvidence.hash(data)).append("  ").append(path).append('\n');
+    }
+    /** Preflight has checked the whole archive. Independently verify the bytes we actually stream. */
+    void putFile(ArchiveEvidence.Part part,InputStream input) throws IOException {
+        if(input==null)throw new ArchiveEvidence.Damaged();
+        String name=path(part);
+        // JPEG and PNG data are compressed already. Keep DEFLATED for streamable ZIP entries.
+        out.setLevel(part.mediaType().startsWith("image/")?Deflater.NO_COMPRESSION:Deflater.BEST_SPEED);
+        out.putNextEntry(new ZipEntry(name));
+        digest.reset();
+        int remaining=part.size();
+        while(remaining>0) {
+            int count=input.read(buffer,0,Math.min(remaining,buffer.length));
+            if(count<=0)throw new ArchiveEvidence.Damaged();
+            digest.update(buffer,0,count);
+            out.write(buffer,0,count);
+            remaining-=count;
+        }
+        if(input.read()!=-1 || !HexFormat.of().formatHex(digest.digest()).equals(part.sha256()))
+            throw new ArchiveEvidence.Damaged();
+        out.closeEntry();
+        sums.append(part.sha256()).append("  ").append(name).append('\n');
     }
     void finish() throws IOException {
         put("SHA256SUMS.txt",sums.toString().getBytes(UTF_8));

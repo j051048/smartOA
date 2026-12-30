@@ -94,7 +94,9 @@ async function main(){
    await p.click('#finance-transfer-save')
    const saved=p.waitForResponse(r=>r.url()===base+transfer&&r.request().method()==='POST')
    await p.click('.el-message-box .el-button--primary')
-   const result=await (await saved).json()
+   const response=await saved
+   const result=await response.json()
+   assert.equal(response.status(),200,'交接未成功 HTTP '+response.status()+' '+(result.message??result.code??''))
    assert.ok(result.tasks.some(t=>t.revisionId===id && t.ownerId===handoverTo))
    await p.click('#approvals-history')
    await p.locator('.approval-center td').filter({hasText:reason}).first().waitFor()

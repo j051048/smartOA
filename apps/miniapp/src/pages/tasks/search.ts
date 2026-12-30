@@ -1,9 +1,10 @@
+import type { ArchiveRow, ReadArchives } from '../../../../shared/archive-query'
 import { canReview, repairRole, type Claim, type User } from '../../office.ts'
 import { serviceCatalog } from '../../desk-services.ts'
 import { addDays, type Entry } from '../../workbench.ts'
 import type { Modules } from '../../../../shared/school-modules'
 
-type Lists = Pick<typeof import('../../api'), 'listSchedules'|'listClaims'|'listRepairs'|'listBookings'|'listLeaves'
+type Lists = Pick<typeof import('../../api'), 'listSchedules'|'listClaims'|'listArchived'|'listRepairs'|'listBookings'|'listLeaves'
   |'listAnnouncements'|'listMeetings'|'listMeetingTasks'|'getMeals'|'getFoodBoard'|'getPurchases'|'getTravels'>
 
 export const groups = {
@@ -15,9 +16,10 @@ export function group(row: Entry): keyof typeof groups {
 }
 
 // The list API also returns line items and opinions. Keep only a clickable summary in the search index.
-function summary(c: Claim): Entry {
+function summary(c: Claim|ArchiveRow): Entry {
   const { id, claimNo, archiveNo, title, category, amountCents, state, stage, revision, createdAt,
-    submitterName, unitName, canDecide, canResubmit } = c
+    submitterName, unitName } = c
+  const canDecide='canDecide' in c && c.canDecide, canResubmit='canResubmit' in c && c.canResubmit
   return { kind: 'mine', item: { id, claimNo, archiveNo, title, category, amountCents, state, stage, revision,
     createdAt, submitterName, unitName, canDecide, canResubmit } }
 }
@@ -27,7 +29,7 @@ export function sources(user: User, config: Modules, today: string, api: Lists) 
   const catalog = serviceCatalog(user, canReview(user), repairRole(user), config)
   const allowed = new Set<string>()
   for (const section of catalog.sections) for (const entry of section.entries) allowed.add(entry.key)
-  const jobs: { label: string; read: () => Promise<Entry[]> }[] = []
+  const jobs: { label: string; read: () => Promise<Entry[]>; archive?: ReadArchives<Entry> }[] = []
   function add(key: string, label: string, read: () => Promise<Entry[]>) {
     if (allowed.has(key)) jobs.push({ label, read })
   }
@@ -43,8 +45,14 @@ export function sources(user: User, config: Modules, today: string, api: Lists) 
   add('meals', '陪餐', async () => (await api.getMeals()).shifts.map(item => ({ kind:'meal', item })))
   add('purchases', '采购', async () => (await api.getPurchases()).rows.map(item => ({ kind:'purchase', item })))
   add('travels', '差旅', async () => (await api.getTravels()).rows.map(item => ({ kind:'travel', item })))
-  add('processed', '已办报账', async () => (await api.listClaims('processed')).map(summary))
-  add('archive', '归档报账', async () => (await api.listClaims('archive')).map(summary))
+  add('processed', '已办报账', async () => (await api.listClaims('processedOpen')).map(summary))
+  if (allowed.has('archive')) {
+    const archive: ReadArchives<Entry> = async (page,terms,snapshot) => {
+      const result=await api.listArchived(page,100,terms,snapshot,true)
+      return {...result,items:result.items.map(summary)}
+    }
+    jobs.push({label:'归档报账',archive,read:async()=>(await archive(1,'',0)).items})
+  }
   return jobs
 }
 

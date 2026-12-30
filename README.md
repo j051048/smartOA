@@ -1,4 +1,6 @@
-# 校园智慧办公 · V1.0 RC2 开发版
+# 校园智慧办公 · V1.0 RC3 后续开发版
+
+[上线前性能验收](contracts/performance.md) · [实测结果与限制](output/上线前性能验收/验收记录.md) · [教师双端操作](contracts/teacher-delivery.md) · [档案存储与下载](contracts/archive-storage.md)
 
 [RC3 候选交付与验收](contracts/rc3-delivery.md) · [报账流程规则](contracts/approval-center.md) · [RC1 交付与回退](contracts/rc1-delivery.md) · [版本基线](version-baseline.json) · [学校账号安全](contracts/account-security.md) · [存量库权限检查](contracts/schema-migrations.md) · [运行告警](contracts/runtime-health.md)
 

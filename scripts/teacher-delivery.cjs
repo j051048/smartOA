@@ -82,11 +82,22 @@ async function teacher(config,mobile,label){
   if(mobile)await p.tap('#desk-apps')
   else await p.click('#desk-apps')
   await p.waitForSelector('#app-scan')
-  for(const key of [...common,'scan','agents',...(mobile?['drafts']:[])])
+  for(const key of [...common,'scan','agents','drafts'])
     assert.equal(await p.locator('#app-'+key).count(),1,key)
   for(const key of ['food','meals','purchases'])assert.equal(await p.locator('#app-'+key).count(),Number(config[key]),key)
   assert.equal(await p.locator('#app-budgets,#app-modules,#app-users,#app-pending').count(),0)
   await photo(p,step.replace(' ','-')+'-apps')
+  // Both editions must reach the upload screen without an intermediate draft list.
+  if(mobile)await p.tap('#app-submit')
+  else await p.click('#app-claim')
+  await p.waitForSelector(mobile?'#claim-step-1.active':'#draft-steps[data-step="1"]')
+  const manual=p.locator(mobile?'#claim-next':'#scan-manual')
+  await manual.filter({hasText:'直接手填'}).waitFor()
+  if(mobile)await manual.tap()
+  else await manual.click()
+  await p.waitForSelector(mobile?'#claim-step-2.active':'#draft-steps[data-step="2"]')
+  await p.locator(mobile?'#claim-next':'#draft-submit').filter({hasText:'填写报账金额'}).waitFor()
+  await photo(p,step.replace(' ','-')+'-manual')
   await p.close()
 }
 

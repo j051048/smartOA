@@ -76,10 +76,22 @@ class OfficeStore {
         WHERE u.school_id=1
         """;
     List<Account> accounts(Long id) {
-        return db.query(ACCOUNTS+(id==null ? " ORDER BY u.id" : " AND u.id=?"),
+        return readAccounts(id==null ? " ORDER BY u.id" : " AND u.id=?",id==null ? new Object[0] : new Object[]{id});
+    }
+    // Fetch only routing candidates. Keep all their home roles and stable ID order, including
+    // cross-department supervisors. Never cache a grant beyond the current operation.
+    List<Account> approvers() {
+        return readAccounts("""
+            AND u.enabled AND u.id IN (
+                SELECT DISTINCT g.user_id FROM campus_role_grant g WHERE g.school_id=1
+                    AND g.role_code IN ('department_head','finance','supervising_leader','school_leader')
+            ) ORDER BY u.id
+            """);
+    }
+    private List<Account> readAccounts(String filter,Object... params) {
+        return db.query(ACCOUNTS+filter,
             (rs,n)->new Account(rs.getLong(1),rs.getString(2),rs.getString(3),rs.getLong(4),rs.getString(5),
-                rs.getString(7)==null ? List.of() : List.of(rs.getString(7).split(",")),rs.getBoolean(6)),
-            id==null ? new Object[0] : new Object[]{id});
+                rs.getString(7)==null ? List.of() : List.of(rs.getString(7).split(",")),rs.getBoolean(6)),params);
     }
     Account user(long id) { return accounts(id).stream().findFirst().orElseThrow(OfficeError::missing); }
     String token(String authorization) {

@@ -204,7 +204,8 @@ const apps = [
   ...(access.business ? [{ key: 'notices', label: '站内通知', icon: Bell, tone: 'red', group: '日常办公' }] : []),
   { key: 'messages', label: '微信与消息', icon: MessagesSquare, tone: 'aqua', group: '日常办公' },
 ]
-const availableApps=computed(()=>apps.filter(app=>available(app.key) && !(access.teacher && ['drafts','expense'].includes(app.key))))
+const availableApps=computed(()=>apps.filter(app=>available(app.key) && !(access.teacher && app.key==='expense'))
+  .map(app=>access.teacher && app.key==='drafts' ? {...app,label:'报账草稿'} : app))
 const shortcuts = computed(()=>shortcutsFor(props.user, availableApps.value))
 const searchOpen = ref(false)
 const appsOnly = ref(false)
@@ -234,9 +235,8 @@ function service(key: string) {
   searchOpen.value = false
   if (key === 'notices') void notifications.value?.refresh()
   else if (key === 'messages') wechat.value = 'settings'
-  else if (access.teacher && key === 'claim') void navigate('drafts')
-  else if (access.teacher && key === 'scan') {
-    void beginDraft({ category: 'procurement', amountCents: 0, scan: key === 'scan' })
+  else if (access.teacher && (key === 'claim' || key === 'scan')) {
+    void beginDraft({ category: 'procurement', amountCents: 0, scan: true })
   }
   else if (key === 'create') openCalendar(undefined, undefined, true)
   else if (pages.includes(key as Page)) void navigate(key as Page)
@@ -568,7 +568,8 @@ onBeforeUnmount(() => {
         <PolicyReminders v-if="access.root && (page === 'home' || page === 'todo')" ref="reminders" @open="navigate('policies')" />
         <WorkbenchView v-if="page === 'home' || page === 'todo' || page === 'progress'" :key="page" ref="deskView" :mode="page"
           :data="desk" :user="user" :services="shortcuts" :loading="loading" :failure="failure" :points="simple ? undefined : desk?.agentWallet?.balance"
-          @open="openDeskRow" @service="service" @day="openCalendar" @leave="openLeave" @refresh="readDesk" />
+          @open="openDeskRow" @service="service" @day="openCalendar" @leave="openLeave" @refresh="readDesk"
+          @resume="id => access.teacher && id === desk?.latestDraft?.id && beginDraft({ id })" />
         <SchoolOnboarding v-else-if="page==='onboarding' && access.root" v-model:unit-id="setupUnit" @open="openSetup" />
         <SchoolMaintenance v-else-if="page==='maintenance' && access.root" ref="maintenance" />
         <ModelCenter v-else-if="page==='models' && access.root" ref="models" />

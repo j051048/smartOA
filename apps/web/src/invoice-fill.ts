@@ -50,5 +50,5 @@ export function createInvoiceFill() {
     }
     return patch
   }
-  return { applied, reset, touch, undo, update, uploaded: (id: number) => uploaded.add(id) }
+  return { applied, reset, touch, touched: (key: keyof ScanPatch) => manual.has(key), undo, update, uploaded: (id: number) => uploaded.add(id) }
 }

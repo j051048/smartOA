@@ -1,7 +1,7 @@
 #requires -Version 7.2
 [CmdletBinding()]
 param([ValidateSet('start','stop','status')][string]$Action='start',[switch]$WechatTest,[switch]$DraftTest,[switch]$FlowTest,[switch]$PreviewTest,[switch]$FormalTest,[switch]$ReviewTest,
-    [switch]$ReleaseTest,[ValidatePattern('\A[0-9a-f]{32}\z', Options='None')][string]$SchoolTest,
+    [switch]$ReleaseTest,[switch]$ScaleTest,[ValidatePattern('\A[0-9a-f]{32}\z', Options='None')][string]$SchoolTest,
     [ValidatePattern('\A[0-9a-f]{32}\z', Options='None')][string]$SchoolRestore,
     [ValidatePattern('\A[a-z][a-z0-9_]{2,31}\z', Options='None')][string]$SchoolRestoreCode,
     [ValidatePattern('\A[0-9a-f]{32}\z', Options='None')][string]$RestoreTest)
@@ -12,14 +12,14 @@ $local = Join-Path $root '.local'
 $package = 'mysql-8.4.13.1-winx64'
 $homeDir = Join-Path $local $package
 $archive = Join-Path $local "downloads/$package.zip"
-$selected = @($WechatTest,$DraftTest,$FlowTest,$PreviewTest,$FormalTest,$ReviewTest,$ReleaseTest,$RestoreTest,$SchoolTest,$SchoolRestore) | Where-Object { $_ }
+$selected = @($WechatTest,$DraftTest,$FlowTest,$PreviewTest,$FormalTest,$ReviewTest,$ReleaseTest,$ScaleTest,$RestoreTest,$SchoolTest,$SchoolRestore) | Where-Object { $_ }
 if (@($selected).Count -gt 1) { throw 'Choose one test instance.' }
 if ($SchoolRestoreCode -and !$SchoolRestore) { throw 'School restore identity required.' }
 if ($SchoolRestore -and $Action -eq 'start' -and (!$SchoolRestoreCode -or $SchoolRestoreCode -in 'pilot','office','campus_pilot')) {
     throw 'Dedicated recovery school code required.'
 }
 if ($selected) {
-    $scenario = if ($SchoolRestore) { "school-restore/$SchoolRestore" } elseif ($SchoolTest) { "school/$SchoolTest" } elseif ($RestoreTest) { "restore/$RestoreTest" } elseif ($ReleaseTest) { 'release' } elseif ($ReviewTest) {
+    $scenario = if ($ScaleTest) { 'scale' } elseif ($SchoolRestore) { "school-restore/$SchoolRestore" } elseif ($SchoolTest) { "school/$SchoolTest" } elseif ($RestoreTest) { "restore/$RestoreTest" } elseif ($ReleaseTest) { 'release' } elseif ($ReviewTest) {
         $folder = & node.exe (Join-Path $PSScriptRoot 'review-fixture.mjs')
         if ($LASTEXITCODE -ne 0 -or $folder -cnotmatch '^review/ocr-[0-9a-f]{16}$') { throw 'Review fixture identity unavailable.' }
         $folder
@@ -33,7 +33,7 @@ $credentials = Join-Path $local 'mysql-local.json'
 $identity = Join-Path $instance 'server.json'
 $daemon = Join-Path $homeDir 'bin/mysqld.exe'
 $client = Join-Path $homeDir 'bin/mysql.exe'
-$port = if ($SchoolRestore) { 13396 } elseif ($SchoolTest) { 13386 } elseif ($RestoreTest) { 13376 } elseif ($ReleaseTest) { 13366 } elseif ($ReviewTest) { 13406 } elseif ($FormalTest) { 13356 } elseif ($WechatTest) { 13316 } elseif ($DraftTest) { 13326 } elseif ($FlowTest) { 13336 } elseif ($PreviewTest) { 13346 } else { 13306 }
+$port = if ($ScaleTest) { 13416 } elseif ($SchoolRestore) { 13396 } elseif ($SchoolTest) { 13386 } elseif ($RestoreTest) { 13376 } elseif ($ReleaseTest) { 13366 } elseif ($ReviewTest) { 13406 } elseif ($FormalTest) { 13356 } elseif ($WechatTest) { 13316 } elseif ($DraftTest) { 13326 } elseif ($FlowTest) { 13336 } elseif ($PreviewTest) { 13346 } else { 13306 }
 $expectedSha = 'b96b13299bd0e74deaf543ae77d7aea5dac57bfae24ae30902d8899912a43382'
 
 function Install-CampusMysql {
@@ -139,7 +139,7 @@ function Set-CampusPrivateDirectory([string]$Directory) {
     [IO.FileSystemAclExtensions]::SetAccessControl([IO.DirectoryInfo]::new($Directory), $acl)
 }
 
-if (($ReleaseTest -or $SchoolTest -or $SchoolRestore) -and $Action -eq 'start') { Set-CampusPrivateDirectory $local }
+if (($ScaleTest -or $ReleaseTest -or $SchoolTest -or $SchoolRestore) -and $Action -eq 'start') { Set-CampusPrivateDirectory $local }
 
 $running = Find-CampusMysql
 if ($running) {

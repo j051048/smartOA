@@ -16,7 +16,7 @@ const userId = props.user.id
 const session = sessionGeneration()
 const active = () => !guard.released() && props.user.id === userId && sessionGeneration() === session
 const items = ref<CloudDraft[]>([])
-const target = ref<StartDraft | { id: number; scan?: boolean }>()
+const target = ref<StartDraft>()
 const editor = ref<InstanceType<typeof DraftEditor>>()
 const loading = ref(false)
 const removing = ref(false)
@@ -52,7 +52,11 @@ async function discard(row: CloudDraft) {
 }
 async function canLeave() { return !removing.value && (await editor.value?.canLeave() ?? true) }
 defineExpose({ create, canLeave, sync })
-onMounted(() => { void read(); if (props.initial) create(props.initial) })
+onMounted(() => {
+  // A direct resume loads only the targeted revision. The list refreshes on close.
+  if (!props.initial || 'category' in props.initial) void read()
+  if (props.initial) create(props.initial)
+})
 onBeforeUnmount(() => guard.cancel())
 </script>
 

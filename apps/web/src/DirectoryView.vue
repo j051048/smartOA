@@ -1,16 +1,18 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, shallowRef, watch } from 'vue'
 import { ElButton, ElDrawer, ElMessage, ElMessageBox } from 'element-plus'
 import { Building2, Network, Plus, RefreshCw, Search } from '@lucide/vue'
 import { errorText, request } from './api'
 import { assignableRoles, codeHint, editable, passwordHint, permissions, roles, unitTree,
   validCode, validPassword, validRoles, type Directory, type Role, type Unit, type User } from './office'
 
+import DirectoryPager from './DirectoryPager.vue'
+
 const props = defineProps<{ page: 'users' | 'units'; user: User; initialRole: Role | '' }>()
 const emit = defineEmits<{ configure: [importStaff: boolean] }>()
 const root = permissions(props.user).root
 const people = root && props.page === 'users'
-const info = ref<Directory>({ users: [], units: [] })
+const info = shallowRef<Directory>({ users: [], units: [] })
 const busy = ref(false)
 const loading = ref(false)
 const error = ref('')
@@ -26,6 +28,10 @@ const departmentRows = computed(() => units.value.filter(unit => match(unit.name
 const userRows = computed(() => info.value.users.filter(u => match(u.name, u.username)
   && (!unitId.value || u.unitId === unitId.value) && (!role.value || u.roles.includes(role.value))
   && (!filter.value || u.enabled === (filter.value === 'active'))))
+const page = ref(1)
+const pageSize = 50
+const visibleRows = computed(() => userRows.value.slice((page.value-1)*pageSize,page.value*pageSize))
+watch([keyword,unitId,role,filter],()=>{page.value=1})
 const roleOptions = assignableRoles(props.user)
 const department = ref<Unit>({ id: 0, code: '', name: '', parentId: null })
 const person = ref<User>({ id: 0, name: '', username: '', unitId: 0, unitName: '', roles: [], enabled: true })
@@ -46,6 +52,7 @@ async function load() {
   try {
     const result = await request<Directory>('admin/directory')
     info.value = { units: result.units, users: people ? result.users : [] }
+    if(people) page.value=Math.min(page.value,Math.max(1,Math.ceil(userRows.value.length/pageSize)))
   } catch (err) { error.value = errorText(err) }
   finally { loading.value = false }
 }
@@ -138,6 +145,7 @@ async function toggle(item: User) {
       </template>
       <button class="text-link" @click="keyword = role = filter = ''; unitId = 0">清空筛选</button>
     </div>
+    <DirectoryPager v-if="people" v-model="page" :total="userRows.length" :size="pageSize" />
     <p v-if="error" class="error result-placeholder" role="alert">{{ error }}</p>
     <p v-else-if="loading" class="result-placeholder">正在读取组织目录…</p>
     <div v-else-if="people ? !userRows.length : !departmentRows.length" class="empty"><Network /><h3>没有符合条件的记录</h3></div>
@@ -145,7 +153,7 @@ async function toggle(item: User) {
       <table v-if="people" class="office-table">
         <thead><tr><th>人员 / 账号</th><th>所属部门</th><th>角色权限</th><th>状态</th><th>管理</th></tr></thead>
         <tbody>
-          <tr v-for="item in userRows" :key="item.id" :data-user-id="item.id">
+          <tr v-for="item in visibleRows" :key="item.id" :data-user-id="item.id">
             <td><strong>{{ item.name }}</strong><small>{{ item.username }}</small></td>
             <td>{{ item.unitName }}</td>
             <td><div class="role-tags"><span v-for="r in item.roles" :key="r" class="tag neutral">{{ roles[r] }}</span></div></td>

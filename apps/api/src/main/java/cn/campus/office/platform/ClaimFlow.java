@@ -30,7 +30,7 @@ class ClaimFlow {
             """,Long.class,claim.id(),claim.id(),claim.id()));
         excluded.add(claim.submitterId());
         if(claim.flow().steps().stream().filter(s->s.kind().equals("added")).count()>=8) return List.of();
-        return store.accounts(null).stream().filter(a->!excluded.contains(a.id()) && Routing.qualified(a,claim.stage(),unit))
+        return store.approvers().stream().filter(a->!excluded.contains(a.id()) && Routing.qualified(a,claim.stage(),unit))
             .map(a->new Candidate(a.id(),a.name(),a.unitName())).toList();
     }
     static void checkVersion(Claim c,Fields f) {

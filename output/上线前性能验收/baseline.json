@@ -1,0 +1,38 @@
+{
+  "artifact": "cc45616e786d68ac9cf7601caef8e8c86f419672324fe63cb6db15db74d4e075",
+  "started": "2026-12-30T08:17:56.896Z",
+  "metrics": {
+    "directory": {
+      "workers": 1,
+      "samples": 5,
+      "p50ms": 69,
+      "p95ms": 86,
+      "maxMs": 86,
+      "perSecond": 14.23
+    },
+    "onboarding": {
+      "workers": 1,
+      "samples": 5,
+      "p50ms": 13836,
+      "p95ms": 15709,
+      "maxMs": 15709,
+      "perSecond": 0.07
+    },
+    "route": {
+      "workers": 10,
+      "samples": 50,
+      "p50ms": 140,
+      "p95ms": 228,
+      "maxMs": 241,
+      "perSecond": 61.52
+    },
+    "teacherWorkbench": {
+      "workers": 2,
+      "samples": 8,
+      "p50ms": 150,
+      "p95ms": 219,
+      "maxMs": 219,
+      "perSecond": 12.42
+    }
+  }
+}

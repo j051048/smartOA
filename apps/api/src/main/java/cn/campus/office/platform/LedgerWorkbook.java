@@ -22,7 +22,7 @@ final class LedgerWorkbook {
         return BEIJING.format(Instant.parse(instant));
     }
 
-    static byte[] render(List<ClaimAccess.Claim> claims) {
+    static byte[] render(List<ClaimAccess.LedgerRow> claims) {
         var ledger=new Sheet("归档编号","报账单号","归档版本","部门","经办教师","报账分类","金额（元）",
             "报账事由","报账说明","附件数","提交时间（北京时间）","归档时间（北京时间）");
         var history=new Sheet("归档编号","报账单号","报账版本","审批节点","审批人","审批结果","审批意见","审批时间（北京时间）");
@@ -33,7 +33,7 @@ final class LedgerWorkbook {
             var amount=BigDecimal.valueOf(c.amountCents(),2);
             total=total.add(amount);
             ledger.add(c.archiveNo(),c.claimNo(),c.revision(),c.unitName(),c.submitterName(),
-                CATEGORIES.getOrDefault(c.category(),c.category()),amount,c.title(),c.description(),c.attachments().size(),
+                CATEGORIES.getOrDefault(c.category(),c.category()),amount,c.title(),c.description(),c.attachmentCount(),
                 localTime(c.createdAt()),localTime(c.archivedAt()));
             var b=c.budget();
             if(b!=null) {

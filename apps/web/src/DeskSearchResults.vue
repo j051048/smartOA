@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { ChevronRight, RefreshCw, Search } from '@lucide/vue'
 import type { Modules } from '../../shared/school-modules'
+import { archiveLookup, emptyArchives } from '../../shared/archive-query'
 import { request, sessionGeneration } from './api'
 import type { DeskRow, Workbench } from './desk'
 import type { User } from './office'
@@ -17,12 +18,15 @@ const size = 12
 const phase = ref<'idle' | 'loading' | 'partial' | 'ready'>('idle')
 const errors = ref<string[]>([])
 const history = shallowRef<DeskRow[]>([])
+const archive = shallowRef(emptyArchives<DeskRow>())
+const lookup = archiveLookup<DeskRow>(state=>{ archive.value=state })
+const status = computed(()=>phase.value==='loading'||archive.value.loading?'loading':archive.value.failed?'partial':phase.value)
 const active = computed(() => !!props.query.trim() || !!type.value)
 const jobs = computed(() => !props.data ? [] : searchJobs(props.user, props.modules, props.data.today,
   path => request(path)))
 const groups = computed(() => Array.from(new Set(jobs.value.map(job => job.type))))
 const records = computed(() => props.data && !props.failure
-  ? searchRecords(props.data, jobs.value, history.value) : [])
+  ? searchRecords(props.data, jobs.value, history.value.concat(archive.value.rows)) : [])
 const matched = computed(() => selectResults(records.value, props.query, type.value))
 const pages = computed(() => Math.max(1, Math.ceil(matched.value.length / size)))
 const shown = computed(() => matched.value.slice((page.value - 1) * size, page.value * size))
@@ -35,6 +39,7 @@ function move(step: number) {
 
 function clear() {
   reads.cancel()
+  lookup.schedule()
   history.value = []
   errors.value = []
   phase.value = 'idle'
@@ -48,7 +53,7 @@ async function supplement() {
   const current = () => reads.accepts(ticket) && generation === sessionGeneration()
   const jobs = searchJobs(props.user, props.modules, props.data.today,
     path => request(path, undefined, undefined, ticket.signal))
-  const result = await loadSearch(jobs, current)
+  const result = await loadSearch(jobs.filter(j=>!j.archive), current)
   if (!result || !current()) return
   history.value = result.rows
   errors.value = result.failed
@@ -62,14 +67,18 @@ watch([jobs, () => props.loading, () => props.failure], () => {
   if (type.value && !groups.value.includes(type.value)) type.value = ''
   void supplement()
 }, { immediate: true })
+watch([() => props.query,type,jobs,() => props.loading,() => props.failure],()=>{
+  const enabled=active.value && !props.loading && !props.failure && (!type.value || type.value==='claim')
+  lookup.schedule(enabled?jobs.value.find(j=>j.archive)?.archive:undefined,props.query)
+},{immediate:true})
 onBeforeUnmount(clear)
 </script>
 
 <template>
-  <section id="desk-results" :data-phase="phase" aria-label="业务记录">
+  <section id="desk-results" :data-phase="status" aria-label="业务记录">
     <header>
       <b>业务记录</b>
-      <span v-if="active" role="status">{{ loading || phase === 'loading' ? '正在查询…' : matched.length + ' 项' }}</span>
+      <span v-if="active" role="status">{{ loading || status === 'loading' ? '正在查询…' : (archive.more?'已加载 ':'') + matched.length + ' 项' }}</span>
       <button id="search-refresh" :disabled="loading || phase==='loading'" @click="emit('refresh')">
         <RefreshCw :size="14" />刷新
       </button>
@@ -81,11 +90,12 @@ onBeforeUnmount(clear)
     </div>
     <div class="hint">仅显示有权查看的记录。日程含个人待办和前后 30 天安排。</div>
     <div v-if="errors.length" class="issue" role="alert">{{ errors.join('、') }}暂未加载，请刷新重试。</div>
+    <div v-if="archive.failed" class="issue" role="alert">归档记录暂未加载，请刷新重试。</div>
     <div v-if="failure" class="issue" role="alert">{{ failure }}</div>
     <div v-else-if="!loading && !active" class="empty">
       <Search :size="24" />选择业务，或用空格组合单号、人员和状态
     </div>
-    <div v-else-if="!loading && !shown.length && phase !== 'loading'" class="empty">当前范围没有匹配的记录</div>
+    <div v-else-if="!loading && !shown.length && status !== 'loading' && !archive.more" class="empty">当前范围没有匹配的记录</div>
     <div ref="results" class="records">
       <button v-for="row in shown" :key="row.key" :data-search-row="row.key" @click="emit('open', row)">
         <span class="tag">{{ searchTypes[searchType(row)] }}</span>
@@ -96,6 +106,9 @@ onBeforeUnmount(clear)
         <span class="state">{{ row.label }}</span><ChevronRight :size="16" />
       </button>
     </div>
+    <footer v-if="archive.more && page===pages">
+      <button :disabled="archive.loading" @click="lookup.more()">加载更多归档记录</button>
+    </footer>
     <footer v-if="pages>1">
       <button :disabled="page===1" @click="move(-1)">上一页</button>
       {{ page }} / {{ pages }}

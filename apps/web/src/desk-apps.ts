@@ -23,7 +23,7 @@ export function shortcutsFor<T extends {key: string}>(user: User, apps: T[]) {
 
 const aliases: Record<string,string> = {
   meetings: '会议材料 会议纪要 出勤 会议签到 会议管理', meetingTasks:'会议督办 会议待办 纪要事项 落实反馈 改派 催办 验收',
-  claim: '经费报销 报账草稿箱 草稿 续填 补件 发起报账 新建报账 一句话填单 智能填单',
+  claim: '经费报销 发起报账 新建报账 一句话填单 智能填单',
   scan: '发票识别 扫票 扫描填单 OCR',
   agents: 'AI 智能体中心 积分 额度 计费 用量统计 调用记录 退还 智能填单 合同扫描',
   models: 'AI 大模型 模型配置 供应商 路由 费用预算 用量统计 调用日志 准确率 反馈',
@@ -32,7 +32,7 @@ const aliases: Record<string,string> = {
   travels: '出差 差旅申请 差旅报销 差旅报账 标准配置 行程核验 预借款 借款支付 抵扣 冲销 补付 还款 余款归还 凭证',
   purchases: '采购 事前申请 预算预占 合同审核 食堂采购 批次对账 到货验收 发票核销 转报账 合票 拆票 分次开票 红字发票 红冲 物资库存台账 入库 领用出库 盘点',
   payments: '财务支付 待付款 批量付款 付款审批 出纳 银行回单 付款登记 会计凭证 冲正 四方对账',
-  drafts: '草稿箱', progress: '申请进度 在途', notices: '收件箱', announcements: '通知回执',
+  drafts: '草稿箱 续填 补件', progress: '申请进度 在途', notices: '收件箱', announcements: '通知回执',
   calendar: '日历', repairs: '维修', venues: '场地', leaves: '销假 证明',
   attendance: '请假 销假 年假 额度 统计 节假日 调休 校历',
 }

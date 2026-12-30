@@ -10,6 +10,8 @@ import * as invoice from '../src/invoice-fill.ts'
 import * as money from '../src/reimbursement.ts'
 import * as api from '../src/api.ts'
 import * as guards from '../src/scoped-read.ts'
+import * as replies from '../../shared/correction-replies.ts'
+import * as teacherEntry from '../../shared/teacher-entry.ts'
 
 const initial = { title:'采购耗材', amountCents:12800, category:'procurement', description:'教学耗材',
   ruleVersion:7, attachments:[{ id:3, name:'测试票据.jpg', size:6, code:'voucher' }] }
@@ -126,7 +128,7 @@ test('按已识别的原件匹配清单，不覆盖人工类型、修正记录�
 // Run the real setup logic, substituting only network, view components and browser events.
 const script=readFileSync(new URL('../src/DraftEditor.vue',import.meta.url),'utf8')
   .split('<script setup lang="ts">')[1].split('</script>')[0]
-const {outputText}=ts.transpileModule(script+'\nexport { form, budget, amount, result, dirty, step, save, load, saved, syncState, retrying, syncFailure, continueForm, canLeave, previews, chooseType, project, upload }',
+const {outputText}=ts.transpileModule(script+'\nexport { form, budget, amount, result, dirty, step, save, load, saved, syncState, retrying, syncFailure, continueForm, canLeave, previews, chooseType, project, upload, fillTitle, fill, failure }',
   {compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}})
 async function editor(request,target={category:'procurement',amountCents:0}){
   const state={},events=[],timers=new Map()
@@ -137,6 +139,7 @@ async function editor(request,target={category:'procurement',amountCents:0}){
     'element-plus':{ ElMessage:{success:()=>{}},ElMessageBox:{confirm:async()=>true} },
     './api':{...api,request,sessionGeneration:()=>generation},
     './scoped-read':guards,'./claim-drafts':drafts,'./draft-sync':sync,'./invoice-fill':invoice,
+    '../../shared/correction-replies':replies,'../../shared/teacher-entry':teacherEntry,
     './reimbursement':{...money,precheck:async input=>({...rule,...input})},
     './DraftConfirmation.vue':{default:{}},
   }
@@ -158,6 +161,41 @@ async function editor(request,target={category:'procurement',amountCents:0}){
   await tick()
   return state
 }
+
+test('手填事由带出标题，修改事由同步更新，手动清空后不再覆盖',async()=>{
+  const state=await editor(async(path,body)=>ack(body))
+  state.continueForm()
+  state.form.value.description='设备安装。已验收'
+  state.fillTitle()
+  assert.equal(state.form.value.title,'设备安装')
+  state.form.value.description='教室设备安装'
+  state.fillTitle()
+  assert.equal(state.form.value.title,'教室设备安装')
+  state.fill.touch('title')
+  state.form.value.title=''
+  state.fillTitle()
+  assert.equal(state.form.value.title,'')
+  state.unmount()
+})
+
+test('首页入口直读最新版本，标题不被改写，过期或错号草稿不产生新单',async()=>{
+  const state=await editor(async path=>{assert.equal(path,'claim-drafts/25');return stored},{id:25})
+  assert.equal(state.step.value,2)
+  assert.equal(state.saved.value.version,stored.version)
+  state.form.value.description='新用途'
+  state.fillTitle()
+  assert.equal(state.form.value.title,stored.title)
+  state.unmount()
+  for (const item of [null,{...stored,id:26},{...stored,version:0}]) {
+    let calls=0
+    const failed=await editor(async()=>{calls++;return item},{id:25})
+    await failed.advance(950)
+    assert.equal(calls,1)
+    assert.match(failed.failure.value,/草稿信息有变化/)
+    assert.ok(!failed.form.value)
+    failed.unmount()
+  }
+})
 
 test('三步报账自动预检、连续修改、停顿保存，不修改则不建空草稿，关闭前同步最后一次修改',async()=>{
   const writes=[]

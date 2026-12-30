@@ -50,7 +50,8 @@ class SchoolOnboarding {
         var funding=plan.units().stream().collect(Collectors.toMap(Budgets.Unit::unitId,u->u));
         var staff=store.accounts(null).stream().filter(Account::enabled).toList();
         var people=staff.stream().collect(Collectors.groupingBy(Account::unitId));
-        var names=staff.stream().collect(Collectors.toMap(Account::id,SchoolOnboarding::label));
+        var approvers=staff.stream().filter(a->!Collections.disjoint(a.roles(),OfficeStore.STEPS)).toList();
+        var names=approvers.stream().collect(Collectors.toMap(Account::id,SchoolOnboarding::label));
         var routes=routing.routes().stream().collect(Collectors.toMap(ApprovalRouting.Route::unitId,r->r));
         var proxies=new HashMap<Assignment,Long>();
         store.db.query("SELECT unit_id,stage,user_id,agent_id FROM campus_flow_active WHERE school_id=1",
@@ -66,7 +67,7 @@ class SchoolOnboarding {
                 if(!halls.containsKey(id))halls.put(id,new ApprovalCoverage.Hall(r.getString(2),new ArrayList<>()));
                 if(r.getObject(3)!=null)halls.get(id).receivers().add(r.getLong(3));
             });
-        var check=new ApprovalCoverage(staff,proxies,flows.all(),required,bands,List.copyOf(halls.values()),config.budgets(),
+        var check=new ApprovalCoverage(approvers,proxies,flows.all(),required,bands,List.copyOf(halls.values()),config.budgets(),
             store.count("SELECT COUNT(*) FROM campus_travel_policy WHERE school_id=1")>0);
         var units=new ArrayList<Unit>();
         for(var d:plan.directory()) {
@@ -74,7 +75,7 @@ class SchoolOnboarding {
             var route=routes.get(d.unitId());
             var owners=group.stream().filter(u->u.has("teacher") && !u.repairWorker()
                     && !u.has("administrator") && !u.has("super_admin")).toList();
-            var applicants=owners.stream().map(u->simulate(u,staff,route.approvers(),proxies,names)).toList();
+            var applicants=owners.stream().map(u->simulate(u,approvers,route.approvers(),proxies,names)).toList();
             int routed=(int)applicants.stream().filter(a->a.problem().isEmpty()).count();
             var fund=funding.get(d.unitId());
             int projects=fund==null ? 0 : fund.projects().size();

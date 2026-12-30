@@ -73,7 +73,8 @@ class ClaimAccess {
         (:finance=1 AND EXISTS (SELECT 1 FROM campus_finance_responsibility w WHERE w.school_id=c.school_id
             AND w.revision_id=c.id AND w.owner_id=:uid AND w.change_id<>0))
         """;
-    private static final String PROCESSED="("+DONE+" OR "+TRANSFER+")";
+    static final String ARCHIVE_PARTICIPANT="("+OWN+" OR "+DONE+")";
+    static final String PROCESSED="("+DONE+" OR "+TRANSFER+")";
     private static final String VIEW="("+OWN+" OR "+PENDING+" OR "+PROCESSED+" OR (ar.revision_id IS NOT NULL AND :finance=1))";
     // Messages inherit the same visibility as the revision they reference.
     static final String VISIBLE_IDS="SELECT c.id "+BASE+VIEW;
@@ -218,26 +219,53 @@ class ClaimAccess {
             """,params,Long.class).isEmpty();
     }
 
+    // The workbook needs only these fields. Never hydrate policies, files or flow steps for export.
+    record LedgerRow(long id,String claimNo,int revision,String submitterName,String unitName,String category,
+        long amountCents,String title,String description,String state,String createdAt,String archivedAt,String archiveNo,
+        int attachmentCount,List<RecordItem> records,Budgets.Funding budget) {}
+    List<LedgerRow> archivedSelection(Account actor,Set<Long> selection) {
+        if(!actor.has("finance") || actor.has("administrator") || actor.has("super_admin") || actor.repairWorker())
+            throw forbidden();
+        var params=args(actor);
+        params.put("ids",selection);
+        var rows=jdbc.query("""
+            SELECT c.id,c.claim_no,c.revision_no,s.submitter_name,s.unit_name,c.category,c.amount_cents,s.title,s.description,
+                   c.created_at,ar.archived_at,ar.archive_no,
+                   (SELECT COUNT(*) FROM campus_attachment t WHERE t.school_id=c.school_id AND t.revision_id=c.id) AS files,
+                   bh.budget_year,bh.version_no AS budget_version,bh.project_code,bp.name AS project_name,bh.warning AS budget_warning,
+                   COALESCE(bt.available_after_cents,bh.available_after_cents) AS budget_after,
+                   bh.created_at AS held_at,bt.created_at AS settled_at,bt.kind AS budget_kind
+            FROM campus_archive ar
+            JOIN campus_claim_revision c ON c.school_id=ar.school_id AND c.id=ar.revision_id
+            JOIN campus_submission s ON s.school_id=c.school_id AND s.revision_id=c.id
+            LEFT JOIN campus_budget_entry bh ON bh.school_id=c.school_id AND bh.revision_id=c.id AND bh.phase=1
+            LEFT JOIN campus_budget_entry bt ON bt.school_id=c.school_id AND bt.revision_id=c.id AND bt.phase=2
+            LEFT JOIN campus_budget_project bp ON bp.school_id=bh.school_id AND bp.budget_year=bh.budget_year
+                AND bp.version_no=bh.version_no AND bp.project_code=bh.project_code
+            WHERE ar.school_id=1 AND ar.revision_id IN (:ids)
+            ORDER BY ar.archived_at DESC,ar.revision_id DESC
+            """,params,(r,n)->new LedgerRow(r.getLong("id"),r.getString("claim_no"),r.getInt("revision_no"),
+                r.getString("submitter_name"),r.getString("unit_name"),r.getString("category"),r.getLong("amount_cents"),
+                r.getString("title"),r.getString("description"),"archived",timestamp(r,"created_at"),timestamp(r,"archived_at"),
+                r.getString("archive_no"),r.getInt("files"),new ArrayList<>(),funding(r)));
+        if(rows.size()!=selection.size())throw forbidden();
+        var history=new HashMap<Long,List<RecordItem>>();
+        rows.forEach(row->history.put(row.id,row.records));
+        loadHistory(params,history::get);
+        return rows;
+    }
+
     List<Claim> list(Account actor,String scope,Long id) {
-        return list(actor,scope,id,null);
-    }
-    List<Claim> archivedSelection(Account actor,Set<Long> selection) {
-        return list(actor,"archive",null,selection);
-    }
-    private List<Claim> list(Account actor,String scope,Long id,Set<Long> selection) {
         var params=args(actor); params.put("id",id);
         String filter=switch(scope) {
             case "mine" -> OWN+" AND newer.revision_id IS NULL";
             case "pending" -> PENDING;
             case "processed" -> PROCESSED;
+            case "processedOpen" -> "ar.revision_id IS NULL AND "+PROCESSED;
             case "archive" -> "ar.revision_id IS NOT NULL AND "+VIEW;
             case "detail" -> "c.id=:id AND "+VIEW;
             default -> throw invalid("请选择有效的单据范围");
         };
-        if(selection!=null) {
-            params.put("selected",selection);
-            filter+=" AND c.id IN (:selected)";
-        }
         var byId=new LinkedHashMap<Long,Claim>();
         var versions=new HashMap<Integer,MaterialRules>();
         var claims=jdbc.query("SELECT c.*,s.title,s.description,s.submitter_name,s.unit_name,ar.archive_no,ar.archived_at,pc.purchase_id,tc.travel_id,"
@@ -299,6 +327,10 @@ class ClaimAccess {
             String code=rs.getString(5);
             claim.attachments.add(new Attachment(rs.getLong(2),rs.getString(3),rs.getInt(4),code,versions.get(claim.ruleVersion).label(code)));
         });
+        loadHistory(params,key->byId.get(key).records);
+        return claims;
+    }
+    private void loadHistory(Map<String,Object> params,java.util.function.LongFunction<List<RecordItem>> records) {
         jdbc.query("""
             SELECT current_rev.id,h.revision_no,p.stage,p.decision,p.opinion,a.actor_name,p.decided_at,a.kind
             FROM campus_claim_revision current_rev
@@ -309,9 +341,8 @@ class ClaimAccess {
             WHERE current_rev.school_id=1 AND current_rev.id IN (:ids)
             ORDER BY current_rev.id,h.revision_no,p.stage,p.decided_at,p.slot
             """,params,rs->{
-            byId.get(rs.getLong(1)).records.add(new RecordItem(rs.getInt(2),rs.getInt(3),rs.getString(4),
+            records.apply(rs.getLong(1)).add(new RecordItem(rs.getInt(2),rs.getInt(3),rs.getString(4),
                 rs.getString(5),rs.getString(6),timestamp(rs,"decided_at"),rs.getString(8)));
         });
-        return claims;
     }
 }

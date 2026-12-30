@@ -23,13 +23,14 @@ import SentenceFill from './SentenceFill.vue'
 import type { SentenceFields } from '../../miniapp/src/sentence-fill'
 import helperImage from '../../miniapp/src/static/desk-he.png'
 import type { ScanPatch } from '../../shared/scan-fill'
+import { claimSteps as steps } from '../../shared/teacher-entry'
+import { suggestedTitle } from '../../shared/correction-replies'
 
-const props = defineProps<{ user: User; target: StartDraft | { id: number; scan?: boolean }; drafts: CloudDraft[]; draftError: string }>()
+const props = defineProps<{ user: User; target: StartDraft; drafts: CloudDraft[]; draftError: string }>()
 const emit = defineEmits<{ closed: []; submitted: [claim: Claim]; choose: [id: number] }>()
 const invoiceScan = ref('scan' in props.target ? !!props.target.scan : 'category' in props.target && !props.target.amountCents)
 const confirming = ref(false)
 const step = computed(() => confirming.value || retrying.value ? 3 : invoiceScan.value ? 1 : 2)
-const steps = ['选票上传', '核对并补齐', '确认提交']
 const manualCodes = new Set<number>()
 const inferred = ref(new Map<number, string>())
 const identity = props.user.id
@@ -204,7 +205,7 @@ async function load() {
         ? d.previousId === target.previousId : d.repairId === target.repairId && !d.previousId)?.id
     }
     const cloud = id ? await get<CloudDraft>('claim-drafts/' + id) : undefined
-    if (cloud && (cloud.id !== id || !Number.isSafeInteger(cloud.version) || cloud.version < 1))
+    if (id && (!cloud || cloud.id !== id || !Number.isSafeInteger(cloud.version) || cloud.version < 1))
       throw new Error('草稿信息有变化，请返回列表刷新。')
     const previousId = cloud?.previousId ?? ('previousId' in target ? target.previousId : undefined)
     const repairId = cloud?.repairId ?? ('repairId' in target ? target.repairId : undefined)
@@ -243,9 +244,19 @@ async function load() {
     if (reads.accepts(ticket)) failure.value = problem(e)
   } finally { if (reads.accepts(ticket)) busy.value = '' }
 }
+let derivedTitle = ''
+function fillTitle() {
+  const item = form.value
+  if (!item || item.title !== derivedTitle || item.previousId || item.repairId || locked.value ||
+      conflict.value || fill.touched('title') || auto.value?.patch.title !== undefined) return
+  derivedTitle = suggestedTitle(item.description)
+  item.title = derivedTitle
+}
+
 function setForm(item: DraftFields, cloud?: CloudDraft) {
   loaded.value++
   fill.reset()
+  derivedTitle = ''
   reminder.value = ''
   saved.value = cloud
   form.value = { ...item, attachments: item.attachments.map(f => ({ ...f })) }
@@ -665,9 +676,6 @@ onBeforeUnmount(() => {
             :current="{ title: form.title, category: form.category, description: form.description, amount }" @apply="applyFields" />
         </details>
         <div class="form-grid">
-          <label class="wide">报账标题
-            <input id="draft-title" v-model="form.title" @input="fill.touch('title')" placeholder="简述此次经费用途" maxlength="100" />
-          </label>
           <label>报账类型
             <select id="draft-category" v-model="form.category" :disabled="!!repair">
               <option v-for="(name, key) in categories" :key="key" :value="key">{{ name }}</option>
@@ -678,7 +686,10 @@ onBeforeUnmount(() => {
           </label>
           <p v-if="form.category==='travel'" class="wide hint warn">已提交差旅事前申请的，请回到「差旅与借款」从原单报销并抵扣借款，避免重复占用经费。</p>
           <label class="wide">报账事由
-            <textarea id="draft-description" v-model="form.description" @input="fill.touch('description')" rows="2" maxlength="1000" placeholder="填写具体用途、时间及相关说明"></textarea>
+            <textarea id="draft-description" v-model="form.description" @input="fill.touch('description')" @blur="fillTitle" rows="2" maxlength="1000" placeholder="填写用途，例如教研活动办公用品采购"></textarea>
+          </label>
+          <label class="wide">报账标题
+            <input id="draft-title" v-model="form.title" @input="fill.touch('title')" :placeholder="previous || repair ? '输入报账标题' : '根据事由生成，也可自行填写'" maxlength="100" />
           </label>
           <label v-if="previous" class="wide">补正说明{{ result?.formal ? '（重提必填）' : '' }}
             <textarea id="draft-resubmission-note" v-model="form.resubmissionNote" rows="2" maxlength="1000" placeholder="请逐项回应退回意见，说明补充了哪些材料、哪些内容有改动。"></textarea>

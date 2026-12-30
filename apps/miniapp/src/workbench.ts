@@ -32,6 +32,7 @@ export interface Schedule extends ScheduleInput {
   updatedAt: string
 }
 export interface Workbench {
+  latestDraft?: import('../../shared/teacher-entry').LatestDraft | null
   purchases?: PurchaseRow[]
   travels?: TravelRow[]
   agentWallet?: AgentWallet | null

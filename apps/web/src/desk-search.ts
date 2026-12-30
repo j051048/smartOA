@@ -1,3 +1,4 @@
+import { archivePath, type ArchivePage, type ArchiveRow, type ReadArchives } from '../../shared/archive-query.ts'
 import type { Modules } from '../../shared/school-modules'
 import type { FoodBoard } from '../../shared/food'
 import type { MealBoard } from '../../shared/meals'
@@ -24,15 +25,16 @@ export function searchType({ kind }: DeskRow): SearchType {
 }
 
 // Never store attachments, opinions, evidence or expense details in the drawer.
-function summarize(row: Claim, owner: User) {
+function summarize(row: Claim | ArchiveRow, owner: User) {
   const { id, claimNo, revision, submitterName, unitName, category, amountCents, title, state,
-    stage, createdAt, canDecide, canResubmit, archiveNo } = row
+    stage, createdAt, archiveNo } = row
+  const canDecide='canDecide' in row && row.canDecide, canResubmit='canResubmit' in row && row.canResubmit
   return deskRows.claimRow({ id, claimNo, revision, submitterName, unitName, category, amountCents,
     title, state, stage, createdAt, canDecide, canResubmit, archiveNo }, owner.id === row.submitterId && owner.roles.includes('teacher'))
 }
 
 type FetchList = <T>(path: string) => Promise<T>
-type Job = { type: SearchType; label: string; read: () => Promise<DeskRow[]> }
+type Job = { type: SearchType; label: string; read: () => Promise<DeskRow[]>; archive?: ReadArchives<DeskRow> }
 
 export function searchJobs(user: User, modules: Modules, today: string, get: FetchList) {
   const jobs: Job[] = []
@@ -61,8 +63,14 @@ export function searchJobs(user: User, modules: Modules, today: string, get: Fet
     if (modules.purchases) add('purchase', async () => (await get<PurchaseBoard>('purchases')).rows.map(deskRows.purchaseRow))
   }
   if (foodAccess(user) && modules.budgets) add('travel', async () => (await get<TravelBoard>('travels')).rows.map(deskRows.travelRow))
-  if (access.reviewer) add('claim', async () => (await get<Claim[]>('claims?scope=processed')).map(row => summarize(row,user)), '已办报账')
-  if (access.business) add('claim', async () => (await get<Claim[]>('claims?scope=archive')).map(row => summarize(row,user)), '归档报账')
+  if (access.reviewer) add('claim', async () => (await get<Claim[]>('claims?scope=processedOpen')).map(row => summarize(row,user)), '已办报账')
+  if (access.business) {
+    const archive: ReadArchives<DeskRow> = async (page,terms,snapshot) => {
+      const result=await get<ArchivePage>(archivePath(page,100,{keyword:terms},snapshot,true))
+      return {...result,items:result.items.map(row=>summarize(row,user))}
+    }
+    jobs.push({type:'claim',label:'归档报账',archive,read:async()=>(await archive(1,'',0)).items})
+  }
   return jobs
 }
 

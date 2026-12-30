@@ -20,6 +20,7 @@ import { purchaseStates, type PurchaseRow } from '../../shared/purchases.ts'
 export type DeskClaim = Pick<Claim, 'id' | 'claimNo' | 'revision' | 'submitterName' | 'unitName' |
   'category' | 'amountCents' | 'title' | 'state' | 'stage' | 'createdAt' | 'canDecide' | 'canResubmit'> & { archiveNo?: string | null }
 export interface Workbench {
+  latestDraft?: import('../../shared/teacher-entry').LatestDraft | null
   today: string
   todayCount: number
   pending: DeskClaim[]

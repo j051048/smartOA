@@ -2,6 +2,7 @@
 import { computed, ref, shallowRef, watch } from 'vue'
 import { onHide, onPullDownRefresh, onShow, onUnload } from '@dcloudio/uni-app'
 import * as api from '@/api'
+import { archiveLookup, emptyArchives, type ArchiveRow } from '../../../../shared/archive-query'
 import { currentUser, errorText, getWorkbench, listClaims, requireUser } from '@/api'
 import { categoryLabels, formatCents } from '@/domain'
 import { availableScopes, canReview, localTime, statusText, type Claim, type Scope } from '@/office'
@@ -18,7 +19,13 @@ type ListScope = Scope | 'todo' | 'search'
 const tabs = ref<{ scope: ListScope; label: string }[]>([])
 const scope = ref<ListScope>('todo')
 const applicationFilter = ref<'all' | 'progress' | 'rejected'>('all')
-const rows = ref<Claim[]>([])
+const rows = ref<(Claim|ArchiveRow)[]>([])
+const paged=computed(()=>scope.value==='archive'||scope.value==='processed')
+const archiveSize=20
+const page=ref(1)
+const recordCount=ref(0)
+let snapshot=0
+let debounce:ReturnType<typeof setTimeout>|undefined
 const entries = ref<Entry[]>([])
 const search = ref('')
 const focus = ref(false)
@@ -36,19 +43,26 @@ const failures = ref<string[]>([])
 const category = ref<keyof typeof groups | ''>('')
 const limit = ref(25)
 const history = shallowRef<Entry[]>([])
-const combined = computed(() => scope.value === 'search' ? mergeResults(todo.value, own.value, history.value) : [])
-const choices = computed(() => [...new Set(combined.value.map(group))].map(key => ({ key, title: groups[key] })))
+const archive = shallowRef(emptyArchives<Entry>())
+const lookup = archiveLookup<Entry>(state=>{ archive.value=state })
+const status = computed(()=>phase.value==='loading'||archive.value.loading?'loading':archive.value.failed?'partial':phase.value)
+const combined = computed(() => scope.value === 'search' ? mergeResults(todo.value, own.value, history.value.concat(archive.value.rows)) : [])
+const choices = computed(() => {
+  const kinds=new Set(combined.value.map(group))
+  if (jobs.some(j=>j.archive))kinds.add('claim')
+  return [...kinds].map(key => ({ key,title:groups[key] }))
+})
 const hits = computed(() => search.value.trim() || category.value
   ? combined.value.filter(row => (!category.value || category.value === group(row)) && matches(row, search.value)) : [])
 const shown = computed(() => hits.value.slice(0,limit.value))
-const visible = computed(() => scope.value === 'search' ? hits.value.length : unified.value ? results.value.length : filtered.value.length)
+const visible = computed(() => paged.value ? recordCount.value : scope.value === 'search' ? hits.value.length : unified.value ? results.value.length : filtered.value.length)
 
 async function supplement() {
   if (scope.value !== 'search' || busy.value || error.value || phase.value !== 'idle' ||
       !(search.value.trim() || category.value) || !jobs.length) return
   const id = sequence
   phase.value = 'loading'
-  const data = await loadHistory(jobs, () => id === sequence && currentUser()?.id === owner)
+  const data = await loadHistory(jobs.filter(j=>!j.archive), () => id === sequence && currentUser()?.id === owner)
   if (!data || id !== sequence || currentUser()?.id !== owner) return
   history.value = data.entries
   failures.value = data.failures
@@ -56,13 +70,20 @@ async function supplement() {
 }
 watch([search,category], () => { limit.value = 25; void supplement() })
 
+watch([scope,search,category,busy,error],()=>{
+  const enabled=scope.value==='search' && !busy.value && !error.value && (search.value.trim() || category.value)
+    && (!category.value || category.value==='claim')
+  lookup.schedule(enabled?jobs.find(j=>j.archive)?.archive:undefined,search.value)
+})
 function clearRows() {
+  lookup.schedule()
   rows.value = []; entries.value = []; history.value = []
   jobs = []; todo.value = []; own.value = []
   phase.value = 'idle'
   failures.value = []
 }
 function hide() {
+  clearTimeout(debounce)
   ++sequence
   clearRows()
 }
@@ -76,6 +97,7 @@ const results = computed(() => entries.value.filter(row => {
   return matches(row, search.value)
 }))
 const filtered = computed(() => {
+  if(paged.value)return rows.value
   const q = search.value.trim().toLowerCase()
   return rows.value.filter(c => !q || [c.title, c.claimNo, c.submitterName, c.archiveNo].some(text => text?.toLowerCase().includes(q)))
 })
@@ -90,7 +112,42 @@ function change(scopeValue: ListScope) {
   void refresh()
 }
 
+watch(search,()=>{
+  if(!paged.value)return
+  clearTimeout(debounce)
+  ++sequence
+  busy.value=true
+  error.value=''
+  rows.value=[]
+  debounce=setTimeout(()=>void refresh(),240)
+},{flush:'sync'})
+async function readArchive(target:number,cutoff=0) {
+  const id=++sequence
+  busy.value=true
+  error.value=''
+  try {
+    const result=await api.listArchived(target,archiveSize,search.value,cutoff,false,scope.value==='processed')
+    if(id!==sequence || currentUser()?.id!==owner)return
+    if(cutoff && recordCount.value!==result.total){
+      error.value='记录已变化，请刷新后重新查看。'
+      return
+    }
+    rows.value=result.items
+    page.value=result.page
+    snapshot=result.snapshot
+    recordCount.value=result.total
+    if(cutoff)uni.pageScrollTo({scrollTop:0,duration:0})
+  } catch(e) {
+    if(id===sequence)error.value=errorText(e)
+  } finally {
+    if(id===sequence)busy.value=false
+  }
+}
+function turnPage(delta:number){
+  if(!busy.value && paged.value)void readArchive(page.value+delta,snapshot)
+}
 async function refresh() {
+  clearTimeout(debounce)
   if (!tabs.value.length) return
   const id = ++sequence
   const user = requireUser()
@@ -109,6 +166,9 @@ async function refresh() {
         jobs = sources(user, config, desk.today, api)
       } else entries.value = scope.value === 'mine' ? mine(desk) : priorityTasks(desk)
       updateBadge(desk)
+    } else if(paged.value) {
+      void refreshBadge()
+      await readArchive(1)
     } else {
       void refreshBadge()
       const data = await listClaims(scope.value)
@@ -167,9 +227,10 @@ onPullDownRefresh(async () => {
         <input v-model="search" :focus="focus" :placeholder="scope === 'search' ? '搜标题、单号、人员或状态' : scope === 'todo' ? '搜索待办事项、单号或日程' : '搜索事由、编号或经办人'" confirm-type="search" maxlength="100" @blur="focus = false" />
         <button v-if="search" class="link" @tap="search = ''">清空</button>
       </view>
-      <view v-if="scope === 'search'" id="search-status" :data-phase="phase" class="hint scope-note">
+      <view v-if="scope === 'search'" id="search-status" :data-phase="status" class="hint scope-note">
         <view>仅查有权查看的业务记录。日程含个人待办及前后 30 天安排。</view>
-        <view v-if="phase === 'loading'">正在补充历史事项…</view>
+        <view v-if="status === 'loading'">正在补充历史事项…</view>
+        <view v-if="archive.failed" class="partial">归档记录暂未加载，请刷新重试。</view>
         <view v-if="phase === 'partial'" class="partial">{{ failures.join('、') }}部分记录未加载，请刷新重试。</view>
         <view v-if="choices.length || category" class="row filters types">
           <button :class="{ chosen: !category }" @tap="category = ''">全部</button>
@@ -183,14 +244,15 @@ onPullDownRefresh(async () => {
           :class="{ chosen: applicationFilter === 'rejected' }" @tap="applicationFilter = 'rejected'">待补件</button>
       </view>
       <view class="between caption">
-        <text class="hint">{{ busy ? '正在更新…' : error ? '读取失败' : scope === 'search' && !search.trim() && !category ? '按业务或关键词查找' : '共 ' + visible + ' 项' }}</text>
+        <text class="hint">{{ busy ? '正在更新…' : error ? '读取失败' : scope === 'search' && !search.trim() && !category ? '按业务或关键词查找' : (scope==='search' && archive.more?'已加载 ':'共 ') + visible + ' 项' }}</text>
         <button class="link" :disabled="busy" hover-class="pressed" @tap="refresh">刷新</button>
       </view>
       <view v-if="error" class="card error">{{ error }}</view>
       <view v-else-if="scope === 'search'" id="search-results" class="card todo-list">
-        <view v-if="!shown.length" class="empty hint">{{ busy || phase === 'loading' ? '正在搜索…' : !search.trim() && !category ? '输入关键词，可用空格组合搜索' : '当前范围没有匹配的记录' }}</view>
+        <view v-if="!shown.length && !archive.more" class="empty hint">{{ busy || status === 'loading' ? '正在搜索…' : !search.trim() && !category ? '输入关键词，可用空格组合搜索' : '当前范围没有匹配的记录' }}</view>
         <DeskEntry v-for="entry in shown" :key="entry.kind + entry.item.id" :row="entry" search-result />
         <button v-if="hits.length > limit" class="link add" @tap="limit += 25">显示更多</button>
+        <button v-else-if="archive.more" class="link add" :disabled="archive.loading" @tap="lookup.more()">加载更多归档记录</button>
       </view>
       <template v-else-if="unified">
         <view class="card todo-list">
@@ -214,17 +276,23 @@ onPullDownRefresh(async () => {
       <button class="card item" hover-class="pressed" v-for="row in filtered" :key="row.id" @tap="openDetail(row.id)">
         <view class="between">
           <text class="subject">{{ row.title }}</text>
-          <text class="state" :class="row.state">{{ statusText(row) }}</text>
+          <text class="state" :class="row.state">{{ statusText({state:row.state,stage:row.stage,canResubmit:'canResubmit' in row && row.canResubmit}) }}</text>
         </view>
         <view class="address">{{ row.claimNo }} · 第 {{ row.revision }} 版</view>
+        <view class="address" v-if="scope==='archive'">{{row.archiveNo}} · {{row.unitName}}</view>
         <view class="between meta">
           <view>
             <view class="hint">{{ row.submitterName }} · {{ categoryLabels[row.category] }}</view>
-            <view class="hint">{{ localTime(row.archivedAt || row.createdAt) }}</view>
+            <view class="hint">{{ localTime(scope==='archive' && row.archivedAt ? row.archivedAt : row.createdAt) }}</view>
           </view>
           <text class="amount">¥{{ formatCents(row.amountCents) }}</text>
         </view>
       </button>
+      <view class="between caption" v-if="paged && recordCount>archiveSize">
+        <button class="link" id="archive-prev" :disabled="busy || page<=1" @tap="turnPage(-1)">上一页</button>
+        <text>第 {{page}} / {{Math.ceil(recordCount/archiveSize)}} 页</text>
+        <button class="link" id="archive-next" :disabled="busy || page*archiveSize>=recordCount" @tap="turnPage(1)">下一页</button>
+      </view>
       </template>
     </template>
   </view>

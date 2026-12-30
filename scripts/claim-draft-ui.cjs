@@ -101,10 +101,16 @@ async function login(origin,user='teacher') {
 async function mobileDraft(previous) {
   const p=await login(h5)
   step='H5 inspect '+(previous?'edited':'initial')+' cloud draft'
-  await p.tap('#desk-apps')
-  const list=await result(p,'GET',drafts,()=>p.tap('#app-drafts'))
-  const item=list.find(d=>d.id===draftId)
-  assert.ok(item && item.category==='procurement' && item.amountCents===12850)
+  let item
+  if(previous){
+    item=await result(p,'GET',detail(draftId),()=>p.tap('#desk-resume[data-id="'+draftId+'"]'))
+  }else{
+    await p.tap('#desk-apps')
+    const list=await result(p,'GET',drafts,()=>p.tap('#app-drafts'))
+    item=list.find(d=>d.id===draftId)
+    await p.tap('#draft-'+draftId)
+  }
+  assert.ok(item && item.id===draftId && item.category==='procurement' && item.amountCents===12850)
   assert.equal(item.attachments.length,1)
   const file=item.attachments[0]
   assert.equal(file.code,'voucher')
@@ -113,7 +119,6 @@ async function mobileDraft(previous) {
     assert.equal(item.version,previous.version)
     assert.deepEqual(item.attachments,previous.attachments)
   }
-  await p.tap('#draft-'+draftId)
   await p.waitForSelector('#claim-step-2.active')
   await p.waitForSelector(draftFile(file.id))
   assert.equal(await p.inputValue('#claim-title input'),item.title)
@@ -135,11 +140,18 @@ async function mobileDraft(previous) {
   return item
 }
 
-async function openWeb(item) {
+async function openWeb(item,fromDesk=true) {
   const p=await login(web)
   step='Web open draft '+item.id
-  await p.click('#nav-drafts')
-  await p.click(row(item.id))
+  if(fromDesk){
+    const button='#desk-resume[data-id="'+item.id+'"]'
+    assert.ok((await p.innerText(button)).includes(item.previousId?'继续补件':'继续填写'))
+    const current=await result(p,'GET',detail(item.id),()=>p.click(button))
+    assert.equal(current.version,item.version)
+  }else{
+    await p.click('#nav-drafts')
+    await p.click(row(item.id))
+  }
   await p.waitForSelector('#draft-title')
   await p.waitForSelector('#draft-steps[data-step="2"]')
   await p.waitForFunction(expected=>document.querySelector('#draft-title')?.value===expected,item.title)
@@ -263,7 +275,7 @@ async function main() {
   browser=await chromium.launch({channel:'msedge',headless:true})
   const initial=await mobileDraft()
   const p=await openWeb(initial)
-  stalePage=await openWeb(initial)
+  stalePage=await openWeb(initial,false)
   step='Web autosave draft after typing'
   const saved=await result(p,'POST',detail(draftId),()=>p.fill('#draft-title',title))
   await p.waitForSelector('#draft-version[data-state="saved"]')

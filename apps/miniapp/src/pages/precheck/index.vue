@@ -11,6 +11,7 @@ import MaterialPreviews from '@/components/MaterialPreviews.vue'
 import CorrectionChecklist from '@/components/CorrectionChecklist.vue'
 import type { CorrectionItem } from '@/correction-items'
 import { suggestedTitle } from '@/correction-replies'
+import { claimSteps as stepNames, materialIssue as nextMaterialAction } from '../../../../shared/teacher-entry'
 import BudgetPanel from '@/components/BudgetPanel.vue'
 import { currentUser, errorText, getBudgetOptions, getClaim, getRepairDraft, precheck, requireUser, submitClaim } from '@/api'
 import { createClaimDraft, getClaimDraft, listClaimDrafts, remindClaimPolicy, submitClaimDraft, updateClaimDraft } from '@/api'
@@ -31,7 +32,6 @@ const amount = ref('')
 const description = ref('')
 const files = ref<Attachment[]>([])
 const step = ref(1)
-const stepNames = ['上传凭证', '核对信息', '确认提交']
 const categoryLabel = computed(() => categories.find(item => item.code === category.value)?.label)
 const previewEpoch = ref(0)
 const invoiceScan = ref(false)
@@ -272,6 +272,8 @@ onLoad(async query => {
       throw new Error('草稿编号无效。')
     const linked = cloudId ? await getClaimDraft(cloudId) : undefined
     if (!sameOwner()) return
+    if (cloudId && (!linked || linked.id !== cloudId || !Number.isSafeInteger(linked.version) || linked.version < 1))
+      throw new Error('草稿信息有变化，请返回草稿箱刷新。')
     const source = linked ? linked.previousId : draft?.previousId ?? query?.previousId
     const workId = linked ? linked.repairId : draft?.repairId ?? query?.repairId
     if (workId !== undefined && (!Number.isSafeInteger(Number(workId)) || Number(workId) < 1))
@@ -325,7 +327,7 @@ onLoad(async query => {
       }
     }
     if (invoiceScan.value) uni.setNavigationBarTitle({ title: '发票扫描录入' })
-    else if (!previousId.value && (existing || draft || repair.value)) step.value = 2
+    else if (linked || (!previousId.value && (existing || draft || repair.value))) step.value = 2
   } catch (e) {
     loadError.value = errorText(e)
   } finally {
@@ -697,7 +699,7 @@ const guide = computed<Guide | undefined>(() => {
   if (step.value === 1) return
   if (!values.value.amountCents) return { label: '填写报账金额', detail: invalidAmount.value ? '请输入正数，最多两位小数。' : '', target: '#claim-amount' }
   if (unconfirmed.value) return {
-    label: remindedHere.value ? '重新检查制度' : '保存并提醒管理员',
+    label: remindedHere.value ? '刷新材料清单' : '保存并提醒管理员',
     detail: remindedHere.value ? '已提醒管理员。待制度核定后再提交。' : categoryLabel.value + '类当前金额档尚未核定，暂不能提交。',
     action: remindedHere.value ? 'check' : 'remind',
   }
@@ -706,14 +708,11 @@ const guide = computed<Guide | undefined>(() => {
   if (!values.value.title) return { label: '填写报账标题', target: '#claim-title' }
   if (previousId.value && result.value.formal && !resubmissionNote.value.trim())
     return { label: '填写补正说明', target: '#claim-resubmission-note' }
-  const unknown = files.value.find(f => !rules.value.some(r => r.code === f.code))
-  if (unknown) return { label: '选择材料类别', detail: unknown.name, action: 'material', id: unknown.id }
-  const issue = progress.value.find(p => p.issue)
-  if (issue && issue.count < issue.min && files.value.length < 8) return {
-    label: '补传' + issue.label, detail: issue.label + issue.issue + '，也可在已有凭证上修改类别。', action: 'material', code: issue.code,
-  }
-  if (issue || !files.value.length) return { label: files.value.length ? '调整材料' : '上传报账凭证', target: '#claim-files',
-    detail: issue ? issue.label + issue.issue + (files.value.length === 8 ? '，已达 8 份上限，请先核对类别或移除多余凭证。' : '') : '' }
+  const issue = nextMaterialAction(rules.value, files.value)
+  if (issue?.kind === 'reduce') return { label: issue.label, detail: issue.hint,
+    target: issue.id ? '#material-' + issue.id : '#claim-files' }
+  if (issue) return { label: issue.label, detail: issue.hint, action: 'material', id: issue.id, code: issue.code }
+  if (!files.value.length) return { label: '上传报账凭证', target: '#claim-files' }
   if (budgetIssue.value) return budget.value?.version && budget.value.projects.length
     ? { label: '选择经费项目', target: '#budget-panel', detail: budgetIssue.value }
     : { label: '刷新预算', action: 'budget', target: '#budget-panel', detail: budgetIssue.value }
@@ -722,7 +721,8 @@ const busyLabel = computed(() => uploading.value ? '正在上传…' : syncing.v
   : submitting.value ? '正在提交…' : step.value !== 1 && checking.value ? '正在核对清单…'
   : step.value !== 1 && budgetLoading.value ? '正在读取预算…'
   : autoBusy.value && (step.value === 3 || conflict.value || guide.value?.action === 'remind') ? '正在同步…' : '')
-const primaryLabel = computed(() => busyLabel.value || guide.value?.label || (step.value === 1 ? '下一步 · 核对信息' : '下一步 · 确认提交'))
+const primaryLabel = computed(() => busyLabel.value || guide.value?.label ||
+  (step.value === 1 ? files.value.length ? '下一步 · 核对信息' : '直接手填' : '下一步 · 确认提交'))
 
 async function remindPolicy() {
   if (!unconfirmed.value || !canSave() || !sameOwner()) return

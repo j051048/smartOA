@@ -1,0 +1,26 @@
+#requires -Version 7.2
+# Only the dedicated performance fixture. Reuse the locally built Java artifact.
+[CmdletBinding()]
+param([switch]$Baseline)
+$ErrorActionPreference='Stop'
+Push-Location (Split-Path $PSScriptRoot -Parent)
+$mysql=Join-Path $PSScriptRoot 'mysql.ps1'
+$lease=$null
+try {
+    $jar=if($Baseline){'.local/verification/release/bundles/rc3-8256330/api.jar'}else{'.local/verification/release/target/campus-api.jar'}
+    if(!(Test-Path -LiteralPath $jar)){throw 'Build the release test JAR first. Baseline requires the retained RC3 bundle.'}
+    if(!$Baseline -and !(Test-Path -LiteralPath 'apps/web/dist/index.html')){throw 'Build the Web assets first.'}
+    # Protect fixture startup and the compiled JAR/Web from concurrent rebuilds.
+    try { $lease=[IO.File]::Open((Join-Path (Get-Location) '.local/verification/pilot-check.lock'),'OpenOrCreate','ReadWrite','None') }
+    catch [IO.IOException] { throw 'Another local build or acceptance run is using these files.' }
+    if(((& $mysql -Action status -ScaleTest) 6>&1|Out-String) -notmatch 'Campus MySQL is not running'){throw 'Scale fixture in use'}
+    & $mysql -Action start -ScaleTest
+    try {
+        if($Baseline){ & node.exe scripts/scale-check.mjs '--baseline' }
+        else { & node.exe scripts/scale-check.mjs }
+        if($LASTEXITCODE){throw 'Performance rehearsal failed'}
+    } finally { & $mysql -Action stop -ScaleTest }
+} finally {
+    if($lease){$lease.Dispose()}
+    Pop-Location
+}

@@ -7,12 +7,14 @@ import { permissions, roles, type User } from './office'
 import { Luggage, ShoppingBasket, Soup, Utensils } from '@lucide/vue'
 import { foodAccess } from './food'
 import partners from '../../miniapp/src/static/desk-partners.png'
+import { greeting, recentDraft } from '../../shared/teacher-entry'
+import { categories } from './reimbursement'
 
 const props = defineProps<{
   user: User; data?: Workbench; loading: boolean; failure: string; mode: 'home' | 'todo' | 'progress'; points?: number
   services: Array<{key: string; label: string; icon: Component; tone: string}>
 }>()
-const emit = defineEmits<{ service: [key: string]; open: [row: DeskRow]; refresh: []; day: [date: string]; leave: [id: number] }>()
+const emit = defineEmits<{ service: [key: string]; open: [row: DeskRow]; refresh: []; day: [date: string]; leave: [id: number]; resume: [id: number] }>()
 const calendar = ref<InstanceType<typeof DeskCalendar>>()
 const full = computed(() => props.mode !== 'home')
 const progress = computed(() => props.mode === 'progress')
@@ -69,10 +71,7 @@ const day = computed(() => {
   const date = today ? new Date(today + 'T00:00:00Z') : new Date(Date.now() + 8 * 3600000)
   return date.toLocaleDateString('zh-CN', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long', timeZone: 'UTC' })
 })
-function greeting() {
-  const hour = new Date(Date.now() + 8 * 3600000).getUTCHours()
-  return hour < 6 || hour >= 18 ? '晚上好' : hour < 12 ? '上午好' : hour < 14 ? '中午好' : '下午好'
-}
+const recent = computed(() => teacher && recentDraft(props.data?.latestDraft,categories,props.data?.today))
 function refresh() {
   emit('refresh')
   calendar.value?.refresh()
@@ -124,6 +123,10 @@ defineExpose({ canLeave: () => calendar.value?.canLeave() ?? true, refreshCalend
             {{ entry.label }}
           </button>
         </div>
+        <button v-if="recent" id="desk-resume" :data-id="recent.id" :disabled="loading" @click="emit('resume',recent.id)">
+          <FilePenLine :size="19" /><span><b>{{ recent.title }}</b><small>{{ recent.stamp }}</small></span>
+          {{ recent.label }}<ChevronRight :size="16" />
+        </button>
       </section>
     </template>
     <div class="desk-content" :class="{ full }">
@@ -191,6 +194,11 @@ defineExpose({ canLeave: () => calendar.value?.canLeave() ?? true, refreshCalend
 
 <style scoped>
 .desk, .desk-content { display:grid; gap:20px; min-width:0; }
+#desk-resume { display:flex; align-items:center; width:100%; padding:12px 16px; gap:8px; background:#eff8f6; color:var(--teal); border-radius:11px; margin-top:16px; font-size:14px; }
+#desk-resume:hover { background:#e1f4ef; }
+#desk-resume span { flex:1; min-width:0; text-align:left; }
+#desk-resume b { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--ink); }
+#desk-resume small { display:block; font-size:12px; color:var(--muted); margin-top:3px; }
 .desk-content { grid-template-columns:minmax(0,1.32fr) minmax(344px,1fr); }
 .desk-content.full { grid-template-columns:minmax(0,1fr); }
 .welcome { position:relative; isolation:isolate; background:linear-gradient(110deg,#e0f5ed 10%,#daf3ef 45%,#cfede8); border-radius:18px; padding:21px 30px; color:#123d3b; overflow:hidden; }

@@ -2,9 +2,10 @@ import type { Claim } from './office'
 import type { Options } from './budgets'
 import type { RepairSource } from './repairs'
 import { toCents, type Expense, type Precheck } from './reimbursement.ts'
+import { materialIssue } from '../../shared/teacher-entry.ts'
 
 type Budget = { budgetYear: number; budgetVersion: number; projectCode: string }
-export type StartDraft = (Expense & Partial<Budget> & { scan?: boolean }) | { previousId: number } | { repairId: number }
+export type StartDraft = (Expense & Partial<Budget> & { scan?: boolean }) | { previousId: number } | { repairId: number } | { id: number; scan?: boolean }
 export type Material = { id: number; name: string; size: number; code: string }
 export type RepairDraft = Expense & { repairId: number; title: string; description: string; source: RepairSource }
 export type DraftFields = Expense & Partial<Budget> & {
@@ -54,27 +55,18 @@ type DraftAction = { label: string; hint: string } & (
 // enters the confirmation step. A pending policy can still save an incomplete draft.
 export function draftAction(item: DraftFields, rule?: Precheck, funds?: Options): DraftAction {
   const focus = (label: string, hint: string, selector: string): DraftAction => ({ kind: 'focus', label, hint, selector })
-  if (!item.amountCents) return focus('填写金额', '请填写报账金额，系统将按金额列出材料清单。', '#draft-amount')
+  if (!item.amountCents) return focus('填写报账金额', '请填写报账金额，系统将按金额列出材料清单。', '#draft-amount')
   if (!rule || rule.amountCents !== item.amountCents || rule.category !== item.category || rule.ruleVersion !== item.ruleVersion)
     return { kind: 'refresh', label: '重新核对清单', hint: '请刷新材料清单后继续。' }
   if (rule.formal && !rule.confirmed)
     return { kind: 'policy', label: '保存并提醒管理员', hint: '学校尚未核定此金额档的材料制度。可先保存云草稿，待管理员核定后再提交。' }
-  if (!item.title.trim()) return focus('填写标题', '请用一句话概括这笔支出。', '#draft-title')
-  if (!item.description.trim()) return focus('填写事由', '请补充实际用途。', '#draft-description')
+  if (!item.description.trim()) return focus('填写报账事由', '请补充实际用途。', '#draft-description')
+  if (!item.title.trim()) return focus('填写报账标题', '请用一句话概括这笔支出。', '#draft-title')
   if (rule.formal && item.previousId && !item.resubmissionNote?.trim())
     return focus('填写补正说明', '请填写补正说明，回应上次退回意见。', '#draft-resubmission-note')
-  const unknown = item.attachments.find(file => !rule.requirements.some(r => r.code === file.code))
-  if (unknown) return focus('选择材料类型', '请为已上传的材料选择类型。', '[data-draft-code="' + unknown.id + '"]')
-  for (const r of rule.requirements) {
-    const files = item.attachments.filter(file => file.code === r.code)
-    if (files.length > r.max) return focus('调整材料', '「' + r.label + '」最多 ' + r.max + ' 份，请改类或移除多余材料。',
-      '[data-draft-code="' + files[r.max].id + '"]')
-    if (files.length < r.min) {
-      const hint = '「' + r.label + '」还缺 ' + (r.min - files.length) + ' 份。'
-      if (item.attachments.length >= 8) return focus('调整材料', hint + '已达 8 份上限，请改类或移除多余材料。', '[data-draft-code]')
-      return { kind: 'upload', code: r.code, label: '补充' + r.label, hint }
-    }
-  }
+  const issue = materialIssue(rule.requirements, item.attachments)
+  if (issue?.kind === 'upload') return issue
+  if (issue) return focus(issue.label, issue.hint, issue.id ? '[data-draft-code="' + issue.id + '"]' : '[data-draft-code]')
   if (!funds || funds.required && !funds.projects.length)
     return { kind: 'budget', label: '刷新经费', hint: funds ? '本部门暂无可选项目，请联系财务配置后刷新。' : '请刷新项目经费后重试。' }
   if (funds.required) {

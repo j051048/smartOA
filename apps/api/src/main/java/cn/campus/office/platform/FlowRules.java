@@ -180,7 +180,7 @@ class FlowRules {
         checkFixed(rule,route.approvers());
         if(rule.enabled) {
             for(var co:rule.coSigners) routing.candidate(co.userId,co.stage,rule.unitId);
-            plan(new Account(0,"","",rule.unitId,"",List.of("teacher"),true),store.accounts(null),route.approvers(),rule,required());
+            plan(new Account(0,"","",rule.unitId,"",List.of("teacher"),true),store.approvers(),route.approvers(),rule,required());
             for(var row:rows) if(rule.overlaps(row)) throw conflict("金额区间与「"+row.name+"」重叠，请调整金额或停用旧规则");
         }
         String stages=mapper.writeValueAsString(rule.stages),co=mapper.writeValueAsString(rule.coSigners);
@@ -205,7 +205,7 @@ class FlowRules {
     Plan resolve(Account owner,String category,long cents) {
         var rules=read(" AND unit_id=? AND enabled=1 AND category IN ('*',?) AND min_cents<=? AND (max_cents IS NULL OR max_cents>?)",
             owner.unitId(),category,cents,cents);
-        return plan(owner,store.accounts(null),routing.route(owner.unitId()).approvers(),match(rules,owner.unitId(),category,cents),required());
+        return plan(owner,store.approvers(),routing.route(owner.unitId()).approvers(),match(rules,owner.unitId(),category,cents),required());
     }
     static Plan plan(Account owner,List<Account> staff,List<Long> fixed,Rule rule,Required required) {
         required.check(rule.stages);

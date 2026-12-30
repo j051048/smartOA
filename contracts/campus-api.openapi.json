@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "校园智慧办公 · 本地联调接口",
-    "version": "0.38.0",
+    "version": "0.39.0",
     "description": "本地示范学校的合成数据联调。除服务状态、登录和微信公开配置外均需 Bearer 会话。正式制度需超级管理员按校方依据确认后发布。JSON 金额使用人民币分。模型管理中的已用、预占及调用费用使用人民币元的十进制字符串，单价和月限额仍以分为单位。工作台日期、通知截止日、请假与返岗时段、日程、场馆预约时段及会议注明的本地时间按北京时间。创建与更新时间戳为 UTC。"
   },
   "servers": [{"url": "http://127.0.0.1:8080"}],
@@ -1488,7 +1488,7 @@
           "401": {"$ref":"#/components/responses/Unauthorized"},
           "403": {"$ref":"#/components/responses/Forbidden"}
         },
-        "parameters": [{"name":"scope","in":"query","required":true,"description":"mine 本人最新修订，pending 本人待审，processed 本人已审，archive 可见归档。","schema":{"type":"string","enum":["mine","pending","processed","archive"]}}]
+        "parameters": [{"name":"scope","in":"query","required":true,"description":"mine 本人最新修订，pending 本人待审，processed 本人已审，processedOpen 本人已审且尚未归档，archive 可见归档。","schema":{"type":"string","enum":["mine","pending","processed","processedOpen","archive"]}}]
       },
       "post": {
         "tags": ["报账"],
@@ -1505,12 +1505,13 @@
         }
       }
     },
+    "/api/v1/claims/archive/page": {"get":{"tags":["报账"],"operationId":"getArchivePage","summary":"分页查阅归档或本人已办摘要与筛选合计","description":"默认按归档时间降序，同毫秒按修订 ID 倒序，snapshot 为归档时间毫秒上限。processed 仅限本人已办及交接的记录，按提交日期筛选、修订 ID 倒序，snapshot 为修订 ID 上限。起止日期均按北京时间含当日。后续页附首屏 snapshot。","parameters":[{"name":"scope","in":"query","required":false,"schema":{"type":"string","enum":["archive","processed"],"default":"archive"}},{"name":"state","in":"query","description":"仅已办记录可按审批状态筛选。","required":false,"schema":{"type":"string","enum":["","in_review","rejected","archived"]}},{"name":"page","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":2147483647,"default":1}},{"name":"size","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":100,"default":20}},{"name":"category","in":"query","required":false,"schema":{"type":"string","enum":["","procurement","repair","rental","service","travel"]}},{"name":"terms","in":"query","description":"仅归档跨业务搜索，空格组合已归档报账摘要词，与 keyword 互斥。","required":false,"schema":{"type":"string","maxLength":120}},{"name":"keyword","in":"query","required":false,"schema":{"type":"string","maxLength":120}},{"name":"start","in":"query","required":false,"schema":{"type":"string","pattern":"^(?:$|[0-9]{4}-[0-9]{2}-[0-9]{2})$"}},{"name":"end","in":"query","required":false,"schema":{"type":"string","pattern":"^(?:$|[0-9]{4}-[0-9]{2}-[0-9]{2})$"}},{"name":"snapshot","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":253402271999999}}],"responses":{"200":{"description":"只含摘要。筛选总金额以分为单位，十进制字符串。","content":{"application/json":{"schema":{"$ref":"#/components/schemas/ArchivePage"}}}},"400":{"$ref":"#/components/responses/BadRequest"},"401":{"$ref":"#/components/responses/Unauthorized"},"403":{"$ref":"#/components/responses/Forbidden"}}}},
     "/api/v1/claims/archive/export": {
       "post": {
         "tags": ["报账"],
         "operationId": "exportArchiveLedger",
         "summary": "导出归档台账与历次审批明细",
-        "description": "仅财务人员。传入当前筛选结果所有页的归档修订 ID。若任一单据未归档或不可见，整批返回 403。成功导出后逐单记录审计。",
+        "description": "仅财务人员。传入归档修订 ID，或筛选条件、首屏时间上限和卷号，每卷最多 2000 笔。若选择中有未归档或不可见单据，整批返回 403。若条件中包含 total 且可见记录数变化，返回 409。成功导出后逐单记录审计。",
         "requestBody": {
           "required": true,
           "content": {
@@ -1530,7 +1531,8 @@
           },
           "400": {"$ref": "#/components/responses/BadRequest"},
           "401": {"$ref": "#/components/responses/Unauthorized"},
-          "403": {"$ref": "#/components/responses/Forbidden"}
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "409": {"$ref": "#/components/responses/Conflict"}
         }
       }
     },
@@ -4665,6 +4667,7 @@
         "additionalProperties": false,
         "required": ["today", "pending", "mine", "tasks", "todayCount", "repairs", "leaves", "announcements", "meetings", "meetingTasks", "bookings", "food", "meals", "agentWallet", "purchases", "travels"],
         "properties": {
+          "latestDraft": {"anyOf":[{"type":"object","additionalProperties":false,"required":["id","title","category","updatedAt","returned"],"properties":{"id":{"$ref":"#/components/schemas/Id"},"title":{"type":"string"},"category":{"$ref":"#/components/schemas/Category"},"updatedAt":{"type":"string","format":"date-time"},"returned":{"type":"boolean"}}},{"type":"null"}]},
           "meetingTasks": {"$ref": "#/components/schemas/MeetingTasks", "description": "当前须本人落实、补充或验收的纪要事项。"},
           "agentWallet": {"anyOf":[{"$ref":"#/components/schemas/AgentWallet"},{"type":"null"}]},
           "travels": {"type":"array","items":{"$ref":"#/components/schemas/TravelRow"},"description":"本人申请或当前待我办理的差旅、借款、冲销事项。"},
@@ -6133,11 +6136,14 @@
           "changes": {"type": "array", "items": {"$ref": "#/components/schemas/VoucherDelta"}, "minItems": 1, "maxItems": 3000, "description": "包括自动计算值。删除一行最多保留六项原值。"}
         }
       },
+      "ArchiveRow": {"type":"object","additionalProperties":false,"required":["id","claimNo","revision","submitterId","submitterName","unitName","category","amountCents","title","state","stage","createdAt","archivedAt","archiveNo"],"properties":{"id":{"$ref":"#/components/schemas/Id"},"claimNo":{"type":"string"},"revision":{"type":"integer","minimum":1},"submitterId":{"$ref":"#/components/schemas/Id"},"submitterName":{"type":"string"},"unitName":{"type":"string"},"category":{"$ref":"#/components/schemas/Category"},"amountCents":{"type":"integer","minimum":1},"title":{"type":"string"},"state":{"type":"string","enum":["in_review","rejected","archived"]},"stage":{"type":"integer","minimum":1,"maximum":4},"createdAt":{"type":"string","format":"date-time"},"archivedAt":{"type":["string","null"],"format":"date-time"},"archiveNo":{"type":["string","null"]}}},
+      "ArchivePage": {"type":"object","additionalProperties":false,"required":["items","page","size","total","totalCents","snapshot"],"properties":{"items":{"type":"array","maxItems":100,"items":{"$ref":"#/components/schemas/ArchiveRow"}},"page":{"type":"integer","minimum":1},"size":{"type":"integer","minimum":1,"maximum":100},"total":{"type":"integer","minimum":0},"totalCents":{"type":"string","pattern":"^[0-9]+$"},"snapshot":{"type":"integer","minimum":0}}},
       "LedgerExport": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["ids"],
+        "oneOf": [{"required":["ids"]},{"required":["filter"]}],
         "properties": {
+          "filter": {"type":"object","additionalProperties":false,"required":["snapshot","batch"],"properties":{"category":{"type":"string","enum":["","procurement","repair","rental","service","travel"]},"keyword":{"type":"string","maxLength":120},"start":{"type":"string","pattern":"^(?:$|[0-9]{4}-[0-9]{2}-[0-9]{2})$"},"end":{"type":"string","pattern":"^(?:$|[0-9]{4}-[0-9]{2}-[0-9]{2})$"},"snapshot":{"type":"integer","minimum":1,"maximum":253402271999999},"batch":{"type":"integer","minimum":1,"maximum":2147483647},"total":{"type":"integer","minimum":1}}},
           "ids": {
             "type": "array",
             "items": {"$ref": "#/components/schemas/Id"},

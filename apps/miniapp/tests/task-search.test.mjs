@@ -48,9 +48,9 @@ test('搜索按模块与记录 ID 去重，保留归档号，正确处理已办�
 test('以用户当前角色与学校配置决定历史来源，结果摘要不带审批意见、附件或正文',async()=>{
   const requested=[]
   const jobs=sources(actor('teacher'),preset(1,false),today,{
-    async listClaims(scope) {
-      requested.push(scope)
-      return [{...own,description:'保密',records:[1],attachments:[2]}]
+    async listArchived(...args) {
+      requested.push(args)
+      return {items:[{...own,description:'保密',records:[1],attachments:[2]}]}
     },
     async listSchedules(from,to) {
       assert.deepEqual([from,to],['2026-11-30','2027-01-29'])
@@ -58,7 +58,7 @@ test('以用户当前角色与学校配置决定历史来源，结果摘要不�
     },
   })
   const {entries,failures}=await loadHistory(jobs,()=>true)
-  assert.deepEqual(requested,['archive'])
+  assert.deepEqual(requested,[[1,100,'',0,true]])
   assert.deepEqual(entries.map(r=>r.item.id),[2,1])
   for(const key of ['description','records','attachments'])assert.ok(!(key in entries[1].item))
   assert.ok(failures.includes('会议'))
