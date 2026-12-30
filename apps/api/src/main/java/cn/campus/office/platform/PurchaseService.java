@@ -49,7 +49,7 @@ class PurchaseService {
         if(!found.isEmpty()) return found.getFirst();
         if(form.hall!=null && book.receivers(form.hall,actor.id()).isEmpty())
             throw conflict("该食堂没有其他在岗负责人，请先配置独立验收人员");
-        var route=routing.assign(actor);
+        var route=routing.purchase(actor);
         var hold=budgets.reservePurchase(actor,form.amount,form.budget);
         String no="CG-"+UUID.randomUUID().toString().replace("-","").substring(0,12).toUpperCase(Locale.ROOT);
         db.update("""

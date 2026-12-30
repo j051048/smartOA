@@ -83,10 +83,10 @@ async function check(empty=false){
   const [schools,match,nonTransactional,broken,missing,uploads,bytes,attachments,archives,ledger,purchases,agents,modules]=counts.split('\t').map(Number)
   assert.ok(+objects>=98 && schools===1 && match===1 && nonTransactional===0 && broken===0 && missing===0)
   // Preserve the ability to recover a pre-upgrade snapshot. A current school rehearsal also
-  // requires both new tables and the responsibility view before starting the recovered API.
+  // requires the current approval and financial routing tables before starting the recovered API.
   const deliverySchema=await read("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND "+
-    "((table_type='BASE TABLE' AND table_name IN ('campus_finance_handover','campus_maintenance_run')) "+
-    "OR (table_type='VIEW' AND table_name='campus_finance_responsibility'))")==='3'
+    "((table_type='BASE TABLE' AND table_name IN ('campus_finance_handover','campus_maintenance_run','campus_flow_rule','campus_flow_snapshot')) "+
+    "OR (table_type='VIEW' AND table_name IN ('campus_finance_responsibility','campus_flow_assignment')))")==='6'
   const original=restoring && code==='schooltest' && uploads===1
     ? await read('SELECT LOWER(HEX(content_sha256)) FROM campus_upload LIMIT 1'):undefined
   return {objects:+objects,uploads,bytes,attachments,archives,ledger,purchases,agents,modules,original,deliverySchema,

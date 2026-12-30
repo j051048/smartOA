@@ -19,7 +19,7 @@ test('bundle is contiguous, Windows and Linux digests agree, legacy schemas are 
     const roundtrip=s.sql.replaceAll('\n','\r\n').replaceAll('\r\n','\n')
     assert.equal(s.sha,createHash('sha256').update(roundtrip).digest('hex'))
   }
-  for(const [v,count,fields] of [[32,98,854],[33,100,859],[34,101,869],[35,102,883],[36,105,915],[37,108,946]]){
+  for(const [v,count,fields] of [[32,98,854],[33,100,859],[34,101,869],[35,102,883],[36,105,915],[37,108,946],[38,110,968]]){
     assert.equal(expected(bundle,v).size,count)
     assert.equal(columns(bundle,v).size,fields)
     assert.equal(options(['apply','--baseline=0'+v],env).baseline,v)
@@ -27,7 +27,7 @@ test('bundle is contiguous, Windows and Linux digests agree, legacy schemas are 
 })
 
 test('refuse bad arguments, unsafe credentials, shared database names and isolated ports',()=>{
-  for(const args of [[],['up'],['apply','--baseline=031'],['apply','--baseline=038'],['apply','--force'],['apply','--baseline=032','extra']]){
+  for(const args of [[],['up'],['apply','--baseline=031'],['apply','--baseline=039'],['apply','--force'],['apply','--baseline=032','extra']]){
     assert.throws(()=>options(args,env),/usage/)
   }
   for(const [name,values] of Object.entries({
@@ -84,12 +84,13 @@ test('new-school accounts cannot grant schema-wide writes or match adjacent scho
   assert.ok(grants(config,bundle,true)[1].includes('campus_test_01'))
   const [read,...write]=grants(setup(['activate'],admin),bundle,false)
   assert.ok(read.startsWith('GRANT SELECT,SHOW VIEW ON '))
-  assert.equal(write.length,101)
+  assert.equal(write.length,103)
   const rights=name=>write.find(sql=>sql.includes('`campus_quality_'+name+'`'))
+  assert.match(write.find(sql=>sql.includes('`campus_flow_rule`')),/^GRANT INSERT,UPDATE ON /)
   assert.match(rights('sample'),/^GRANT INSERT,UPDATE ON /)
   assert.match(rights('run'),/^GRANT INSERT,UPDATE ON /)
   assert.match(rights('charge'),/^GRANT INSERT ON /)
-  for(const table of ['audit','archive','approval_record','budget_entry','model_policy','finance_handover'])
+  for(const table of ['audit','archive','approval_record','budget_entry','model_policy','finance_handover','flow_snapshot'])
     assert.match(write.find(sql=>sql.includes('`campus_'+table+'`')),/^GRANT INSERT ON /)
   for(const sql of write){
     assert.ok(sql.includes('school_app') && sql.includes('campus_test_01'))

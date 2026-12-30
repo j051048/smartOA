@@ -19,22 +19,30 @@ class ClaimAccess {
     }
 
     record Attachment(long id,String name,int size,String code,String label) {}
-    record RecordItem(int revision,int stage,String decision,String opinion,String actorName,String decidedAt) {}
+    record RecordItem(int revision,int stage,String decision,String opinion,String actorName,String decidedAt,String kind) {
+        String label() {
+            return cn.campus.office.reimbursement.ApprovalRound.steps().get(stage-1)
+                +switch(kind) {case "co" -> " · 会签"; case "added" -> " · 加签"; default -> "";};
+        }
+    }
+    record FlowStep(int stage,String name,String kind,String state,String reason) {}
+    record Flow(String ruleName,int ruleVersion,int version,List<FlowStep> steps) {}
     record Claim(long id,String claimNo,int revision,long submitterId,String submitterName,String unitName,
         String category,long amountCents,String title,String description,String state,int stage,String createdAt,
         String archivedAt,String archiveNo,boolean canDecide,boolean canResubmit,List<Attachment> attachments,List<RecordItem> records,
-        int ruleVersion,String policyName,Budgets.Funding budget,RepairOrders.Source repair) {}
+        int ruleVersion,String policyName,Budgets.Funding budget,RepairOrders.Source repair,Flow flow) {}
 
     private static final String JOINS="""
         FROM campus_claim_revision c
         JOIN campus_submission s ON s.school_id=c.school_id AND s.revision_id=c.id
-        JOIN campus_flow_assignment a ON a.school_id=c.school_id AND a.revision_id=c.id AND a.stage=c.current_stage
+        LEFT JOIN campus_flow_assignment a ON a.school_id=c.school_id AND a.revision_id=c.id AND a.stage=c.current_stage AND a.user_id=:uid
         LEFT JOIN campus_archive ar ON ar.school_id=c.school_id AND ar.revision_id=c.id
         LEFT JOIN campus_submission newer ON newer.school_id=c.school_id AND newer.previous_id=c.id
         LEFT JOIN campus_purchase_claim pc ON pc.school_id=c.school_id AND pc.revision_id=c.id
         """;
     private static final String BASE=JOINS+" WHERE c.school_id=1 AND ";
     private static final String BASE_WITH_RULES=JOINS+"""
+        LEFT JOIN campus_flow_snapshot fs ON fs.school_id=c.school_id AND fs.revision_id=c.id
         JOIN campus_rule_version rv ON rv.school_id=c.school_id AND rv.id=c.rule_version_id
         LEFT JOIN campus_repair wr ON wr.school_id=c.school_id AND wr.claim_no=c.claim_no
         LEFT JOIN campus_budget_entry bh ON bh.school_id=c.school_id AND bh.revision_id=c.id AND bh.phase=1
@@ -45,7 +53,7 @@ class ClaimAccess {
         """;
     private static final String OWN="(c.submitter_id=:uid AND :teacher=1)";
     private static final String PENDING="""
-        (c.state='in_review' AND a.user_id=:uid AND c.submitter_id<>:uid AND
+        (c.state='in_review' AND a.user_id=:uid AND NOT a.signed AND c.submitter_id<>:uid AND
           ((a.stage=1 AND :head=1 AND c.unit_id=:unit) OR (a.stage=2 AND :finance=1) OR
            (a.stage=3 AND :leader=1) OR (a.stage=4 AND :principal=1)))
         """;
@@ -219,7 +227,7 @@ class ClaimAccess {
             +"bh.budget_year,bh.version_no AS budget_version,bh.project_code,bp.name AS project_name,bh.warning AS budget_warning,"
             +"COALESCE(bt.available_after_cents,bh.available_after_cents) AS budget_after,"
             +"bh.created_at AS held_at,bt.created_at AS settled_at,bt.kind AS budget_kind,"
-            +"rv.version_no,rv.policy_json,newer.revision_id AS newer_id,"+PENDING+" AS allowed "+BASE_WITH_RULES+filter
+            +"rv.version_no,rv.policy_json,newer.revision_id AS newer_id,fs.rule_name,fs.version_no AS flow_version,"+PENDING+" AS allowed "+BASE_WITH_RULES+filter
             +("archive".equals(scope) ? " ORDER BY ar.archived_at DESC,c.id DESC" : " ORDER BY c.id DESC"),params,(r,n)->{
             boolean archived=r.getString("archive_no")!=null;
             String state=archived?"archived":r.getString("state");
@@ -234,11 +242,27 @@ class ClaimAccess {
                 new ArrayList<>(),new ArrayList<>(),version,versions.get(version).name(),funding(r),
                 r.getObject("repair_id")==null?null:new RepairOrders.Source(r.getLong("repair_id"),r.getString("repair_no"),
                     r.getString("repair_place"),r.getLong("amount_cents"),r.getInt("quote_version"),
-                    r.getString("source_description"),new ArrayList<>()));
+                    r.getString("source_description"),new ArrayList<>()),
+                new Flow(Objects.requireNonNullElse(r.getString("rule_name"),"默认四级审批"),
+                    r.getInt("flow_version"),r.getInt("lock_version"),new ArrayList<>()));
         });
         if(claims.isEmpty()) return claims;
         for(Claim claim:claims) byId.put(claim.id,claim);
         params.put("ids",byId.keySet());
+        jdbc.query("""
+            SELECT a.revision_id,a.stage,IF(a.delegate_id IS NULL,a.actor_name,u.display_name) AS signer,a.kind,a.reason,p.decision
+            FROM campus_flow_assignment a
+            JOIN campus_user u ON u.school_id=a.school_id AND u.id=a.user_id
+            LEFT JOIN campus_approval_record p ON p.school_id=a.school_id AND p.revision_id=a.revision_id
+                AND p.stage=a.stage AND p.slot=a.slot
+            WHERE a.school_id=1 AND a.revision_id IN (:ids) ORDER BY a.revision_id,a.stage,a.slot
+            """,params,r->{
+                var claim=byId.get(r.getLong(1));
+                int stage=r.getInt(2);
+                String state=r.getString(6);
+                if(state==null) state=!"in_review".equals(claim.state)?"closed":stage==claim.stage?"pending":"waiting";
+                claim.flow.steps.add(new FlowStep(stage,r.getString(3),r.getString(4),state,r.getString(5)));
+            });
         if(claims.stream().anyMatch(c->c.repair!=null)) jdbc.query("""
             SELECT c.id,u.id,u.file_name,u.file_size FROM campus_claim_revision c
             JOIN campus_repair wr ON wr.school_id=c.school_id AND wr.claim_no=c.claim_no
@@ -258,17 +282,17 @@ class ClaimAccess {
             claim.attachments.add(new Attachment(rs.getLong(2),rs.getString(3),rs.getInt(4),code,versions.get(claim.ruleVersion).label(code)));
         });
         jdbc.query("""
-            SELECT current_rev.id,h.revision_no,p.stage,p.decision,p.opinion,a.actor_name,p.decided_at
+            SELECT current_rev.id,h.revision_no,p.stage,p.decision,p.opinion,a.actor_name,p.decided_at,a.kind
             FROM campus_claim_revision current_rev
             JOIN campus_claim_revision h ON h.school_id=current_rev.school_id AND h.claim_no=current_rev.claim_no
                 AND h.revision_no<=current_rev.revision_no
             JOIN campus_approval_record p ON p.school_id=h.school_id AND p.revision_id=h.id
-            JOIN campus_assignment a ON a.school_id=p.school_id AND a.revision_id=p.revision_id AND a.stage=p.stage
+            JOIN campus_assignment a ON a.school_id=p.school_id AND a.revision_id=p.revision_id AND a.stage=p.stage AND a.slot=p.slot AND a.user_id=p.actor_id
             WHERE current_rev.school_id=1 AND current_rev.id IN (:ids)
-            ORDER BY current_rev.id,h.revision_no,p.stage
+            ORDER BY current_rev.id,h.revision_no,p.stage,p.decided_at,p.slot
             """,params,rs->{
             byId.get(rs.getLong(1)).records.add(new RecordItem(rs.getInt(2),rs.getInt(3),rs.getString(4),
-                rs.getString(5),rs.getString(6),timestamp(rs,"decided_at")));
+                rs.getString(5),rs.getString(6),timestamp(rs,"decided_at"),rs.getString(8)));
         });
         return claims;
     }

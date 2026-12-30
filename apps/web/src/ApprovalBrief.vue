@@ -4,6 +4,7 @@ import { ChevronRight, RefreshCw } from '@lucide/vue'
 import { errorText, request } from './api'
 import type { Claim } from './office'
 import { approvalPath } from './reimbursement'
+import { signLabel } from '../../shared/claim-flow'
 import { basisLabel, lastOpinion, lineAlert, money, rowTitle, signals, quickEligible, voucherBanner, type Brief, type Light } from '../../shared/approval-brief'
 import AnnotatedPage from './AnnotatedPage.vue'
 
@@ -74,7 +75,7 @@ onUnmounted(() => { seq++; clearTimeout(timer) })
           <b>{{ l.text }}</b>
         </button>
       </div>
-      <div v-if="last" class="prior">{{ approvalPath[last.stage-1] }} · {{ last.actorName }}　{{ last.opinion || '未填写意见' }}</div>
+      <div v-if="last" class="prior">{{ signLabel(approvalPath[last.stage-1], last.kind) }} · {{ last.actorName }}　{{ last.opinion || '未填写意见' }}</div>
       <div v-if="data.receipts" class="receipts">签收预警依据　{{ basisLabel(data) }} ≥ {{ money(data.thresholdCents) }}
         <template v-if="!finance">
           <button v-for="r in data.receiptPages" :key="r.id" class="action-link" @click="active=''; picked = picked === r.id ? 0 : r.id">

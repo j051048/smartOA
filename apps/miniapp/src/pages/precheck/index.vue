@@ -773,8 +773,9 @@ async function submit() {
           </view>
         </view>
         <view v-if="result && result.approvalSteps.length" class="divider">
-          <view class="hint">审批顺序</view>
+          <view class="hint">默认审批顺序</view>
           <view class="link wrap tip">{{ result.approvalSteps.join(' → ') }}</view>
+          <view class="hint tip">提交时按部门、类别和金额匹配流程，实际进度见报账详情。</view>
         </view>
       </view>
       <view v-if="conflict" id="draft-conflict" class="notice warning">

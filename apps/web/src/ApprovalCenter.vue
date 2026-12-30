@@ -11,12 +11,14 @@ import FinanceHandover from './FinanceHandover.vue'
 import StaffImport from './StaffImport.vue'
 import ApprovalProxies from './ApprovalProxies.vue'
 import ApprovalTransfer from './ApprovalTransfer.vue'
+import ApprovalRules from './ApprovalRules.vue'
 
 const props = defineProps<{ startImport: boolean; startUnit?: number }>()
-const tabs = { import: '教职工导入', routes: '审批人配置', proxies: '临时代理', transfer: '在途交接', finance: '财务风险交接', history: '操作记录' }
+const tabs = { import: '教职工导入', routes: '审批人配置', rules: '报账流程规则', proxies: '临时代理', transfer: '在途交接', finance: '财务风险交接', history: '操作记录' }
 type Tab = keyof typeof tabs
 const tab = ref<Tab>(props.startImport ? 'import' : 'routes')
 const importer = ref<InstanceType<typeof StaffImport>>()
+const rules = ref<InstanceType<typeof ApprovalRules>>()
 const proxies = ref<InstanceType<typeof ApprovalProxies>>()
 const handover = ref<InstanceType<typeof FinanceHandover>>()
 const transfer = ref<InstanceType<typeof ApprovalTransfer>>()
@@ -59,7 +61,7 @@ const invalid = computed(() => {
 })
 const preview = computed(() => tab.value === 'routes' ? checkUnit(unitId.value, users.value, chosen.value) : [])
 const issues = computed(() => preview.value.filter(row => row.issue))
-const dirty = computed(() => changed.value || reason.value.trim() || proxies.value?.dirty || transfer.value?.dirty || handover.value?.dirty)
+const dirty = computed(() => changed.value || reason.value.trim() || rules.value?.dirty || proxies.value?.dirty || transfer.value?.dirty || handover.value?.dirty)
 function reset() {
   chosen.value = [...(route.value?.approvers ?? [])]
   reason.value = ''
@@ -146,9 +148,9 @@ const commit: Commit = async (endpoint, body, title, message) => {
 async function saveRoute() {
   if (!route.value || invalid.value || !changed.value || !reason.value.trim()) return
   const summary = chosen.value.map(id => id ? person(id) : '自动匹配').join(' → ')
-  const warning = issues.value.length ? '当前有 ' + issues.value.length + ' 名经办教师无法按此配置提交报账。' : ''
+  const warning = issues.value.length ? '当前有 ' + issues.value.length + ' 名经办教师无法按默认四级流程提交报账。' : ''
   await commit('routes', { ...route.value, approvers: chosen.value, reason: reason.value.trim() },
-    '保存审批配置', unit.value?.name + '将按以下顺序审批报账。' + summary + '。' + warning + '在途单据保持原安排。')
+    '保存审批配置', unit.value?.name + '的默认主审顺序为 ' + summary + '。' + warning + '匹配流程规则的单据按规则选取岗位，在途单据保持原安排。')
 }
 </script>
 
@@ -195,8 +197,8 @@ async function saveRoute() {
       <fieldset v-else :key="unitId" :disabled="busy || needsRefresh">
         <div v-if="tab === 'routes'" class="form-body editor route-editor">
           <div>
-            <h2><Workflow :size="19" />四级报账审批</h2>
-            <p>保存后用于新申请和退回重提。部门负责人同时办理请假、销假和收费维修报价。已有单据请到「在途交接」调整。</p>
+            <h2><Workflow :size="19" />默认四级报账审批</h2>
+            <p>在此设置各岗位主审人，在「报账流程规则」按类别和金额选取审批岗位、增加会签人。变更用于新申请和退回重提。部门负责人同时办理请假、销假和收费维修报价。</p>
           </div>
           <div class="stages">
             <label v-for="stage in stages" :key="stage">
@@ -217,7 +219,7 @@ async function saveRoute() {
           </div>
           <p v-if="invalid" class="error" role="alert">{{ invalid }}</p>
           <details v-if="preview.length" class="preview">
-            <summary :class="{ error: issues.length }">报账预览 · {{ preview.length - issues.length }} / {{ preview.length }} 人可提交{{ issues.length ? '，展开查看冲突' : '' }}</summary>
+            <summary :class="{ error: issues.length }">默认四级报账预览 · {{ preview.length - issues.length }} / {{ preview.length }} 人可提交{{ issues.length ? '，展开查看冲突' : '' }}</summary>
             <p>预览按经办教师排除自审和重复审批人，不含临时代理。实际安排以提交时为准。</p>
             <p v-for="row in preview" :key="row.owner.id">{{ identity(row.owner) }}　
               <span :class="{ error: row.issue }">{{ row.issue || row.reviewers.map(u => u.name).join(' → ') }}</span>
@@ -230,6 +232,7 @@ async function saveRoute() {
             <button class="text-link" @click="reset">恢复已保存配置</button>
           </div>
         </div>
+        <ApprovalRules v-else-if="tab === 'rules'" ref="rules" :unit="unit" :route="route" :users="users" :person="person" :center="center" :commit="commit" />
         <ApprovalProxies v-else-if="tab === 'proxies'" ref="proxies" :unit="unit" :users="users" :person="person" :center="center" :commit="commit" />
         <ApprovalTransfer v-else ref="transfer" :unit="unit" :users="users" :person="person" :center="center" :commit="commit" />
       </fieldset>

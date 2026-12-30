@@ -34,7 +34,7 @@ class WxEvents {
             case "pending" -> inbox.add(recipient,"claim",id,key,"todo","报账待审批","请在"+step+"环节审批");
             case "progress" -> inbox.add(recipient,"claim",id,key,"progress","报账审批进度",step+"已通过");
             case "rejected" -> inbox.add(recipient,"claim",id,key,"todo","报账已退回","请查看审批意见并修改重提");
-            case "archived" -> inbox.add(recipient,"claim",id,key,"progress","报账已归档","四级审批已完成");
+            case "archived" -> inbox.add(recipient,"claim",id,key,"progress","报账已归档","全部审批已完成");
         }
     }
 
@@ -54,11 +54,11 @@ class WxEvents {
         } else if(todo && key.startsWith("pending-")) {
             // Approval routes assign distinct people and exclude the submitter.
             if(!latest(actor,"claim",id,key)) return false;
-            match="c.state='in_review' AND a.user_id=:uid AND CONCAT('pending-',a.stage)=SUBSTRING_INDEX(:key,'-',2)";
+            match="c.state='in_review' AND a.user_id=:uid AND NOT a.signed AND CONCAT('pending-',a.stage)=SUBSTRING_INDEX(:key,'-',2)";
         } else {
             if(!actor.has("teacher")) return false;
             match="c.submitter_id=:uid";
-            if(todo) match+=" AND c.state='rejected' AND newer.revision_id IS NULL AND CONCAT('rejected-',a.stage)=:key";
+            if(todo) match+=" AND c.state='rejected' AND newer.revision_id IS NULL AND CONCAT('rejected-',c.current_stage)=:key";
         }
         return !jdbc.queryForList(ClaimAccess.VISIBLE_IDS+" AND c.id=:id AND "+match,params,Long.class).isEmpty();
     }

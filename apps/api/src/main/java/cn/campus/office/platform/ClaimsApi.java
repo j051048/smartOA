@@ -7,7 +7,6 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.web.bind.annotation.*;
 import cn.campus.office.platform.OfficeSecurity.Ticket;
-import cn.campus.office.reimbursement.ApprovalRound;
 import static cn.campus.office.platform.OfficeError.*;
 
 @RestController
@@ -20,7 +19,9 @@ class ClaimsApi {
     private final PurchaseSettlement purchases;
     private final ClaimSubmissions submissions;
     private final FinanceClearance clearance;
-    ClaimsApi(OfficeStore store,ClaimAccess access,NoticeService notices,PurchaseSettlement purchases,ClaimSubmissions submissions,FinanceClearance clearance) {
+    private final ClaimFlow flow;
+    ClaimsApi(OfficeStore store,ClaimAccess access,NoticeService notices,PurchaseSettlement purchases,ClaimSubmissions submissions,FinanceClearance clearance,ClaimFlow flow) {
+        this.flow=flow;
         this.clearance=clearance;
         this.store=store; this.access=access; this.notices=notices;
         this.purchases=purchases; this.submissions=submissions;
@@ -78,10 +79,23 @@ class ClaimsApi {
         return submissions.post(store.writing(ticket.token(),false),body,0);
     }
 
+    @GetMapping("/{id}/signers") @Transactional(readOnly=true)
+    public Object signers(@AuthenticationPrincipal Ticket ticket,@PathVariable long id) {
+        return Map.of("items",flow.candidates(access.get(ticket.user(),id)));
+    }
+
+    @PostMapping("/{id}/signers") @Transactional(isolation=Isolation.READ_COMMITTED)
+    public ClaimAccess.Claim addSigner(@AuthenticationPrincipal Ticket ticket,@PathVariable long id,@RequestBody Map<String,Object> data) {
+        var actor=store.writing(ticket.token(),false);
+        submissions.lockRevision(id);
+        flow.add(actor,access.get(actor,id),new Fields(data).only("stage","version","userId","reason"));
+        return access.get(actor,id);
+    }
+
     @PostMapping("/{id}/decisions") @Transactional(isolation=Isolation.READ_COMMITTED)
     public Object decide(@AuthenticationPrincipal Ticket ticket,@PathVariable long id,@RequestBody Map<String,Object> data) {
         var actor=store.writing(ticket.token(),false);
-        var f=new Fields(data).only("stage","decision","opinion");
+        var f=new Fields(data).only("stage","decision","opinion","version");
         var stage=f.id("stage");
         var decision=f.text("decision",16);
         if(stage>4 || !Set.of("approved","rejected").contains(decision)) throw invalid("审批决定或节点无效");
@@ -92,6 +106,9 @@ class ClaimsApi {
         var claim=access.get(actor,id);
         if(!claim.state().equals("in_review") || stage!=claim.stage()) throw conflict("单据状态已变化，请刷新待办");
         if(!claim.canDecide()) throw forbidden();
+        if(data.containsKey("version")) ClaimFlow.checkVersion(claim,f);
+        else if(claim.flow().ruleVersion()>0 || claim.flow().steps().stream().anyMatch(s->!s.kind().equals("primary")))
+            throw conflict("审批流程已升级，请更新客户端并刷新单据后再签署");
         if(accept && stage==2 && store.count("""
             SELECT COUNT(*) FROM campus_attachment a
             LEFT JOIN campus_contract_report r ON r.school_id=a.school_id AND r.revision_id=a.revision_id
@@ -99,29 +116,28 @@ class ClaimsApi {
             LEFT JOIN campus_contract_disposition d ON d.school_id=r.school_id AND d.task_id=r.task_id
             WHERE a.school_id=1 AND a.revision_id=? AND a.material_code='contract' AND d.task_id IS NULL
             """,id)>0) throw conflict("请先完成各份合同的财务复核。识别不可用时可按原件人工复核，或退回补件。");
-        if(accept && stage>=2) clearance.approve(claim,actor);
-        var step=ApprovalRound.Stage.values()[claim.stage()-1];
-        var next=new ApprovalRound(step).decide(step,accept);
+        var next=ClaimFlow.advance(claim,accept);
         var db=store.db;
-        ApprovalRouting.confirmActor(store,actor,claim);
+        int slot=ApprovalRouting.confirmActor(store,actor,claim);
+        if(accept && stage>=2) clearance.approve(claim,actor,!next.partial());
         db.update("""
-            INSERT INTO campus_approval_record(school_id,revision_id,stage,actor_id,decision,opinion)
-                VALUES(1,?,?,?,?,?)
-            """,id,stage,actor.id(),decision,opinion);
-        boolean archive=next.stage()==ApprovalRound.Stage.APPROVED;
+            INSERT INTO campus_approval_record(school_id,revision_id,stage,actor_id,decision,opinion,slot)
+                VALUES(1,?,?,?,?,?,?)
+            """,id,stage,actor.id(),decision,opinion,slot);
+        store.audit(actor.id(),decision,id);
+        if(next.partial()) {
+            // Peer votes are independent. Keep this topology version valid for concurrent signers.
+            notices.signed(id,stage,actor.id());
+            return access.get(actor,id);
+        }
+        boolean archive=next.archive();
         var state=archive?"approved":accept?"in_review":"rejected";
         if(db.update("""
             UPDATE campus_claim_revision SET state=?,current_stage=?,lock_version=lock_version+1
             WHERE school_id=1 AND id=? AND state='in_review' AND current_stage=?
-            """,state,archive || !accept?stage:stage+1,id,stage)!=1) throw conflict("请勿重复审批");
-        store.audit(actor.id(),decision,id);
+            """,state,next.stage(),id,stage)!=1) throw conflict("请勿重复审批");
         if(archive) {
-            if(store.count("""
-                SELECT COUNT(*) FROM campus_approval_record p
-                JOIN campus_assignment a ON a.school_id=p.school_id AND a.revision_id=p.revision_id
-                  AND a.stage=p.stage AND a.user_id=p.actor_id
-                WHERE p.school_id=1 AND p.revision_id=? AND p.decision='approved' AND p.actor_id<>?
-                """,id,claim.submitterId())!=4) throw conflict("审批记录不完整，无法归档");
+            flow.verifyArchive(claim);
             db.update("""
                 INSERT INTO campus_archive(school_id,revision_id,claim_no,archive_no) VALUES(1,?,?,?)
                 """,id,claim.claimNo(),"DA-"+claim.claimNo().substring(3));
@@ -129,7 +145,7 @@ class ClaimsApi {
         }
         if(archive || !accept) purchases.finish(actor,claim,archive);
         notices.outcome(id,stage,claim.submitterId(),archive?"archived":accept?"progress":"rejected");
-        if(accept && !archive) notices.pending(id,stage+1);
+        if(accept && !archive) notices.pending(id,next.stage());
         return access.get(actor,id);
     }
 }

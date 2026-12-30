@@ -187,14 +187,17 @@ class FinanceClearance {
         store.audit(actor.id(),follow?"finance_followed":"finance_checked",claim.id());
     }
     /** Called after locking the revision, before advancing the approval round. */
-    void approve(Claim claim,Account actor) {
+    void approve(Claim claim,Account actor,boolean complete) {
         if(!catalog.formal(claim.ruleVersion())) return;
         if(claim.stage()==2) {
             var status=followups.sources(claim.id(),true);
             var report=view(claim,actor,status);
             if(report.outstanding>0)
                 throw conflict("请完成签收单逐份核对和财务异常处置，再通过二审。需补件时可直接退回。");
-            followups.sign(claim.id(),actor.id(),status);
+            if(complete) {
+                long reviewer=store.count("SELECT user_id FROM campus_assignment WHERE school_id=1 AND revision_id=? AND stage=2 AND slot=0",claim.id());
+                followups.sign(claim.id(),reviewer,status);
+            }
         } else if(claim.stage()>2) followups.requireSettled(claim.id());
     }
 }

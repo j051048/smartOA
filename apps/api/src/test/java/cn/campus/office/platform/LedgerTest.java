@@ -54,12 +54,13 @@ class LedgerTest {
             for(int stage=1;stage<=(version==1?2:4);stage++) {
                 boolean rejected=version==1 && stage==2;
                 records.add(new RecordItem(version,stage,rejected?"rejected":"approved",
-                    rejected?OPINION:"已核对","审批人"+stage,TIME));
+                    rejected?OPINION:"已核对","审批人"+stage,TIME,"primary"));
             }
         }
         return new Claim(id,"BX-000"+id,2,1,"张老师","总务处","procurement",cents,"=1+1","<材料>\u000B&发票",
             state,4,TIME,TIME,"DA-000"+id,false,false,
-            List.of(new Attachment(5,"凭证.pdf",50,"voucher","报账凭证")),records,1,"试点",budget,null);
+            List.of(new Attachment(5,"凭证.pdf",50,"voucher","报账凭证")),records,1,"试点",budget,null,new ClaimAccess.Flow("默认四级审批",0,0,
+                List.of(1,2,3,4).stream().map(i->new ClaimAccess.FlowStep(i,"审批人"+i,"primary","approved","")).toList()));
     }
 
     private void rejected(int status,Map<String,Object> body) {

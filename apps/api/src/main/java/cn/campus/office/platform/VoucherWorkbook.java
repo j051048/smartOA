@@ -6,7 +6,6 @@ import java.math.RoundingMode;
 import java.time.Instant;
 import java.util.*;
 import java.util.zip.ZipOutputStream;
-import cn.campus.office.reimbursement.ApprovalRound;
 import static cn.campus.office.platform.FinanceReview.*;
 import static cn.campus.office.platform.LedgerWorkbook.*;
 import static java.nio.charset.StandardCharsets.UTF_8;
@@ -100,7 +99,7 @@ final class VoucherWorkbook {
                 edit.actor(),localTime(edit.createdAt()),edit.reason());
         }
         for(var rec:claim.records()) {
-            approvals.add(rec.revision(),ApprovalRound.steps().get(rec.stage()-1),rec.actorName(),
+            approvals.add(rec.revision(),rec.label(),rec.actorName(),
                 rec.decision().equals("approved")?"通过":"退回",localTime(rec.decidedAt()),rec.opinion());
         }
         var sheets=new ArrayList<>(List.of(summary,docs,items,signals,evidence,history,approvals));

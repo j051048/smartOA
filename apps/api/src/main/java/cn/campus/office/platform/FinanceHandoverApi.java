@@ -11,7 +11,7 @@ import cn.campus.office.platform.OfficeSecurity.Ticket;
 import cn.campus.office.platform.OfficeStore.Account;
 import static cn.campus.office.platform.OfficeError.*;
 
-/** Transfer late results independently of the four immutable approver signatures. */
+/** Transfer late results independently of the immutable approver signatures. */
 @RestController @Profile("local")
 @RequestMapping("/api/v1/admin/approval-center/finance-handover")
 class FinanceHandoverApi {
@@ -43,7 +43,7 @@ class FinanceHandoverApi {
             FROM campus_finance_responsibility w
             JOIN campus_claim_revision c ON c.school_id=w.school_id AND c.id=w.revision_id
             JOIN campus_user u ON u.school_id=w.school_id AND u.id=w.owner_id
-            JOIN campus_assignment signer ON signer.school_id=w.school_id AND signer.revision_id=w.revision_id AND signer.stage=2
+            JOIN campus_assignment signer ON signer.school_id=w.school_id AND signer.revision_id=w.revision_id AND signer.stage=2 AND signer.slot=0
             LEFT JOIN campus_archive ar ON ar.school_id=w.school_id AND ar.revision_id=w.revision_id
             WHERE w.school_id=1 AND (w.monitoring OR w.notified_sources IS NOT NULL)
             """+(id==null?"":" AND w.revision_id=?")+" ORDER BY c.id DESC",(r,n)->{

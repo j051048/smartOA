@@ -1,5 +1,6 @@
 import type { Category, Requirement } from './domain'
 import type { RepairSource } from './repairs'
+import type { ClaimFlow, SignKind } from '../../shared/claim-flow'
 import type { BudgetSelection, Funding } from './budget'
 
 export interface User {
@@ -34,6 +35,7 @@ export interface Notice {
 export type Scope = 'mine' | 'pending' | 'processed' | 'archive'
 export type Decision = 'approved' | 'rejected'
 export interface RecordItem {
+  kind?: SignKind
   revision: number
   stage: number
   decision: Decision
@@ -67,6 +69,7 @@ export type Resubmission = {
 }
 
 export interface Claim extends Application {
+  flow?: ClaimFlow | null
   repair?: RepairSource | null
   budget?: Funding | null
   id: number

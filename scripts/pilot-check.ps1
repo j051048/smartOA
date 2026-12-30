@@ -59,8 +59,9 @@ try{
         Start-PilotFixture DraftTest
         Invoke-PilotScenario claim-draft-check @('--ui')
         Start-PilotFixture FlowTest
-        if($WithSchool){Invoke-PilotScenario approval-check @('--timer')}
-        else{Invoke-PilotScenario approval-check}
+        if($WithSchool){Invoke-PilotScenario approval-check @('--timer','--flex')}
+        else{Invoke-PilotScenario approval-check @('--flex')}
+        Invoke-PilotGate 'flow-journal' pwsh.exe @('-NoProfile','-File','scripts/reconcile-archives.ps1','-FlowTest')
         Start-PilotFixture PreviewTest
         Invoke-PilotScenario material-preview-check @('--sentences')
     }

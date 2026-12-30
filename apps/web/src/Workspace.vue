@@ -91,7 +91,7 @@ const sections = {
     description: access.admin ? '管理校内维修和签约维保人员，跟踪派单、施工与验收进度。'
       : access.technician ? '接单后请先到场检查。收费维修须待使用部门批准后施工。'
       : access.teacher ? '提交故障说明和现场照片，跟踪维修进度，完工后验收。' : '核对本部门的维修报价、现场照片与费用依据。' },
-  archive: { name: '归档台账', group: '经费管理', icon: Archive, description: '查看校领导终审通过的报账单、归档编号与完整审批记录。' },
+  archive: { name: '归档台账', group: '经费管理', icon: Archive, description: '查看终审通过的报账单、归档编号与完整审批记录。' },
   budgets: { name: '预算管理', group: '经费管理', icon: Wallet, description: '按年度分配部门和项目经费。采购申请先预占额度，转报账不重复占用，终审通过后扣减。' },
   onboarding: { name:'新校开通',group:'组织管理',icon:ListChecks,description:'选择试办部门，检查首笔报账所需的人员、制度和预算。更新配置后回到这里复检。' },
   maintenance: { name:'后台维护',group:'组织管理',icon:RefreshCw,description:'查看场馆预约的到期情况，核对临时数据的清理范围与最近一次运行结果。' },
@@ -99,10 +99,10 @@ const sections = {
   modules: { name:'学校模块',group:'组织管理',icon:LayoutDashboard,description:'选择核心版、扩展版，或按学校实际需要调整服务。' },
   users: { name: '用户与权限', group: '组织管理', icon: Users, description: '管理职工账号、所属部门及业务角色。' },
   roles: { name: '角色权限', group: '组织管理', icon: UserRoundCog, description: '查看各角色的办理范围、人员分配与部门审批配置。' },
-  approvals: { name: '审批配置中心', group: '组织管理', icon: Workflow, description: '导入教职工，为各部门指定审批人，管理临时代理和在途单据交接。' },
+  approvals: { name: '审批配置中心', group: '组织管理', icon: Workflow, description: '导入教职工，配置审批人、报账分档与会签规则，管理临时代理和在途交接。' },
   policies: { name: '材料规则', group: '经费管理', icon: ListChecks, description: '核定五类报账的金额分档、事前申请单、会议纪要和材料份数。新提交及退回重提使用最新版本，历史单据保留原规则。' },
   units: { name: '部门目录', group: '组织管理', icon: Network, description: access.root ? '管理部门层级及编号，维护审批归属。' : '查看校内组织架构与部门编号。' },
-  expense: { name: '报账预检', group: '经费管理', icon: FilePenLine, description: '填写报账类型与金额，核对材料要求和审批路径。' },
+  expense: { name: '报账预检', group: '经费管理', icon: FilePenLine, description: '填写报账类型与金额，核对材料要求和默认审批路径。' },
   drafts: { name: access.teacher ? '我要报账' : '本地草稿', group: '经费管理', icon: Files,
     description: access.teacher ? '拍票或手动填写，草稿自动同步到手机和电脑。提交后才占用经费。' : '本地草稿只保存在当前浏览器。' },
   risk: { name: center ? 'AI 风控中心' : '风险复核', group: center ? '经费管理' : '业务预览', icon: ShieldCheck,
@@ -669,7 +669,7 @@ onBeforeUnmount(() => {
         <h3>怎样预检材料？</h3>
         <p>选择报账类型，输入不超过两位小数的人民币金额，点击「材料预检」。系统只发送类型和金额给校园服务。</p>
         <h3>如何办理报账？</h3>
-        <p>经办教师在「报账草稿」或小程序按当前材料清单提交，审批人通过「待我审批」查阅原件并办理。退回时请填写原因，重提时说明补正内容。校领导终审通过后自动归档。</p>
+        <p>经办教师在「报账草稿」或小程序提交，系统按部门、类别和金额匹配流程。审批人在「待我审批」查阅原件，可加签同岗位人员。每个环节须全员同意，终审完成后自动归档。退回时请填写原因，重提时说明补正内容。</p>
         <p v-if="access.teacher">在「全部应用」打开「经费报账」可用一句话填单。从「发票扫描」进入，上传后对照原件勾选需填入的字段。请先保存云草稿再换设备。</p>
         <p v-if="access.teacher">启用预算后，在「报账预检」可以试算项目余额。正式提交时占用额度，退回释放，终审通过转为实际支出。</p>
         </template>
@@ -692,7 +692,7 @@ onBeforeUnmount(() => {
         </template>
         <template v-if="access.root">
           <h3>如何批量新增教职工并指定审批人？</h3>
-          <p>在「审批配置中心」下载 Excel 模板，按部门编码填写人员信息，预检通过后确认导入。按部门配置审批人，用临时代理安排短期代办，用在途交接更换原单负责人。</p>
+          <p>在「审批配置中心」下载 Excel 模板，按部门编码填写人员信息，预检通过后确认导入。先配齐默认审批人，再按部门、类别和金额设置审批层级与会签人。临时代理用于短期代办，在途交接用于更换已提交单据的负责人。</p>
           <h3>如何恢复风控规则？</h3>
           <p>在「AI 风控中心」选择历史版本，核对并载入参数，填写变更原因后发布。新版本适用于新提交与退回重提的单据。</p>
         </template>

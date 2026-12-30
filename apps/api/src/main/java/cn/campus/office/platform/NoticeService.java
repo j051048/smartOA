@@ -23,18 +23,29 @@ class NoticeService {
     }
 
     void pending(long id,long stage) {
-        long recipient=store.db.queryForObject("""
-            SELECT user_id FROM campus_flow_assignment WHERE school_id=1 AND revision_id=? AND stage=?
+        var people=store.db.queryForList("""
+            SELECT user_id FROM campus_flow_assignment WHERE school_id=1 AND revision_id=? AND stage=? AND NOT signed
             """,Long.class,id,stage);
+        if(people.isEmpty()) throw conflict("审批岗位缺失，无法派发待办");
+        for(long recipient:people) {
+            store.db.update("""
+                INSERT INTO campus_notification(school_id,recipient_id,revision_id,stage,kind) VALUES(1,?,?,?,'pending')
+                """,recipient,id,stage);
+            wx.claim(recipient,id,stage,"pending");
+        }
+    }
+    void signed(long id,long stage,long actor) {
         store.db.update("""
-            INSERT INTO campus_notification(school_id,recipient_id,revision_id,stage,kind) VALUES(1,?,?,?,'pending')
-            """,recipient,id,stage);
-        wx.claim(recipient,id,stage,"pending");
+            UPDATE campus_notification SET read_at=UTC_TIMESTAMP(3)
+            WHERE school_id=1 AND revision_id=? AND stage=? AND recipient_id=? AND kind='pending' AND read_at IS NULL
+            """,id,stage,actor);
     }
     void reassigned(long id,int stage,long recipient,long eventId) {
         store.db.update("""
-            UPDATE campus_notification SET read_at=UTC_TIMESTAMP(3)
+            UPDATE campus_notification n SET read_at=UTC_TIMESTAMP(3)
             WHERE school_id=1 AND revision_id=? AND stage=? AND kind='pending' AND read_at IS NULL
+              AND NOT EXISTS (SELECT 1 FROM campus_flow_assignment a WHERE a.school_id=n.school_id
+                  AND a.revision_id=n.revision_id AND a.stage=n.stage AND a.user_id=n.recipient_id AND NOT a.signed)
             """,id,stage);
         store.db.update("""
             INSERT INTO campus_notification(school_id,recipient_id,revision_id,stage,kind) VALUES(1,?,?,?,'pending')
@@ -69,6 +80,10 @@ class NoticeService {
     }
     // null = pre-budget revision. Use the original warning, never a later plan's threshold.
     static Notice message(long id,long claim,String number,int revision,String kind,int stage,String time,boolean read,boolean handled,Boolean warning) {
+        return message(id,claim,number,revision,kind,stage,time,read,handled,warning,stage+1);
+    }
+    private static Notice message(long id,long claim,String number,int revision,String kind,int stage,String time,
+                                  boolean read,boolean handled,Boolean warning,int next) {
         String step=ApprovalRound.steps().get(stage-1);
         var title=switch(kind) {
             case "pending" -> handled?"已处理审批":"报账待审批";
@@ -79,9 +94,9 @@ class NoticeService {
         };
         var detail=switch(kind) {
             case "pending" -> handled?step+"已处理，可查看记录。":"请在"+step+"环节核对材料并审批。";
-            case "progress" -> step+"已通过，已转交"+ApprovalRound.steps().get(stage)+"。";
+            case "progress" -> step+"已通过，已转交"+ApprovalRound.steps().get(next-1)+"。";
             case "rejected" -> step+"退回了此版本，请查看审批意见。";
-            case "archived" -> "四级审批已完成，可查看归档记录。";
+            case "archived" -> "全部审批已完成，可查看归档记录。";
             default -> throw new IllegalStateException("未知通知类型");
         };
         if(warning!=null) detail+=switch(kind) {
@@ -97,7 +112,11 @@ class NoticeService {
             SELECT n.id,n.revision_id,c.claim_no,n.kind,n.stage,n.created_at,n.read_at,c.state,c.current_stage,c.revision_no,b.warning,
                 (n.stage=2 AND n.kind='pending' AND EXISTS(
                     SELECT 1 FROM campus_finance_responsibility w WHERE w.school_id=n.school_id AND w.revision_id=n.revision_id
-                      AND w.owner_id=n.recipient_id AND w.notified_sources IS NOT NULL)) AS followup
+                      AND w.owner_id=n.recipient_id AND w.notified_sources IS NOT NULL)) AS followup,
+                (SELECT MIN(a.stage) FROM campus_assignment a WHERE a.school_id=n.school_id
+                    AND a.revision_id=n.revision_id AND a.stage>n.stage) AS next_stage,
+                EXISTS(SELECT 1 FROM campus_approval_record p WHERE p.school_id=n.school_id AND p.revision_id=n.revision_id
+                    AND p.actor_id=n.recipient_id AND p.stage=n.stage) AS handled
             FROM campus_notification n JOIN campus_claim_revision c ON c.school_id=n.school_id AND c.id=n.revision_id
             LEFT JOIN campus_budget_entry b ON b.school_id=n.school_id AND b.revision_id=n.revision_id AND b.phase=1
             """+FILTER+" ORDER BY n.created_at DESC,n.id DESC",scope(actor),(rs,i)->rs.getBoolean(12)
@@ -105,7 +124,8 @@ class NoticeService {
                 "pending",rs.getTimestamp(6).toInstant().toString(),rs.getObject(7)!=null)
             :message(rs.getLong(1),rs.getLong(2),rs.getString(3),rs.getInt(10),
             rs.getString(4),rs.getInt(5),rs.getTimestamp(6).toInstant().toString(),rs.getObject(7)!=null,
-            !"in_review".equals(rs.getString(8)) || rs.getInt(9)!=rs.getInt(5),rs.getObject(11,Boolean.class)));
+            !"in_review".equals(rs.getString(8)) || rs.getInt(9)!=rs.getInt(5) || rs.getBoolean("handled"),
+            rs.getObject(11,Boolean.class),rs.getInt("next_stage")));
     }
     long unread(Account actor) {
         return jdbc.queryForObject("SELECT COUNT(*) FROM campus_notification n "+FILTER+" AND n.read_at IS NULL",scope(actor),Long.class);

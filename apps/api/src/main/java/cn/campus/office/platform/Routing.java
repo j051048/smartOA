@@ -16,18 +16,20 @@ final class Routing {
         return person.enabled() && (stage==3 ? person.has("supervising_leader") : person.eligible(stage,unit));
     }
     static List<Account> assign(Account owner,List<Account> staff,List<Long> fixed) {
+        return assign(owner,staff,fixed,List.of(1,2,3,4),Set.of());
+    }
+    static List<Account> assign(Account owner,List<Account> staff,List<Long> fixed,List<Integer> stages,Set<Long> reserved) {
         var options=new ArrayList<List<Account>>();
-        for(int i=1;i<=4;i++) {
-            final int step=i;
-            Long id=fixed.get(i-1);
-            var available=staff.stream().filter(a->a.id()!=owner.id() && (id==null
+        for(int step:stages) {
+            Long id=fixed.get(step-1);
+            var available=staff.stream().filter(a->a.id()!=owner.id() && !reserved.contains(a.id()) && (id==null
                 ? a.enabled() && a.eligible(step,owner.unitId()) : a.id()==id && qualified(a,step,owner.unitId())))
-                .limit(4).toList();
-            if(available.isEmpty()) throw conflict("审批岗位未配置或存在自审，请联系管理员核对第 "+i+" 级审批人");
+                .limit(stages.size()).toList();
+            if(available.isEmpty()) throw conflict("审批岗位未配置或存在自审，请联系管理员核对第 "+step+" 级审批人及会签安排");
             options.add(available);
         }
         var result=new ArrayList<Account>();
-        if(!select(options,result)) throw conflict("四级审批需安排四名不同人员，请联系管理员");
+        if(!select(options,result)) throw conflict("同一张报账单的各审批人不能重复，请联系管理员");
         return result;
     }
     private static boolean select(List<List<Account>> options,List<Account> selected) {

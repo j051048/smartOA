@@ -14,7 +14,7 @@ const descriptions: Record<Role, [string, string]> = {
   department_head: ['本部门 · 一审', '审批请假、销假及维修费用，初审本部门报账'],
   finance: ['全校 · 二审', '编制和调整预算，查经费流水，复核票据与凭证，同意或退回，查阅及导出全校归档'],
   supervising_leader: ['分管部门 · 三审', '复核经费事项，同意或退回'],
-  school_leader: ['全校 · 终审', '同意后自动归档，也可退回经办人'],
+  school_leader: ['全校 · 终审', '按制度终审报账单据，全部签署后自动归档，也可退回经办人'],
   repairer: ['本人获派工单', '接单、检查、申报费用与回填完工材料'],
   vendor: ['本人获派工单', '受派维保、现场报价与回填完工材料'],
   administrator: ['行政办公与报修', '查看部门目录、派单与管理维保，发布通知和会议，维护场馆与审批预约'],
@@ -95,11 +95,11 @@ onMounted(refresh)
           <summary>
             <ChevronRight :size="17" /><strong>{{ unit.name }}</strong>
             <span class="tag" :class="!routes.length ? 'neutral' : blocked ? 'amber' : ''">
-              {{ !routes.length ? '暂无在岗经办教师' : blocked ? blocked + ' 人无法提交' : '四级审批已配齐' }}
+              {{ !routes.length ? '暂无在岗经办教师' : blocked ? blocked + ' 人默认流程异常' : '默认四级审批已配齐' }}
             </span>
-            <small>{{ routes.length - blocked }} / {{ routes.length }} 人可提交</small>
+            <small>默认流程适用 {{ routes.length - blocked }} / {{ routes.length }} 人</small>
           </summary>
-          <p v-if="!routes.length" class="hint">分配并启用经办教师后，可按经办人检查四级审批安排。</p>
+          <p v-if="!routes.length" class="hint">分配并启用经办教师后，可按经办人检查默认四级审批安排。</p>
           <ul v-else>
             <li v-for="route in routes" :key="route.owner.id">
               <span>{{ route.owner.name }}（{{ route.owner.username }}）</span>

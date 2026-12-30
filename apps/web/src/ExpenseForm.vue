@@ -28,7 +28,7 @@ const emit = defineEmits<{
 const icons: Record<Category, LucideIcon> = {
   procurement: ShoppingCart, repair: Wrench, rental: Monitor, service: BriefcaseBusiness, travel: Plane,
 }
-const duties = ['初审业务真实性', '复核票据、合同及佐证材料', '审核分管部门经费事项', '终审全部报账单据']
+const duties = ['初审业务真实性', '复核票据、合同及佐证材料', '按制度审核分管部门经费事项', '按制度终审报账单据']
 const category = ref<Category>(props.draft?.category ?? 'procurement')
 const amount = ref(props.draft ? (props.draft.amountCents / 100).toFixed(2) : '')
 const cents = computed(() => toCents(amount.value))
@@ -160,7 +160,8 @@ async function runCheck() {
       </section>
     </section>
     <aside class="panel approval">
-      <div class="panel-title"><h2><Landmark />审批路径</h2><span class="tag">{{ approvalSteps.length }} 级审批</span></div>
+      <div class="panel-title"><h2><Landmark />默认审批路径</h2><span class="tag">{{ approvalSteps.length }} 级审批</span></div>
+      <p class="hint">正式提交时按部门、类别和金额匹配审批层级及会签人，实际进度可在报账详情查看。</p>
       <ol>
         <li v-for="(step, i) in approvalSteps" :key="i">
           <span>{{ i + 1 }}</span>

@@ -1,11 +1,12 @@
 #requires -Version 7.2
 # Aggregate checks only. A single consistent MySQL SELECT covers pre-budget claims as well.
 [CmdletBinding()]
-param([switch]$WechatTest)
+param([switch]$WechatTest,[switch]$FlowTest)
 $ErrorActionPreference='Stop'
-$expectedPort=if ($WechatTest) {13316} else {13306}
+if ($WechatTest -and $FlowTest) { throw 'Choose one isolated pilot.' }
+$expectedPort=if ($WechatTest) {13316} elseif ($FlowTest) {13336} else {13306}
 . "$PSScriptRoot/backup-common.ps1"
-. "$PSScriptRoot/mysql.ps1" -Action status -WechatTest:$WechatTest
+. "$PSScriptRoot/mysql.ps1" -Action status -WechatTest:$WechatTest -FlowTest:$FlowTest
 if ($port -ne $expectedPort -or !$running -or !(Test-CampusMysqlOwner $running)) {
     throw "Verified local pilot required on $expectedPort."
 }
@@ -34,20 +35,47 @@ UNION ALL SELECT 'bad_owner_or_revision',COUNT(*) FROM campus_claim_revision c
    OR (c.revision_no=1)<>(s.previous_id IS NULL)
    OR (s.previous_id IS NOT NULL AND (prior.id IS NULL OR prior.revision_no+1<>c.revision_no
        OR prior.state<>'rejected' OR prior.claim_no<>c.claim_no OR prior.submitter_id<>c.submitter_id)))
+UNION ALL SELECT 'bad_route',COUNT(*) FROM campus_claim_revision c
+ LEFT JOIN campus_flow_snapshot s ON s.school_id=c.school_id AND s.revision_id=c.id
+ WHERE c.state<>'draft' AND (
+   COALESCE(REPLACE(CAST(s.stages_json AS CHAR),' ',''),'[1,2,3,4]') NOT IN ('[1,2]','[1,2,3]','[1,2,4]','[1,2,3,4]')
+   OR NOT (COALESCE(REPLACE(CAST(s.stages_json AS CHAR),' ',''),'[1,2,3,4]') <=>
+     (SELECT CONCAT('[',GROUP_CONCAT(a.stage ORDER BY a.stage),']') FROM campus_assignment a
+       WHERE a.school_id=c.school_id AND a.revision_id=c.id AND a.kind='primary'))
+   OR NOT EXISTS(SELECT 1 FROM campus_assignment a WHERE a.school_id=c.school_id AND a.revision_id=c.id
+       AND a.stage=c.current_stage AND a.kind='primary')
+   OR (SELECT COUNT(*) FROM campus_flow_history h WHERE h.school_id=c.school_id
+         AND h.module='claim' AND h.object_id=c.id AND h.action_label='报账加签')<>
+      (SELECT COUNT(*) FROM campus_assignment a WHERE a.school_id=c.school_id AND a.revision_id=c.id AND a.kind='added')
+   OR COALESCE(JSON_LENGTH(s.co_json),0)<>(SELECT COUNT(*) FROM campus_assignment a
+       WHERE a.school_id=c.school_id AND a.revision_id=c.id AND a.kind='co')
+   OR EXISTS(SELECT 1 FROM campus_assignment a
+     WHERE a.school_id=c.school_id AND a.revision_id=c.id AND (
+       a.user_id=c.submitter_id OR (a.kind='added' AND TRIM(a.reason)='')
+       OR NOT EXISTS(SELECT 1 FROM campus_assignment b WHERE b.school_id=a.school_id AND b.revision_id=a.revision_id
+         AND b.stage=a.stage AND b.kind='primary')
+       OR (a.kind='co' AND a.slot>(SELECT COUNT(*) FROM JSON_TABLE(s.co_json,'$[*]' COLUMNS(
+          level_no INT PATH '$.stage')) AS j WHERE j.level_no=a.stage)))))
 UNION ALL SELECT 'bad_decisions',COUNT(*) FROM campus_claim_revision c
  WHERE c.state<>'draft' AND (
-   (SELECT COUNT(DISTINCT a.user_id) FROM campus_assignment a WHERE a.school_id=c.school_id AND a.revision_id=c.id
-     AND a.user_id<>c.submitter_id)<>4
-   OR EXISTS(SELECT 1 FROM campus_assignment a
-     LEFT JOIN campus_approval_record r ON r.school_id=a.school_id AND r.revision_id=a.revision_id AND r.stage=a.stage
+   EXISTS(SELECT 1 FROM campus_assignment a
+     LEFT JOIN campus_approval_record r ON r.school_id=a.school_id AND r.revision_id=a.revision_id AND r.stage=a.stage AND r.slot=a.slot
      WHERE a.school_id=c.school_id AND a.revision_id=c.id AND (
-       NOT (r.decision <=> CASE WHEN a.stage<c.current_stage OR c.state='approved' THEN 'approved'
-                        WHEN a.stage=c.current_stage AND c.state='rejected' THEN 'rejected' ELSE NULL END)
-       OR (r.actor_id IS NOT NULL AND (r.actor_id<>a.user_id OR r.actor_id=c.submitter_id)))))
+       ((a.stage<c.current_stage OR c.state='approved') AND NOT (r.decision <=> 'approved'))
+       OR (a.stage>c.current_stage AND r.actor_id IS NOT NULL)
+       OR (r.actor_id IS NOT NULL AND (r.actor_id<>a.user_id OR r.actor_id=c.submitter_id))))
+   OR EXISTS(SELECT 1 FROM campus_approval_record r
+     LEFT JOIN campus_assignment a ON a.school_id=r.school_id AND a.revision_id=r.revision_id AND a.stage=r.stage AND a.slot=r.slot
+     WHERE r.school_id=c.school_id AND r.revision_id=c.id AND a.user_id IS NULL)
+   OR (SELECT COUNT(*) FROM campus_approval_record r WHERE r.school_id=c.school_id
+       AND r.revision_id=c.id AND r.decision='rejected')<>(c.state='rejected')
+   OR (c.state='in_review' AND NOT EXISTS(SELECT 1 FROM campus_flow_assignment v
+       WHERE v.school_id=c.school_id AND v.revision_id=c.id AND v.stage=c.current_stage AND NOT v.signed)))
 UNION ALL SELECT 'bad_archive',COUNT(*) FROM campus_claim_revision c
  LEFT JOIN campus_archive a ON a.school_id=c.school_id AND a.revision_id=c.id
  WHERE (c.state='approved')<>(a.revision_id IS NOT NULL) OR a.claim_no<>c.claim_no
-   OR (c.state='approved' AND (c.current_stage<>4 OR a.archive_no='' OR
+   OR (c.state='approved' AND (c.current_stage<>(SELECT MAX(b.stage) FROM campus_assignment b
+       WHERE b.school_id=c.school_id AND b.revision_id=c.id) OR a.archive_no='' OR
      (SELECT COUNT(*) FROM campus_archive v WHERE v.school_id=c.school_id AND v.claim_no=c.claim_no)<>1))
 UNION ALL SELECT 'bad_source',COUNT(*) FROM campus_claim_revision c
  WHERE c.state<>'draft' AND (SELECT COUNT(*) FROM campus_attachment t

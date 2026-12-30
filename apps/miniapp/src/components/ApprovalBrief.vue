@@ -3,6 +3,7 @@ import { computed, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { onHide, onShow } from '@dcloudio/uni-app'
 import { request, errorText } from '@/api'
 import { stages, type Claim } from '@/office'
+import { signLabel } from '../../../shared/claim-flow'
 import type { ContractDocument } from '@/contracts'
 import { basisLabel, lastOpinion, lineAlert, money, phrases, rowTitle, signals, voucherBanner, type Brief, type BriefReceipt } from '../../../shared/approval-brief'
 import ContractViewer from './ContractViewer.vue'
@@ -79,7 +80,7 @@ function locate(file:BriefReceipt, i:number) {
         </view>
       </template>
     </template>
-    <view v-if="last" class="prior wrap">{{ stages[last.stage-1] }} · {{ last.actorName }}　{{ last.opinion || '未填写意见' }}</view>
+    <view v-if="last" class="prior wrap">{{ signLabel(stages[last.stage-1], last.kind) }} · {{ last.actorName }}　{{ last.opinion || '未填写意见' }}</view>
     <view v-if="reviewing || claim.canDecide" class="between prior">
       <button v-if="reviewing" class="link refresh" @tap="emit('jump','#financial-checks')">前往财务核查 ↓</button>
       <button v-if="claim.canDecide" class="link refresh" @tap="emit('jump','#approval-opinion')">填写审批意见 ↓</button>

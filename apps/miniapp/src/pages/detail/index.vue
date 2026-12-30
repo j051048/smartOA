@@ -7,8 +7,10 @@ import RepairSource from '@/components/RepairSource.vue'
 import Resubmissions from '@/components/Resubmissions.vue'
 import { lateNotice } from '../../../../shared/approval-brief'
 import ApprovalBrief from '@/components/ApprovalBrief.vue'
+import ClaimFlow from '@/components/ClaimFlow.vue'
+import { onAgreement, signLabel, type Signer, type SignRequest } from '../../../../shared/claim-flow'
 import ReviewLights from '@/components/ReviewLights.vue'
-import { currentUser, decide, errorText, getClaim, getContracts, request, requireUser } from '@/api'
+import { addSigner, currentUser, decide, errorText, getClaim, getContracts, request, requireUser } from '@/api'
 import { authorizedReport, type Clearance, type Finance } from '@/finance-audit'
 import { canSeeOriginal, needsReview, type ContractReport } from '@/contracts'
 import { categoryLabels, formatCents } from '@/domain'
@@ -22,6 +24,9 @@ const error = ref('')
 const decisionError = ref('')
 const busy = ref(false)
 const processing = ref(false)
+const adding = ref(false)
+const signError = ref('')
+const agreement = computed(() => claim.value && onAgreement(claim.value, stages))
 const contracts = ref<ContractReport>()
 const contractsError = ref('')
 const hasContracts = computed(() => claim.value?.attachments.some(file => file.code === 'contract'))
@@ -190,6 +195,7 @@ function pause() {
   hidden = true
   stopChecking()
   stopFinance()
+  toggleSign(false)
 }
 // 微信打开原件或系统切后台会触发 onHide。返回时先复验身份和最新分派，再显示同一版本下填写的意见。
 async function resume() {
@@ -224,6 +230,7 @@ watch(locked, active => { if (!active) void resume() })
 async function refresh(preserve = false) {
   if (locked.value || (editing.value && !preserve) || !requireUser()) return
   busy.value = true
+  toggleSign(false)
   stopChecking()
   if (!preserve) {
     resetClearance()
@@ -254,9 +261,37 @@ async function refresh(preserve = false) {
   }
 }
 
+function toggleSign(active: boolean) {
+  adding.value = active
+  signError.value = ''
+}
+
+async function sign(body: SignRequest, person: Signer) {
+  const item = claim.value
+  if (!item?.canDecide || !adding.value || locked.value || hidden || editing.value ||
+      item.stage !== body.stage || item.flow?.version !== body.version || person.id !== body.userId) return
+  processing.value = true
+  signError.value = ''
+  try {
+    const yes = await confirmAction('确认加签？', '请' + person.unitName + '的' + person.name +
+      '参加本环节审批。你仍需签署，所有人同意后才能流转，任一人退回即退回整单。', '确认加签')
+    if (!yes || hidden || !adding.value || claim.value !== item) return
+    const result = await addSigner(item.id, body)
+    if (hidden || claim.value !== item) return
+    claim.value = result
+    revisionKey.value++
+    toggleSign(false)
+    void checkClearance()
+    void checkContracts()
+    uni.showToast({ title: '已加签，你仍需审批', icon: 'none' })
+  } catch (e) {
+    if (!hidden && claim.value === item) signError.value = errorText(e) + ' 请刷新后核对进度。'
+  } finally { processing.value = false }
+}
+
 async function act(decision: Decision) {
   const item = claim.value
-  if (!item?.canDecide || locked.value || editing.value) return
+  if (!item?.canDecide || locked.value || editing.value || adding.value) return
   decisionError.value = ''
   const reason = opinion.value.trim()
   const returning = decision === 'rejected'
@@ -267,19 +302,21 @@ async function act(decision: Decision) {
   }
   processing.value = true
   try {
+    const outcome = onAgreement(item, stages)
     const settlement = item.budget?.state !== 'held' ? '' : returning ? '退回后将释放本笔占用。'
-      : item.stage === 4 ? '本笔占用将转为实际扣减。' : ''
+      : outcome.finalStage ? '归档时本笔占用转为实际扣减。' : '项目经费继续占用。'
     const yes = await confirmAction(returning ? '退回经办人' : '同意此单据',
-      item.title + ' · ¥' + formatCents(item.amountCents) + (item.stage === 4 && !returning ? '。终审通过后自动归档。' : '。确认后无法撤回。') + settlement,
+      item.title + ' · ¥' + formatCents(item.amountCents) + '。' + (returning ? '退回后当前审批结束。' : outcome.message) + settlement,
       returning ? '退回' : '同意', returning)
     if (!yes || hidden || claim.value !== item || !returning && approvalBlocked.value) return
-    claim.value = await decide(item.id, item.stage, decision, reason)
+    claim.value = await decide(item.id, item.stage, decision, reason, item.flow?.version)
     revisionKey.value++
     resetClearance()
     void checkClearance()
     void checkContracts()
     opinion.value = ''
-    uni.showToast({ title: returning ? '已退回' : '已审批通过', icon: 'success' })
+    const waiting = !returning && claim.value.state === 'in_review' && claim.value.stage === item.stage
+    uni.showToast({ title: returning ? '已退回' : waiting ? '已同意，等待其他人签署' : '已审批通过', icon: waiting ? 'none' : 'success' })
   } catch (e) {
     decisionError.value = errorText(e) + ' 请刷新后核对进度。'
     if ((e as { status?: number }).status === 409) {
@@ -355,13 +392,15 @@ onPullDownRefresh(async () => {
         :check-error="clearanceError" :disabled="locked || suspended" :editing="editing"
         @editing="editing = $event" @submit="submitReview" @reload="reloadAudit" />
       </view>
+      <ClaimFlow v-if="claim.flow" :key="claim.id + '/' + claim.flow.version" :claim="claim" :open="adding"
+        :disabled="locked || editing || suspended" :error="signError" @editing="toggleSign" @add="sign" />
       <view class="card">
         <view class="heading">审批记录</view>
-        <view class="hint tip">{{ stages.join(' → ') }}</view>
-        <view v-if="!claim.records.length" class="notice">已提交，等待部门负责人审批。</view>
-        <view v-for="record in claim.records" :key="record.revision + '-' + record.stage" class="record">
+        <view v-if="!claim.flow" class="hint tip">{{ stages.join(' → ') }}</view>
+        <view v-if="!claim.records.length" class="notice">已提交，等待{{ stages[claim.stage - 1] }}审批。</view>
+        <view v-for="(record, index) in claim.records" :key="index" class="record">
           <view class="between">
-            <text>第 {{ record.revision }} 版 · {{ stages[record.stage - 1] }}</text>
+            <text>第 {{ record.revision }} 版 · {{ signLabel(stages[record.stage - 1], record.kind) }}</text>
             <text class="state" :class="record.decision === 'approved' ? 'archived' : 'rejected'">{{ record.decision === 'approved' ? '通过' : '退回' }}</text>
           </view>
           <view class="hint">{{ record.actorName }} · {{ localTime(record.decidedAt) }}</view>
@@ -370,6 +409,8 @@ onPullDownRefresh(async () => {
       </view>
       <view v-if="claim.canDecide" id="approval-opinion" class="card">
         <view class="heading">填写审批意见</view>
+        <view v-if="adding" class="notice warning">请先完成或取消加签。</view>
+        <view v-else-if="agreement" class="hint tip">{{ agreement.message }}</view>
         <view v-if="editing" class="notice warning">请先保存或取消票据修正。</view>
         <view v-if="lateBlock" class="notice warning">{{ lateNotice }}</view>
         <view v-if="reviewPending" class="notice warning">请在上方逐份完成合同复核。需要补件时可直接退回。</view>
@@ -381,10 +422,10 @@ onPullDownRefresh(async () => {
         </label>
         <view v-if="decisionError" class="error">{{ decisionError }}</view>
         <view class="row actions">
-          <button class="return" :disabled="locked || editing" hover-class="pressed" @tap="act('rejected')">退回补件</button>
+          <button class="return" :disabled="locked || editing || adding" hover-class="pressed" @tap="act('rejected')">退回补件</button>
           <view class="approve">
-            <CampusButton type="primary" size="large" block :round="false" :disabled="locked || editing || approvalBlocked" @click="act('approved')">
-              {{ claim.stage === 4 ? '同意并归档' : '同意' }}
+            <CampusButton type="primary" size="large" block :round="false" :disabled="locked || editing || adding || approvalBlocked" @click="act('approved')">
+              {{ agreement?.archive ? '同意并归档' : '同意' }}
             </CampusButton>
           </view>
         </view>

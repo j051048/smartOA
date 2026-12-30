@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { ElButton } from 'element-plus'
 import { Search } from '@lucide/vue'
 import { approvers, roles, type Unit, type User } from './office'
-import { identity, modules, recipients, sameGroup, stages, type Center, type Commit, type Task } from './approval-center'
+import { identity, modules, recipients, sameGroup, signerKinds, stages, type Center, type Commit, type Task } from './approval-center'
 
 const props = defineProps<{ unit: Unit; users: User[]; center: Center; person: (id: number) => string; commit: Commit }>()
 const query = ref('')
@@ -16,7 +16,7 @@ const rows = computed(() => {
   const text = query.value.trim().toLowerCase()
   return props.center.tasks.filter(row => row.unitId === props.unit.id
     && (!stage.value || row.stage === stage.value) && (!current.value || row.current)
-    && [row.no, modules[row.module], props.person(row.userId), props.person(row.effectiveId), props.person(row.ownerId)]
+    && [row.no, modules[row.module], signerKinds[row.kind] ?? '', props.person(row.userId), props.person(row.effectiveId), props.person(row.ownerId)]
       .some(value => value.toLowerCase().includes(text)))
 })
 const selected = computed(() => rows.value.filter(row => keys.value.includes(row.key)))
@@ -49,7 +49,7 @@ async function save() {
   const note = agent.value ? '当前由' + props.person(agent.value.agentId) + '代理。' : ''
   const message = props.unit.name + ' · ' + roles[approvers[first.stage - 1]] + '，将' + props.person(first.userId)
     + '的 ' + count + ' 项审批移交给' + props.person(toId.value) + '。' + note
-    + selected.value.slice(0, 3).map(row => row.no).join('、') + (count > 3 ? ' 等' : '')
+    + selected.value.slice(0, 3).map(row => row.no + (row.module === 'claim' ? ' · ' + signerKinds[row.kind] : '')).join('、') + (count > 3 ? ' 等' : '')
   if (await props.commit('handover', { keys: selected.value.map(row => row.key), toId: toId.value,
     reason: reason.value.trim() }, '确认交接', message)) {
     keys.value = []
@@ -75,9 +75,10 @@ async function save() {
         <tbody>
           <tr v-for="row in rows" :key="row.key" :class="{ selected: keys.includes(row.key) }">
             <td><input v-model="keys" class="transfer-check" type="checkbox" :value="row.key" :disabled="blocked(row)"
-              :data-no="row.no" :data-stage="row.stage" :aria-label="row.no + ' 第' + row.stage + '级'" /></td>
+              :data-no="row.no" :data-stage="row.stage" :data-kind="row.kind" :data-user="row.userId"
+              :aria-label="[row.no, roles[approvers[row.stage - 1]], signerKinds[row.kind], person(row.userId)].join(' ')" /></td>
             <td><strong>{{ row.no }}</strong><small>{{ modules[row.module] }}</small></td>
-            <td>{{ person(row.ownerId) }}</td><td>{{ roles[approvers[row.stage - 1]] }}</td>
+            <td>{{ person(row.ownerId) }}</td><td>{{ roles[approvers[row.stage - 1]] }}<small v-if="row.module === 'claim'">{{ signerKinds[row.kind] }}</small></td>
             <td>{{ person(row.userId) }}</td><td>{{ person(row.effectiveId) }}<small v-if="row.effectiveId !== row.userId">临时代理</small></td>
             <td><span class="tag" :class="{ neutral: !row.current }">{{ row.current ? '当前待办' : '后续节点' }}</span></td>
           </tr>

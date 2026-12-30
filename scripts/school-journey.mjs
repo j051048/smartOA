@@ -173,6 +173,9 @@ export async function verifySchoolJourney({call,authority,admin,staff,expected,s
   const department=unit(await setup()),unitId=department.id
   const route=c=>c.routes.find(r=>r.unitId===unitId)
   const expectedIds=approvers.map(([who])=>ids[who])
+  const rulePath='admin/approval-center/rules', ruleName='实验中心小额采购'
+  const rule={id:0,version:0,unitId,name:ruleName,enabled:true,category:'procurement',
+    minCents:amountCents,maxCents:amountCents+1,stages:[1,2],coSigners:[]}
   const pdfs=[1,2,3].map(samplePdf)
   let previous=expected?.previous,id=expected?.id
   if(!expected){
@@ -215,13 +218,24 @@ export async function verifySchoolJourney({call,authority,admin,staff,expected,s
     }
     const decide=(claim,stage,decision='approved',status=200)=>api(approvers[stage-1][0],'claims/'+claim.id+'/decisions',
       {stage,decision,opinion:decision==='rejected'?reason:'已核对本版凭证，通过。'},status)
+    step('school rule, snapshot and resubmission')
+    const active=(await api('root',rulePath,{...rule,reason:'合成小额采购路径'})).rules.find(r=>r.name===ruleName)
+    assert.ok(active?.enabled && active.version===1)
     const first=await submit(await file(2))
     previous=first.id
+    assert.equal(first.flow.ruleName,ruleName)
+    assert.deepEqual(first.flow.steps.map(s=>s.stage),[1,2])
+    await api('root',rulePath,{...active,enabled:false,reason:'下一版恢复默认四级审批'})
+    const pinned=await api('teacher','claims/'+previous)
+    assert.deepEqual(pinned.flow,first.flow)
     assert.equal(first.revision,1)
     await print('teacher',previous,409)
     step('finance return and budget release')
-    await decide(first,1)
-    const returned=await decide(first,2,'rejected')
+    await decide(first,1,'approved',409)
+    const headSigned=await api('head','claims/'+previous+'/decisions',
+      {stage:1,version:first.flow.version,decision:'approved',opinion:'已核对本版凭证，通过。'})
+    const returned=await api('finance','claims/'+previous+'/decisions',
+      {stage:2,version:headSigned.flow.version,decision:'rejected',opinion:reason})
     assert.ok(returned.state==='rejected' && returned.budget.state==='released')
     assert.equal((await api('finance','budgets')).balance.availableCents,limitCents)
     step('replacement and resubmission')
@@ -260,6 +274,12 @@ export async function verifySchoolJourney({call,authority,admin,staff,expected,s
   if(screen)await screen('print',tokens.finance,claim)
   const old=await api('teacher','claims/'+previous)
   assert.ok(old.claimNo===claim.claimNo && old.state==='rejected' && old.budget.state==='released')
+  assert.equal(old.flow.ruleName,ruleName)
+  assert.equal(old.flow.ruleVersion,1)
+  assert.deepEqual(old.flow.steps.map(s=>s.stage),[1,2])
+  assert.deepEqual(claim.flow.steps.map(s=>s.stage),[1,2,3,4])
+  const disabled=(await center()).rules.find(r=>r.name===ruleName)
+  assert.ok(disabled && !disabled.enabled && disabled.version===2)
   const comparisons=await api('finance','claims/'+id+'/resubmissions')
   assert.ok(comparisons.items.some(c=>c.reason===reason && c.note===note && c.files.some(f=>f.change==='kept') && c.files.some(f=>f.change==='replaced')))
   const review=await api('finance','claims/'+id+'/clearance')

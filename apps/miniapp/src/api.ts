@@ -2,6 +2,7 @@ import { isPrecheck, isStatus, type Category } from './domain'
 import { isBudgetOptions } from './budget'
 import type { Schedule, ScheduleInput, Workbench } from './workbench'
 import type { LoginResponse } from '../../shared/login'
+import type { SignRequest, Signer } from '../../shared/claim-flow'
 import type { Attachment, Claim, Decision, Notice, Scope, SubmitInput, User } from './office'
 import type { CloudDraft, SaveDraft } from './draft'
 import type { ContractReport } from './contracts'
@@ -448,8 +449,16 @@ export function submitClaimDraft(id: number, input: { version: number }) {
   return request<Claim>('/claim-drafts/' + id + '/submit', input)
 }
 
-export function decide(id: number, stage: number, decision: Decision, opinion: string) {
-  return request<Claim>('/claims/' + id + '/decisions', { stage, decision, opinion })
+export function decide(id: number, stage: number, decision: Decision, opinion: string, version?: number) {
+  return request<Claim>('/claims/' + id + '/decisions', { stage, decision, opinion, ...(version === undefined ? {} : { version }) })
+}
+
+export function listSigners(id: number) {
+  return request<{ items: Signer[] }>('/claims/' + id + '/signers')
+}
+
+export function addSigner(id: number, input: SignRequest) {
+  return request<Claim>('/claims/' + id + '/signers', input)
 }
 
 export function unreadCount() {

@@ -22,8 +22,8 @@ class FlowTasks {
     }
 
     record Task(String key,String module,long objectId,String no,int stage,long unitId,long ownerId,
-                long userId,long effectiveId,boolean current,int version) {
-        String slot() { return module+"/"+objectId+"/"+stage; }
+                long userId,long effectiveId,boolean current,int version,int position,String kind) {
+        String slot() { return module+"/"+objectId+"/"+stage+"/"+position; }
         boolean sameRole(Task other) { return stage==other.stage && unitId==other.unitId && userId==other.userId; }
     }
     // Include the last transfer in the optimistic key even if A -> B -> A. Do not advance
@@ -35,29 +35,29 @@ class FlowTasks {
             FROM (
               SELECT 'claim' AS business,c.id AS oid,CONVERT(c.claim_no USING utf8mb4) AS doc_no,a.stage,
                      c.unit_id,c.submitter_id AS owner_id,a.principal_id AS original_id,a.user_id AS effective_id,
-                     a.stage=c.current_stage AS actionable,c.lock_version+1 AS ver,a.delegate_id
+                     a.stage=c.current_stage AS actionable,c.lock_version+1 AS ver,a.delegate_id,a.slot,a.kind
               FROM campus_claim_revision c JOIN campus_flow_assignment a ON a.school_id=c.school_id AND a.revision_id=c.id
-              WHERE c.school_id=1 AND c.state='in_review' AND a.stage>=c.current_stage
+              WHERE c.school_id=1 AND c.state='in_review' AND a.stage>=c.current_stage AND NOT a.signed
               UNION ALL
               SELECT 'leave',l.id,CONVERT(l.leave_no USING utf8mb4),1,l.unit_id,l.owner_id,l.approver_id,
-                     COALESCE(d.agent_id,l.approver_id),l.state<>'approved',l.version_no,d.id
+                     COALESCE(d.agent_id,l.approver_id),l.state<>'approved',l.version_no,d.id,0,'primary'
               FROM campus_leave l LEFT JOIN campus_flow_active d ON d.school_id=l.school_id AND d.unit_id=l.unit_id
                 AND d.stage=1 AND d.user_id=l.approver_id AND d.agent_id<>l.owner_id AND l.state IN ('pending','closing')
               WHERE l.school_id=1 AND l.state IN ('pending','approved','closing')
               UNION ALL
               SELECT 'repair',r.id,CONVERT(r.repair_no USING utf8mb4),1,r.unit_id,r.owner_id,f.user_id,
-                     COALESCE(d.agent_id,f.user_id),r.state='pricing',r.version_no,d.id
+                     COALESCE(d.agent_id,f.user_id),r.state='pricing',r.version_no,d.id,0,'primary'
               FROM campus_repair r JOIN campus_flow_repair f ON f.school_id=r.school_id AND f.repair_id=r.id
               LEFT JOIN campus_flow_active d ON d.school_id=r.school_id AND d.unit_id=r.unit_id AND d.stage=1
                 AND d.user_id=f.user_id AND d.agent_id<>r.owner_id AND d.agent_id<>r.provider_id AND r.state='pricing'
               WHERE r.school_id=1 AND (r.state='pricing' OR (r.state='paused' AND r.prior_state='pricing'))
-            ) t ORDER BY t.actionable DESC,t.oid DESC,t.business,t.stage
+            ) t ORDER BY t.actionable DESC,t.oid DESC,t.business,t.stage,t.slot
             """,(r,n)->{
             String row=r.getString(1)+"/"+r.getLong(2)+"/"+r.getInt(4)+"/"+r.getLong(7)+"/"+r.getLong(8)
-                +"/"+r.getInt(10)+"/"+r.getLong(11)+"/"+r.getLong(12);
+                +"/"+r.getInt(10)+"/"+r.getLong(11)+"/"+r.getLong(12)+"/"+r.getLong(14);
             String key=Base64.getUrlEncoder().withoutPadding().encodeToString(OfficeStore.digest(row.getBytes(StandardCharsets.UTF_8)));
             return new Task(key,r.getString(1),r.getLong(2),r.getString(3),r.getInt(4),r.getLong(5),r.getLong(6),
-                r.getLong(7),r.getLong(8),r.getBoolean(9),r.getInt(10));
+                r.getLong(7),r.getLong(8),r.getBoolean(9),r.getInt(10),r.getInt(12),r.getString(13));
         });
     }
     private void remind(Task task,long event) {
@@ -89,16 +89,16 @@ class FlowTasks {
             long id=task.objectId();
             if(task.module().equals("claim") && store.count("""
                 SELECT COUNT(*) FROM campus_flow_assignment
-                WHERE school_id=1 AND revision_id=? AND stage<>? AND (principal_id=? OR user_id=?)
-                """,id,task.stage(),target.id(),target.id())>0) throw conflict(task.no()+" 接收人已承担其他审批节点");
+                WHERE school_id=1 AND revision_id=? AND (stage<>? OR slot<>?) AND (principal_id=? OR user_id=?)
+                """,id,task.stage(),task.position(),target.id(),target.id())>0) throw conflict(task.no()+" 接收人已承担其他审批节点");
             if(task.module().equals("claim") && store.count("""
                 SELECT COUNT(*) FROM campus_finance_handover WHERE school_id=1 AND revision_id=? AND to_id=?
                 """,id,target.id())>0) throw conflict(task.no()+" 接收人已承担财务风险跟进");
             int count=switch(task.module()) {
                 case "claim" -> store.db.update("""
                     UPDATE campus_assignment SET user_id=?,actor_name=?
-                    WHERE school_id=1 AND revision_id=? AND stage=? AND user_id=?
-                    """,target.id(),target.name(),id,task.stage(),source.id());
+                    WHERE school_id=1 AND revision_id=? AND stage=? AND slot=? AND user_id=?
+                    """,target.id(),target.name(),id,task.stage(),task.position(),source.id());
                 case "leave" -> store.db.update("""
                     UPDATE campus_leave SET approver_id=?,approver=? WHERE school_id=1 AND id=? AND approver_id=?
                     """,target.id(),target.name(),id,source.id());

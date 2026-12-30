@@ -28,6 +28,14 @@ public record ApprovalRound(Stage stage) {
         int current = ORDER.indexOf(stage);
         if (current == -1 || assignedStage != stage) throw new IllegalStateException("非当前审批节点");
         if (!accept) return new ApprovalRound(Stage.RETURNED);
-        return new ApprovalRound(current + 1 == ORDER.size() ? Stage.APPROVED : ORDER.get(current + 1));
+        return advance(List.of(1,2,3,4));
+    }
+
+    /** Called only after all required signatures in the current role have been collected. */
+    public ApprovalRound advance(List<Integer> route) {
+        int current=route.indexOf(stage.ordinal()+1);
+        if(current<0 || !route.containsAll(List.of(1,2)) || route.getLast()>4 || route.getFirst()!=1
+            || !route.equals(route.stream().distinct().sorted().toList())) throw new IllegalStateException("无效审批路径");
+        return new ApprovalRound(current+1==route.size()?Stage.APPROVED:ORDER.get(route.get(current+1)-1));
     }
 }

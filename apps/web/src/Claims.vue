@@ -7,6 +7,8 @@ import { approvalPath, categories, formatAmount } from './reimbursement'
 import { fundingStates } from './budgets'
 import ArchiveDocuments from './ArchiveDocuments.vue'
 import ApprovalBrief from './ApprovalBrief.vue'
+import ClaimFlow from './ClaimFlow.vue'
+import { onAgreement, signLabel, type SignRequest } from '../../shared/claim-flow'
 import { phrases, lateNotice, type Light } from '../../shared/approval-brief'
 import FinanceReview from './FinanceReview.vue'
 import FinanceClearance from './FinanceClearance.vue'
@@ -45,6 +47,8 @@ const detailError = ref('')
 const opinionError = ref('')
 const opinion = ref('')
 const saving = ref(false)
+const adding = ref(false)
+const agreement = computed(() => detail.value && onAgreement(detail.value, approvalPath))
 const downloading = ref(0)
 const contracts = ref<InstanceType<typeof ContractReview>>()
 const finance = ref<InstanceType<typeof FinanceReview>>()
@@ -84,6 +88,7 @@ async function jump(key:Light['key']) {
   stack.value?.querySelector('[data-panel="' + key + '"]')?.scrollIntoView({ block:'start',behavior:'smooth' })
 }
 watch(() => detail.value?.id, () => {
+  adding.value = false
   lights.value = []
   lateBlock.value = allowNext.value = false
   for (const key of Object.keys(expanded)) delete expanded[key]
@@ -171,12 +176,33 @@ function mayDecide(item: Claim) {
   return props.scope === 'pending' && item.state === 'in_review' && item.canDecide
     && item.submitterId !== props.user.id
 }
+async function addSigner(body: SignRequest) {
+  const current = detail.value
+  if (!current || !open.value || !adding.value || !mayDecide(current) || busy.value ||
+    body.stage !== current.stage || body.version !== current.flow?.version) return
+  saving.value = true
+  try {
+    const saved = await request<Claim>('claims/' + current.id + '/signers', body)
+    if (detail.value !== current) return
+    detail.value = saved
+    adding.value = false
+    ElMessage.success('已发起加签，你仍需审批。')
+    await refresh()
+  } catch (err) {
+    if (detail.value !== current) return
+    if (err instanceof ApiError && (err.status === 409 || err.status === 403 || err.disconnected)) {
+      detail.value = undefined
+      detailError.value = errorText(err) + ' 请关闭详情并刷新列表，核对最新审批进度。'
+      await refresh()
+    } else ElMessage.error(errorText(err))
+  } finally { saving.value = false }
+}
 const canNext = computed(() => !!detail.value && mayDecide(detail.value) && detail.value.stage >= 3
   && allowNext.value && !lateBlock.value
   && !detail.value.budget?.warning && matches.value.some(c => c.id !== detail.value?.id))
 async function decide(decision: Decision, next = false) {
   const current = detail.value
-  if (!current || !mayDecide(current) || busy.value || (decision === 'approved' && (lateBlock.value || needsReview.value || clearance.value?.blocked))) return
+  if (!current || !mayDecide(current) || busy.value || adding.value || (decision === 'approved' && (lateBlock.value || needsReview.value || clearance.value?.blocked))) return
   const body = decisionBody(current.stage, decision, opinion.value)
   if (!body) {
     opinionError.value = '退回时请填写原因，审批意见最多 500 字。'
@@ -185,12 +211,12 @@ async function decide(decision: Decision, next = false) {
   const agree = decision === 'approved'
   if (!await canLeave(true)) return
   const action = agree ? '同意' : '退回'
-  const summary = !agree ? '将单据退回经办人补充材料。'
-    : current.stage === 4 ? '终审同意后，系统将自动归档。' : '同意后转交' + approvalPath[current.stage] + '审批。'
+  const outcome = onAgreement(current, approvalPath)
+  const summary = !agree ? '将单据退回经办人补充材料。' : outcome.message
   const ok = await ElMessageBox.confirm(
     '《' + current.title + '》　¥ ' + formatAmount(current.amountCents) + '。' + summary
-      + (current.budget?.state === 'held' ? !agree ? '将释放本单占用的项目经费。' : current.stage === 4
-        ? '将把已占用的项目经费转为实际支出。' : '项目经费继续占用。' : ''),
+      + (current.budget?.state === 'held' ? !agree ? '将释放本单占用的项目经费。' : outcome.finalStage
+        ? '归档时将把已占用的项目经费转为实际支出。' : '项目经费继续占用。' : ''),
     '确认' + action + '此单？',
     { confirmButtonText: '确认' + action, cancelButtonText: '取消', type: agree ? 'info' : 'warning' },
   ).catch(() => false)
@@ -198,9 +224,9 @@ async function decide(decision: Decision, next = false) {
   saving.value = true
   opinionError.value = ''
   try {
-    const saved = await request<Claim>('claims/' + current.id + '/decisions', body)
+    const saved = await request<Claim>('claims/' + current.id + '/decisions', { ...body, version: current.flow?.version })
     ElMessage.success(saved.state === 'archived' ? '终审通过，已自动归档 ' + (saved.archiveNo ?? '')
-      : agree ? '已同意，转交下一节点。' : '已退回经办人。')
+      : !agree ? '已退回经办人。' : saved.stage === current.stage ? '已同意，等待本环节其他人签署。' : '已同意，转交下一节点。')
     open.value = false
     emit('decided')
     await refresh()
@@ -374,12 +400,15 @@ async function decide(decision: Decision, next = false) {
         <template v-if="file.code === 'contract' && !contracts?.canOpen">不可下载</template>
         <template v-else><Download :size="16" />{{ downloading === file.id ? '下载中' : '下载' }}</template>
       </button>
+      <ClaimFlow v-if="open && detail.flow" :key="detail.id + '/' + detail.flow.version" :claim="detail"
+        :editable="mayDecide(detail)" :disabled="!!busy || !!finance?.editing"
+        @editing="adding = $event" @add="addSigner" />
       <h3>审批记录</h3>
       <p v-if="!detail.records.length">尚无审批记录。</p>
       <ol class="records">
         <li v-for="(record, index) in detail.records" :key="index">
           <div><span class="tag" :class="record.decision">{{ record.decision === 'approved' ? '已同意' : '已退回' }}</span>
-            第 {{ record.revision }} 版 · {{ approvalPath[record.stage - 1] }}　{{ record.actorName }}
+            第 {{ record.revision }} 版 · {{ signLabel(approvalPath[record.stage - 1], record.kind) }}　{{ record.actorName }}
             <time>{{ localTime(record.decidedAt) }}</time>
           </div>
           <p class="multiline">{{ record.opinion || '未填写意见' }}</p>
@@ -391,7 +420,8 @@ async function decide(decision: Decision, next = false) {
         <textarea id="opinion" v-model="opinion" rows="3" maxlength="500" :disabled="saving"
           placeholder="退回时请说明原因，最多 500 字" @input="opinionError = ''"></textarea>
         <p v-if="opinionError" class="error" role="alert">{{ opinionError }}</p>
-        <p v-if="detail.stage === 4" class="warn">校领导终审同意后将自动归档。</p>
+        <p v-if="adding" class="warn">请先完成或取消加签。</p>
+        <p v-else-if="agreement" :class="agreement.archive ? 'warn' : 'hint'">{{ agreement.message }}</p>
         <p v-if="lateBlock" class="warn">{{ lateNotice }}</p>
         <p v-if="needsReview" class="warn" id="contract-required">
           请完成本版所有合同复核后再同意。材料不足时可填写原因退回。
@@ -402,11 +432,11 @@ async function decide(decision: Decision, next = false) {
           <button class="action-link" @click="clearance?.jump()">前往财务处置</button>
         </p>
         <div class="actions">
-          <ElButton id="approve" type="primary" :disabled="busy || lateBlock || needsReview || clearance?.blocked" @click="decide('approved')">
-            <CheckCheck v-if="detail.stage === 4" :size="17" /><Check v-else :size="17" />同意
+          <ElButton id="approve" type="primary" :disabled="busy || adding || lateBlock || needsReview || clearance?.blocked" @click="decide('approved')">
+            <CheckCheck v-if="agreement?.archive" :size="17" /><Check v-else :size="17" />同意
           </ElButton>
-          <ElButton v-if="canNext" id="approve-next" :disabled="busy" @click="decide('approved',true)">同意并打开下一笔</ElButton>
-          <ElButton id="reject" :disabled="busy" @click="decide('rejected')"><Undo2 :size="17" />退回</ElButton>
+          <ElButton v-if="canNext" id="approve-next" :disabled="busy || adding" @click="decide('approved',true)">同意并打开下一笔</ElButton>
+          <ElButton id="reject" :disabled="busy || adding" @click="decide('rejected')"><Undo2 :size="17" />退回</ElButton>
         </div>
       </div>
     </div>

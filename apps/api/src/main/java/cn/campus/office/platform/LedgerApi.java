@@ -38,7 +38,8 @@ class LedgerApi {
             throw conflict("仅已归档单据可生成审批单和标注凭证");
         var signed=c.records().stream().filter(r->r.revision()==c.revision() && "approved".equals(r.decision()))
             .map(ClaimAccess.RecordItem::stage).toList();
-        if(signed.size()!=4 || !signed.containsAll(List.of(1,2,3,4))) throw conflict("本版审批记录不完整，请先核对档案");
+        if(!signed.containsAll(List.of(1,2)) || !signed.equals(c.flow().steps().stream().map(ClaimAccess.FlowStep::stage).toList())
+            || c.flow().steps().stream().anyMatch(s->!"approved".equals(s.state()))) throw conflict("本版审批记录不完整，请先核对档案");
         String school=store.db.queryForObject("SELECT name FROM campus_school WHERE id=1",String.class);
         store.audit(actor.id(),annotated?"archive_evidence":"archive_print",id);
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new Document(school,c));

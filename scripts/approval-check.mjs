@@ -76,9 +76,10 @@ const upload=(data,digest)=>{
 const base='admin/approval-center', staff='admin/staff-import/'
 const center=(path='',body,code)=>raw('root',base+path,body,code)
 const shift=(now,minutes)=>new Date(Date.parse(now+':00Z')+minutes*60000).toISOString().slice(0,16)
-async function create(){
+async function create(previous){
   const check=await api.precheck('procurement',12850)
   return api.submitClaim({...await sampleBudget(api,12850),requestId:key(),category:'procurement',amountCents:12850,
+    ...(previous?{previousId:previous.id,resubmissionNote:'已重新核对并替换原件'}:{}),
     title:'教研组办公用品 · 联调 '+key().slice(0,6),description:'教研活动文具采购，合成测试凭证。',
     attachmentIds:[(await api.uploadAttachment('approval.pdf')).id],ruleVersion:check.ruleVersion,materialCodes:['voucher']})
 }
@@ -245,6 +246,10 @@ print('PASS OpenAPI import and approval center')`
     }
     for(const [index,who] of ['newhead','finance','newleader','principal'].entries())await decide(who,item,index+1)
     assert.equal((await raw('teacher','claims/'+item.id)).state,'archived')
+  }
+  if(process.argv.includes('--flex')){
+    const {flexible}=await import('./flexible-approval-check.mjs')
+    await flexible({api,teacherPassword:passwords.get("teacher"),center,raw,tokens,find,create,decide,tasks,shift,batch,unitId,headId,agentId,financeId,rows})
   }
   if(process.argv.includes('--bulk')){
     const hundred=workbook(template,Array.from({length:100},(_,i)=>row('bulk'+i,'样例教师'+i,'经办教师')))

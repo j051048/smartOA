@@ -25,7 +25,7 @@ const steps=computed(()=>{
   if(!d || !u) return []
   return [
     {title:'组织与人员', ok:u.teachers>0, note:u.teachers+' 名经办教师'},
-    {title:'四级审批', ok:!!u.teachers && u.routed===u.teachers, note:u.teachers ? u.routed+' / '+u.teachers+' 人可流转':'待导入教师'},
+    {title:'默认四级审批', ok:!!u.teachers && u.routed===u.teachers, note:u.teachers ? u.routed+' / '+u.teachers+' 人可流转':'待导入教师'},
     {title:'报账制度', ok:!!d.confirmed && d.confirmed===d.bands, note:d.formal?d.confirmed+' / '+d.bands+' 档已核定':'待发布正式制度'},
     {title:'预算与试办', ok:u.ready,
       note:!funded.value?'未启用预算':!d.budgetPublished?'年度预算未发布':u.fundedProjects+' 个可用项目'},
@@ -98,7 +98,7 @@ onMounted(inspect)
             <label><input v-model="issuesOnly" type="checkbox"> 仅看异常</label>
             <ElButton id="setup-routes" type="primary" @click="emit('open','approvals')">配置审批人和代理</ElButton>
           </header>
-          <p>按当前在岗人员逐人检查，负责人兼任经办时也要回避自审。代理到期后回到原审批人。</p>
+          <p>这里逐人检查默认四级审批，代理到期后由原审批人办理。按金额和类别配置的流程请在审批配置中心预览。</p>
           <div v-if="applicants.length" class="grid-scroll">
             <table class="office-table"><thead><tr><th>经办人</th><th v-for="s in approvalPath" :key="s">{{ s }}</th></tr></thead>
               <tbody><tr v-for="a in applicants" :key="a.id">
@@ -135,7 +135,7 @@ onMounted(inspect)
             <p v-else>已发布年度预算，本部门有 {{ selected.projects }} 个项目，其中 {{ selected.fundedProjects }} 个通过年度、部门及项目余额检查。额度调整由财务人员办理。</p>
           </template>
           <h3>{{ selected.ready?'可以试办一笔报账':'请先补齐以下配置' }}</h3>
-          <p v-if="selected.ready">选择审批模拟通过的经办教师，按已核定的金额档上传凭证。退回后从原单补件，四级审批通过后在归档台账核对单号和预算流水。</p>
+          <p v-if="selected.ready">选择审批模拟通过的经办教师，按已核定的金额档上传凭证。退回后从原单补件，终审通过后在归档台账核对单号和预算流水。</p>
           <ul v-else>
             <li v-if="!selected.teachers">导入至少一名经办教师。</li>
             <li v-else-if="!selected.routed">为经办人安排四名不同的审批人。</li>

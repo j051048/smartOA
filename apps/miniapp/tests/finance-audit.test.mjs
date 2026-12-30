@@ -7,6 +7,8 @@ import * as vue from 'vue'
 import * as audit from '../src/finance-audit.ts'
 import * as contracts from '../src/contracts.ts'
 import * as office from '../src/office.ts'
+import * as domain from '../src/domain.ts'
+import * as flow from '../../shared/claim-flow.ts'
 import { original, editFields, correction } from '../src/material-previews.ts'
 
 const codes = ['imbalance','exemption','payment','acceptance','warranty','jurisdiction']
@@ -105,16 +107,56 @@ function detail(api){
   const app={}
   const script=readFileSync(new URL('../src/pages/detail/index.vue',import.meta.url),'utf8')
     .split('<script setup lang="ts">')[1].split('</script>')[0]
-  const {outputText}=ts.transpileModule(script+'\nid=5\nexport { claim, approvalBlocked, finance, checkClearance, submitReview, auditError, pause, reviewing, revisionKey, opinion, addPhrase, editing, suspended }',
+  const {outputText}=ts.transpileModule(script+'\nid=5\nexport { claim, approvalBlocked, finance, checkClearance, submitReview, auditError, pause, reviewing, revisionKey, opinion, addPhrase, editing, suspended, agreement, act, sign, toggleSign, adding, signError }',
     {compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}})
   const noop=()=>{}
-  const modules={vue,'@/finance-audit':audit,'@/contracts':contracts,'@/office':office,'@/api':{
+  const modules={vue,'@/domain':domain,'../../../../shared/claim-flow':flow,'@/routing':{confirmAction:async()=>true},
+    '@/finance-audit':audit,'@/contracts':contracts,'@/office':office,'@/api':{
     getClaim:async()=>claim,requireUser:()=>true,currentUser:()=>({id:3,roles:['finance']}),errorText:e=>e.message,...api},
     '@dcloudio/uni-app':{onLoad:noop,onShow:cb=>{app.onShow=cb},onHide:noop,onUnload:noop,onPullDownRefresh:noop}}
   runInNewContext(outputText,{exports:app,require:k=>modules[k],uni:{showToast:noop},setTimeout:noop,clearTimeout:noop})
   app.claim.value=claim
   return app
 }
+
+test('手机发起加签不代替本人审批，保留已写意见，重复点击只提交一次', async () => {
+  const first={...claim,stage:1,flow:{version:0,steps:[{stage:1,state:'pending'},{stage:2,state:'waiting'}]}}
+  const updated={...first,flow:{version:1,steps:[...first.flow.steps,{stage:1,state:'pending',kind:'added'}]}}
+  const body={stage:1,version:0,userId:8,reason:'核对数量'}
+  const calls=[]
+  const app=detail({
+    currentUser:()=>({id:3,roles:['department_head']}),
+    addSigner:async (...args)=>{calls.push(args);return updated},
+    decide:async (...args)=>{calls.push(args);return {...updated,canDecide:false}},
+  })
+  app.claim.value=first
+  app.opinion.value='意见已核对'
+  app.toggleSign(true)
+  await app.act('approved')
+  await app.sign({...body,version:1},{id:8})
+  assert.equal(calls.length,0)
+  const send=()=>app.sign(body,{id:8,name:'测试',unitName:'本部'})
+  await Promise.all([send(),send()])
+  assert.equal(app.adding.value,false)
+  assert.equal(app.opinion.value,'意见已核对')
+  assert.match(app.agreement.value.message,/另有 1 人待签/)
+  assert.deepEqual(calls,[[5,body]])
+  await app.act('approved')
+  assert.deepEqual(calls[1],[5,1,'approved','意见已核对',1])
+  assert.equal(app.claim.value.canDecide,false)
+})
+
+test('手机加签冲突不自动重试，切入后台时清理加签选择', async () => {
+  let count=0
+  const app=detail({addSigner:async()=>{count++;throw new Error('单据已变化')}})
+  app.claim.value={...claim,flow:{version:0,steps:[{stage:2,state:'pending'}]}}
+  app.toggleSign(true)
+  await app.sign({stage:2,version:0,userId:8,reason:'复核'},{id:8})
+  assert.equal(count,1)
+  assert.match(app.signError.value,/刷新/)
+  app.pause()
+  assert.equal(app.adding.value,false)
+})
 
 test('正式二审先核对，双击仅提交一次。刷新进度后解锁，不重复提交',async()=>{
   let writes=0

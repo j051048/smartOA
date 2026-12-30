@@ -114,8 +114,8 @@ function Test-SchoolRecovery($proof) {
         $counts=$recovered.counts
         if($recovered.hash -cne $firstScheduled.hash -or $counts.bytes -ne $proof.bytes -or $counts.uploads -ne 3 -or
             $counts.attachments -ne 4 -or $counts.archives -ne 1 -or $counts.ledger -ne 4 -or
-            $counts.modules -ne 2 -or !$counts.deliverySchema -or $counts.objects -lt 109 -or
-            $counts.migrationVersion -lt 37){throw 'Restored schema, SQL or uploaded bytes differ.'}
+            $counts.modules -ne 2 -or !$counts.deliverySchema -or $counts.objects -lt 111 -or
+            $counts.migrationVersion -lt 38){throw 'Restored schema, SQL or uploaded bytes differ.'}
         Write-Host "PASS school backup, wrong school, wrong key and tamper rejection, isolated restore, matching SQL and PDF SHA-256. $($counts.objects) objects, $($firstScheduled.protectedBytes) encrypted bytes, $($firstScheduled.elapsedSeconds)s backup, $($recovered.elapsedSeconds)s restore."
         $recoveryId=$recovered.RestoreId
         if($recoveryId -cnotmatch '^[0-9a-f]{32}$'){throw 'Invalid school recovery identity.'}

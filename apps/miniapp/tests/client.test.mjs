@@ -451,6 +451,32 @@ test('版本合同及原文页独立鉴权，拒绝后不复用上次取得的�
   assert.equal(api.currentUser().id, 7)
 })
 
+test('加签和决策使用当前会话及单据版本，冲突原样交给页面处理', async () => {
+  const { api, transport, login, storage } = client()
+  await assert.rejects(api.listSigners(8), /登录/)
+  await login(5)
+  const calls = []
+  transport.handle = opts => {
+    assert.equal(opts.header.Authorization,'Bearer test-5')
+    calls.push([opts.method,opts.url.split('/api/v1/')[1],opts.data && {...opts.data}])
+    opts.success({statusCode:200,data:{id:8,flow:{version:1}}})
+  }
+  const body = {stage:2,version:0,userId:8,reason:'核对附件'}
+  await api.listSigners(8)
+  const result = await api.addSigner(8, body)
+  await api.decide(8, 2, 'approved', '同意', result.flow.version)
+  await api.decide(9, 3, 'approved', '')
+  assert.deepEqual(calls,[
+    ['GET','claims/8/signers',undefined],
+    ['POST','claims/8/signers',body],
+    ['POST','claims/8/decisions',{stage:2,decision:'approved',opinion:'同意',version:1}],
+    ['POST','claims/9/decisions',{stage:3,decision:'approved',opinion:''}],
+  ])
+  transport.handle = opts => opts.success({statusCode:409,data:{message:'已变更'}})
+  await assert.rejects(api.addSigner(8,body), {status:409})
+  assert.equal(storage.size,0)
+})
+
 test('云草稿请求复用登录会话，更新、提交和删除保留指定版本', async () => {
   const { api, transport, login, storage } = client()
   await assert.rejects(api.listClaimDrafts(), /登录/)

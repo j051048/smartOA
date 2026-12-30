@@ -24,8 +24,8 @@ class ApprovalRouting {
     Route route(long unit) {
         return routes().stream().filter(r->r.unitId()==unit).findFirst().orElseThrow(()->invalid("请选择有效部门"));
     }
-    List<Account> assign(Account owner) {
-        return Routing.assign(owner,store.accounts(null),route(owner.unitId()).approvers());
+    List<Account> purchase(Account owner) {
+        return Routing.assign(owner,store.accounts(null),route(owner.unitId()).approvers(),List.of(1,2),Set.of());
     }
     Account head(Account owner) { return head(owner.id(),owner.unitId()); }
     Account head(long ownerId,long unitId) {
@@ -47,11 +47,15 @@ class ApprovalRouting {
             SELECT unit_id,stage FROM campus_flow_delegate WHERE school_id=1 AND ? IN (user_id,agent_id)
               AND revoked_at IS NULL AND ends_at>UTC_TIMESTAMP(3)
             UNION ALL
+            SELECT r.unit_id,j.stage FROM campus_flow_rule r
+              JOIN JSON_TABLE(r.co_json,'$[*]' COLUMNS(stage INT PATH '$.stage', signer BIGINT PATH '$.userId')) j
+            WHERE r.school_id=1 AND r.enabled AND j.signer=?
+            UNION ALL
             SELECT r.unit_id,1 FROM campus_flow_repair a JOIN campus_repair r
               ON r.school_id=a.school_id AND r.id=a.repair_id
             WHERE a.school_id=1 AND a.user_id=? AND (r.state='pricing' OR (r.state='paused' AND r.prior_state='pricing'))
-            """,(r,n)->!Routing.qualified(proposed,r.getInt(2),r.getLong(1)),id,id,id,id,id,id);
-        if(invalidated.contains(true)) throw conflict("该人员仍有审批配置、临时代理或待审报价，请先调整配置或交接");
+            """,(r,n)->!Routing.qualified(proposed,r.getInt(2),r.getLong(1)),id,id,id,id,id,id,id);
+        if(invalidated.contains(true)) throw conflict("该人员仍有审批配置、会签、临时代理或待审报价，请先调整配置或交接");
     }
 
     static long record(OfficeStore store,Account actor,String action,String detail,String reason,String module,long objectId) {
@@ -63,21 +67,22 @@ class ApprovalRouting {
     }
 
     // Under the revision lock, freeze the actual signer for history, archive checks and future visibility.
-    static void confirmActor(OfficeStore store,Account actor,ClaimAccess.Claim claim) {
-        record Assigned(long principal,String name,Long delegation) {}
+    static int confirmActor(OfficeStore store,Account actor,ClaimAccess.Claim claim) {
+        record Assigned(long principal,String name,Long delegation,int slot) {}
         var assigned=store.db.query("""
-            SELECT principal_id,actor_name,delegate_id FROM campus_flow_assignment
-            WHERE school_id=1 AND revision_id=? AND stage=? AND user_id=?
-            """,(r,n)->new Assigned(r.getLong(1),r.getString(2),r.getObject(3,Long.class)),
+            SELECT principal_id,actor_name,delegate_id,slot FROM campus_flow_assignment
+            WHERE school_id=1 AND revision_id=? AND stage=? AND user_id=? AND NOT signed
+            """,(r,n)->new Assigned(r.getLong(1),r.getString(2),r.getObject(3,Long.class),r.getInt(4)),
             claim.id(),claim.stage(),actor.id()).stream().findFirst().orElseThrow(OfficeError::forbidden);
-        if(assigned.delegation()==null) return;
+        if(assigned.delegation()==null) return assigned.slot;
         if(store.db.update("""
             UPDATE campus_assignment SET user_id=?,actor_name=?
-            WHERE school_id=1 AND revision_id=? AND stage=? AND user_id=?
-            """,actor.id(),actor.name(),claim.id(),claim.stage(),assigned.principal())!=1)
+            WHERE school_id=1 AND revision_id=? AND stage=? AND user_id=? AND slot=?
+            """,actor.id(),actor.name(),claim.id(),claim.stage(),assigned.principal(),assigned.slot)!=1)
             throw conflict("审批安排已变化，请刷新");
         record(store,actor,"代理审批",claim.claimNo()+" 第 "+claim.revision()+" 版 · 第 "+claim.stage()+" 级 · "
             +assigned.name()+" → "+actor.name(),"临时代理 #"+assigned.delegation(),"claim",claim.id());
         store.audit(actor.id(),"claim_proxy_decision",claim.id());
+        return assigned.slot;
     }
 }

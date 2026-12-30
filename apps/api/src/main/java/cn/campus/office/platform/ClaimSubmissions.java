@@ -24,12 +24,12 @@ class ClaimSubmissions {
     private final RiskPolicies risk;
     private final BudgetService budgets;
     private final RepairOrders repairs;
-    private final ApprovalRouting routing;
+    private final FlowRules routing;
     private final MaterialPreviews previews;
     private final ObjectMapper mapper;
     ClaimSubmissions(OfficeStore store,ClaimAccess access,MaterialCatalog catalog,ObjectMapper mapper,NoticeService notices,
               FinanceWorker finance,ContractWorker contracts,RiskPolicies risk,JointWorker joint,BudgetService budgets,RepairOrders repairs,
-              ApprovalRouting routing,MaterialPreviews previews) {
+              FlowRules routing,MaterialPreviews previews) {
         this.previews=previews;
         this.routing=routing;
         this.repairs=repairs;
@@ -133,7 +133,7 @@ class ClaimSubmissions {
         if(repairId!=null) repairs.attach(actor,repairId,request.category(),request.cents(),no,request.previous()!=null);
         checkSource(actor.id(),request.previous(),repairId,draftId);
         var proofs=files(actor,request.files(),request.previous(),draftId,transfer);
-        var route=routing.assign(actor);
+        var route=routing.resolve(actor,request.category(),request.cents());
         db.update("""
             INSERT INTO campus_claim_revision(school_id,claim_no,revision_no,submitter_id,unit_id,rule_version_id,
                 category,amount_cents,state,current_stage) VALUES(1,?,?,?,?,?,?,?,'in_review',1)
@@ -156,11 +156,7 @@ class ClaimSubmissions {
                 VALUES(1,?,?,?,?)
                 """,id,labeled.materialCodes().get(i),proof.key,proof.hash);
         }
-        for(int stage=1;stage<=4;stage++) {
-            var person=route.get(stage-1);
-            db.update("INSERT INTO campus_assignment(school_id,revision_id,stage,user_id,actor_name) VALUES(1,?,?,?,?)",
-                id,stage,person.id(),person.name());
-        }
+        routing.freeze(id,route);
         store.audit(actor.id(),revision==1?"submit":"resubmit",id);
         notices.pending(id,1);
         finance.enqueue(id);

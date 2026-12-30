@@ -29,7 +29,7 @@ class VoucherWorkbookTest {
         var claim=new Claim(4,"BX-003",2,5,"张老师","教学部","procurement",100000L,"=SUM(1,2)","明细核对",
             "in_review",2,TIME,null,null,true,false,
             List.of(new Attachment(11,"发票.pdf",64,"invoice","发票")),
-            List.of(new RecordItem(1,2,"王老师","rejected","需补充附件",TIME)),4,"材料清单",null,null);
+            List.of(new RecordItem(1,2,"王老师","rejected","需补充附件",TIME,"primary")),4,"材料清单",null,null,new ClaimAccess.Flow("默认四级审批",0,0,List.of()));
         var doc=new DocumentReview(11,"发票.pdf","invoice","ready","invoice","PDFium",2,true,
             RECEIPT,"0000000888",113001L,
             List.of(new Line("耗材","1",100000L,100001L,2,QUOTE,0.92,8,BOX,"1000.001",13000L,"13"),

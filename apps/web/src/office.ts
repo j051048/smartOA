@@ -1,6 +1,7 @@
 import type { Category } from './reimbursement'
 import type { Funding } from './budgets'
 import type { RepairSource } from './repairs'
+import type { ClaimFlow, SignKind } from '../../shared/claim-flow'
 
 export const roles = {
   teacher: '经办教师',
@@ -37,6 +38,7 @@ export type Scope = 'mine' | 'pending' | 'processed' | 'archive'
 export type Decision = 'approved' | 'rejected'
 export interface Attachment { id: number; name: string; size: number; code: string; label: string }
 export interface RecordItem {
+  kind?: SignKind
   revision: number
   stage: number
   decision: Decision
@@ -45,6 +47,7 @@ export interface RecordItem {
   decidedAt: string
 }
 export interface Claim {
+  flow?: ClaimFlow | null
   repair?: RepairSource | null
   budget?: Funding | null
   id: number

@@ -9,13 +9,13 @@ const quote=value=>"'"+value.replaceAll('\\','\\\\').replaceAll("'","''")+"'"
 const roles=['DB','BACKUP','MIGRATION']
 const appendOnly=new Set([
   'campus_audit','campus_approval_record','campus_archive','campus_budget_entry',
-  'campus_flow_history','campus_finance_handover','campus_voucher_edit','campus_rule_version',
+  'campus_flow_history','campus_flow_snapshot','campus_finance_handover','campus_voucher_edit','campus_rule_version',
   'campus_material_release','campus_risk_policy','campus_risk_basis','campus_agent_change',
   'campus_repair_event','campus_leave_event','campus_booking_event','campus_food_event',
   'campus_meal_event','campus_purchase_event','campus_model_policy','campus_quality_charge'
 ])
 const noDelete=new Set(['campus_ai_advice','campus_ai_feedback','campus_model_call',
-  'campus_quality_sample','campus_quality_run'])
+  'campus_quality_sample','campus_quality_run','campus_flow_rule'])
 const rights=table=>appendOnly.has(table)?'INSERT':noDelete.has(table)?'INSERT,UPDATE':'INSERT,UPDATE,DELETE'
 const writeTables=bundle=>[...expected(bundle,bundle.length)].filter(([,type])=>type==='InnoDB').map(([name])=>name)
 const tableScope=(db,name)=>identifier(db)+'.'+identifier(name)

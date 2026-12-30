@@ -64,7 +64,8 @@ class VoucherStore {
         var history=history(claim.id());
         return new Result(result.status(),true,result.thresholdCents(),result.updatedAt(),result.claimAmountCents(),result.invoiceTotalCents(),
             result.receiptTotalCents(),result.documents(),result.issues(),history.isEmpty()?0:history.getFirst().version(),
-            token(claim.id(),false),claim.canDecide() && claim.stage()==2 && !result.status().equals("running"),history,result.thresholdBasis());
+            token(claim.id(),false),claim.canDecide() && claim.stage()==2 && !result.status().equals("running")
+                && claim.records().stream().noneMatch(p->p.revision()==claim.revision() && p.stage()==2),history,result.thresholdBasis());
     }
 
     record Original(long attachment,byte[] digest,String name,byte[] bytes,String engine,Facts facts) {}
@@ -93,6 +94,8 @@ class VoucherStore {
     Result correct(Claim claim,Account actor,VoucherChanges.Input edit,boolean save) {
         if(!claim.canDecide() || claim.stage()!=2) throw forbidden();
         long id=claim.id();
+        if(save && store.count("SELECT COUNT(*) FROM campus_approval_record WHERE school_id=1 AND revision_id=? AND stage=2",id)>0)
+            throw conflict("已有财务签名，请退回补正后再修改票据字段");
         String current=token(id,save);
         if(!current.equals(edit.token()) ||
             store.count("SELECT COALESCE(MAX(version_no),0) FROM campus_voucher_edit WHERE school_id=1 AND revision_id=?",id)!=edit.version())

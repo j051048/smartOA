@@ -7,14 +7,12 @@ import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.regex.Pattern;
 import java.util.zip.*;
-import cn.campus.office.reimbursement.ApprovalRound;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 /** Only the archive contributes to the total. Funding rows describe the archived revision. */
 final class LedgerWorkbook {
     private static final DateTimeFormatter BEIJING=DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss",Locale.ROOT)
         .withZone(ZoneId.of("Asia/Shanghai"));
-    private static final List<String> STAGES=ApprovalRound.steps();
     private static final Map<String,String> CATEGORIES=Map.of(
         "procurement","采购","repair","维修","rental","设备租赁","service","服务","travel","差旅");
     private static final Map<String,String> DECISIONS=Map.of("approved","通过","rejected","退回");
@@ -45,7 +43,7 @@ final class LedgerWorkbook {
                     b.settledAt()==null?"":localTime(b.settledAt()));
             }
             for(var p:c.records()) {
-                history.add(c.archiveNo(),c.claimNo(),p.revision(),STAGES.get(p.stage()-1),p.actorName(),
+                history.add(c.archiveNo(),c.claimNo(),p.revision(),p.label(),p.actorName(),
                     DECISIONS.getOrDefault(p.decision(),p.decision()),p.opinion(),localTime(p.decidedAt()));
             }
         }

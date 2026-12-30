@@ -82,7 +82,8 @@ export function quickEligible(b: Brief) {
     !b.needsVerification && !b.high && !b.medium && !b.manual && !b.contractsPending && !b.pendingReceipts && !b.incompleteReceipts && !b.overLimit
 }
 
-export function lastOpinion<T extends { revision:number; stage:number; opinion:string; actorName:string }>(
+export function lastOpinion<T extends { revision:number; stage:number; opinion:string; actorName:string; decidedAt?:string }>(
   claim: { records:T[]; revision:number }) {
-  return claim.records.filter(r => r.revision === claim.revision).sort((a,b) => b.stage - a.stage)[0]
+  return claim.records.filter(r => r.revision === claim.revision).reverse().sort((a,b) =>
+    b.stage - a.stage || Date.parse(b.decidedAt || '') - Date.parse(a.decidedAt || ''))[0]
 }

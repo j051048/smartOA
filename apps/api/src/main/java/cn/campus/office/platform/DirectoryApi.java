@@ -103,6 +103,8 @@ class DirectoryApi {
             SELECT a.stage,c.unit_id FROM campus_assignment a JOIN campus_claim_revision c
               ON c.school_id=a.school_id AND c.id=a.revision_id
             WHERE a.school_id=1 AND a.user_id=? AND c.state='in_review' AND a.stage>=c.current_stage
+              AND ((a.stage=2 AND a.slot=0) OR NOT EXISTS (SELECT 1 FROM campus_approval_record p WHERE p.school_id=a.school_id
+                  AND p.revision_id=a.revision_id AND p.stage=a.stage AND p.slot=a.slot))
             """,(rs,n)->!Routing.qualified(proposed,rs.getInt(1),rs.getLong(2)),id);
         if(blocked.contains(true)) throw conflict("该人员有未完成的审批安排，请先处理在途单据");
         ApprovalRouting.checkChanges(store,proposed);

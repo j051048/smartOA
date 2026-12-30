@@ -6,6 +6,7 @@ import { ApiError, errorText, request, sessionGeneration } from './api'
 import { localTime, type Claim } from './office'
 import { formatAmount, categories, approvalPath } from './reimbursement'
 import { uppercaseAmount } from './archival'
+import { signLabel } from '../../shared/claim-flow'
 import { qrImage } from './meeting-qr'
 
 type Sheet = { school:string; claim:Claim }
@@ -77,10 +78,10 @@ async function open(kind:'print'|'annotated') {
             <tr><th>随附材料</th><td colspan="3">共 {{ c.attachments.length }} 份　{{ materials }}</td></tr>
           </tbody>
         </table>
-        <h2>审批记录</h2>
+        <h2>审批记录 <small v-if="c.flow">　{{ c.flow.ruleName }}<template v-if="c.flow.ruleVersion"> · V{{ c.flow.ruleVersion }}</template></small></h2>
         <table class="signatures">
           <colgroup><col style="width:17%"><col><col style="width:29%"></colgroup>
-          <tbody><tr v-for="r in records" :key="r.stage"><th>{{ approvalPath[r.stage-1] }}</th>
+          <tbody><tr v-for="(r,i) in records" :key="i"><th>{{ signLabel(approvalPath[r.stage-1],r.kind) }}</th>
             <td><b>同意</b><div v-if="r.opinion && r.opinion!=='同意'">{{ r.opinion }}</div></td>
             <td>{{ r.actorName }}<br>{{ localTime(r.decidedAt) }}</td></tr></tbody>
         </table>
@@ -99,6 +100,7 @@ async function open(kind:'print'|'annotated') {
 .approval-paper header img{position:absolute;right:0;top:0;width:24mm;height:24mm}
 .approval-paper h1{font:bold 21pt/1.5 "Microsoft YaHei",sans-serif;letter-spacing:5pt;margin:1mm 0}
 .approval-paper h2{font:bold 12pt/1.5 "Microsoft YaHei",sans-serif;margin:6mm 0 2mm;break-after:avoid}
+.approval-paper h2 small{font:normal 10pt/1.5 "Microsoft YaHei",sans-serif}
 .approval-paper .serial{display:flex;justify-content:space-between;font-size:9pt;margin-bottom:2.5mm}
 .approval-paper table{border-collapse:collapse;width:100%;table-layout:fixed}
 .approval-paper :is(td,th){border:1px solid #425465;padding:2.6mm;white-space:pre-wrap;font-size:10.5pt;vertical-align:middle;text-align:left;color:inherit}

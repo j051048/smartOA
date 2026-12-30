@@ -4,14 +4,14 @@ const runtime=path.join(process.env.USERPROFILE||'','.cache/codex-runtimes/codex
 const {chromium}=require(fs.existsSync(runtime)?runtime:'playwright')
 let browser,step='input',failure=''
 async function main(){
-  const {id,token,port,receiptId,invoiceId,contractId,approve=false,late=false,head=false,h5Port=5174}=JSON.parse(fs.readFileSync(0,'utf8'))
+  const {id,token,port,receiptId,invoiceId,contractId,approve=false,late=false,head=false,flow=false,h5Port=5174}=JSON.parse(fs.readFileSync(0,'utf8'))
   assert.ok(Number.isSafeInteger(port)&&port>1024&&port<=65535&&![5173,5174,8080,15173,15174,18180,18181].includes(port))
   assert.equal(Number(process.env.CAMPUS_PORT),port)
-  assert.ok(token&&[id,...(late?[]:approve||head?[receiptId]:[invoiceId,contractId,receiptId])].every(n=>Number.isSafeInteger(n)&&n>0))
+  assert.ok(token&&[id,...(late||flow?[]:approve||head?[receiptId]:[invoiceId,contractId,receiptId])].every(n=>Number.isSafeInteger(n)&&n>0))
   assert.ok([5174,15174].includes(h5Port))
   const formal=approve||late||head
-  const dir='.local/verification/'+(formal?'formal':'previews')
-  assert.equal(JSON.parse(fs.readFileSync(dir+'/pilot/.local/mysql-local.json','utf8')).port,formal?13356:13346)
+  const dir='.local/verification/'+(flow?'approvals':formal?'formal':'previews')
+  assert.equal(JSON.parse(fs.readFileSync(dir+'/pilot/.local/mysql-local.json','utf8')).port,flow?13336:formal?13356:13346)
   const api='http://127.0.0.1:'+port,h5='http://127.0.0.1:'+h5Port,base='/api/v1/claims/'+id
   const read=async route=>{
     const r=await fetch(api+route,{headers:{Authorization:'Bearer '+token},redirect:'error'})
@@ -21,8 +21,9 @@ async function main(){
   const user=await read('/api/v1/auth/me')
   assert.ok(user.roles.includes(head?'department_head':late?'supervising_leader':'finance'))
   const claim=await read(base)
-  assert.ok(claim.canDecide && (late ? claim.stage===3 : claim.stage===(head?1:2) && claim.attachments.some(f=>f.id===receiptId)))
-  const allowed=new Set((late||head?[]:approve?['clearance','decisions']:['review/preview','review/corrections','contracts/'+contractId+'/review']).map(p=>base+'/'+p))
+  if(flow) assert.ok(head && claim.canDecide && claim.stage===1 && claim.flow.steps.some(s=>s.kind==='co'&&s.state==='pending'&&s.name===user.name))
+  else assert.ok(claim.canDecide && (late ? claim.stage===3 : claim.stage===(head?1:2) && claim.attachments.some(f=>f.id===receiptId)))
+  const allowed=new Set((flow?['decisions']:late||head?[]:approve?['clearance','decisions']:['review/preview','review/corrections','contracts/'+contractId+'/review']).map(p=>base+'/'+p))
   browser=await chromium.launch({channel:'msedge',headless:true})
   const p=await browser.newPage({serviceWorkers:'block',viewport:{width:408,height:920},isMobile:true,hasTouch:true,deviceScaleFactor:1.5})
   p.setDefaultTimeout(16000)
@@ -95,6 +96,32 @@ async function main(){
   await p.goto(h5+'/#/pages/detail/index?id='+id)
   await p.waitForSelector('#approval-brief .signal')
   assert.ok(await p.locator('#approval-brief .signal').count()>=3)
+  if(flow) {
+    step='mobile counter-signature and independent pending slots'
+    const board=p.locator('#claim-flow')
+    await board.waitFor()
+    const text=await board.innerText()
+    assert.ok(text.includes(claim.flow.ruleName)&&text.includes('会签')&&text.includes(user.name))
+    assert.equal(await board.locator('.member .status.pending').count(),2)
+    await photo('flow',board)
+    await p.tap('#claim-add-signer')
+    await p.waitForSelector('#claim-signer')
+    assert.ok(await p.locator('#approval-opinion .approve .primary[disabled]').count())
+    await board.locator('.form .buttons .link').tap()
+    await p.waitForSelector('#claim-signer',{state:'detached'})
+    await p.fill('#approval-opinion textarea','已代理核对本次采购')
+    await p.tap('#approval-opinion .approve .primary:not([disabled])')
+    const result=await post('decisions','.uni-modal__btn_primary')
+    assert.equal(result.stage,1)
+    assert.equal(result.canDecide,false)
+    assert.equal(result.records.at(-1).kind,'co')
+    assert.equal(result.records.at(-1).actorName,user.name)
+    await board.getByText('1/2 已同意',{exact:true}).waitFor()
+    assert.equal(await p.locator('#approval-opinion,#claim-add-signer').count(),0)
+    assert.ok(!failure)
+    console.log('PASS mobile H5 co-signer status, add-signer interlock, proxy signs without advancing stage')
+    return
+  }
   if(head){
     await p.locator('.receipt-link').tap()
     await locate(p.locator('#approval-brief .line.danger').first(),'brief/receipts',receiptId)

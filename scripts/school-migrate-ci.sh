@@ -55,7 +55,7 @@ deny() {
   [[ $message == *'ERROR 1142 '* ]]
 }
 
-for previous in 0 35 36; do
+for previous in 0 35 36 37; do
   code="ci$previous"
   db="campus_$code"
   app="app_$code"
@@ -82,6 +82,8 @@ for previous in 0 35 36; do
     if grants audit; then echo "grant drift missed"; exit 1; fi
     grants harden --confirm="$db"
     grants audit
+    deny "$app" "$CAMPUS_SCHOOL_DB_PASSWORD" "UPDATE campus_flow_snapshot SET school_id=school_id;"
+    deny "$app" "$CAMPUS_SCHOOL_DB_PASSWORD" "DELETE FROM campus_flow_rule;"
     for table in campus_audit campus_model_policy; do
       deny "$app" "$CAMPUS_SCHOOL_DB_PASSWORD" "UPDATE $table SET school_id=school_id;"
       deny "$app" "$CAMPUS_SCHOOL_DB_PASSWORD" "DELETE FROM $table;"

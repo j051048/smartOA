@@ -16,7 +16,7 @@ export function requireThat(ok,reason){if(!ok)throw new Refusal(reason)}
 export function options(args,env){
   const [action,flag]=args
   requireThat(['check','plan','apply'].includes(action) && args.length<=2 &&
-    (flag===undefined || /^--baseline=03[234567]$/.test(flag)), 'usage: check | plan | apply [--baseline=032|033|034|035|036|037]')
+    (flag===undefined || /^--baseline=03[2345678]$/.test(flag)), 'usage: check | plan | apply [--baseline=032|033|034|035|036|037|038]')
   const {CAMPUS_SCHOOL_CODE:code='',CAMPUS_SCHOOL_DB_PORT:port='',CAMPUS_SCHOOL_DB_HOST:host='127.0.0.1',
     CAMPUS_SCHOOL_MIGRATION_USER:user='',CAMPUS_SCHOOL_MIGRATION_PASSWORD:secret='',
     CAMPUS_MYSQL_BIN:bin='',CAMPUS_SCHOOL_DB_CA:ca='',CAMPUS_SCHOOL_DB_TLS:tls=ca?'VERIFY_IDENTITY':'REQUIRED'}=env
@@ -48,7 +48,7 @@ export function scripts(){
   const dir=join(root,'infra','mysql','init')
   const files=readdirSync(dir,{withFileTypes:true}).filter(f=>/\.sql$/i.test(f.name))
     .sort((a,b)=>a.name<b.name?-1:1)
-  requireThat(files.length>=37,'incomplete migration bundle')
+  requireThat(files.length>=38,'incomplete migration bundle')
   return files.map(({name},i)=>{
     const version=i+1
     requireThat(files[i].isFile() && /^\d{3}_[a-z0-9_]+\.sql$/.test(name) &&
@@ -106,6 +106,12 @@ export function columns(bundle,version){
     for(const [,table,body] of sql.matchAll(/^CREATE TABLE IF NOT EXISTS (campus_\w+)\s*\(([\s\S]*?)\)\s*ENGINE\s*=/gim)){
       const fields=body.matchAll(/^\s*([a-z]\w*)\s+(BIGINT|TINYINT|VARCHAR|ENUM|BOOLEAN|INT|SMALLINT|DATETIME|BINARY|DATE|CHAR|TEXT|JSON|TIME|MEDIUMBLOB)\b/gim)
       for(const [,field,type] of fields)result.add([table,field,type.toLowerCase().replace('boolean','tinyint')].join('\t'))
+    }
+    // Guarded ALTERs also run during baseline adoption checks. Earlier versions
+    // must still match their original columns before applying the next migration.
+    for(const [,table,body] of sql.matchAll(/\bALTER TABLE (campus_\w+)\s+([^;]+)/gi)){
+      for(const [,field,type] of body.matchAll(/\bADD COLUMN (\w+)\s+([a-z]+)\b/gi))
+        result.add([table,field,type.toLowerCase().replace('boolean','tinyint')].join('\t'))
     }
   }
   return result
@@ -168,6 +174,31 @@ async function inspect(query,config,bundle,version,objects){
     requireThat(keys.length===2 && keys[0]==='campus_quality_charge\tschool_id,run_id,sample_id,candidate'
       && keys[1]==='campus_quality_sample\tschool_id,source_key','quality index drift at version '+pad(version))
   }
+  if(version>=38){
+    const keys=await query(`SELECT table_name,index_name,GROUP_CONCAT(column_name ORDER BY seq_in_index)
+      FROM information_schema.statistics WHERE table_schema=DATABASE() AND non_unique=0 AND
+        ((table_name='campus_assignment' AND index_name IN ('PRIMARY','uq_distinct_approver')) OR
+         (table_name='campus_approval_record' AND index_name IN ('PRIMARY','uq_flow_signature')) OR
+         (table_name='campus_flow_snapshot' AND index_name='PRIMARY'))
+      GROUP BY table_name,index_name ORDER BY table_name,index_name;`)
+    const wanted=[
+      'campus_approval_record\tPRIMARY\tschool_id,revision_id,stage,slot',
+      'campus_approval_record\tuq_flow_signature\tschool_id,revision_id,actor_id',
+      'campus_assignment\tPRIMARY\tschool_id,revision_id,stage,slot',
+      'campus_assignment\tuq_distinct_approver\tschool_id,revision_id,user_id',
+      'campus_flow_snapshot\tPRIMARY\tschool_id,revision_id'
+    ]
+    requireThat(keys.length===wanted.length && wanted.every(k=>keys.includes(k)),'approval index drift at version '+pad(version))
+    const [flow]=await query(`SELECT
+      (SELECT COUNT(*) FROM information_schema.table_constraints WHERE table_schema=DATABASE() AND enforced='YES'
+        AND ((table_name='campus_assignment' AND constraint_name='ck_assignment_slot')
+          OR (table_name='campus_claim_revision' AND constraint_name='ck_flow_stage'))),
+      (SELECT COUNT(*) FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name='campus_flow_assignment'
+        AND column_name IN ('slot','kind','reason','signed')),
+      EXISTS(SELECT 1 FROM information_schema.views WHERE table_schema=DATABASE() AND table_name='campus_flow_assignment'
+        AND view_definition LIKE '%campus_approval_record%');`)
+    requireThat(flow==='2\t4\t1','approval schema drift at version '+pad(version))
+  }
 }
 
 const createHistory=`CREATE TABLE campus_schema_history (
@@ -205,7 +236,7 @@ export async function run(config,bundle,query){
     current=validateHistory(rows,bundle)
     if(baseline)requireThat(rows.filter(r=>r.split('\t')[3]==='baseline').length===baseline,'unexpected baseline')
   }else if(objects.size){
-    requireThat(baseline,'untracked schema: explicitly verify and supply --baseline=032, 033, 034, 035, 036 or 037')
+    requireThat(baseline,'untracked schema: explicitly verify and supply --baseline=032, 033, 034, 035, 036, 037 or 038')
     current=baseline
   }else requireThat(!baseline,'cannot baseline an empty database')
   await inspect(query,config,bundle,current,objects)
