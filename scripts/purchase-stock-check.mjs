@@ -212,7 +212,9 @@ export async function stockJourney(ctx){
   r=await owner()
   assert.equal(credit('second').replacementNo,bills.replacement.invoiceNo)
   assert.equal(credit('second').state,'approved')
-  await denied('head','attachments/'+credit('second').replacementFile.id)
+  // Capture while reading as the owner. The subsequent inventory operator cannot view private invoices.
+  const replacementId=credit('second').replacementFile.id
+  await denied('head','attachments/'+replacementId)
   assert.equal(bill('second').archiveNo,claims[1].archiveNo)
   assert.equal(r.spentCents,200000)
   available([0,0])
@@ -235,7 +237,7 @@ export async function stockJourney(ctx){
     assert.equal(c.redNo,i?bills.exchange.invoiceNo:bills.credit.invoiceNo)
     assert.ok(c.red?.sha256)
     assert.equal(c.replacementNo,i?bills.replacement.invoiceNo:'')
-    assert.equal(c.replacement?.id,i?credit('second').replacementFile.id:undefined)
+    assert.equal(c.replacement?.id,i?replacementId:undefined)
     assert.equal(verified.reviews.purchaseCredits.length,i?0:1)
     await verifySettlement(ctx,claim.id,seals[i])
   }
