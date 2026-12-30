@@ -1,7 +1,7 @@
 // One-shot Docker tasks for school delivery. It only plans and runs containers; DB logic stays in the job scripts.
 import { spawnSync } from 'node:child_process'
 import { readFileSync, statSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { isAbsolute, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const BACKUP_ID = /^\d{8}T\d{6}Z-[a-f0-9]{32}$/
@@ -26,7 +26,7 @@ export const USAGE = `用法：node scripts/school-ops.mjs <grants|migrate|init|
 
 子命令：
   grants  <prepare|activate|regrant|audit|harden> --network <网络> [--ca-file <CA 宿主机文件>] --confirm <校码>
-  migrate <plan|apply|check> [--baseline=032..045] --network <网络> [--ca-file <CA 宿主机文件>] --confirm <校码>
+  migrate <plan|apply|check> [--baseline=032..047] --network <网络> [--ca-file <CA 宿主机文件>] --confirm <校码>
   init    --network <网络> [--ca-file <CA 宿主机文件>] --confirm <校码>
   backup  --network <网络> --backup-volume <备份卷> [--ca-file <CA 宿主机文件>] --confirm <校码>
   restore <备份编号> --backup-volume <备份卷> --recovery-volume <新恢复卷> --confirm <校码>   # 固定 --network none
@@ -219,8 +219,8 @@ export function buildPlan(argv) {
   const recoveryVolume = options['recovery-volume'] ? validateName(options['recovery-volume'], '--recovery-volume') : null
   if ((command === 'backup' || command === 'restore') && !backupVolume) refuse(`${command} 缺少必需参数 --backup-volume`)
   if (command === 'restore' && !recoveryVolume) refuse('restore 缺少必需参数 --recovery-volume')
-  if (command === 'migrate' && options.baseline && !/^0(?:3[2-9]|4[012345])$/.test(options.baseline)) {
-    refuse('--baseline 只接受 032..045（旧校升级的已记录基线）')
+  if (command === 'migrate' && options.baseline && !/^0(?:3[2-9]|4[0-7])$/.test(options.baseline)) {
+    refuse('--baseline 只接受 032..047（旧校升级的已记录基线）')
   }
 
   const dockerArgs = ['run', '--rm', '--init', '--env-file', envPath]
@@ -260,7 +260,7 @@ export function buildPlan(argv) {
   if (backupVolume) summaryParts.push(`backup_volume=${backupVolume}`)
   if (recoveryVolume) summaryParts.push(`recovery_volume=${recoveryVolume}`)
   if (options['ca-file']) summaryParts.push(`ca_file=${resolve(options['ca-file'])}`)
-  return { help: false, task, summary: summaryParts.join(' '), dockerArgs }
+  return { help: false, task, schoolCode, summary: summaryParts.join(' '), dockerArgs }
 }
 
 async function main() {
@@ -288,6 +288,16 @@ async function main() {
     console.error(`School ops failed: Docker 退出码 ${result.status ?? 'unknown'}`)
     process.exitCode = result.status || 1
   } else {
+    if (plan.task === 'restore' && process.env.CAMPUS_DELIVERY_DIRECTORY) {
+      try {
+        const { privateDirectory, save, school } = await import('./school-backup-plan.mjs')
+        if (!isAbsolute(process.env.CAMPUS_DELIVERY_DIRECTORY)) throw Error('Invalid directory')
+        const code=school(plan.schoolCode)
+        save(privateDirectory(process.env.CAMPUS_DELIVERY_DIRECTORY),code+'.restore.json',{code,at:Date.now()})
+      } catch {
+        console.error('隔离恢复成功，但未能写入交付记录。请检查专用目录，无需重复恢复。')
+      }
+    }
     console.log(`OPS_DONE task=${plan.task}`)
   }
 }

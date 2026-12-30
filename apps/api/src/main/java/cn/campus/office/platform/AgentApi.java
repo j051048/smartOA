@@ -29,7 +29,7 @@ class AgentApi {
     }
     @PostMapping("/agents/runs") @Transactional(isolation=Isolation.READ_COMMITTED)
     public AgentRuns.Run run(@AuthenticationPrincipal Ticket t,@RequestBody Map<String,Object> body) {
-        return runs.run(store.writing(t.token(),false),body);
+        return runs.run(store.writing(t.token(),true),body);
     }
     @GetMapping("/agents/runs/{id}") @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public AgentRuns.Run detail(@AuthenticationPrincipal Ticket t,@PathVariable long id) {

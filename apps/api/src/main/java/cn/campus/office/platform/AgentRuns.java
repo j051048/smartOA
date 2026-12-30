@@ -93,12 +93,15 @@ class AgentRuns {
         }
         var now=Instant.now().truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
         var month=billingMonth(now);
+        if(!SchoolPoints.allows(db,month,input.code,false))
+            throw conflict("本月学校积分不足或套餐已到期，请联系管理员或使用普通表单");
         credits.charge(user.id(),month,policy.quota(user),info.price());
         db.update("""
             INSERT INTO campus_agent_run(school_id,user_id,person,unit_id,unit_name,month_start,agent_code,charged,preview_id,created_at)
             VALUES(1,?,?,?,?,?,?,?,?,?)
             """,user.id(),user.name(),user.unitId(),user.unitName(),month,input.code,info.price(),preview,Timestamp.from(now));
         long id=store.insertedId();
+        SchoolPoints.record(db,"agent",id,month,user.id(),input.code,"",0);
         store.audit(user.id(),"agent_charge",id);
         if(preview==null) finish(id,user.id(),month,info.price(),AgentResult.guide(catalog,input.text));
         return remember(user,input,id);

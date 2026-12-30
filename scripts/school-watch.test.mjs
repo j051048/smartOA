@@ -73,6 +73,30 @@ test('service outage, reminders, recovery and delivery acknowledgment persist ac
   delete env.CAMPUS_WATCH_HOOK
   assert.deepEqual((await watch(env,start+19*minute)).alerts,['service_down'])
 })
+test('optional delivery report exposes only public health fields and replaces stale alerts',async t=>{
+  const {env,config}=await fixture(t)
+  const health=directory(t),delivery=directory(t),backup=directory(t)
+  env.CAMPUS_HEALTH_DIRECTORY=health
+  save(health,'runtime-health.json',{at:start,alerts:['ocr'],details:'private-school-data'})
+  assert.deepEqual((await watch(env,start)).alerts,['ocr'])
+  assert.deepEqual(readdirSync(env.CAMPUS_WATCH_STATE),[code+'.watch.json'])
+  env.CAMPUS_DELIVERY_DIRECTORY=delivery
+  env.CAMPUS_BACKUP_ROOT=backup
+  mkdirSync(join(backup,code),{mode:0o700})
+  save(join(backup,code),'.last-run.json',{at:start,failed:true,hash:'private-hash'})
+  config.status=503
+  config.body='private-service-data'
+  assert.deepEqual((await watch(env,start+minute)).alerts,['backup_failed','ocr','service_down'])
+  assert.deepEqual(readdirSync(delivery),[code+'.delivery.json'])
+  const report=()=>JSON.parse(readFileSync(join(delivery,code+'.delivery.json'),'utf8'))
+  const expected={code,at:start+minute,certificateUntil:0,backupAt:0,freeMiB:-1,alerts:['backup_failed','service_down']}
+  assert.deepEqual(report(),expected)
+  config.status=200
+  config.body=normal
+  delete env.CAMPUS_BACKUP_ROOT
+  await watch(env,start+2*minute)
+  assert.deepEqual(report(),{...expected,at:start+2*minute,alerts:[]})
+})
 test('heartbeat, queues, file integrity, disk pressure and backups report fixed codes only',async t=>{
   const {env,config}=await fixture(t)
   const dir=directory(t),folder=join(dir,code)

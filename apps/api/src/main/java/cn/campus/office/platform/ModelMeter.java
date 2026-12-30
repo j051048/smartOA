@@ -36,7 +36,7 @@ class ModelMeter {
             return cents>0 && spent.add(reserved).add(BigDecimal.valueOf(hold)).compareTo(BigDecimal.valueOf(cents, -6))<=0;
         }
     }
-    record Ticket(long id,Provider provider,boolean admitted) {}
+    record Ticket(long id,Provider provider,boolean admitted,LocalDate month) {}
     record Outcome(long id,String status,String model,int latencyMs,int inputTokens,int outputTokens,String cost) {}
     record Measured(CampusAiGateway.Result result,Outcome outcome) {}
 
@@ -56,14 +56,15 @@ class ModelMeter {
         var p=binding.provider();
         var month=AnnouncementRules.today().withDayOfMonth(1);
         long hold=cost(p,16384,512);
-        boolean admitted=binding.monthlyCents()==null || balance(db,month).accepts(binding.monthlyCents(),hold);
+        boolean admitted=(binding.monthlyCents()==null || balance(db,month).accepts(binding.monthlyCents(),hold))
+            && (job==null || attempt>1 || SchoolPoints.allows(db,month,scene,true));
         db.update("""
             INSERT INTO campus_model_call(school_id,actor_id,advice_id,attempt,scene,provider_slot,provider_name,
                 model_name,version_no,month_start,input_price,output_price,reserved_units,status_code,finished_at)
             VALUES(1,?,?,?,?,?,?,?,?,?,?,?,?,?,IF(?,NULL,UTC_TIMESTAMP(3)))
             """,user,job,attempt,scene,p.slot(),p.name(),p.model(),binding.version(),month,p.inputPrice(),p.outputPrice(),
             admitted?hold:0,admitted?"RUNNING":"BUDGET",admitted);
-        return new Ticket(store.insertedId(),p,admitted);
+        return new Ticket(store.insertedId(),p,admitted,month);
     }
 
     private Measured send(Ticket ticket,Request request) {
@@ -98,7 +99,10 @@ class ModelMeter {
             var live=settings.route(scene);
             if(live==null || !binding.engine().equals(live.engine())) throw forbidden();
             var request=project.get();
-            return new Admission(reserve(user,job,attempt,scene,live),request);
+            var ticket=reserve(user,job,attempt,scene,live);
+            if(attempt==1 && ticket.admitted())
+                SchoolPoints.record(db,"model",job,ticket.month(),user,scene,ticket.provider().model(),request.facts().size());
+            return new Admission(ticket,request);
         });
         return send(admission.ticket,admission.request);
     }

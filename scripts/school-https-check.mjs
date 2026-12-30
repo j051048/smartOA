@@ -8,7 +8,7 @@ const host='school.test',port=18486,apiPort=18286
 const authority=host+':'+port
 let input='',server,phase='setup'
 for await (const part of process.stdin.setEncoding('utf8'))input+=part
-const {cert,key,admin,staff,web,expected,ui}=JSON.parse(input)
+const {cert,key,admin,staff,web,expected,ui,fixture}=JSON.parse(input)
 function call(path,{headers={},method='GET',body,trust=true}={}){
   return new Promise((resolve,reject)=>{
     const req=request({host:'127.0.0.1',port,path,method,servername:host,agent:false,
@@ -45,10 +45,10 @@ try{
   assert.equal(JSON.parse((await call('/api/v1/status')).body).mode,'school')
   const step=name=>{phase=name}
   const screen=ui?(await import('./school-ui.mjs')).schoolUI({call,authority,step}):undefined
-  console.log(JSON.stringify(await verifySchoolJourney({call,authority,admin,staff,expected,step,screen})))
+  console.log(JSON.stringify(await verifySchoolJourney({call,authority,admin,staff,expected,step,screen,fixture})))
 }catch(error){
   // Diagnostic location only. Never print response bodies, error messages, credentials or tokens.
-  const line=error.stack?.match(/school-(?:journey|ui)\.mjs:(\d+):\d+/)?.[1]
+  const line=error.stack?.match(/(?:school-journey|license-journey|statement-fixture|school-ui)\.mjs:(\d+):\d+/)?.[1]
   console.error('HTTPS self-check failed during '+phase+(line?' line '+line:'')+'.')
   process.exitCode=1
 }finally{

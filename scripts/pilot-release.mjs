@@ -125,12 +125,12 @@ async function check(){
     venue:['venue-check.cjs',mode],repair:['repair-check.cjs',mode],announcement:['announcement-ui.cjs',mode],
     risk:['risk-center-check.cjs','inspect'],meeting:['meeting-ui.cjs',mode,'rotation'],budget:['reconcile-budgets.mjs'],
     'mobile-admin':['mobile-admin-check.mjs',mode],'teacher-delivery':['teacher-delivery.cjs',mode],
-    onboarding:['onboarding-check.cjs',mode]}
+    onboarding:['onboarding-check.cjs',mode],console:['console-ui.cjs',mode==='run'?'seed':mode]}
   const failures=[]
   for(const key of selected.length?selected:mode==='check'?['workbench','budget']:Object.keys(specs)){
     assert.ok(Object.hasOwn(specs,key),'Unknown scenario')
     const [script,...args]=specs[key]
-    try{await execute(process.execPath,['scripts/'+script,...args],key,test,key==='meeting'?330000:120000)}
+    try{await execute(process.execPath,['scripts/'+script,...args],key,test,key==='meeting'?330000:key==='console'?180000:120000)}
     catch(e){console.error(e.message);failures.push(key)}
   }
   assert.equal(failures.length,0,'Failed: '+failures.join(', '))

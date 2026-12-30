@@ -1,7 +1,7 @@
 #requires -Version 7.2
 # Local offline rehearsal. Only fresh dedicated school fixtures on 13386.
 [CmdletBinding()]
-param([switch]$GrantsOnly,[switch]$RcUpgrades,[switch]$ApprovalOnly,[switch]$PaymentOnly,[switch]$ArchiveOnly,[switch]$PurchaseOnly,[switch]$TravelOnly)
+param([switch]$GrantsOnly,[switch]$RcUpgrades,[switch]$ApprovalOnly,[switch]$PaymentOnly,[switch]$ArchiveOnly,[switch]$PurchaseOnly,[switch]$TravelOnly,[switch]$PointsOnly)
 $ErrorActionPreference='Stop'
 $base=Split-Path $PSScriptRoot -Parent
 $launcher=Join-Path $PSScriptRoot 'mysql.ps1'
@@ -267,6 +267,49 @@ INSERT INTO campus_purchase_batch(id,school_id,purchase_id,batch_no,batch_key,se
  FROM campus_upload WHERE id IN (12,13);
 '@
 }
+function Test-PointMigration {
+    $balance=Invoke-IsolatedSql @'
+SELECT bonus,charged,refunded,(SELECT COUNT(*) FROM campus_point_plan),(SELECT COUNT(*) FROM campus_point_event)
+ FROM campus_agent_month WHERE school_id=1 AND user_id=1 AND month_start='2026-12-01';
+'@
+    if($balance -ne "25`t3`t1`t0`t0"){throw 'Personal balance changed or school points fabricated.'}
+    $null=Invoke-IsolatedSql @'
+INSERT INTO campus_point_plan(school_id,month_start,version_no,actor_id,actor_name,request_id,action_code,amount,
+ base_points,extra_points,input_price,output_price,guide_price,invoice_price,receipt_price,contract_price,reason)
+VALUES (1,'2026-12-01',1,1,'QA','qa-plan','plan',100,100,0,1,2,3,4,5,6,'QA'),
+       (1,'2026-12-01',2,1,'QA','qa-add','add',10,100,10,1,2,3,4,5,6,'QA'),
+       (1,'2026-12-01',3,1,'QA','qa-change','plan',200,200,10,5,6,7,8,9,10,'QA');
+INSERT INTO campus_ai_advice(id,school_id,actor_id,scene,input_hash,state,attempt,error_code)
+ VALUES(1,1,1,'guide',UNHEX(REPEAT('00',32)),'fallback',2,'TIMEOUT');
+INSERT INTO campus_model_call(school_id,actor_id,advice_id,attempt,scene,provider_slot,provider_name,model_name,
+ version_no,month_start,input_price,output_price,status_code,finished_at)
+ VALUES(1,1,1,1,'guide','a','QA','m1',1,'2026-12-01',1,2,'TIMEOUT',UTC_TIMESTAMP(3)),
+       (1,1,1,2,'guide','a','QA','m2',2,'2027-01-01',3,4,'TIMEOUT',UTC_TIMESTAMP(3));
+INSERT INTO campus_point_event(school_id,source_type,source_id,month_start,version_no,user_id,
+ person,unit_id,unit_name,service_code,model_name,expected_fields)
+ VALUES(1,'agent',1,'2026-12-01',1,1,'QA',1,'QA','guide','',0),
+       (1,'model',1,'2026-12-01',2,1,'QA',1,'QA','guide','m1',2);
+'@
+    $checks=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'point-integrity.sql')).Trim()
+    $clean=(Invoke-IsolatedSql $checks) -split '\r?\n'
+    if($clean.Count -ne 4 -or @($clean -notmatch '^bad_point_\w+\t0$').Count){throw 'Unexpected school point drift.'}
+    $invalid=Invoke-IsolatedSql @"
+START TRANSACTION;
+UPDATE campus_point_plan SET input_price=99 WHERE version_no=2;
+UPDATE campus_point_event SET source_id=999 WHERE source_type='agent';
+UPDATE campus_point_event SET model_name='m2' WHERE source_type='model';
+$checks;
+ROLLBACK;
+"@
+    foreach($key in 'plans','agents','models'){
+        if(($invalid -split '\r?\n') -notcontains "bad_point_$key`t1"){throw "Missed school point drift: $key"}
+    }
+    $null=Invoke-IsolatedSql ([IO.File]::ReadAllText($files[45].FullName))
+    Test-Run 'check'
+    $null=Invoke-IsolatedSql "ALTER TABLE campus_point_plan DROP INDEX uq_point_request;"
+    Test-Run 'check' '' 'school point index drift'
+    Write-Host 'PASS personal points preserved, school point replay, version and source validation, duplicate request guard'
+}
 function Test-PurchaseMigration {
     $checks=[IO.File]::ReadAllText("$PSScriptRoot/purchase-integrity.sql").Trim()
     $summary=Invoke-IsolatedSql "SELECT GROUP_CONCAT(applied_cents ORDER BY batch_id),(SELECT active_no FROM campus_purchase_paper),(SELECT COUNT(*) FROM campus_stock_item) FROM campus_purchase_share;"
@@ -366,7 +409,7 @@ function Test-MigrationScenario([int]$Version,[switch]$DenyAlter){
             Test-Run 'activate'
             Test-Run 'activate' '' 'fresh app'
             Test-Run 'audit'
-            foreach($table in 'campus_audit','campus_model_policy','campus_archive','campus_approval_record','campus_budget_entry','campus_flow_snapshot','campus_flow_requirement',
+            foreach($table in 'campus_credit_order','campus_credit_review','campus_license_grant','campus_point_statement','campus_point_plan','campus_point_event','campus_audit','campus_model_policy','campus_archive','campus_approval_record','campus_budget_entry','campus_flow_snapshot','campus_flow_requirement',
                              'campus_travel_entry','campus_travel_policy','campus_travel_fund','campus_travel_event','campus_travel_claim',
                              'campus_purchase_allocation','campus_purchase_credit_part','campus_stock_item','campus_stock_move',
                              'campus_meeting_minutes','campus_minute_request','campus_meeting_event','campus_office_file',
@@ -440,6 +483,17 @@ VALUES(1,1,1,'probe','a','QA','sample',2,'2026-01-01',120,360,20400,137,11,'OK',
             if($Version -in 38,40){New-PaymentArchive}
             if($Version -eq 43){New-PurchaseLegacy}
             if($Version -eq 44){New-PaymentArchive -Evidence}
+            if($Version -in 45,46){
+                $null=Invoke-IsolatedSql @'
+INSERT INTO campus_org_unit(id,school_id,code,name) VALUES(1,1,'QA','QA');
+INSERT INTO campus_user(id,school_id,home_unit_id,staff_code,display_name) VALUES(1,1,1,'QA','QA');
+INSERT INTO campus_agent_month(school_id,user_id,month_start,bonus,charged,refunded) VALUES(1,1,'2026-12-01',25,3,1);
+INSERT INTO campus_agent_run(id,school_id,user_id,person,unit_id,unit_name,month_start,agent_code,charged,state,
+ result_json,failure,created_at,finished_at)
+VALUES(1,1,1,'QA',1,'QA','2026-12-01','guide',2,'success',JSON_OBJECT(),'',UTC_TIMESTAMP(3),UTC_TIMESTAMP(3)),
+      (2,1,1,'QA',1,'QA','2026-12-01','guide',1,'refunded',NULL,'QA',UTC_TIMESTAMP(3),UTC_TIMESTAMP(3));
+'@
+            }
             Test-Run 'apply' '' 'untracked schema'
             $prefix='{0:D3}' -f $Version
             if($Version -eq 32){Test-Run 'apply' '034' 'table or view set'}
@@ -456,6 +510,7 @@ VALUES(1,1,1,'probe','a','QA','sample',2,'2026-01-01',120,360,20400,137,11,'OK',
         Test-Run 'check'
         Test-Run 'apply' '' '' 0
         if($Version -eq 43){Test-PurchaseMigration}
+        if($Version -in 45,46){Test-PointMigration}
         if($Version -eq 44){
             Test-TravelJournal
             Test-PaymentJournal -Evidence -WithTravel
@@ -566,8 +621,14 @@ INSERT INTO campus_archive(school_id,revision_id,claim_no,archive_no) VALUES(1,2
         Write-Host "PASS migration from $Version, verified history and no-op rerun"
     }finally {& $launcher -Action stop -SchoolTest $schoolId}
 }
-if(@($GrantsOnly,$RcUpgrades,$ApprovalOnly,$PaymentOnly,$ArchiveOnly,$PurchaseOnly,$TravelOnly | Where-Object { $_ }).Count -gt 1){
+if(@($GrantsOnly,$RcUpgrades,$ApprovalOnly,$PaymentOnly,$ArchiveOnly,$PurchaseOnly,$TravelOnly,$PointsOnly | Where-Object { $_ }).Count -gt 1){
     throw 'Choose only one subset.'
+}
+if($PointsOnly){
+    Test-MigrationScenario 45
+    Test-MigrationScenario 46
+    Test-MigrationScenario 47
+    return
 }
 if($TravelOnly){
     Test-MigrationScenario 44
@@ -584,6 +645,8 @@ if($ArchiveOnly){
     Test-MigrationScenario 43
     Test-MigrationScenario 44
     Test-MigrationScenario 45
+    Test-MigrationScenario 46
+    Test-MigrationScenario 47
     return
 }
 if($PaymentOnly){
@@ -609,6 +672,8 @@ if($RcUpgrades){
     Test-MigrationScenario 43
     Test-MigrationScenario 44
     Test-MigrationScenario 45
+    Test-MigrationScenario 46
+    Test-MigrationScenario 47
     return
 }
 Test-MigrationScenario 0
@@ -626,4 +691,6 @@ Test-MigrationScenario 42
 Test-MigrationScenario 43
 Test-MigrationScenario 44
 Test-MigrationScenario 45
+Test-MigrationScenario 46
+    Test-MigrationScenario 47
 Test-MigrationScenario 32 -DenyAlter

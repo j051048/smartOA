@@ -82,7 +82,7 @@ class AdviceJobs {
                 var report=plan.resolved(request,actions);
                 return report.source().equals("llm")?report.withFeedback(job.id,job.rating,job.reason):report;
             }
-            if("BUDGET".equals(job.error)) return plan.local("本月模型预算暂不足，已保留本地规则，请继续人工核对。");
+            if("BUDGET".equals(job.error)) return plan.local("本月模型预算或学校授权额度不足，已保留本地规则，请继续人工核对。");
             if(job.state.equals("fallback")) return plan.local("本次模型分析未完成，按本地规则核对即可。");
             return plan.pending();
         } catch(RuntimeException unavailable) {

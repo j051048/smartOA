@@ -83,7 +83,8 @@ onScopeDispose(guard.cancel)
         </div>
         <div>
           <div class="summary">
-            <h3>{{ config.month }} · 全校月预算</h3>
+            <h3>{{ config.month }} · 模型成本预算（元）</h3>
+            <p>此预算控制全校模型调用的费用上限，独立于学校模拟积分池。</p>
             <b :class="{warn:budget.stopped}">{{ budget.label }}</b>
             <button v-if="tab==='overview'" id="model-go-budget" class="action-link" @click="show('settings')">调整预算</button>
           </div>

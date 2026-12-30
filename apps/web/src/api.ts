@@ -33,7 +33,7 @@ async function send(path: string, body?: object, method = body ? 'POST' : 'GET',
   let response: Response
   try {
     // 批量导入计算密码哈希，电子档案逐份校验、打包，两者均可能耗时。
-    const slow = path === 'admin/staff-import/confirm' || path === 'claims/archive/export' || /^claims\/\d+\/archive-(?:document|evidence)(?:\/|$)/.test(path)
+    const slow = path === 'admin/staff-import/confirm' || path === 'claims/archive/export' || path.startsWith('admin/commercial/statement') || /^claims\/\d+\/archive-(?:document|evidence)(?:\/|$)/.test(path)
     const timeout = AbortSignal.timeout(slow ? 120_000 : 15_000)
     response = await fetch('/api/v1/' + path, {
       method, headers, body: multipart ? body : body ? JSON.stringify(body) : undefined,
@@ -173,12 +173,17 @@ export async function downloadBankReceipt(id: number, name: string) {
   return download('payments/items/' + id + '/receipt', name, undefined, mime)
 }
 
+export async function downloadStatement(month:string,signal:AbortSignal) {
+  if(!/^20\d\d-(0[1-9]|1[0-2])$/.test(month))throw new ApiError('请先选择有效账期。')
+  return download('admin/commercial/statement/export?month='+month,'学校AI月结-'+month+'.json',undefined,'application/json',signal)
+}
+
 async function download(path: string, name: string, body?: object, mime?: string, signal?: AbortSignal) {
   const session = token
   if (!session) throw new ApiError('请重新登录后下载。')
   const response = await send(path, body, undefined, signal)
   const type = response.headers.get('Content-Type')?.split(';')[0]
-  if (type === 'application/json' || (mime && type !== mime))
+  if ((type === 'application/json' && mime !== type) || (mime && type !== mime))
     throw new ApiError('文件响应无效，请刷新后重试。')
   const file = await response.blob()
   signal?.throwIfAborted()

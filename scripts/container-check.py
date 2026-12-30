@@ -25,7 +25,8 @@ def fixture():
                CAMPUS_SCHOOL_NAME="隔离验收学校", CAMPUS_SCHOOL_ADMIN="school_admin",
                CAMPUS_SCHOOL_ADMIN_NAME="验收配置员", CAMPUS_RESTORE_ID="fresh",
                CAMPUS_DEMO_NETWORK=PROJECT + "-demo", CAMPUS_DEMO_DB_HOST="demo-db", CAMPUS_WEB_PORT="0",
-               CAMPUS_DB_CA_FILE=str(ROOT / "deploy/nginx.conf"))  # config-only stand-in, never mounted
+               CAMPUS_LICENSE_PUBLIC_KEY_FILE=str(ROOT / "deploy/license-plan.example.json"),
+               CAMPUS_DB_CA_FILE=str(ROOT / "deploy/nginx.conf"))  # config-only stand-ins, never mounted
     for key in ("DB_ADMIN_PASSWORD", "DB_PASSWORD", "MIGRATION_PASSWORD", "BACKUP_PASSWORD", "INITIAL_PASSWORD"):
         env["CAMPUS_SCHOOL_" + key] = secrets.token_hex(24)
     import base64
@@ -62,6 +63,17 @@ def config(compose):
         assert school["api"]["environment"]["CAMPUS_ENV"] == "school"
         assert school["api"]["environment"]["CAMPUS_AI_ENABLED"] == "0"
         assert all(school[k]["profiles"] == ["jobs"] for k in ("grants", "initialize", "migrate"))
+        assert "CAMPUS_LICENSE_PUBLIC_KEY_FILE" not in school["api"]["environment"]
+    licensed = load("school", "ca", "license")
+    for role, service in licensed.items():
+        env = service.get("environment", {})
+        files = {s["source"] for s in service.get("secrets", [])}
+        assert ("campus-license-public" in files) == (role == "api")
+        assert ("CAMPUS_LICENSE_PUBLIC_KEY_FILE" in env) == (role == "api")
+        if role == "api":
+            assert env["CAMPUS_LICENSE_PUBLIC_KEY_FILE"] == "/run/secrets/campus-license-public"
+        if role != "web":
+            assert "school-db-ca" in files and env["CAMPUS_SCHOOL_DB_TLS"] == "VERIFY_IDENTITY"
     restore = load("restore")["restore"]
     assert restore["network_mode"] == "none"
     assert not any(k.startswith("CAMPUS_SCHOOL_DB") for k in restore["environment"])
@@ -70,7 +82,7 @@ def config(compose):
     assert demo["CAMPUS_ENV"] == "demo" and not any(k.startswith("CAMPUS_SCHOOL") for k in demo)
     assert not any(k.startswith("CAMPUS_AI_") and k.endswith("API_KEY")
                    for e in (demo, restore["environment"]) for k in e)
-    print("PASS compose school, private CA, demo, job credentials, model isolation, restore isolation")
+    print("PASS compose school, private CA, license key isolation, demo, job credentials, model isolation, restore isolation")
 
 
 def certificates(folder):

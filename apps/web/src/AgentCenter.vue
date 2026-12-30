@@ -74,6 +74,7 @@ onScopeDispose(guard.cancel)
       </template>
       <button id="agent-refresh" class="text-link" :disabled="loading || admin?.editing" @click="sync"><RefreshCw :size="15" :class="{spin:loading}"/>刷新</button>
     </div>
+    <p v-if="access.root">此处管理个人积分与智能体调用限额。<button class="text-link" @click="emit('service','billing')">查看学校积分与授权</button></p>
     <p v-if="failure" class="error" role="alert">{{ failure }}</p>
     <p v-else-if="!board" class="empty">正在读取智能体…</p>
     <template v-if="board">

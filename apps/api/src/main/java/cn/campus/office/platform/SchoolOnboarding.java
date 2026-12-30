@@ -38,7 +38,48 @@ class SchoolOnboarding {
     @GetMapping("/api/v1/admin/onboarding")
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public Report inspect(@AuthenticationPrincipal Ticket ticket) {
-        if(!ticket.user().has("super_admin")) throw OfficeError.forbidden();
+        return inspect(ticket,true);
+    }
+
+    record Summary(String checkedAt,String school,int staff,int teachers,int units,int teachingUnits,
+                   int readyUnits,int affected,long firstUnit,String firstName,String issue,boolean standard,
+                   int year,boolean budgetOn,boolean budgetPublished,boolean formal,int confirmed,int bands) {}
+
+    @GetMapping("/api/v1/admin/console")
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public Summary summary(@AuthenticationPrincipal Ticket ticket) {
+        return summarize(inspect(ticket,false));
+    }
+
+    // Only a compact count and one actionable department cross the wire. An owner who has
+    // overlapping problems in different categories must only be counted once.
+    static Summary summarize(Report r) {
+        int staff=0,teachers=0,teaching=0,ready=0;
+        long first=0;
+        String name="",issue="";
+        var affected=new HashSet<Long>();
+        boolean standard=r.requiredStages.equals(ApprovalCoverage.FOUR);
+        for(var u:r.units) {
+            staff+=u.staff;
+            teachers+=u.teachers;
+            if(u.teachers==0)continue;
+            teaching++;
+            if(u.ready)ready++;
+            if(!u.coverage.conflicts().isEmpty())standard=false;
+            for(var group:u.coverage.groups()) {
+                if(group.path().problem().isEmpty())continue;
+                affected.addAll(group.owners());
+                if(first!=0)continue;
+                first=u.id; name=u.name; issue=group.path().problem();
+            }
+        }
+        return new Summary(java.time.Instant.now().toString(),r.school,staff,teachers,r.units.size(),
+            teaching,ready,affected.size(),first,name,issue,standard,r.year,r.budgetEnabled||r.budgetRequired,
+            r.budgetPublished,r.formal,r.confirmed,r.bands);
+    }
+
+    private Report inspect(Ticket ticket,boolean detailed) {
+        if(ticket==null || !ticket.user().enabled() || !ticket.user().has("super_admin"))throw OfficeError.forbidden();
         String school=store.db.queryForObject("SELECT name FROM campus_school WHERE id=1",String.class);
         var config=SchoolModules.current(store);
         var policy=materials.current().policy();
@@ -75,7 +116,7 @@ class SchoolOnboarding {
             var route=routes.get(d.unitId());
             var owners=group.stream().filter(u->u.has("teacher") && !u.repairWorker()
                     && !u.has("administrator") && !u.has("super_admin")).toList();
-            var applicants=owners.stream().map(u->simulate(u,approvers,route.approvers(),proxies,names)).toList();
+            var applicants=detailed?owners.stream().map(u->simulate(u,approvers,route.approvers(),proxies,names)).toList():List.<Applicant>of();
             int routed=(int)applicants.stream().filter(a->a.problem().isEmpty()).count();
             var fund=funding.get(d.unitId());
             int projects=fund==null ? 0 : fund.projects().size();
@@ -86,7 +127,7 @@ class SchoolOnboarding {
                 Math.min(Math.min(plan.balance().availableCents(),fund.balance().availableCents()),
                     fund.projects().stream().mapToLong(p->p.balance().availableCents()).max().orElse(0));
             var coverage=check.assess(d.unitId(),owners,route.approvers(),ceiling);
-            units.add(new Unit(d.unitId(),d.unitName(),group.size(),applicants.size(),routed,projects,usable,coverage.eligible()>0,applicants,coverage));
+            units.add(new Unit(d.unitId(),d.unitName(),group.size(),owners.size(),routed,projects,usable,coverage.eligible()>0,applicants,coverage));
         }
         return new Report(school,plan.year(),policy.formal(),policy.version(),confirmed,bands.size(),bands,
             risks.current().version(),config.budgets(),plan.required(),plan.version()>0,config.food(),

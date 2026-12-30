@@ -99,6 +99,12 @@ async function run(){
       tokens[username]=(await api(null,'auth/login',{username,password:passwords.get(username)})).token
     }
     await measure('directory',5,1,async()=>assert.ok((await api('root','admin/directory')).users.length>=10200))
+    if(!base)await measure('adminSummary',5,1,async()=>{
+      const data=await api('root','admin/console')
+      assert.ok(data.teachers>=10000 && data.staff>=10200 && data.teachingUnits>=100)
+      assert.ok(data.affected<=data.teachers-10000)
+      assert.ok(Buffer.byteLength(JSON.stringify(data))<4096,'Avoid sending the full staff/route listing to the dashboard')
+    })
     await measure('onboarding',5,1,async()=>{
       const report=await api('root','admin/onboarding')
       const units=report.units.filter(u=>u.name.startsWith('压测部门'))

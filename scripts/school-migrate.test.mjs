@@ -19,7 +19,7 @@ test('bundle is contiguous, Windows and Linux digests agree, legacy schemas are 
     const roundtrip=s.sql.replaceAll('\n','\r\n').replaceAll('\r\n','\n')
     assert.equal(s.sha,createHash('sha256').update(roundtrip).digest('hex'))
   }
-  for(const [v,count,fields] of [[32,98,854],[33,100,859],[34,101,869],[35,102,883],[36,105,915],[37,108,946],[38,110,968],[39,116,1034],[40,117,1038],[41,119,1049],[42,127,1094],[43,132,1138],[44,139,1197],[45,146,1281]]){
+  for(const [v,count,fields] of [[32,98,854],[33,100,859],[34,101,869],[35,102,883],[36,105,915],[37,108,946],[38,110,968],[39,116,1034],[40,117,1038],[41,119,1049],[42,127,1094],[43,132,1138],[44,139,1197],[45,146,1281],[46,148,1312],[47,152,1352]]){
     assert.equal(expected(bundle,v).size,count)
     assert.equal(columns(bundle,v).size,fields)
     assert.equal(options(['apply','--baseline=0'+v],env).baseline,v)
@@ -27,12 +27,12 @@ test('bundle is contiguous, Windows and Linux digests agree, legacy schemas are 
 })
 
 test('refuse bad arguments, unsafe credentials, shared database names and isolated ports',()=>{
-  for(const args of [[],['up'],['apply','--baseline=031'],['apply','--baseline=046'],['apply','--force'],['apply','--baseline=032','extra']]){
+  for(const args of [[],['up'],['apply','--baseline=031'],['apply','--baseline=048'],['apply','--force'],['apply','--baseline=032','extra']]){
     assert.throws(()=>options(args,env),/usage/)
   }
   for(const [name,values] of Object.entries({
     CODE:['office','pilot','campus_pilot','../data','A','foo;use db'],
-    DB_PORT:['0','65536','13306','13376','13386','13396','13406','03306'],
+    DB_PORT:['0','65536','13306','13376','13386','13396','13406','13416','03306'],
     MIGRATION_USER:['root','ROOT','--force'],MIGRATION_PASSWORD:[''],
     DB_USER:[env.CAMPUS_SCHOOL_MIGRATION_USER],BACKUP_USER:[env.CAMPUS_SCHOOL_MIGRATION_USER],
     DB_HOST:['','bad host','db;port','localhost:13306','https://db','db..test'],
@@ -88,13 +88,13 @@ test('new-school accounts cannot grant schema-wide writes or match adjacent scho
   assert.ok(grants(config,bundle,true)[1].includes('campus_test_01'))
   const [read,...write]=grants(setup(['activate'],admin),bundle,false)
   assert.ok(read.startsWith('GRANT SELECT,SHOW VIEW ON '))
-  assert.equal(write.length,138)
+  assert.equal(write.length,144)
   const rights=name=>write.find(sql=>sql.includes('`campus_quality_'+name+'`'))
   assert.match(write.find(sql=>sql.includes('`campus_flow_rule`')),/^GRANT INSERT,UPDATE ON /)
   assert.match(rights('sample'),/^GRANT INSERT,UPDATE ON /)
   assert.match(rights('run'),/^GRANT INSERT,UPDATE ON /)
   assert.match(rights('charge'),/^GRANT INSERT ON /)
-  for(const table of ['audit','archive','archive_evidence','archive_part','approval_record','budget_entry','model_policy','finance_handover','flow_snapshot','flow_requirement',
+  for(const table of ['credit_order','credit_review','license_grant','point_statement','point_plan','point_event','audit','archive','archive_evidence','archive_part','approval_record','budget_entry','model_policy','finance_handover','flow_snapshot','flow_requirement',
       'leave_policy','leave_work','leave_file','pay_event','pay_receipt','pay_reference','pay_voucher'])
     assert.match(write.find(sql=>sql.includes('`campus_'+table+'`')),/^GRANT INSERT ON /)
   for(const table of ['pay_batch','pay_item','leave_plan','leave_step'])

@@ -1,5 +1,6 @@
 // Runs via material-preview-check.mjs --advice only. Transport lives in Maven's test-classes.
 import assert from 'node:assert/strict'
+import {randomUUID} from 'node:crypto'
 import {execFileSync} from 'node:child_process'
 import {readFileSync} from 'node:fs'
 import {setTimeout as delay} from 'node:timers/promises'
@@ -53,7 +54,12 @@ export async function verifyAdvice({raw,claimId,contractId,port,tokens,schemaCas
   const form=guide('procurement'),contract={scene:'contract',...base,attachmentId:contractId}
   const voucher={scene:'voucher',...base}, supplement={scene:'supplement',...base}
   const wallet=async()=>(await raw(actor,'agents')).wallet
+  const pool='admin/commercial',prior=await raw('root',pool)
+  const trial=await raw('root',pool,{requestId:randomUUID(),action:'plan',month:prior.month,version:prior.version,
+    amount:2,inputPrice:5,outputPrice:15,guide:7,invoice:3,receipt:4,contract:5,reason:'隔离库 · 模型试算联调'})
+  const user=(await raw(actor,'auth/me')).id
   await prepareModels(raw,schemaCases)
+  assert.equal((await raw('root',pool)).totals.calls,trial.totals.calls,'configuration must not create school charges')
   const before=await wallet()
   await raw(null,path,form,401)
   for(const user of ['root','admin','vendor','finance'])await raw(user,path,form,403)
@@ -85,6 +91,13 @@ export async function verifyAdvice({raw,claimId,contractId,port,tokens,schemaCas
   assert.ok(analysis.items.some(i=>i.title.includes('高风险')))
   for(const data of [malformed,requests[0],guidance,bill,cross,analysis])schemaCases.push(['AiAdviceReport',data])
   for(const body of [form,voucher,supplement,contract])schemaCases.push(['AiAdviceRequest',body])
+  const {events}=await raw('root',pool+'/usage?group=event&userId='+user)
+  assert.equal(events.length,5,'one snapshot per logical request, including cached reads and 503 retries')
+  assert.ok(events.every(e=>e.source==='model'&&e.service==='guide'&&e.version===trial.version&&e.reserved==='0'))
+  const successful=events.filter(e=>e.state==='success')
+  assert.deepEqual(successful.map(e=>[e.inputTokens,e.outputTokens,e.settled]),[[137,11,'0.00085']])
+  assert.equal(events.filter(e=>e.state==='released'&&e.settled==='0').length,4)
+  console.log('PASS model shadow fees, exact token settlement, retry deduplication and release')
   await verifyFeedback({raw,form,guidance,voucher,bill,contract,analysis,schemaCases})
   const current=await raw(finance,'claims/'+claimId)
   assert.ok(current.canDecide && current.stage===2 && current.state==='in_review')
@@ -115,7 +128,12 @@ export async function verifyRecovery({raw,claimId,dir,port,tokens,schemaCases}) 
   assert.equal(count('supplement','OK'),1)
   assert.equal(count('voucher','OK'),2)
   assert.ok(events.filter(v=>v.includes('status=OK ')).every(v=>v.includes('input_tokens=137 output_tokens=11')))
+  const totals=async()=>(await raw('root','admin/commercial')).totals
+  const before=await totals()
   await verifyModels({raw,wait,guide,port,tokens,schemaCases})
+  const after=await totals()
+  assert.deepEqual(['calls','success','released','inputTokens','outputTokens'].map(k=>after[k]-before[k]),[2,1,1,137,11])
+  console.log('PASS quality runs, probes and budget denials excluded from school simulation, invalid output released')
   // Deliberately open the primary's circuit only after both paired comparisons are finished.
   await wait(raw,'teacher',guide('service'),'fallback')
   const cached=await raw('finance',path,voucher)

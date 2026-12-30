@@ -175,6 +175,35 @@ async function verify(pilot){
     assert.equal((await call(visitor,usage)).totals.calls,1)
     console.log('PASS only one concurrent call can spend the last credits, replay and overdraft guarded')
 
+    step='monthly school simulation and concurrent credit replay'
+    const pool='admin/commercial',ledger=pool+'/usage'
+    const school=async()=>sample(pool,null,await call('root',pool))
+    const report=async group=>sample(ledger,null,await call('root',ledger+'?group='+group+'&userId='+id))
+    const prior=await school()
+    const plan={requestId:key(),action:'plan',month:prior.month,version:prior.version,amount:1,
+      inputPrice:5,outputPrice:15,guide:7,invoice:3,receipt:4,contract:5,reason:'隔离库 · 模拟计费联调'}
+    for(const u of ['principal','admin',visitor]){
+      await call(u,pool,null,403)
+      await call(u,pool,plan,403)
+      await call(u,ledger,null,403)
+    }
+    await call('root',pool,{...plan,amount:1.5},400)
+    const activated=sample(pool,plan,await call('root',pool,plan))
+    assert.equal(activated.version,prior.version+1)
+    assert.equal(activated.extra,prior.extra)
+    assert.equal(activated.totals.settled,prior.totals.settled)
+    assert.equal((await report('event')).total,prior.enabled?1:0)
+    const top={requestId:key(),action:'add',month:plan.month,version:activated.version,amount:1,reason:'重试不得重复追加'}
+    const replies=await Promise.all([call('root',pool,top),call('root',pool,top)])
+    for(const row of replies){
+      sample(pool,top,row)
+      assert.equal(row.version,activated.version+1)
+      assert.equal(row.extra,prior.extra+1)
+    }
+    await call('root',pool,{...top,amount:2},409)
+    await call('root',pool,{...top,requestId:key()},409)
+    assert.equal((await center()).wallet.balance,0)
+
     step='manual top-up and charged price snapshot'
     const amount=2*price+info('invoice').price*2+info('receipt').price+info('contract').price+10
     const bonus=await change({action:'bonus',userId:id,points:amount})
@@ -209,6 +238,23 @@ async function verify(pilot){
     sample('workbench',null,desk)
     assert.deepEqual(desk.agentWallet,failure.wallet)
     console.log('PASS compiled WeChat charge, historical prices, top-up and one refund for repeated failed input')
+    step='isolated school charges by account and department'
+    const repriced={...plan,requestId:key(),version:replies[0].version,guide:11}
+    const after=sample(pool,repriced,await call('root',pool,repriced))
+    assert.equal(Number(after.totals.agentPoints),Number(prior.totals.agentPoints)+7)
+    if(prior.extra<5)assert.ok(Number(after.totals.overage)>0)
+    const audit=await report('event')
+    assert.equal(audit.total,prior.enabled?3:2)
+    for(const [run,state,points] of [[ok,'success','7'],[failure,'released','0']]){
+      const event=audit.events.find(e=>e.source==='agent'&&e.id===run.call.id)
+      assert.deepEqual([event.service,event.state,event.version,event.settled,event.reserved],
+        ['guide',state,repriced.version,points,'0'])
+    }
+    for(const [group,who] of [['user',id],['unit',unitId]]){
+      const [row]=(await report(group)).groups
+      assert.deepEqual([row.id,row.calls,row.released],[who,audit.total,1])
+    }
+    console.log('PASS monthly school simulation, permissions, replay, price snapshots, release, non-blocking overage')
     const expected=[result.call,ok.call,failure.call]
     if(!process.argv.includes('--skip-docs')){
       step='synthetic invoice and blank photo'

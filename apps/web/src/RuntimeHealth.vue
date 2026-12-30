@@ -72,7 +72,7 @@ onUnmounted(() => {
   </section>
 </template>
 <style scoped>
-.panel{max-width:940px;padding:24px;margin-bottom:18px}
+.panel{padding:24px;margin-bottom:18px}
 header,.checks{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 header h2{margin-right:auto}
 strong,span{color:var(--teal);background:#e6f6f1;padding:6px 12px;border-radius:16px;font-size:13px}

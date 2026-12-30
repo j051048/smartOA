@@ -18,7 +18,8 @@ function Test-SchoolHttps($ExpectedProof) {
         $stdout=$proc.StandardOutput.ReadToEndAsync()
         $stderr=$proc.StandardError.ReadToEndAsync()
         $settings=@{cert=$cert.ExportCertificatePem();key=$rsa.ExportPkcs8PrivateKeyPem();web=$WebRoot;
-            admin=$adminSecret;staff=$staffSecret;expected=$ExpectedProof;ui=($OnboardingUI -and !$ExpectedProof)}
+            admin=$adminSecret;staff=$staffSecret;expected=$ExpectedProof;ui=($OnboardingUI -and !$ExpectedProof);
+            fixture=@{signer=$signer;password=$serviceSecret}}
         $proc.StandardInput.WriteLine(($settings|ConvertTo-Json -Depth 6 -Compress))
         $proc.StandardInput.Close()
         if(!$proc.WaitForExit(180000)){throw 'HTTPS self-check failed during timeout.'}
@@ -29,6 +30,7 @@ function Test-SchoolHttps($ExpectedProof) {
         }
         $proof=$stdout.Result|ConvertFrom-Json
         if($proof.digest -cnotmatch '^[a-f0-9]{64}$' -or !$proof.id -or !$proof.previous){throw 'HTTPS self-check failed during archive comparison.'}
+        Write-Host 'PASS offline license, school cap, leader approval, signed credit replay, monthly freeze and independent reconciliation'
         if(!$ExpectedProof){Write-Host 'PASS onboarding, XLSX staff, four named approvers, formal material rules, budget, return and replace, finance review, four signatures and archive print data, payment approval, cashier receipt, posting and four-way reconciliation'}
         Write-Host 'PASS draft replay, single return and archive notices, inbox-only delivery, matching message history'
         Write-Host 'PASS quality test set, custom receipt signature label and teacher isolation'
@@ -118,8 +120,8 @@ function Test-SchoolRecovery($proof) {
             $counts.attachments -ne 4 -or $counts.archives -ne 1 -or $counts.ledger -ne 4 -or
             $counts.evidenceRecords -ne 1 -or $counts.evidenceParts -lt 3 -or
             $counts.paymentItems -ne 1 -or $counts.paymentReceipts -ne 1 -or $counts.paymentVouchers -ne 1 -or
-            $counts.modules -ne 2 -or !$counts.deliverySchema -or $counts.objects -lt 120 -or
-            $counts.migrationVersion -lt 45){throw 'Restored schema, SQL or uploaded bytes differ.'}
+            $counts.modules -ne 2 -or !$counts.deliverySchema -or $counts.objects -lt 149 -or
+            $counts.migrationVersion -lt 47){throw 'Restored schema, SQL or uploaded bytes differ.'}
         Write-Host "PASS school backup, wrong school, wrong key and tamper rejection, isolated restore, matching SQL and PDF SHA-256. $($counts.objects) objects, $($firstScheduled.protectedBytes) encrypted bytes, $($firstScheduled.elapsedSeconds)s backup, $($recovered.elapsedSeconds)s restore."
         $recoveryId=$recovered.RestoreId
         if($recoveryId -cnotmatch '^[0-9a-f]{32}$'){throw 'Invalid school recovery identity.'}

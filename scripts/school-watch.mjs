@@ -60,13 +60,15 @@ export function checkStatus(result,now,days,secure){
     alerts.push('service_down')
   return alerts
 }
-async function inspect(env,code,previous,now){
+async function inspect(env,code,previous,now,summary){
   const current=new Set(),url=endpoint(env.CAMPUS_WATCH_URL)
   assert.ok(url.pathname==='/' && !url.search)
   url.pathname='/api/v1/status'
   const days=integer(env.CAMPUS_WATCH_CERT_DAYS??14,365)
   try{
-    for(const key of checkStatus(await request(url),now,days,url.protocol==='https:'))current.add(key)
+    const response=await request(url)
+    if(Number.isSafeInteger(response.expiry))summary.certificateUntil=response.expiry
+    for(const key of checkStatus(response,now,days,url.protocol==='https:'))current.add(key)
   }catch(e){
     current.add('service_down')
     if(/CERT|TLS|ISSUER|SELF_SIGNED/.test(e.code??''))current.add('certificate_invalid')
@@ -94,6 +96,7 @@ async function inspect(env,code,previous,now){
       else if(Number.isSafeInteger(record?.at) && now-record.at>=27*60*minute)current.add('backup_stale')
       else if(record?.retentionFailed===true)current.add('backup_retention')
       else if(!checkHealth(folder,now))current.add('backup_unavailable')
+      else summary.backupAt=record.at
     }catch{current.add('backup_unavailable')}
   }
   if(env.CAMPUS_REPLICA_ROOT){
@@ -105,6 +108,7 @@ async function inspect(env,code,previous,now){
     const threshold=integer(env.CAMPUS_WATCH_MIN_MIB??2048,2**31)
     try{
       const fs=statfsSync(env.CAMPUS_WATCH_DISK,{bigint:true})
+      summary.freeMiB=Number(fs.bavail*fs.bsize/1048576n)
       if(fs.bavail*fs.bsize<BigInt(threshold)*1048576n)current.add('disk_low')
     }catch{current.add('disk_unavailable')}
   }
@@ -124,7 +128,17 @@ export async function watch(env,now=Date.now()){
       state=record
     }
   }catch{invalid=true}
-  const alerts=await inspect(env,code,state.alerts,now)
+  const summary={code,at:now,certificateUntil:0,backupAt:0,freeMiB:-1}
+  const alerts=await inspect(env,code,state.alerts,now,summary)
+  // Publish a separate, allow-listed snapshot. Never expose watcher state or backup volumes to the API.
+  if(env.CAMPUS_DELIVERY_DIRECTORY){
+    try{
+      assert.ok(isAbsolute(env.CAMPUS_DELIVERY_DIRECTORY))
+      const folder=privateDirectory(env.CAMPUS_DELIVERY_DIRECTORY)
+      const publicAlerts=alerts.filter(k=>/^(certificate_|backup_|disk_|replica_|service_down)/.test(k))
+      save(folder,code+'.delivery.json',{...summary,alerts:publicAlerts})
+    }catch{console.error('event=delivery_report_unavailable')}
+  }
   if(invalid)alerts.push('state_invalid')
   const recovered=state.alerts.filter(k=>!alerts.includes(k))
   const changed=recovered.length || alerts.some(k=>!state.alerts.includes(k))

@@ -13,6 +13,8 @@ const appendOnly=new Set([
   'campus_audit','campus_approval_record','campus_archive','campus_archive_evidence','campus_archive_part','campus_budget_entry',
   'campus_flow_history','campus_flow_snapshot','campus_flow_requirement','campus_finance_handover','campus_voucher_edit','campus_rule_version',
   'campus_material_release','campus_risk_policy','campus_risk_basis','campus_agent_change',
+  'campus_point_plan','campus_point_event',
+  'campus_credit_order','campus_credit_review','campus_license_grant','campus_point_statement',
   'campus_travel_policy','campus_travel_claim','campus_travel_entry','campus_travel_fund','campus_travel_event',
   'campus_purchase_allocation','campus_purchase_credit_part','campus_stock_item','campus_stock_move',
   'campus_office_file','campus_meeting_minutes','campus_meeting_event','campus_minute_request',

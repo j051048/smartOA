@@ -4,7 +4,7 @@ import { mayReview, permissions, type User } from './office.ts'
 export function shortcutOrder(user: User, _hasAgents = true) {
   const { root, admin, technician, teacher, reviewer } = permissions(user)
   if (technician) return ['repairs', 'todo', 'messages', 'calendar', 'create']
-  if (root) return ['onboarding','users','approvals','agents','policies','meals','risk','announcements','meetings','venues','repairs']
+  if (root) return ['onboarding','users','approvals','agents','policies','billing','models','maintenance','meals','risk','announcements','meetings','venues','repairs']
   if (admin) return ['announcements','meetings','venues','repairs','food','units','todo','calendar','create']
   if (teacher) return ['claim','leaves','repairs','venues',reviewer?'pending':'announcements','meetings','food','mine','calendar','todo']
   if (mayReview(user)) return ['pending','processed','budgets','payments','risk','archive','announcements','meetings','venues']
@@ -22,6 +22,9 @@ export function shortcutsFor<T extends {key: string}>(user: User, apps: T[]) {
 }
 
 const aliases: Record<string,string> = {
+  console:'管理控制台 管理首页', billing:'学校统一积分池 模拟计费 用量统计 对账单 额度追加 授权码 套餐 充值 账单冻结',
+  creditApprovals:'学校积分充值 追加审批 充值订单',
+  maintenance:'后台维护 运行健康 备份 恢复 清理 交付 版本',
   meetings: '会议材料 会议纪要 出勤 会议签到 会议管理', meetingTasks:'会议督办 会议待办 纪要事项 落实反馈 改派 催办 验收',
   claim: '经费报销 发起报账 新建报账 一句话填单 智能填单',
   scan: '发票识别 扫票 扫描填单 OCR',

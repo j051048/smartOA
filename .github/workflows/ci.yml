@@ -33,6 +33,51 @@ jobs:
           java-version: "25"
           cache: maven
           cache-dependency-path: apps/api/pom.xml
+      - name: Warm Maven cache with mirror fallback and retry
+        shell: bash
+        run: |
+          set -euo pipefail
+          if mvn -B -ntp -o test-compile >/dev/null 2>&1; then
+            echo "Maven local cache already complete."
+            exit 0
+          fi
+
+          clean_negative_cache() {
+            find "$HOME/.m2/repository" -name "*.lastUpdated" -delete 2>/dev/null || true
+          }
+
+          MIRROR_SETTINGS="$RUNNER_TEMP/maven-mirror-settings.xml"
+          cat > "$MIRROR_SETTINGS" <<'EOF'
+          <settings xmlns="http://maven.apache.org/SETTINGS/1.0.0"
+                    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                    xsi:schemaLocation="http://maven.apache.org/SETTINGS/1.0.0 https://maven.apache.org/xsd/settings-1.0.0.xsd">
+            <mirrors>
+              <mirror>
+                <id>gcs-maven-central-mirror</id>
+                <name>Google Maven Central Mirror</name>
+                <url>https://maven-central.storage-download.googleapis.com/maven2</url>
+                <mirrorOf>central</mirrorOf>
+              </mirror>
+            </mirrors>
+          </settings>
+          EOF
+
+          clean_negative_cache
+          if mvn -B -ntp -s "$MIRROR_SETTINGS" -Dmaven.artifact.threads=2 -Daether.connector.http.retryHandler.count=5 dependency:go-offline test-compile; then
+            exit 0
+          fi
+
+          echo "Mirror warm-up did not complete; falling back to Maven Central with backoff."
+          for delay in 15 30 60 90; do
+            clean_negative_cache
+            if mvn -B -ntp -U -Dmaven.artifact.threads=1 -Daether.connector.http.retryHandler.count=5 dependency:go-offline test-compile; then
+              exit 0
+            fi
+            echo "Maven Central rate-limited or transient failure; retrying in ${delay}s..."
+            sleep "$delay"
+          done
+          clean_negative_cache
+          mvn -B -ntp -U -Dmaven.artifact.threads=1 -Daether.connector.http.retryHandler.count=5 dependency:go-offline test-compile
       - name: Run JUnit tests
         run: mvn -B -ntp test
 

@@ -1,0 +1,18 @@
+.admin-school {font-size:13px;white-space:nowrap;max-width:13em;color:var(--muted);text-overflow:ellipsis;overflow:hidden}
+#admin-desk {margin-left:auto;white-space:nowrap;font-size:13px}
+#admin-desk + .desk-search {margin-left:0}
+@media(max-width:1420px){.admin-school{display:none}}
+@media(max-width:1180px){#admin-desk{display:none}#admin-desk + .desk-search{margin-left:auto}}
+.office-nav.admin-menu {padding:12px 12px 18px}
+.admin-menu button {height:39px;min-height:39px;margin:0;gap:10px;padding-inline:12px;font-weight:600}
+.admin-menu button.selected {color:var(--teal)}
+.admin-menu .arrow {margin-left:auto;transition:transform .16s}
+.admin-menu [aria-expanded=true] .arrow {transform:rotate(90deg)}
+.admin-folder.daily {border-top:1px solid var(--line);margin-top:9px;padding-top:9px}
+.admin-links {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px;padding:0 2px 6px}
+.admin-links button {font-size:13px;font-weight:400;display:block;text-overflow:ellipsis;overflow:hidden;min-height:32px;height:32px;border-radius:6px;padding:0 3px}
+.admin-links button.active {font-weight:600}
+@media(min-width:941px){
+  .collapsed .admin-menu :is(.admin-links,.arrow) {display:none}
+  .collapsed .admin-menu button {margin-bottom:7px}
+}

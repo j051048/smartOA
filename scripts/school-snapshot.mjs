@@ -10,7 +10,6 @@ import {pipeline} from 'node:stream/promises'
 import {Transform, Writable} from 'node:stream'
 import {createGzip,createGunzip} from 'node:zlib'
 import assert from 'node:assert/strict'
-
 const {env}=process
 const [action,folder,id,bin]=process.argv.slice(2)
 const code=env.CAMPUS_SCHOOL_CODE
@@ -88,6 +87,30 @@ async function check(empty=false){
     "((table_type='BASE TABLE' AND table_name IN ('campus_finance_handover','campus_maintenance_run','campus_flow_rule','campus_flow_snapshot')) "+
     "OR (table_type='VIEW' AND table_name IN ('campus_finance_responsibility','campus_flow_assignment')))")==='6'
   const schemaVersion=await migrationVersion()
+  const pointTables=Number(await read("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND "+
+    "table_type='BASE TABLE' AND table_name IN ('campus_point_plan','campus_point_event')"))
+  assert.ok(pointTables===2 || (pointTables===0 && (!schemaVersion || schemaVersion<46)))
+  let pointPlans=0,pointEvents=0
+  if(pointTables){
+    const sql=readFileSync(new URL('./point-integrity.sql',import.meta.url),'utf8').trim()
+    assert.ok(!sql.includes(';'))
+    const problems=(await read(sql)).split(/\r?\n/)
+    assert.ok(problems.length===4 && problems.every(row=>/^bad_point_\w+\t0$/.test(row)), 'School point reconciliation failed')
+    const sizes=await read("SELECT (SELECT COUNT(*) FROM campus_point_plan),(SELECT COUNT(*) FROM campus_point_event)")
+    ;[pointPlans,pointEvents]=sizes.split('\t').map(Number)
+  }
+  if(schemaVersion>=47){
+    const problems=await read(`SELECT (SELECT COUNT(*) FROM campus_license_grant g JOIN campus_point_plan p USING(school_id,month_start,version_no)
+        LEFT JOIN campus_credit_order o ON o.school_id=g.school_id AND o.order_no=g.order_no
+        LEFT JOIN campus_credit_review r ON r.school_id=o.school_id AND r.order_no=o.order_no
+        WHERE NOT JSON_VALID(g.signed_file) OR g.amount<>p.amount OR p.action_code<>IF(g.kind='credit','add','plan')
+         OR (g.kind='credit' AND (o.order_no IS NULL OR r.decision IS NULL OR r.decision<>'approve'
+            OR g.amount<>o.amount OR g.amount_cents<>o.amount_cents OR g.month_start<>o.month_start OR r.actor_id=o.actor_id)))
+      +(SELECT COUNT(*) FROM campus_point_statement s WHERE SHA2(snapshot,256)<>s.sha256
+        OR NOT JSON_VALID(CONVERT(snapshot USING utf8mb4))
+        OR EXISTS (SELECT 1 FROM campus_point_plan p WHERE p.school_id=s.school_id AND p.month_start=s.month_start AND p.version_no>s.version_no))`)
+    assert.equal(problems,'0','Commercial ledger reconciliation failed')
+  }
   if(schemaVersion>=45){
     const sql=readFileSync(new URL('./travel-integrity.sql',import.meta.url),'utf8').trim()
     assert.ok(!sql.includes(';'))
@@ -135,8 +158,9 @@ async function check(empty=false){
   const original=restoring && code==='schooltest' && uploads===1
     ? await read('SELECT LOWER(HEX(content_sha256)) FROM campus_upload LIMIT 1'):undefined
   return {objects:+objects,uploads,bytes,attachments,archives,ledger,purchases,agents,modules,original,
-    paymentItems,paymentReceipts,paymentVouchers,evidenceRecords,evidenceParts,
-    deliverySchema:deliverySchema && routeVersioned && paymentTables===6 && evidenceSchema==='3',migrationVersion:schemaVersion}
+    paymentItems,paymentReceipts,paymentVouchers,evidenceRecords,evidenceParts,pointPlans,pointEvents,
+    deliverySchema:deliverySchema && routeVersioned && paymentTables===6 && evidenceSchema==='3' && pointTables===2,
+    migrationVersion:schemaVersion}
 }
 
 // Preserve the original view SQL and security mode, while allowing a fresh server to own views.

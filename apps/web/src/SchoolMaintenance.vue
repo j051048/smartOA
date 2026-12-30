@@ -5,6 +5,7 @@ import { CalendarClock, RefreshCw, Archive } from '@lucide/vue'
 import { request, errorText } from './api'
 import { localTime } from './office'
 import RuntimeHealth from './RuntimeHealth.vue'
+import DeliveryStatus from './DeliveryStatus.vue'
 
 type Totals={uploads:number; bytes:number; previews:number; sessions:number}
 type Report=Totals & {retentionDays:number; purgeEnabled:boolean; bookings:number;
@@ -34,6 +35,7 @@ defineExpose({busy})
 onMounted(()=>load())
 </script>
 <template>
+  <DeliveryStatus />
   <RuntimeHealth />
   <section id="maintenance" class="panel">
     <header>
@@ -73,7 +75,7 @@ onMounted(()=>load())
   </section>
 </template>
 <style scoped>
-.panel{max-width:940px;padding:24px}
+.panel{padding:24px}
 header,.line{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 header h2,.line b{margin-right:auto}
 strong{color:var(--teal);background:#e6f6f1;padding:6px 12px;border-radius:16px;font-size:13px}

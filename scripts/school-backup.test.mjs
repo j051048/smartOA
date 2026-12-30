@@ -130,7 +130,7 @@ test('TLS required for network, restore cannot override the loopback endpoint or
   assert.ok(verified.includes('--ssl-mode=VERIFY_IDENTITY') && verified.includes('--ssl-ca='+ca))
   const restored=mysqlConnection({...env,CAMPUS_SCHOOL_DB_CA:'invalid'},true,true)
   assert.ok(restored.includes('--host=127.0.0.1') && restored.includes('--port=13396') && restored.includes('--user=campus_app'))
-  for(const overrides of [{CAMPUS_SCHOOL_BACKUP_USER:'Root'},{CAMPUS_SCHOOL_DB_PORT:'13396'},
+  for(const overrides of [{CAMPUS_SCHOOL_BACKUP_USER:'Root'},{CAMPUS_SCHOOL_DB_PORT:'13396'},{CAMPUS_SCHOOL_DB_PORT:'13416'},
     {CAMPUS_SCHOOL_DB_TLS:'DISABLED'},{CAMPUS_SCHOOL_DB_TLS:'VERIFY_IDENTITY'},
     {CAMPUS_SCHOOL_DB_PORT:'13386',CAMPUS_SCHOOL_CODE:'schooltest'},
     {CAMPUS_SCHOOL_DB_HOST:'host/other'},{CAMPUS_SCHOOL_DB_HOST:'mysql:3306'},{CAMPUS_SCHOOL_DB_CA:'missing'}])

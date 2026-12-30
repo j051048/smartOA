@@ -1,0 +1,14 @@
+{
+  "schoolCode": "zx01",
+  "month": "2027-01",
+  "contract": "HT-001",
+  "plan": "校园标准版",
+  "priceVersion": "P1",
+  "amount": 10000,
+  "inputPrice": 5,
+  "outputPrice": 15,
+  "guide": 2,
+  "invoice": 1,
+  "receipt": 3,
+  "contractPrice": 4
+}

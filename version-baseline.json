@@ -2,15 +2,15 @@
   "release": "1.0.0-rc.3",
   "miniVersionCode": "101",
   "api": {
-    "version": "0.39.0",
-    "paths": 187,
-    "sha256": "85918a5929e78938397d1699d9ee95fbb90c62943372132830a700fac6353b2b"
+    "version": "0.41.0",
+    "paths": 198,
+    "sha256": "da4e901002b78b843e9b9aa09787e37b4c0e21693d18b3dfaa4e208bdd090e9d"
   },
   "database": {
-    "version": 45,
-    "tables": 138,
+    "version": 47,
+    "tables": 144,
     "views": 8,
-    "columns": 1281,
+    "columns": 1352,
     "historyTable": "campus_schema_history",
     "migrations": {
       "001_campus_core.sql": "b15b653183839e14075d5b099ef685d27ad9bbbb5abdc765629693e926fbe3e7",
@@ -57,7 +57,9 @@
       "042_leave_attendance.sql": "282ff077d79dd2935a631f139108d25fa32d4eb23b4b24a7d4f4f5742c50b04f",
       "043_meeting_tasks.sql": "7f155edccd43e310d53913d6d80197c66bf0d36f65c639a355151189531a0a22",
       "044_purchase_stock.sql": "fa38be51860ac5eb2b155e7c8cb8a386586c4330a3f3088d980c4255035fb322",
-      "045_travel.sql": "82f877e8703545c54a096810cbc300598ee5e33af9d8f4f916f14f36c84d9359"
+      "045_travel.sql": "82f877e8703545c54a096810cbc300598ee5e33af9d8f4f916f14f36c84d9359",
+      "046_school_points.sql": "2975bb4983c6af375e6ea5cd6e74646865a63fdbae4d24069128681aec3e0ced",
+      "047_commercial.sql": "66b77e64d6bf0330f8622b16883b3945ed0ddc93234b775f8f2e03c15afbe405"
     }
   },
   "inputs": {
@@ -70,6 +72,6 @@
     "deploy/Dockerfile.api": "25c9bc3954925024a6fca777f89d64941de40157f7354e45725be0e4f2e12c90",
     "deploy/Dockerfile.web": "ebd81deb99fefa5e14cbb9fac9c561c080827b8cc90b7b3c98d4903802112424",
     "deploy/Dockerfile.migrate": "2031b00ed0a36cdb76fe12d69f2332ad13ceb8f0be33519ef4765aa26dac5b42",
-    "deploy/Dockerfile.backup": "02b8dadd6fd56ae2ddf862cb4c5990f39fd27c357e6aa1a338c3e84802a7597a"
+    "deploy/Dockerfile.backup": "0ea6fbc298ec8c99c1c72be13cb080656ab87050e7798b6b4414580709357b0f"
   }
 }

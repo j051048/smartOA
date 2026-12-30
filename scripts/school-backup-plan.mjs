@@ -33,7 +33,7 @@ export function mysqlConnection(env,linux,restoring){
   assert.match(user,/^[a-zA-Z][a-zA-Z0-9_]{2,31}$/)
   assert.notEqual(user.toLowerCase(),'root')
   assert.match(port,/^[1-9][0-9]{0,4}$/)
-  assert.ok(+port<=65535 && (restoring || !['13306','13316','13326','13336','13346','13356','13366','13376','13396','13406'].includes(port)))
+  assert.ok(+port<=65535 && (restoring || !['13306','13316','13326','13336','13346','13356','13366','13376','13396','13406','13416'].includes(port)))
   if(port==='13386')assert.ok(env.CAMPUS_SCHOOL_CODE==='schooltest' && host==='127.0.0.1')
   assert.ok(host && host.length<=253 && host.split('.').every(part=>/^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/.test(part)))
   if(ca)assert.ok(isAbsolute(ca) && statSync(ca).isFile())

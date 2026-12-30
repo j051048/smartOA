@@ -20,14 +20,18 @@ export async function verifySentences({api,raw,key}){
   await action('admin','repairs',ticket,'assign',{providerId})
   console.log('PASS compiled repair form, synthetic photo and administrator dispatch')
   let leave
-  for(let day=1;day<=30;day++){
+  // This fixture persists between rehearsals. Skip the mornings already used by prior approvals
+  // before calling the actual overlap check, including when more than 30 runs share the same month.
+  const used=new Set((await api.listLeaves()).map(item=>item.start))
+  for(let day=1;day<=used.size+30;day++){
     const date=new Date(Date.now()+8*3600000+day*86400000).toISOString().slice(0,10)
     const data=accept('leave',date+'上午九点到十一点请病假，去医院复查')
     assert.equal(data.kind,'病假')
     const {start,end}=data
+    if(used.has(start))continue
     if((await api.checkLeave({start,end})).conflicts.length===0){leave=data;break}
   }
-  assert.ok(leave)
+  assert.ok(leave,'No free fixture morning for the leave scenario')
   const request=await api.createLeave({...leave,requestId:key(),acknowledge:true})
   assert.equal((await action('head','leaves',request,'approve')).state,'approved')
   assert.ok((await api.checkLeave({start:leave.start,end:leave.end})).conflicts.length)

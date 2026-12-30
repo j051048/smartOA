@@ -74,7 +74,7 @@ function Invoke-SchoolMigration([string]$Action,[string]$ClientPath) {
             Write-Host "PASS school accounts $Action"
             return
         }
-        if($result.pending.Count -or $result.latest -lt 45 -or ($Action -eq 'apply' -and $result.applied -ne $result.latest)){
+        if($result.pending.Count -or $result.latest -lt 46 -or ($Action -eq 'apply' -and $result.applied -ne $result.latest)){
             throw "Unexpected migration result during $Action."
         }
         Write-Host "PASS migration $Action, version $($result.latest), applied $($result.applied)"
@@ -107,7 +107,7 @@ function Initialize-SchoolDatabase([string]$RecoveryId) {
     $schema=@()
     if(!$RecoveryId -and !$Operations){
         $schema=@(Get-ChildItem -LiteralPath (Join-Path $base 'infra/mysql/init') -Filter '*.sql' -File |Sort-Object Name)
-        if($schema.Count -lt 45){throw 'Incomplete schema.'}
+        if($schema.Count -lt 47){throw 'Incomplete schema.'}
     }
     # Restores and the quick bootstrap use the same per-table policy as new schools.
     $rights=@(& node (Join-Path $PSScriptRoot 'school-migrate-fixture.mjs'))
@@ -128,6 +128,7 @@ function Initialize-SchoolDatabase([string]$RecoveryId) {
 }
 function Start-SchoolJar([string]$operation,$expectedProof){
     $start=New-SchoolProcess $java
+    if($Operations){$start.Environment['CAMPUS_LICENSE_PUBLIC_KEY_FILE']=$licensePublic}
     $start.Environment['CAMPUS_SCHOOL_CODE']='schooltest'
     $start.Environment['CAMPUS_SCHOOL_DB_USER']='school_service'
     $start.Environment['CAMPUS_SCHOOL_DB_PASSWORD']=$serviceSecret
@@ -284,6 +285,22 @@ $serviceSecret=[Convert]::ToHexString([Security.Cryptography.RandomNumberGenerat
 try{
     & $mysqlScript -Action start -SchoolTest $testId
     Initialize-SchoolDatabase
+    if($Operations){
+        # Ephemeral issuer for the isolated rehearsal. Only its public half is mounted by the API.
+        $licensePublic=Join-Path $homePath '.local/issuer-public.pem'
+        $keyProcess=New-SchoolProcess (Get-Command node.exe -CommandType Application|Select-Object -First 1).Source
+        $keyProcess.ArgumentList.Add('-e')
+        $keyProcess.ArgumentList.Add(@'
+const pair=require('node:crypto').generateKeyPairSync('ed25519')
+require('node:fs').writeFileSync(process.argv[1],pair.publicKey.export({format:'pem',type:'spki'}),{flag:'wx'})
+process.stdout.write(pair.privateKey.export({format:'pem',type:'pkcs8'}))
+'@)
+        $keyProcess.ArgumentList.Add($licensePublic)
+        $ephemeral=[Diagnostics.Process]::Start($keyProcess)
+        $signer=$ephemeral.StandardOutput.ReadToEnd()
+        $ephemeral.WaitForExit()
+        if($ephemeral.ExitCode -ne 0 -or !$signer){throw 'Could not initialize isolated licensing fixture.'}
+    }
     foreach($operation in 'no-profile','empty','bad-halls','setup','duplicate','bad-wechat','start','restart'){Start-SchoolJar $operation}
     if($Operations){Test-SchoolRecovery $sample}
 }finally{

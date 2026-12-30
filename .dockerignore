@@ -33,6 +33,7 @@
 !scripts/archive-integrity.sql
 !scripts/purchase-integrity.sql
 !scripts/travel-integrity.sql
+!scripts/point-integrity.sql
 !scripts/school-watch.mjs
 !scripts/school-replica.mjs
 !scripts/school-grants.mjs

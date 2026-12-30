@@ -14,6 +14,14 @@ import RiskCenter from './RiskCenter.vue'
 import Claims from './Claims.vue'
 import Notifications from './Notifications.vue'
 import PoliciesView from './PoliciesView.vue'
+import type { BillingTab } from './school-billing'
+import './admin-nav.css'
+const AdminOverview = defineAsyncComponent(() => import('./AdminOverview.vue'))
+const SchoolBilling = defineAsyncComponent(() => import('./SchoolBilling.vue'))
+const billing = ref<InstanceType<typeof SchoolBilling>>()
+const billingTab = ref<BillingTab>('overview')
+const CreditOrders=defineAsyncComponent(()=>import('./CreditOrders.vue'))
+const creditApprovals=ref<InstanceType<typeof CreditOrders>>()
 import PolicyReminders from './PolicyReminders.vue'
 import BudgetsView from './BudgetsView.vue'
 import DirectoryView from './DirectoryView.vue'
@@ -78,6 +86,9 @@ const hasFood = foodAccess(props.user)
 const center = access.root || mayReview(props.user)
 
 const sections = {
+  console: { name:'管理首页',group:'管理控制台',icon:LayoutDashboard,description:'' },
+  billing: { name:'AI 用量与账单',group:'管理控制台',icon:Wallet,description:'' },
+  creditApprovals: {name:'积分追加审批',group:'经费管理',icon:Wallet,description:'核对学校 AI 积分充值申请的账期、积分、合同金额和申请原因。'},
   home: { name: '工作台', group: '日常办公', icon: LayoutDashboard, description: '' },
   todo: { name: '待办中心', group: '日常办公', icon: ListTodo, description: '集中办理需要你处理的事项，点击对应记录查看详情。' },
   progress: { name: '申请进行中', group: '日常办公', icon: Clock3,
@@ -109,7 +120,7 @@ const sections = {
   payments: { name: '付款与入账', group: '经费管理', icon: Banknote, description: '从归档单发起付款审批，按实际银行流水登记付款并核对入账。系统不发起银行转账。' },
   budgets: { name: '预算管理', group: '经费管理', icon: Wallet, description: '按年度分配部门和项目经费。采购申请先预占额度，转报账不重复占用，终审通过后扣减。' },
   onboarding: { name:'新校开通',group:'组织管理',icon:ListChecks,description:'选择试办部门，检查首笔报账所需的人员、制度和预算。更新配置后回到这里复检。' },
-  maintenance: { name:'后台维护',group:'组织管理',icon:RefreshCw,description:'查看场馆预约的到期情况，核对临时数据的清理范围与最近一次运行结果。' },
+  maintenance: { name:'运行与交付',group:'管理控制台',icon:ShieldCheck,description:'检查部署版本、备份恢复和服务状态，管理预约到期与临时数据清理。' },
   models: { name:'AI 模型管理',group:'组织管理',icon:Cpu,description:'' },
   modules: { name:'学校模块',group:'组织管理',icon:LayoutDashboard,description:'选择核心版、扩展版，或按学校实际需要调整服务。' },
   users: { name: '用户与权限', group: '组织管理', icon: Users, description: '管理职工账号、所属部门及业务角色。' },
@@ -128,6 +139,7 @@ const sections = {
 }
 type Page = keyof typeof sections
 const pages: Page[] = ['home', 'todo']
+if (access.root) pages.unshift('console','billing')
 if (access.teacher) pages.push('mine')
 if (access.business || hasFood) pages.push('progress')
 if (access.leaves) pages.push('leaves')
@@ -141,6 +153,8 @@ if (access.reviewer) pages.push('pending', 'processed')
 if (hasFood) pages.push('purchases','travels')
 if (access.business) pages.push('archive')
 if (mayPay(props.user)) pages.push('payments')
+const mayApproveCredit=access.reviewer && props.user.roles.includes('school_leader')
+if(mayApproveCredit)pages.push('creditApprovals')
 if (mayReview(props.user)) pages.push('budgets')
 if (access.root) pages.push('onboarding','users','modules','models','maintenance')
 if (access.admin) pages.push('units')
@@ -157,6 +171,45 @@ function available(key:string){
 }
 const visiblePages=computed(()=>pages.filter(k=>available(k) && !(access.teacher && k==='expense') &&
   !(simple && ['risk','agents','food','meals','purchases','travels','archive','progress'].includes(k))))
+// Derive every shortcut from the same authorized pages used by search and navigation.
+type Folder = {label:string;icon:typeof Users;keys:Page[];daily?:boolean}
+const menuItems: (Page|Folder)[] = [
+  'console',
+  {label:'学校与人员',icon:Users,keys:['onboarding','modules','units','users','roles','attendance','meals']},
+  {label:'审批与制度',icon:Workflow,keys:['approvals','policies','risk']},
+  'billing',
+  {label:'AI 服务与模型',icon:Cpu,keys:['models','agents']},
+  'maintenance',
+]
+const currentSchool=ref('')
+const compactNames:Partial<Record<Page,string>>={ users:'职工账号',approvals:'审批流程',models:'模型管理',agents:'智能体',meals:'食安排班',risk:'风险管理',attendance:'考勤管理',meetingTasks:'纪要督办',announcements:'行政通知' }
+const directory=computed(()=>{
+  const remaining=new Set(visiblePages.value)
+  const menus:(Folder|{page:Page})[]=[]
+  for(const item of menuItems){
+    if(typeof item==='string'){
+      if(remaining.delete(item))menus.push({page:item})
+    }else{
+      const keys=item.keys.filter(k=>remaining.delete(k))
+      if(keys.length)menus.push({...item,keys})
+    }
+  }
+  if(remaining.size)menus.push({label:'日常办公',icon:CalendarDays,keys:[...remaining],daily:true})
+  return menus
+})
+const folded=ref(new Set<string>())
+function toggleGroup(label:string){
+  if(collapsed.value && !mobileNav.value){ collapsed.value=false; folded.value.delete(label); return }
+  if(folded.value.has(label)) folded.value.delete(label)
+  else folded.value.add(label)
+}
+function pageGroup(key:Page){
+  if(access.root){
+    const folder=menuItems.find((item):item is Folder=>typeof item!=='string' && item.keys.includes(key))
+    if(folder)return folder.label
+  }
+  return sections[key].group
+}
 const groups=computed(()=>[...new Set(visiblePages.value.map(k=>sections[k].group))])
 async function readModules(){
   try {
@@ -199,7 +252,7 @@ const apps = [
     { key: 'claim', label: '我要报账', icon: ReceiptText, tone: 'green', group: '经费管理' },
     { key: 'scan', label: '发票扫描', icon: ScanText, tone: 'aqua', group: '经费管理' },
   ] : []),
-  ...pages.map(key => ({ key, label: sections[key].name, icon: sections[key].icon, tone: tones[key] ?? 'green', group: sections[key].group })),
+  ...pages.map(key => ({ key, label: sections[key].name, icon: sections[key].icon, tone: tones[key] ?? 'green', group: pageGroup(key) })),
   { key: 'create', label: '添加日程', icon: CalendarPlus, tone: 'green', group: '日常办公' },
   ...(access.business ? [{ key: 'notices', label: '站内通知', icon: Bell, tone: 'red', group: '日常办公' }] : []),
   { key: 'messages', label: '微信与消息', icon: MessagesSquare, tone: 'aqua', group: '日常办公' },
@@ -296,7 +349,7 @@ const budgets = ref<InstanceType<typeof BudgetsView>>()
 const risk = ref<InstanceType<typeof RiskCenter>>()
 const claims = ref<InstanceType<typeof Claims>>()
 const userFilter = ref<Role | ''>('')
-const section = computed(() => sections[page.value])
+const section = computed(() => ({...sections[page.value],group:pageGroup(page.value)}))
 const collapsed = ref(false)
 const mobileNav = ref(false)
 const help = ref(false)
@@ -380,7 +433,14 @@ function openSetup(target: Page | 'import') {
   void navigate(target === 'import' ? 'approvals' : target)
 }
 
-async function navigate(target: Page, item?: Draft, filter: Role | '' = '', claim?: Claim, date?: CalendarTarget, focusId?: number, start?: StartDraft) {
+function openAdmin(key:string,unit?:number,tab?:BillingTab){
+  if(!access.root)return
+  if(key==='import')return openSetup('import')
+  if(key==='billing')return navigate('billing',undefined,'',undefined,undefined,undefined,undefined,tab)
+  if(key==='approvals')return navigate('approvals',undefined,'',undefined,undefined,unit)
+  service(key)
+}
+async function navigate(target: Page, item?: Draft, filter: Role | '' = '', claim?: Claim, date?: CalendarTarget, focusId?: number, start?: StartDraft, tab: BillingTab = 'overview') {
   if (!pages.includes(target)) return
   opens.cancel()
   if (cloud.value && target !== page.value && !await cloud.value.canLeave()) return
@@ -403,10 +463,14 @@ async function navigate(target: Page, item?: Draft, filter: Role | '' = '', clai
   if (page.value === 'risk' && target !== page.value && risk.value && !await risk.value.canLeave()) return
   if (approvals.value && target !== page.value && !await approvals.value.canLeave()) return
   if (agents.value && target !== page.value && !await agents.value.canLeave()) return
+  if (billing.value && target !== page.value && !await billing.value.canLeave()) return
+  if (creditApprovals.value && target !== page.value && !await creditApprovals.value.canLeave()) return
   if (models.value && target !== page.value && !await models.value.canLeave()) return
   if (settings.value && target !== page.value && !await settings.value.canLeave()) return
   if (maintenance.value?.busy && target !== page.value) return
-  routeUnit.value = page.value === 'onboarding' && target === 'approvals' ? setupUnit.value : undefined
+  if(target==='billing') billingTab.value=tab
+  if(access.root) folded.value.delete(pageGroup(target))
+  routeUnit.value = target !== 'approvals' ? undefined : page.value === 'onboarding' ? setupUnit.value : focusId
   if (target !== 'approvals') importStaff.value = false
   userFilter.value = filter
   if (target === 'repairs') focusRepair.value = focusId
@@ -424,7 +488,7 @@ async function navigate(target: Page, item?: Draft, filter: Role | '' = '', clai
     calendarTarget.value = date ?? {}
     calendarKey.value++
   }
-  if (target === 'home' || target === 'todo' || target === 'progress') void readDesk()
+  if (target === 'console' || target === 'home' || target === 'todo' || target === 'progress') void readDesk()
   if (target === 'drafts') {
     readLocal()
     startDraft.value = start
@@ -502,7 +566,26 @@ onBeforeUnmount(() => {
         <strong>校园智慧办公</strong>
         <button class="icon-link mobile-only" aria-label="关闭导航" @click="mobileNav = false"><X /></button>
       </div>
-      <nav class="office-nav">
+      <nav v-if="access.root" class="office-nav admin-menu" aria-label="管理控制台">
+        <template v-for="folder in directory" :key="'page' in folder?folder.page:folder.label">
+          <button v-if="'page' in folder" :id="'nav-'+folder.page" :title="sections[folder.page].name"
+            :class="{ active:page===folder.page }" :aria-current="page===folder.page?'page':undefined" @click="navigate(folder.page)">
+            <component :is="sections[folder.page].icon" :size="18" /><span>{{ sections[folder.page].name }}</span>
+          </button>
+          <div v-else class="admin-folder" :class="{daily:folder.daily}">
+            <button :title="folder.label" :class="{selected:folder.keys.includes(page)}" :aria-expanded="!folded.has(folder.label)" @click="toggleGroup(folder.label)">
+              <component :is="folder.icon" :size="18" /><span>{{ folder.label }}</span><ChevronRight :size="14" class="arrow"/>
+            </button>
+            <div v-show="!folded.has(folder.label)" class="admin-links">
+              <button v-for="key in folder.keys" :key="key" :id="'nav-'+key" :title="sections[key].name"
+                :class="{active:key===page}" :aria-current="key===page?'page':undefined" @click="navigate(key)">
+                {{ compactNames[key] || sections[key].name }}
+              </button>
+            </div>
+          </div>
+        </template>
+      </nav>
+      <nav v-else class="office-nav">
         <template v-for="group in groups" :key="group">
           <h2 v-if="group !== '日常办公'">{{ group }}</h2>
           <button v-for="key in visiblePages.filter(i => sections[i].group === group)" :key="key"
@@ -537,6 +620,10 @@ onBeforeUnmount(() => {
           <template v-if="section.group !== '日常办公'"><span>{{ section.group }}</span><ChevronRight :size="15" /></template>
           <strong>{{ section.name }}</strong>
         </div>
+        <span v-if="access.root && currentSchool && page!=='console'" class="admin-school" :title="currentSchool">{{ currentSchool }}</span>
+        <button v-if="access.root" id="admin-desk" class="text-link" @click="navigate(page==='home'?'console':'home')">
+          <LayoutDashboard :size="15"/>{{ page==='home'?'管理首页':'日常工作台' }}
+        </button>
         <button id="desk-search" class="desk-search" aria-label="跨业务搜索" @click="search()">
           <Search :size="16" /><span>跨业务搜索</span><kbd>/</kbd>
         </button>
@@ -552,7 +639,7 @@ onBeforeUnmount(() => {
       </header>
       <main>
         <p v-if="demoService" class="offline-notice">演示环境 · 仅供体验，请勿上传真实合同、票据或个人资料。</p>
-        <section v-if="page !== 'home' && page !== 'food' && page !== 'meals' && page !== 'agents' && page !== 'purchases' && page !== 'models'" class="hero">
+        <section v-if="page !== 'console' && page !== 'billing' && page !== 'home' && page !== 'food' && page !== 'meals' && page !== 'agents' && page !== 'purchases' && page !== 'models'" class="hero">
           <h1>{{ section.name }}</h1>
           <p>{{ section.description }}</p>
         </section>
@@ -565,8 +652,11 @@ onBeforeUnmount(() => {
           <button id="mine-venues" :aria-pressed="application === 'venues'" @click="switchApplications('venues')">场馆预约</button>
           <button v-if="hasFood && (modules.food || desk?.food?.length)" id="mine-food" :aria-pressed="application === 'food'" @click="switchApplications('food')">食安事项</button>
         </div>
-        <PolicyReminders v-if="access.root && (page === 'home' || page === 'todo')" ref="reminders" @open="navigate('policies')" />
-        <WorkbenchView v-if="page === 'home' || page === 'todo' || page === 'progress'" :key="page" ref="deskView" :mode="page"
+        <PolicyReminders v-if="access.root && (page === 'console' || page === 'home' || page === 'todo')" ref="reminders" @open="navigate('policies')" />
+        <AdminOverview v-if="access.root && page==='console'" :count="count" @school="currentSchool=$event" @open="openAdmin" @refresh="readDesk" />
+        <SchoolBilling v-else-if="access.root && page==='billing'" ref="billing" :initial-tab="billingTab" @changed="readDesk" />
+        <CreditOrders v-else-if="mayApproveCredit && page==='creditApprovals'" ref="creditApprovals" approver/>
+        <WorkbenchView v-else-if="page === 'home' || page === 'todo' || page === 'progress'" :key="page" ref="deskView" :mode="page"
           :data="desk" :user="user" :services="shortcuts" :loading="loading" :failure="failure" :points="simple ? undefined : desk?.agentWallet?.balance"
           @open="openDeskRow" @service="service" @day="openCalendar" @leave="openLeave" @refresh="readDesk"
           @resume="id => access.teacher && id === desk?.latestDraft?.id && beginDraft({ id })" />
@@ -737,6 +827,8 @@ onBeforeUnmount(() => {
         <p>「保存本地草稿」只保存预检类型和金额。请勿在共用设备上留存真实信息。</p>
         </template>
         <template v-if="access.root">
+          <h3>如何开通学校积分与办理追加？</h3>
+          <p>从「AI 用量与账单 → 授权与充值」导入签发文件。追加需校领导审批、签发方确认收款，再导入对应文件。试算只供参考。导入授权后，学校额度、个人限额和模型费用预算分别检查。</p>
           <h3>如何批量新增教职工并指定审批人？</h3>
           <p>在「审批配置中心」下载 Excel 模板，按部门编码填写人员信息，预检通过后确认导入。先配齐默认审批人，再按部门、类别和金额设置审批层级与会签人。临时代理用于短期代办，在途交接用于更换已提交单据的负责人。</p>
           <h3>如何恢复风控规则？</h3>

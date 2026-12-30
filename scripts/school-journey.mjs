@@ -5,6 +5,7 @@ import {createHash,createHmac,randomUUID} from 'node:crypto'
 import {setTimeout as pause} from 'node:timers/promises'
 import {fileURLToPath} from 'node:url'
 import {samplePdf} from '../apps/miniapp/scripts/sample-pdf.mjs'
+import {verifyCommercial} from './license-journey.mjs'
 
 const school='隔离验收学校',reason='请更换模糊的签收单。',note='已更换清晰签收单，保留原发票。'
 const amountCents=12850,limitCents=100000,projectCode='LAB-01'
@@ -177,7 +178,7 @@ async function leaveProof(api,step,expected) {
   return {id,digest,bytes:pdf.length}
 }
 
-export async function verifySchoolJourney({call,authority,admin,staff,expected,step,screen}){
+export async function verifySchoolJourney({call,authority,admin,staff,expected,step,screen,fixture}){
   assert.equal(authority,'school.test:18486')
   const tokens={},ids={},names=people.map(([who])=>who)
   const credentials=who=>who==='root'?{username:'school_admin',password:admin}:
@@ -202,6 +203,7 @@ export async function verifySchoolJourney({call,authority,admin,staff,expected,s
     if(result.status!==status)step(path.split('?')[0].replace(/[^a-zA-Z0-9]/g,' ')+' HTTP '+result.status)
     assert.equal(result.status,status)
     if(status!==200)return
+    if(path.startsWith('admin/commercial/statement/export?'))return result.body
     if(path.startsWith('attachments/'))assert.equal(result.headers['cache-control'],'no-store')
     return result.headers['content-type']?.includes('application/json')?JSON.parse(result.body):result.body
   }
@@ -559,10 +561,17 @@ export async function verifySchoolJourney({call,authority,admin,staff,expected,s
   }
   const meetings=await meetingProof(api,step,ids,expected?.meetings)
   const leave=await leaveProof(api,step,expected?.leave)
+  step('school console and license')
+  const summary=await api('root','admin/console')
+  assert.equal(summary.school,school)
+  assert.ok(summary.teachers>=2 && summary.formal)
+  const delivery=await api('root','admin/delivery')
+  assert.ok(delivery.expectedSchema>=47 && delivery.migration!=='mismatch')
+  const {month,points}=await verifyCommercial({api,ids,tokens,expected,step,screen,fixture})
   step('logout and compare')
   for(const who of ['root',...names])await api(who,'auth/logout',{})
   await api('teacher','attachments/'+originals[0],undefined,401)
-  const digest=hash(JSON.stringify([sheet,old,comparisons,review.history,budget,ledger,paid,hash(proof),ids,pdfs.map(hash),notices,quality.dataset.digest,archive,leave,meetings]))
+  const digest=hash(JSON.stringify([sheet,old,comparisons,review.history,budget,ledger,paid,hash(proof),ids,pdfs.map(hash),notices,quality.dataset.digest,archive,leave,meetings,points]))
   if(expected)assert.equal(digest,expected.digest)
-  return {id,previous,digest,archive,leave,meetings,bytes:pdfs.reduce((n,f)=>n+f.length,leave.bytes+meetings.bytes)}
+  return {id,previous,digest,archive,leave,meetings,pointsMonth:month,bytes:pdfs.reduce((n,f)=>n+f.length,leave.bytes+meetings.bytes)}
 }

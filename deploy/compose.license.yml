@@ -1,0 +1,9 @@
+# Use alongside compose.school.yml and compose.ca.yml. Only the API verifies school licenses.
+services:
+  api:
+    environment:
+      CAMPUS_LICENSE_PUBLIC_KEY_FILE: /run/secrets/campus-license-public
+    secrets: [campus-license-public]
+secrets:
+  campus-license-public:
+    file: ${CAMPUS_LICENSE_PUBLIC_KEY_FILE:?provide the school license verification public key}

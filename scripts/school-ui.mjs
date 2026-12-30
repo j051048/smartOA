@@ -10,7 +10,7 @@ const {chromium}=createRequire(import.meta.url)(existsSync(runtime)?runtime:'pla
 export function schoolUI({call,authority,step}){
   const home='https://'+authority
   assert.equal(home,'https://school.test:18486')
-  return async (stage,token,data={})=>{
+  return async function inspect(stage,token,data={}){
     step('UI '+stage)
     const browser=await chromium.launch({channel:process.platform==='win32'?'msedge':undefined,headless:true,args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND']})
     try{
@@ -58,7 +58,57 @@ export function schoolUI({call,authority,step}){
       await page.addInitScript(t=>sessionStorage.setItem('campus-office.v1.session',t),token)
       await page.goto(home+'/')
       const capture=name=>page.screenshot({path:'.local/'+name+'.png',animations:'disabled',fullPage:true})
-      if(stage==='supplement'){
+      if(stage==='commercial'){
+        // A second, isolated context verifies the school leader's grants without copying the
+        // administrator's token. Both stages are read-only under the allow-list above.
+        assert.ok(data.leader && data.leader!==token)
+        await page.click('#nav-billing')
+        await page.waitForSelector('#billing-available')
+        if(data.month && data.month!==await page.inputValue('#billing-month')){
+          await page.fill('#billing-month',data.month)
+          await page.waitForSelector('#billing-available')
+        }
+        assert.equal(await page.locator('#billing-plan,#billing-add,#nav-creditApprovals').count(),0)
+        await page.click('#billing-license')
+        await page.waitForSelector('#license-code')
+        assert.ok((await page.innerText('#license-code')).trim())
+        const order=page.locator('#credit-orders [data-order-no]').filter({hasText:data.orderNo || '已发放'}).first()
+        await order.waitFor()
+        assert.match(await order.innerText(),/已发放/)
+        assert.equal(await order.locator('.order-export,.order-review').count(),0)
+        await capture('school-license')
+        await page.setViewportSize({width:390,height:870})
+        assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1))
+        await capture('school-license-narrow')
+        await page.setViewportSize({width:1480,height:1080})
+        step('UI commercial statement')
+        if(data.frozenMonth && data.frozenMonth!==await page.inputValue('#billing-month')){
+          const [report]=await Promise.all([
+            page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/admin/commercial' && new URL(r.url()).searchParams.get('month')===data.frozenMonth),
+            page.fill('#billing-month',data.frozenMonth),
+          ])
+          assert.equal(report.status(),200)
+          await page.waitForSelector('#license-code')
+        }
+        await page.click('#billing-statement')
+        await page.waitForSelector('#monthly-statement .summary')
+        if(data.frozenMonth){
+          assert.match(await page.innerText('#statement-digest'),/^[a-f0-9]{64}$/i)
+          assert.match(await page.innerText('#monthly-statement'),/冻结文件与当前记录一致/)
+          await page.waitForSelector('#statement-download')
+        }
+        await capture('school-statement')
+        assert.deepEqual(errors,[])
+        await browser.close()
+        return await inspect('creditApproval',data.leader,{orderNo:data.orderNo})
+      }else if(stage==='creditApproval'){
+        await page.click('#nav-creditApprovals')
+        const order=page.locator('#credit-orders [data-order-no]').filter({hasText:data.orderNo || '已发放'}).first()
+        await order.waitFor()
+        assert.match(await order.innerText(),/已发放/)
+        assert.equal(await page.locator('#nav-billing,#nav-console,#license-file,.order-export').count(),0)
+        await capture('school-credit-approval')
+      }else if(stage==='supplement'){
         await page.click('#nav-drafts')
         await page.click('[data-draft-open="'+data.id+'"]')
         await page.waitForSelector('[data-draft-add="receipt"]')

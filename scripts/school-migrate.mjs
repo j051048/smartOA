@@ -16,13 +16,13 @@ export function requireThat(ok,reason){if(!ok)throw new Refusal(reason)}
 export function options(args,env){
   const [action,flag]=args
   requireThat(['check','plan','apply'].includes(action) && args.length<=2 &&
-    (flag===undefined || /^--baseline=0(?:3[2-9]|4[012345])$/.test(flag)), 'usage: check | plan | apply [--baseline=032|033|034|035|036|037|038|039|040|041|042|043|044|045]')
+    (flag===undefined || /^--baseline=0(?:3[2-9]|4[0-7])$/.test(flag)), 'usage: check | plan | apply [--baseline=032|033|034|035|036|037|038|039|040|041|042|043|044|045|046|047]')
   const {CAMPUS_SCHOOL_CODE:code='',CAMPUS_SCHOOL_DB_PORT:port='',CAMPUS_SCHOOL_DB_HOST:host='127.0.0.1',
     CAMPUS_SCHOOL_MIGRATION_USER:user='',CAMPUS_SCHOOL_MIGRATION_PASSWORD:secret='',
     CAMPUS_MYSQL_BIN:bin='',CAMPUS_SCHOOL_DB_CA:ca='',CAMPUS_SCHOOL_DB_TLS:rawTls}=env
   requireThat(/^[a-z][a-z0-9_]{2,31}$/.test(code) && !['office','pilot','campus_pilot'].includes(code),'dedicated school code required')
   requireThat(/^[1-9][0-9]{0,4}$/.test(port) && +port<=65535 &&
-    ![13306,13316,13326,13336,13346,13356,13366,13376,13396,13406].includes(+port) &&
+    ![13306,13316,13326,13336,13346,13356,13366,13376,13396,13406,13416].includes(+port) &&
     (port!=='13386'||(code==='schooltest' && host==='127.0.0.1')),'invalid school database port')
   requireThat(host.length<=253 && host.split('.').every(label=>
     /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label)),'invalid database host')
@@ -55,7 +55,7 @@ export function scripts(){
   const dir=join(root,'infra','mysql','init')
   const files=readdirSync(dir,{withFileTypes:true}).filter(f=>/\.sql$/i.test(f.name))
     .sort((a,b)=>a.name<b.name?-1:1)
-  requireThat(files.length>=45,'incomplete migration bundle')
+  requireThat(files.length>=47,'incomplete migration bundle')
   return files.map(({name},i)=>{
     const version=i+1
     requireThat(files[i].isFile() && /^\d{3}_[a-z0-9_]+\.sql$/.test(name) &&
@@ -111,7 +111,7 @@ export function columns(bundle,version){
   const result=new Set()
   for(const {sql} of bundle.slice(0,version)){
     for(const [,table,body] of sql.matchAll(/^CREATE TABLE IF NOT EXISTS (campus_\w+)\s*\(([\s\S]*?)\)\s*ENGINE\s*=/gim)){
-      const fields=body.matchAll(/^\s*([a-z]\w*)\s+(BIGINT|TINYINT|VARCHAR|ENUM|BOOLEAN|INT|SMALLINT|DATETIME|BINARY|DATE|CHAR|TEXT|JSON|TIME|MEDIUMBLOB)\b/gim)
+      const fields=body.matchAll(/^\s*([a-z]\w*)\s+(BIGINT|TINYINT|VARCHAR|ENUM|BOOLEAN|INT|SMALLINT|DATETIME|BINARY|DATE|CHAR|TEXT|JSON|TIME|MEDIUMBLOB|LONGBLOB)\b/gim)
       for(const [,field,type] of fields)result.add([table,field,type.toLowerCase().replace('boolean','tinyint')].join('\t'))
     }
     // Guarded ALTERs also run during baseline adoption checks. Earlier versions
@@ -240,6 +240,31 @@ async function inspect(query,config,bundle,version,objects){
       AND column_default='0' AND is_nullable='NO' AND column_type='int unsigned';`)
     requireThat(key==='school_id,version_no' && valid==='1','required stage schema drift at version '+pad(version))
   }
+  if(version>=47){
+    const keys=await query(`SELECT table_name,GROUP_CONCAT(column_name ORDER BY seq_in_index)
+      FROM information_schema.statistics WHERE table_schema=DATABASE() AND non_unique=0
+        AND table_name IN ('campus_credit_order','campus_credit_review','campus_license_grant','campus_point_statement')
+      GROUP BY table_name,index_name HAVING SUM(sub_part IS NOT NULL OR column_name IS NULL)=0;`)
+    for(const [table,cols] of [['credit_order','request_id'],['credit_order','order_no'],['credit_review','order_no'],
+        ['license_grant','serial'],['license_grant','order_no'],['license_grant','payment_ref'],
+        ['license_grant','month_start,version_no'],['point_statement','month_start']]){
+      requireThat(keys.includes('campus_'+table+'\tschool_id,'+cols),'commercial unique index drift')
+    }
+  }
+  if(version>=46){
+    const keys=await query(`SELECT table_name,GROUP_CONCAT(column_name ORDER BY seq_in_index)
+      FROM information_schema.statistics WHERE table_schema=DATABASE() AND non_unique=0
+        AND table_name IN ('campus_point_plan','campus_point_event')
+      GROUP BY table_name,index_name HAVING SUM(sub_part IS NOT NULL OR column_name IS NULL)=0;`)
+    requireThat(keys.includes('campus_point_plan\tschool_id,month_start,version_no') &&
+      keys.includes('campus_point_plan\tschool_id,request_id') &&
+      keys.includes('campus_point_event\tschool_id,source_type,source_id'),'school point index drift')
+    const [link]=await query(`SELECT GROUP_CONCAT(column_name ORDER BY ordinal_position)
+      FROM information_schema.key_column_usage WHERE table_schema=DATABASE() AND table_name='campus_point_event'
+        AND referenced_table_schema=DATABASE() AND referenced_table_name='campus_point_plan'
+        AND column_name=referenced_column_name GROUP BY constraint_name;`)
+    requireThat(link==='school_id,month_start,version_no','school point plan reference drift')
+  }
   if(version>=45){
     const [keys]=await query(`SELECT COUNT(DISTINCT index_name) FROM information_schema.statistics
       WHERE table_schema=DATABASE() AND table_name='campus_travel_money'
@@ -315,7 +340,7 @@ export async function run(config,bundle,query){
     current=validateHistory(rows,bundle)
     if(baseline)requireThat(rows.filter(r=>r.split('\t')[3]==='baseline').length===baseline,'unexpected baseline')
   }else if(objects.size){
-    requireThat(baseline,'untracked schema: explicitly verify and supply --baseline=032, 033, 034, 035, 036, 037, 038, 039, 040, 041, 042, 043, 044 or 045')
+    requireThat(baseline,'untracked schema: explicitly verify and supply --baseline=032, 033, 034, 035, 036, 037, 038, 039, 040, 041, 042, 043, 044, 045, 046 or 047')
     current=baseline
   }else requireThat(!baseline,'cannot baseline an empty database')
   await inspect(query,config,bundle,current,objects)
