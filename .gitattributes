@@ -1,4 +1,11 @@
 * text=auto
+# Vue scope ids, SQL resources and build fingerprints must agree after checkout on both operating systems.
+apps/** text=auto eol=lf
+infra/mysql/init/*.sql text eol=lf
+deploy/** text=auto eol=lf
+contracts/campus-api.openapi.json text eol=lf
+services/risk/*.py text eol=lf
+version-baseline.json text eol=lf
 *.ps1 text eol=lf
 *.sh text eol=lf
 *.cmd text eol=crlf
