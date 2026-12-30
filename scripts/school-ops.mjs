@@ -11,7 +11,7 @@ const TAG = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/
 const DIGEST = /@sha256:[a-f0-9]{64}$/
 const ENV_KEY = /^[A-Za-z_][A-Za-z0-9_]*$/
 const COMMANDS = {
-  grants: ['prepare', 'activate', 'audit', 'harden'],
+  grants: ['prepare', 'activate', 'regrant', 'audit', 'harden'],
   migrate: ['plan', 'apply', 'check'],
   init: [],
   backup: [],
@@ -25,7 +25,7 @@ export const USAGE = `用法：node scripts/school-ops.mjs <grants|migrate|init|
   backup / restore  --image <project>-backup:<tag>     （MySQL 8.4 + Node，默认入口为备份脚本）
 
 子命令：
-  grants  <prepare|activate|audit|harden> --network <网络> [--ca-file <CA 宿主机文件>] --confirm <校码>
+  grants  <prepare|activate|regrant|audit|harden> --network <网络> [--ca-file <CA 宿主机文件>] --confirm <校码>
   migrate <plan|apply|check> [--baseline=032..039] --network <网络> [--ca-file <CA 宿主机文件>] --confirm <校码>
   init    --network <网络> [--ca-file <CA 宿主机文件>] --confirm <校码>
   backup  --network <网络> --backup-volume <备份卷> [--ca-file <CA 宿主机文件>] --confirm <校码>
@@ -236,8 +236,8 @@ export function buildPlan(argv) {
     if (command === 'grants') {
       const action = positional[0]
       dockerArgs.push('--entrypoint', '/usr/local/bin/node', image, '/app/scripts/school-grants.mjs', action)
-      if (action === 'harden') {
-        if (!SCHOOL_CODE.test(schoolCode)) refuse('grants harden 需要环境文件中的合法 CAMPUS_SCHOOL_CODE')
+      if (action === 'harden' || action === 'regrant') {
+        if (!SCHOOL_CODE.test(schoolCode)) refuse(`grants ${action} 需要环境文件中的合法 CAMPUS_SCHOOL_CODE`)
         dockerArgs.push(`--confirm=campus_${schoolCode}`)
       }
     } else if (command === 'migrate') {

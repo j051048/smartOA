@@ -70,15 +70,27 @@ class SchoolRuntimeTest {
         var files=SchoolSchema.manifest();
         assertTrue(files.size()>=34);
         SchoolSchema.check(files,files);
-        assertThrows(IllegalStateException.class,()->SchoolSchema.check(files,files.subList(0,32)));
+        var incomplete=assertThrows(IllegalStateException.class,()->SchoolSchema.check(files,files.subList(0,32)));
+        assertTrue(incomplete.getMessage().contains("recorded 32 of "+files.size()));
+        assertTrue(incomplete.getMessage().contains(files.get(32).name()) && incomplete.getMessage().contains("school-migrate.mjs apply"));
         var rows=new java.util.ArrayList<>(files);
         var entry=files.getFirst();
         rows.set(0,new SchoolSchema.Entry(1,entry.name(),entry.hash(),"baseline"));
         SchoolSchema.check(files,rows);
         rows.set(0,new SchoolSchema.Entry(1,entry.name(),entry.hash(),"running"));
-        assertThrows(IllegalStateException.class,()->SchoolSchema.check(files,rows));
+        var interrupted=assertThrows(IllegalStateException.class,()->SchoolSchema.check(files,rows));
+        assertTrue(interrupted.getMessage().contains("state running") && interrupted.getMessage().contains("school-migrate.mjs plan"));
         rows.set(0,new SchoolSchema.Entry(1,entry.name(),"0".repeat(64),"applied"));
-        assertThrows(IllegalStateException.class,()->SchoolSchema.check(files,rows));
+        var modified=assertThrows(IllegalStateException.class,()->SchoolSchema.check(files,rows));
+        assertTrue(modified.getMessage().contains("Do not delete history rows"));
+        var newer=assertThrows(IllegalStateException.class,()->SchoolSchema.check(files.subList(0,32),files));
+        assertTrue(newer.getMessage().contains("newer than this API") && newer.getMessage().contains("same revision"));
+        assertTrue(SchoolRuntime.databaseTlsHint(new IllegalStateException("startup",new javax.net.ssl.SSLHandshakeException("PKIX path building failed"))).contains("CAMPUS_SCHOOL_DB_CA"));
+        var sql=new java.sql.SQLException("Communications link failure");
+        sql.setNextException(new java.sql.SQLException("SSL connection closed"));
+        assertTrue(SchoolRuntime.databaseTlsHint(sql).contains("Database TLS"));
+        assertNull(SchoolRuntime.databaseTlsHint(new IllegalStateException("Communications link failure")));
+        assertNull(SchoolRuntime.databaseTlsHint(null));
     }
 
     @Test void databaseNamesAndPortsAreRestricted() {

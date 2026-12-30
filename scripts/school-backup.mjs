@@ -9,7 +9,7 @@ import {isAbsolute,join} from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
 import {fileURLToPath} from 'node:url'
 import {promisify} from 'node:util'
-import {archive,backupId,checkHealth,lastBackup,privateDirectory,school,settings,tick} from './school-backup-plan.mjs'
+import {archive,backupId,checkHealth,lastBackup,privateDirectory,school,settings,tick,tlsWarning} from './school-backup-plan.mjs'
 
 const [command='schedule',requested,...extra]=process.argv.slice(2)
 const {env}=process
@@ -29,6 +29,7 @@ function key(value){
 }
 async function snapshot(action,id,dir=folder,password){
   phase=action
+  if(action==='backup' && tlsWarning(env))console.error('School backup warning: '+tlsWarning(env))
   if(action!=='backup')archive(dir,id)
   const childEnv={...system,CAMPUS_SCHOOL_CODE:code,CAMPUS_SCHOOL_BACKUP_KEY:key(env.CAMPUS_SCHOOL_BACKUP_KEY)}
   if(action==='backup'){

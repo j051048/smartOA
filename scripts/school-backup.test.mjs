@@ -8,7 +8,7 @@ import {tmpdir} from 'node:os'
 import {join,dirname} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {gzipSync} from 'node:zlib'
-import {archive,backupId,checkHealth,lastBackup,mysqlConnection,privateDirectory,school,settings,slot,tick} from './school-backup-plan.mjs'
+import {archive,backupId,checkHealth,lastBackup,mysqlConnection,privateDirectory,school,settings,slot,tick,tlsWarning} from './school-backup-plan.mjs'
 
 const start=Date.parse('2027-01-01T18:00:00Z'),day=86400000
 const config=settings({})
@@ -132,9 +132,14 @@ test('TLS required for network, restore cannot override the loopback endpoint or
   assert.ok(restored.includes('--host=127.0.0.1') && restored.includes('--port=13396') && restored.includes('--user=campus_app'))
   for(const overrides of [{CAMPUS_SCHOOL_BACKUP_USER:'Root'},{CAMPUS_SCHOOL_DB_PORT:'13396'},
     {CAMPUS_SCHOOL_DB_TLS:'DISABLED'},{CAMPUS_SCHOOL_DB_TLS:'VERIFY_IDENTITY'},
-    {CAMPUS_SCHOOL_DB_CA:ca,CAMPUS_SCHOOL_DB_TLS:'REQUIRED'},{CAMPUS_SCHOOL_DB_PORT:'13386',CAMPUS_SCHOOL_CODE:'schooltest'},
+    {CAMPUS_SCHOOL_DB_PORT:'13386',CAMPUS_SCHOOL_CODE:'schooltest'},
     {CAMPUS_SCHOOL_DB_HOST:'host/other'},{CAMPUS_SCHOOL_DB_HOST:'mysql:3306'},{CAMPUS_SCHOOL_DB_CA:'missing'}])
     assert.throws(()=>mysqlConnection({...env,CAMPUS_ALLOW_TEST_DB_TLS:'1',...overrides},true,false))
+  const legacy=mysqlConnection({...env,CAMPUS_SCHOOL_DB_CA:ca,CAMPUS_SCHOOL_DB_TLS:'REQUIRED'},true,false)
+  assert.ok(legacy.includes('--ssl-mode=VERIFY_IDENTITY') && legacy.includes('--ssl-ca='+ca))
+  assert.match(tlsWarning({CAMPUS_SCHOOL_DB_CA:ca,CAMPUS_SCHOOL_DB_TLS:'REQUIRED'}),/deprecated/)
+  assert.equal(tlsWarning({CAMPUS_SCHOOL_DB_CA:ca,CAMPUS_SCHOOL_DB_TLS:'VERIFY_IDENTITY'}),'')
+  assert.equal(tlsWarning({CAMPUS_SCHOOL_DB_CA:ca}),'')
 })
 test('CAMPUS01 compatibility and fail-closed authentication without logging secrets',t=>{
   const folder=directory(t),id=backupId(start),plain=Buffer.from("SELECT 'fixture';\n")

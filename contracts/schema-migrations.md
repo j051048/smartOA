@@ -13,12 +13,12 @@
 | `CAMPUS_SCHOOL_CODE` | 3 至 32 位，以小写字母开头，后续限小写字母、数字、下划线。拒绝 office、pilot、campus_pilot。 |
 | `CAMPUS_SCHOOL_DB_HOST` | 数据库主机名或 IPv4，省略时为 127.0.0.1。容器内显式填写数据库服务地址。 |
 | `CAMPUS_SCHOOL_DB_PORT` | 必填。项目日常、演示与恢复测试端口受保护。13386 仅限回环地址的 schooltest 合成库。 |
-| `CAMPUS_SCHOOL_DB_TLS`、`CAMPUS_SCHOOL_DB_CA` | 本机 127.0.0.1 可用 REQUIRED。其他主机须挂载可信 CA 的 PEM 文件并传入客户端可读的绝对路径，使用 VERIFY_IDENTITY，主机名与证书须匹配。只传 CA 时自动启用 VERIFY_IDENTITY。仅隔离的合成数据验收可显式设置 `CAMPUS_ALLOW_TEST_DB_TLS=1` 在无 CA 时使用 REQUIRED。 |
+| `CAMPUS_SCHOOL_DB_TLS`、`CAMPUS_SCHOOL_DB_CA` | 本机 127.0.0.1 可用 REQUIRED。其他主机须挂载可信 CA 的 PEM 文件并传入客户端可读的绝对路径，使用 VERIFY_IDENTITY，主机名与证书须匹配；缺少 CA 时拒绝信息会给出变量名和容器挂载提示。只传 CA 时自动启用 VERIFY_IDENTITY。旧模板同时保留 CA 与 `CAMPUS_SCHOOL_DB_TLS=REQUIRED` 时，入口、迁移、授权与备份任务按 VERIFY_IDENTITY 运行；入口、迁移、授权及备份入口会输出 deprecated 警告，不降级校验；`DISABLED`、`PREFERRED` 等弱化组合仍拒绝。仅隔离的合成数据验收可显式设置 `CAMPUS_ALLOW_TEST_DB_TLS=1` 在无 CA 时使用 REQUIRED。 |
 | `CAMPUS_SCHOOL_MIGRATION_USER`、`CAMPUS_SCHOOL_MIGRATION_PASSWORD` | 专用迁移身份，拒绝 root。仅注入授权与迁移任务，不传给 API 与备份容器。凭据通过环境传给子进程，避免写进命令行、镜像与日志。限制宿主机上查看进程环境的权限。 |
 
 ## 新校三账号授权
 
-[授权工具](../scripts/school-grants.mjs)的 `prepare`、`activate` 仅用于新建专库。存量库完成迁移和新增表授权后，用 `audit` 检查权限。发现超额权限时按下面的存量库流程复核。
+[授权工具](../scripts/school-grants.mjs)的 `prepare`、`activate` 仅用于新建专库。存量库完成迁移后，用 `regrant --confirm=campus_<校码>` 只补缺失的表级写权限，再用 `audit` 检查权限。发现超额权限时按下面的存量库流程复核。
 
 授权任务需要四组凭据，分别为 `CAMPUS_SCHOOL_DB_ADMIN_USER/PASSWORD`、`CAMPUS_SCHOOL_DB_USER/PASSWORD`、`CAMPUS_SCHOOL_BACKUP_USER/PASSWORD`、`CAMPUS_SCHOOL_MIGRATION_USER/PASSWORD`。斜线表示两项变量，例如 `CAMPUS_SCHOOL_DB_ADMIN_USER` 与 `CAMPUS_SCHOOL_DB_ADMIN_PASSWORD`。管理员应能创建用户、检查授权、读取本库并转授所需权限。三个新账号的口令长度为 16 至 255 个字符，均需独立随机生成，无控制字符。仅授权任务使用管理员凭据。迁移任务只需迁移身份。
 
@@ -49,6 +49,18 @@ node scripts/school-grants.mjs activate
 4. 再跑 `audit` 并重新建立业务连接，核对审批、预算流水、审计追加与备份。容器使用 `grants` 任务传递相同操作和参数。不要在新校建库前运行存量复查。
 
 该检查要求标准库级 SELECT、SHOW VIEW 和逐表写权限。角色、强制角色、全库写、跨库、列级、转授权以及非标准备份权限均需 DBA 单独核定。工具遇到这些情况会拒绝自动收窄。存量版若给应用账号整库写权限，需先由 DBA 改成逐表授权。迁移账号本身的权限范围须由 DBA 另行检查。
+
+### 升级后补齐表级写授权（regrant）
+
+存量学校升级增加了新业务表后，应用账号可能仍能登录却无法写入新功能。完成 `plan/apply/check` 后，先备份，再在维护窗口运行：
+
+```sh
+node scripts/school-grants.mjs regrant --confirm=campus_example
+```
+
+校码必须与专库一致；Compose 在 `grants` 任务中传入 `regrant --confirm=campus_example`，镜像入口覆盖为 `/usr/local/bin/node /app/scripts/school-grants.mjs`。该命令只适用于已存在的标准逐表授权形态：它先核对迁移已完成，仅添加业务表的缺失表级权限，不撤销已有超额权限、不创建账号、不改密码、不执行迁移。授予前会向任务日志逐条打印 `School grants diff: + <GRANT 语句>`，便于核对本次补授的差异；输出不含口令，最终 JSON 仍只汇总 `grantsAdded`。应用账号的库级 `SELECT, SHOW VIEW` 读授权是必需前置，缺失时会拒绝并需 DBA 人工处理；角色、强制角色、列级或跨库授权同样须 DBA 处理。收窄权限继续使用 `harden`。命令可重复执行，已存在的权限不会重发。
+
+启动时 API 若检测到迁移未完成或历史执行中断，会列出待执行/待核实的迁移版本并提示使用当前发布迁移镜像执行 `plan/apply/check`。若提示 TLS 证书链或主机名校验失败，可用 `python3 -B /app/container_api.py config --probe-db` 做无凭据的真实握手预检；预检不验证账号密码或表结构。
 
 ## 迁移顺序
 

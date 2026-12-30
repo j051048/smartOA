@@ -35,7 +35,7 @@ python3 -B scripts/container-check.py --live
 ## 构建标识与发布核对
 
 - `deploy/Dockerfile.api` 和 `deploy/Dockerfile.web` 在构建阶段接受 `CAMPUS_BUILD_REVISION`（完整提交 SHA 或不可变发布标签）。API 镜像把版本与构建标识写入 `BuildInfo`，由 `/api/v1/status` 返回 `version` 和 `revision`；Web 镜像生成 `/version.json`，由 Nginx 以 `no-cache` 返回，Service Worker 按网络优先且不拦截该文件。它不是运行期环境变量，不要在启动后修改容器文件。
-- 构建参数只能为空，或由 1 到 128 个字母、数字、`.`、`_`、`-` 组成且以字母或数字开头的提交/标签；格式错误会使镜像构建失败。空值仅允许本地开发构建，正式发布核对要求非空。Compose 从 [配置模板](../deploy/school.env.example) 的 `CAMPUS_BUILD_REVISION` 传入 `api` 和 `web` 构建；Coolify 的 Dockerfile 应用需在 API、Web 两个应用的构建参数中分别设置同一个值，并在同一次发布重新构建两者。
+- 构建参数只能为空，或由 1 到 128 个字母、数字、`.`、`_`、`-` 组成且以字母或数字开头的提交/标签；格式错误会使镜像构建失败。空值仅允许本地开发构建，正式发布核对要求非空。Compose 从 [配置模板](../deploy/school.env.example) 的 `CAMPUS_BUILD_REVISION` 传入 `api` 和 `web` 构建；Coolify 的 Dockerfile 应用需在 API、Web 两个应用的构建参数中分别设置同一个值，并在同一次发布重新构建两者。Coolify 的 GitHub webhook 自动部署不会更新这两个构建参数：正式学校应关闭 `main` 无审批自动部署，每次发布先将两端参数同时改为同一次发布的完整提交 SHA 或新的不可变发布标签再手动重建；若保留自动部署，必须把参数更新纳入每次发版流程，不能沿用上一次构建值。
 - API 与 Web 部署完成后，在可访问正式站点的运维机（Node.js 22+）执行 `node scripts/version-check.mjs --api https://office.school.example --web https://office.school.example`。脚本分别读取 `<API>/api/v1/status` 和 `<Web>/version.json`，要求响应为 JSON、两边语义化版本一致、`revision` 非空且完全相等；接受 HTTPS 站点地址，仅本机 `localhost`/`127.0.0.1`/`[::1]` 可用 HTTP。失败（例如缺少构建标识、版本不一致或 `/version.json` 被回退为 HTML）必须以同一提交和 `CAMPUS_BUILD_REVISION` 重建两个镜像，不得靠运行期替换文件绕过。
 
 ## 首次交付
@@ -77,7 +77,7 @@ campus_compose exec -T backup node /app/scripts/school-backup.mjs health
 ## 旧校升级和回退
 
 - 禁止给正式学校启用无审批的 main 分支自动部署。先校验镜像标签、版本与迁移文件，在副本上演练。未接管的单机学校仍可沿用原启动方式。正式容器要求完整历史。不要在旧库上执行 prepare、activate 或 initialize。
-- 维护窗口停写，核实最后一份备份和恢复结果。停止自动备份后再迁移。专用迁移账户执行 plan，确认目标和变更后 apply、check。未登记的 032、033、034、035、036、037 需从历史发布记录确认原版本，显式提供 `--baseline=032` 等参数。新表同步补充业务账号表级权限。参见[迁移和中断处置](schema-migrations.md)。
+- 维护窗口停写，核实最后一份备份和恢复结果。停止自动备份后再迁移。专用迁移账户执行 plan，确认目标和变更后 apply、check。未登记的 032、033、034、035、036、037 需从历史发布记录确认原版本，显式提供 `--baseline=032` 等参数。新表同步补充业务账号表级权限，可使用 `school-grants.mjs regrant` 仅补缺失权限，不替代迁移或权限收窄。参见[迁移和中断处置](schema-migrations.md)。
 - 启动与库版本匹配的构建并核对登录、待办、原件、预算、归档及监测。无结构变化可回到同一库版本的旧镜像。若表结构已变更，在隔离实例恢复对应备份、核对增量业务并经校方确认再切换。禁止回写原库、删除历史或用旧 API 强行启动。
 - Web 和 API 在部署平台独立确认构建与健康状态，并运行 `node scripts/version-check.mjs` 核对同一次发布的版本与构建标识（两边 `revision` 非空且相等，见[构建标识与发布核对](#构建标识与发布核对)）。公有仓库禁止放入配置、密钥、备份、真实附件和学校名册。合并上游前做好本地改动副本，核对历史、差异和部署触发器。
 

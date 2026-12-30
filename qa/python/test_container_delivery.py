@@ -3,7 +3,10 @@ import os
 import unittest
 import runpy
 import shutil
+import socket
+import ssl
 import subprocess
+import threading
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from tempfile import TemporaryDirectory
@@ -179,6 +182,118 @@ class ContainerRuntime(unittest.TestCase):
                 self.assertEqual(entry.config_command(["--initialize-school"]), 0)
             self.assertEqual(out.getvalue().strip(),
                              "DEPLOY_CONFIG_OK: mode=school task=initialize-school")
+
+    def test_legacy_ca_plus_required_keeps_identity_verification_and_warns(self):
+        with TemporaryDirectory() as tmp:
+            ca = Path(tmp, "ca.pem")
+            ca.write_text("synthetic CA placeholder", encoding="utf-8")
+            remote = self.school | {"CAMPUS_SCHOOL_DB_HOST": "private-db", "CAMPUS_SCHOOL_DB_CA": str(ca)}
+            for tls in ("DISABLED", "PREFERRED", "verify_identity"):
+                with self.assertRaises(SystemExit):
+                    entry.configure(dict(remote | {"CAMPUS_SCHOOL_DB_TLS": tls}), [])
+            legacy = dict(remote | {"CAMPUS_SCHOOL_DB_TLS": "REQUIRED"})
+            entry.configure(legacy, [])
+            self.assertEqual(legacy["CAMPUS_SCHOOL_DB_TLS"], "VERIFY_IDENTITY")
+            with patch.dict(os.environ, remote | {"CAMPUS_SCHOOL_DB_TLS": "REQUIRED"}, clear=True):
+                out, err = StringIO(), StringIO()
+                with redirect_stdout(out), redirect_stderr(err):
+                    self.assertEqual(entry.config_command([]), 0)
+                self.assertEqual(out.getvalue().strip(), "DEPLOY_CONFIG_OK: mode=school task=serve")
+                self.assertIn("DEPLOY_CONFIG_WARNING:", err.getvalue())
+                self.assertIn("VERIFY_IDENTITY", err.getvalue())
+                self.assertNotIn("synthetic", err.getvalue())
+            with patch.dict(os.environ, remote, clear=True):
+                out, err = StringIO(), StringIO()
+                with redirect_stdout(out), redirect_stderr(err):
+                    self.assertEqual(entry.config_command([]), 0)
+                self.assertEqual(err.getvalue(), "")
+
+    def test_probe_reports_success_and_failure_without_network_or_secrets(self):
+        with TemporaryDirectory() as tmp:
+            ca = Path(tmp, "ca.pem")
+            ca.write_text("synthetic CA placeholder", encoding="utf-8")
+            env = self.school | {"CAMPUS_SCHOOL_DB_HOST": "private-db", "CAMPUS_SCHOOL_DB_CA": str(ca)}
+            with patch.dict(os.environ, env, clear=True), \
+                    patch.object(entry, "probe_database", return_value={"tls": "VERIFY_IDENTITY", "host": "private-db", "port": 3306}):
+                out, err = StringIO(), StringIO()
+                with redirect_stdout(out), redirect_stderr(err):
+                    self.assertEqual(entry.config_command(["--probe-db"]), 0)
+                self.assertEqual(out.getvalue().splitlines(), [
+                    "DEPLOY_CONFIG_OK: mode=school task=serve",
+                    "DEPLOY_PROBE_OK: tls=VERIFY_IDENTITY host=private-db port=3306",
+                ])
+                self.assertEqual(err.getvalue(), "")
+            with patch.dict(os.environ, env, clear=True), \
+                    patch.object(entry, "probe_database", side_effect=entry.DatabaseProbeError("TLS certificate verification failed")):
+                out, err = StringIO(), StringIO()
+                with redirect_stdout(out), redirect_stderr(err):
+                    self.assertEqual(entry.config_command(["--probe-db"]), 1)
+                self.assertIn("DEPLOY_PROBE_ERROR: TLS certificate verification failed", err.getvalue())
+                self.assertNotIn("synthetic", err.getvalue())
+            with patch.dict(os.environ, env, clear=True):
+                out, err = StringIO(), StringIO()
+                with redirect_stdout(out), redirect_stderr(err):
+                    self.assertEqual(entry.config_command(["--probe-db", "--probe-db"]), 1)
+                self.assertIn("CONTAINER_TASK", err.getvalue())
+            with self.assertRaises(entry.DatabaseProbeError) as raised:
+                entry.probe_database({"CAMPUS_ENV": "development"})
+            self.assertIn("CAMPUS_ENV", str(raised.exception))
+
+    @unittest.skipUnless(shutil.which("openssl"), "OpenSSL CLI needed for disposable container CA")
+    def test_real_mysql_tls_probe_checks_chain_and_hostname_san(self):
+        fixture = runpy.run_path(str(Path(__file__).resolve().parents[2] / "scripts/container-check.py"))
+        with TemporaryDirectory() as tmp:
+            tls = fixture["certificates"](Path(tmp))
+            server_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            server_ctx.load_cert_chain(tls / "server.crt", tls / "server.key")
+            handshake = b"\x0a" + b"8.4.0-test\x00" + b"\x00" * 20
+            real_connect = socket.create_connection
+
+            def probe_once(host, ca_name):
+                listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                listener.settimeout(5)
+                listener.bind(("127.0.0.1", 0))
+                listener.listen(1)
+                server_errors = []
+
+                def serve_one():
+                    try:
+                        conn, _ = listener.accept()
+                        conn.settimeout(5)
+                        conn.sendall(len(handshake).to_bytes(3, "little") + b"\x00" + handshake)
+                        header = conn.recv(4)
+                        requested = int.from_bytes(header[:3], "little") if len(header) == 4 else 0
+                        received = 0
+                        while received < requested:
+                            chunk = conn.recv(requested - received)
+                            if not chunk:
+                                break
+                            received += len(chunk)
+                        with server_ctx.wrap_socket(conn, server_side=True):
+                            pass
+                    except OSError as error:
+                        server_errors.append(error)
+                    finally:
+                        listener.close()
+
+                thread = threading.Thread(target=serve_one, daemon=True)
+                thread.start()
+                env = {"CAMPUS_ENV": "school", "CAMPUS_SCHOOL_DB_HOST": host,
+                       "CAMPUS_SCHOOL_DB_PORT": "3306", "CAMPUS_SCHOOL_DB_CA": str(tls / (ca_name + ".crt"))}
+                with patch.object(entry.socket, "create_connection",
+                                  lambda target, timeout: real_connect(("127.0.0.1", listener.getsockname()[1]), timeout=timeout)):
+                    try:
+                        return entry.probe_database(env, timeout=3.0)
+                    finally:
+                        thread.join(timeout=5)
+
+            self.assertEqual(probe_once("private-db", "issuer"), {"host": "private-db", "port": 3306, "tls": "VERIFY_IDENTITY"})
+            with self.assertRaises(entry.DatabaseProbeError) as wrong_host:
+                probe_once("wrong-db", "issuer")
+            self.assertIn("SAN", str(wrong_host.exception))
+            with self.assertRaises(entry.DatabaseProbeError):
+                probe_once("private-db", "untrusted")
+            self.assertNotIn("synthetic", str(wrong_host.exception))
 
 
 class CoolifyDelivery(unittest.TestCase):

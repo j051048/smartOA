@@ -19,16 +19,23 @@ export function options(args,env){
     (flag===undefined || /^--baseline=03[2-9]$/.test(flag)), 'usage: check | plan | apply [--baseline=032|033|034|035|036|037|038|039]')
   const {CAMPUS_SCHOOL_CODE:code='',CAMPUS_SCHOOL_DB_PORT:port='',CAMPUS_SCHOOL_DB_HOST:host='127.0.0.1',
     CAMPUS_SCHOOL_MIGRATION_USER:user='',CAMPUS_SCHOOL_MIGRATION_PASSWORD:secret='',
-    CAMPUS_MYSQL_BIN:bin='',CAMPUS_SCHOOL_DB_CA:ca='',CAMPUS_SCHOOL_DB_TLS:tls=ca?'VERIFY_IDENTITY':'REQUIRED'}=env
+    CAMPUS_MYSQL_BIN:bin='',CAMPUS_SCHOOL_DB_CA:ca='',CAMPUS_SCHOOL_DB_TLS:rawTls}=env
   requireThat(/^[a-z][a-z0-9_]{2,31}$/.test(code) && !['office','pilot','campus_pilot'].includes(code),'dedicated school code required')
   requireThat(/^[1-9][0-9]{0,4}$/.test(port) && +port<=65535 &&
     ![13306,13316,13326,13336,13346,13356,13366,13376,13396].includes(+port) &&
     (port!=='13386'||(code==='schooltest' && host==='127.0.0.1')),'invalid school database port')
   requireThat(host.length<=253 && host.split('.').every(label=>
     /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label)),'invalid database host')
+  // Templates from before the school TLS repair set REQUIRED alongside a CA.
+  // Never downgrade verification: interpret that old combination as VERIFY_IDENTITY.
+  const tls=rawTls==='REQUIRED'&&ca?'VERIFY_IDENTITY':(rawTls??(ca?'VERIFY_IDENTITY':'REQUIRED'))
+  const tlsWarning=tls!==rawTls&&rawTls==='REQUIRED'&&ca
+    ?'CAMPUS_SCHOOL_DB_TLS=REQUIRED with CAMPUS_SCHOOL_DB_CA is deprecated; using VERIFY_IDENTITY' : ''
   requireThat(tls===(ca?'VERIFY_IDENTITY':'REQUIRED'),'TLS mode must match CA configuration')
   requireThat(host==='127.0.0.1' || ca || env.CAMPUS_ALLOW_TEST_DB_TLS==='1',
-    'remote school databases require a trusted CA and VERIFY_IDENTITY')
+    'remote school databases require a trusted CA and VERIFY_IDENTITY: set '+
+    'CAMPUS_SCHOOL_DB_CA=/path/to/ca.pem and CAMPUS_SCHOOL_DB_TLS=VERIFY_IDENTITY, '+
+    'then mount the CA file into the job container')
   requireThat(/^[a-z][a-z0-9_]{2,31}$/i.test(user) && user.toLowerCase()!=='root' &&
     user!==env.CAMPUS_SCHOOL_DB_USER && user!==env.CAMPUS_SCHOOL_BACKUP_USER && secret.length,
     'dedicated migration credentials required')
@@ -37,7 +44,7 @@ export function options(args,env){
   const local=join(root,'.local','mysql-8.4.13.1-winx64','bin','mysql.exe')
   const client=bin?join(bin,win?'mysql.exe':'mysql'):(win && existsSync(local)?local:'mysql')
   const db='campus_'+code
-  return {action,baseline:flag?Number(flag.slice(-3)):0,code,db,client,secret,args:[
+  return {action,baseline:flag?Number(flag.slice(-3)):0,code,db,client,secret,tlsWarning,args:[
     '--no-defaults','--no-login-paths','--protocol=TCP','--host='+host,'--port='+port,'--user='+user,
     '--ssl-mode='+tls,...(ca?['--ssl-ca='+ca]:[]),
     '--skip-reconnect','--batch','--unbuffered','--binary-mode','--skip-column-names','--raw',
@@ -293,6 +300,7 @@ export async function run(config,bundle,query){
 
 async function main(){
   const config=options(process.argv.slice(2),process.env),bundle=scripts()
+  if(config.tlsWarning)console.error('School migration warning: '+config.tlsWarning)
   const db=session(config)
   let result
   try{result=await run(config,bundle,db.query)}

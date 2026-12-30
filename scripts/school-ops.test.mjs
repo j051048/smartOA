@@ -59,6 +59,13 @@ test('grants harden 自动追加校内库确认，restore 之外的命令拒绝 
   assert.throws(() => buildPlan(['grants', 'audit', '--image', image, '--env-file', env, '--network', 'none', '--ca-file', ca, '--confirm', 'demo_school']), /--network/)
 })
 
+test('grants regrant 转发动作并追加校内库确认', () => {
+  const env = schoolEnv()
+  const plan = buildPlan(['grants', 'regrant', '--image', image, '--env-file', env, '--network', 'campus-net', '--ca-file', ca, '--confirm', 'demo_school'])
+  assert.equal(plan.task, 'grants/regrant')
+  assert.deepEqual(plan.dockerArgs.slice(plan.dockerArgs.indexOf('--entrypoint')), ['--entrypoint', '/usr/local/bin/node', image, '/app/scripts/school-grants.mjs', 'regrant', '--confirm=campus_demo_school'])
+})
+
 test('migrate 透传动作、旧校基线和只读安全参数', () => {
   const env = schoolEnv()
   const base = ['migrate', 'plan', '--image', image, '--env-file', env, '--network', 'campus-net', '--ca-file', ca, '--confirm', 'demo_school']

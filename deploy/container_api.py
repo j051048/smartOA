@@ -4,6 +4,8 @@ import os
 from pathlib import Path
 import re
 import signal
+import socket
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -12,6 +14,111 @@ from urllib.request import build_opener, ProxyHandler
 
 
 ERROR_MARKER = "DEPLOY_CONFIG_ERROR: "
+WARNING_MARKER = "DEPLOY_CONFIG_WARNING: "
+# CLIENT_LONG_PASSWORD | CLIENT_LONG_FLAG | CLIENT_PROTOCOL_41 | CLIENT_SSL |
+# CLIENT_TRANSACTIONS | CLIENT_SECURE_CONNECTION | CLIENT_PLUGIN_AUTH
+MYSQL_SSL_REQUEST = (0x1 | 0x4 | 0x200 | 0x800 | 0x2000 | 0x8000 | 0x80000).to_bytes(4, "little") + (16 * 1024 * 1024).to_bytes(4, "little") + b"\x2d" + bytes(23)
+
+
+class DatabaseProbeError(RuntimeError):
+    """A database preflight failed; the message never contains credentials."""
+
+
+def legacy_tls_notice(env):
+    """Explain the one supported old spelling instead of rejecting a previous template."""
+    if (env.get("CAMPUS_ENV") == "school" and env.get("CAMPUS_SCHOOL_DB_CA")
+            and env.get("CAMPUS_SCHOOL_DB_TLS") == "REQUIRED"):
+        return (WARNING_MARKER + "CAMPUS_SCHOOL_DB_TLS: legacy REQUIRED with "
+                "CAMPUS_SCHOOL_DB_CA is upgraded to VERIFY_IDENTITY; remove the legacy variable")
+    return None
+
+
+def _recv_exact(stream, size):
+    chunks = bytearray()
+    while len(chunks) < size:
+        chunk = stream.recv(size - len(chunks))
+        if not chunk:
+            raise DatabaseProbeError("MySQL closed the connection during the TLS handshake")
+        chunks.extend(chunk)
+    return bytes(chunks)
+
+
+def _mysql_handshake(stream):
+    header = _recv_exact(stream, 4)
+    length = int.from_bytes(header[:3], "little")
+    if header[3] != 0 or length < 20 or length > 1024 * 1024:
+        raise DatabaseProbeError("the configured endpoint did not return a MySQL handshake")
+    payload = _recv_exact(stream, length)
+    if payload[0] != 10:
+        raise DatabaseProbeError("the configured endpoint returned an unsupported MySQL handshake")
+
+
+def probe_database(env, timeout=3.0):
+    """Perform a real MySQL TLS handshake without sending credentials.
+
+    With a school CA this verifies the certificate chain and hostname (SAN)
+    using Python's standard TLS implementation. Without a CA the connection is
+    still encrypted, matching REQUIRED mode used by disposable/local databases.
+    """
+    mode = env.get("CAMPUS_ENV")
+    if mode == "school":
+        host = env.get("CAMPUS_SCHOOL_DB_HOST")
+        port = int(env.get("CAMPUS_SCHOOL_DB_PORT", "3306"))
+        ca = env.get("CAMPUS_SCHOOL_DB_CA")
+    elif mode == "demo":
+        host = env.get("CAMPUS_DEMO_DB_HOST")
+        port = int(env.get("CAMPUS_DEMO_DB_PORT", "3306"))
+        ca = None
+    else:
+        raise DatabaseProbeError("set CAMPUS_ENV to demo or school before probing")
+    verify = bool(ca)
+    try:
+        raw = socket.create_connection((host, port), timeout=timeout)
+    except OSError as error:
+        raise DatabaseProbeError(
+            "cannot reach the configured MySQL host and port within the probe timeout ("
+            + type(error).__name__ + "); check the database host, port and network") from None
+    try:
+        raw.settimeout(timeout)
+        _mysql_handshake(raw)
+        # MySQL requires SSLRequest in clear text, followed by the TLS ClientHello.
+        raw.sendall(len(MYSQL_SSL_REQUEST).to_bytes(3, "little") + b"\x01" + MYSQL_SSL_REQUEST)
+        if verify:
+            try:
+                context = ssl.create_default_context(cafile=ca)
+            except (ssl.SSLError, OSError) as error:
+                raise DatabaseProbeError(
+                    "CAMPUS_SCHOOL_DB_CA could not be loaded as a trusted CA file ("
+                    + type(error).__name__ + "); check the mounted CA file") from None
+            # Some school/private CAs omit the optional keyUsage extension that
+            # OpenSSL 3's extra-strict mode requires. Keep normal chain, expiry
+            # and hostname verification, which is what MySQL clients enforce.
+            if hasattr(ssl, "VERIFY_X509_STRICT"):
+                context.verify_flags &= ~ssl.VERIFY_X509_STRICT
+        else:
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            context.check_hostname = False
+            context.verify_mode = ssl.CERT_NONE
+        try:
+            with context.wrap_socket(raw, server_hostname=host if verify else None):
+                return {"host": host, "port": port, "tls": "VERIFY_IDENTITY" if verify else "REQUIRED"}
+        except ssl.SSLCertVerificationError as error:
+            raise DatabaseProbeError(
+                "TLS certificate verification failed for the configured MySQL host; "
+                "check that CAMPUS_SCHOOL_DB_CA is the right CA and that the server "
+                "certificate SAN covers CAMPUS_SCHOOL_DB_HOST (" + (error.verify_message or "certificate rejected") + ")") from None
+        except (ssl.SSLError, OSError) as error:
+            raise DatabaseProbeError(
+                "MySQL TLS handshake failed (" + type(error).__name__
+                + "); check that the server requires or supports TLS and that the CA matches it") from None
+    except DatabaseProbeError:
+        raise
+    except OSError as error:
+        raise DatabaseProbeError(
+            "MySQL handshake failed within the probe timeout (" + type(error).__name__
+            + "); check the database host, port and network") from None
+    finally:
+        raw.close()
 
 
 class ConfigurationRejected(SystemExit):
@@ -102,7 +209,8 @@ def configure(env, args):
         if args and "CAMPUS_ADMIN_TOTP_SECRET" in env:
             reject("CAMPUS_ADMIN_TOTP_SECRET", "remove the admin second factor from the one-shot initialization")
         tls = "VERIFY_IDENTITY" if ca else "REQUIRED"
-        if env.get("CAMPUS_SCHOOL_DB_TLS", tls) != tls:
+        supplied_tls = env.get("CAMPUS_SCHOOL_DB_TLS")
+        if supplied_tls is not None and supplied_tls != tls and not (ca and supplied_tls == "REQUIRED"):
             reject("CAMPUS_SCHOOL_DB_TLS", "remove it; use VERIFY_IDENTITY when a CA is set, otherwise REQUIRED")
         if ca:
             if not Path(ca).is_absolute():
@@ -136,15 +244,30 @@ def configure(env, args):
 
 
 def config_command(args):
-    """Validate the container environment without starting processes or touching external services."""
+    """Validate the container environment; --probe-db additionally checks real MySQL TLS."""
     env = dict(os.environ)
+    notice = legacy_tls_notice(env)
+    probe = "--probe-db" in args
+    if args.count("--probe-db") > 1:
+        print(ERROR_MARKER + "CONTAINER_TASK: --probe-db may be used once", file=sys.stderr)
+        return 1
+    task_args = [value for value in args if value != "--probe-db"]
     try:
-        configure(env, args)
+        configure(env, task_args)
     except ConfigurationRejected as failure:
         print("\n".join(error_lines(failure.issues)), file=sys.stderr)
         return 1
-    task = "initialize-school" if args else "serve"
+    if notice:
+        print(notice, file=sys.stderr)
+    task = "initialize-school" if task_args else "serve"
     print(f"DEPLOY_CONFIG_OK: mode={env['CAMPUS_ENV']} task={task}")
+    if probe:
+        try:
+            target = probe_database(env)
+        except DatabaseProbeError as failure:
+            print("DEPLOY_PROBE_ERROR: " + str(failure), file=sys.stderr)
+            return 1
+        print(f"DEPLOY_PROBE_OK: tls={target['tls']} host={target['host']} port={target['port']}")
     return 0
 
 
@@ -161,7 +284,10 @@ def health():
 
 def serve(args):
     env = dict(os.environ)
+    notice = legacy_tls_notice(env)
     host, port, options = configure(env, args)
+    if notice:
+        print(notice, file=sys.stderr)
     limited = {k: env[k] for k in ("HOME", "PATH", "LANG", "PYTHONDONTWRITEBYTECODE",
                                      "PYTHONUNBUFFERED") if k in env}
     stopping = False

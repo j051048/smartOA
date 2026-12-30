@@ -136,7 +136,7 @@ public final class SchoolRuntime implements SmartInitializingSingleton {
         require(store.count("SELECT DATABASE() = ?", "campus_"+code)==1 &&
             store.count("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_type='BASE TABLE' AND engine='InnoDB'")>=109 &&
             store.count("SELECT COUNT(*) FROM information_schema.views WHERE table_schema=DATABASE()")>=7,
-            "Apply all schema scripts to the dedicated school database first.");
+            "Apply all school schema migrations before starting. "+SchoolSchema.pendingSummary(store)+SchoolSchema.GUIDANCE);
         // Query every area that has gained tables or views during the latest releases.
         for(String name:List.of("campus_flow_rule","campus_flow_snapshot","campus_material_preview","campus_material_release",
             "campus_food_routed","campus_agent_run","campus_purchase_current","campus_budget_journal","campus_school_modules",
@@ -145,6 +145,24 @@ public final class SchoolRuntime implements SmartInitializingSingleton {
             store.db.queryForList("SELECT 1 FROM "+name+" LIMIT 0");
         store.db.queryForList("SELECT amount_cents FROM campus_pay_reference LIMIT 0");
         store.db.queryForList("SELECT slot,kind,reason,signed FROM campus_flow_assignment LIMIT 0");
+    }
+
+    public static String databaseTlsHint(Throwable error) {
+        var pending=new ArrayDeque<Throwable>();
+        if(error!=null) pending.add(error);
+        var seen=Collections.newSetFromMap(new IdentityHashMap<Throwable,Boolean>());
+        while(!pending.isEmpty()) {
+            var current=pending.removeFirst();
+            if(!seen.add(current)) continue;
+            String text=(current.getClass().getName()+" "+Objects.toString(current.getMessage(),"")).toLowerCase(Locale.ROOT);
+            if(text.contains("sslhandshake") || text.contains("pkix") || text.contains("ssl connection") || text.contains("ssl exception")
+                || (text.contains("certificat") && (text.contains("path") || text.contains("chain") || text.contains("expired")
+                    || text.contains("hostname") || text.contains("subject") || text.contains("unknown"))))
+                return "School database TLS verification failed. Check CAMPUS_SCHOOL_DB_CA (the CA file must be readable by the API container) and CAMPUS_SCHOOL_DB_HOST (it must match a SAN in the MySQL server certificate). See deploy/coolify.md (Database TLS). Do not disable TLS for a real school.";
+            if(current.getCause()!=null) pending.addLast(current.getCause());
+            if(current instanceof java.sql.SQLException sql && sql.getNextException()!=null) pending.addLast(sql.getNextException());
+        }
+        return null;
     }
 
     @Override public void afterSingletonsInstantiated() {

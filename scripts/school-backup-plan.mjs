@@ -17,6 +17,10 @@ export function school(code){
   assert.ok(!['office','pilot','campus_pilot'].includes(code))
   return code
 }
+export function tlsWarning(env){
+  return env.CAMPUS_SCHOOL_DB_CA && env.CAMPUS_SCHOOL_DB_TLS==='REQUIRED'
+    ?'CAMPUS_SCHOOL_DB_TLS=REQUIRED with CAMPUS_SCHOOL_DB_CA is deprecated; using VERIFY_IDENTITY' : ''
+}
 export function mysqlConnection(env,linux,restoring){
   const host=linux && !restoring?env.CAMPUS_SCHOOL_DB_HOST:'127.0.0.1'
   const port=restoring?'13396':env.CAMPUS_SCHOOL_DB_PORT
@@ -24,7 +28,8 @@ export function mysqlConnection(env,linux,restoring){
   const ca=restoring?undefined:env.CAMPUS_SCHOOL_DB_CA
   const tls=ca?'VERIFY_IDENTITY':'REQUIRED'
   if(host!=='127.0.0.1' && !ca)assert.equal(env.CAMPUS_ALLOW_TEST_DB_TLS,'1')
-  if(!restoring && env.CAMPUS_SCHOOL_DB_TLS!==undefined)assert.equal(env.CAMPUS_SCHOOL_DB_TLS,tls)
+  if(!restoring && env.CAMPUS_SCHOOL_DB_TLS!==undefined)
+    assert.ok(env.CAMPUS_SCHOOL_DB_TLS===tls || (ca && env.CAMPUS_SCHOOL_DB_TLS==='REQUIRED'))
   assert.match(user,/^[a-zA-Z][a-zA-Z0-9_]{2,31}$/)
   assert.notEqual(user.toLowerCase(),'root')
   assert.match(port,/^[1-9][0-9]{0,4}$/)

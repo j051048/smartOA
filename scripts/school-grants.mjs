@@ -1,5 +1,6 @@
 // New schools: prepare and activate. Existing installations: audit first, then
-// explicitly harden only standard direct table grants. Never reset credentials.
+// explicitly harden only standard direct table grants, or add missing table
+// grants with regrant. Never reset credentials or migrate in this tool.
 import {resolve} from 'node:path'
 import {isIP} from 'node:net'
 import {fileURLToPath} from 'node:url'
@@ -91,8 +92,8 @@ function envAccountHost(){
 export function setup(args,env){
   const [action]=args
   requireThat((args.length===1 && ['prepare','activate','audit'].includes(action)) ||
-    (action==='harden' && args.length===2 && args[1]==='--confirm=campus_'+env.CAMPUS_SCHOOL_CODE),
-    'usage: prepare | activate | audit | harden --confirm=campus_<school code>')
+    ((action==='harden' || action==='regrant') && args.length===2 && args[1]==='--confirm=campus_'+env.CAMPUS_SCHOOL_CODE),
+    'usage: prepare | activate | audit | harden --confirm=campus_<school code> | regrant --confirm=campus_<school code>')
   const host=accountHost(env.CAMPUS_SCHOOL_DB_ACCOUNT_HOST??'127.0.0.1')
   const users=roles.map(role=>env['CAMPUS_SCHOOL_'+role+'_USER']??'')
   const admin=env.CAMPUS_SCHOOL_DB_ADMIN_USER??'',secret=env.CAMPUS_SCHOOL_DB_ADMIN_PASSWORD??''
@@ -163,6 +164,42 @@ export function review(settings,bundle,partialRevokes,granted){
   return revokes
 }
 
+// Existing installations may be missing table grants for migrations that ran
+// after their account was activated. Only the application account is changed:
+// add missing writes, never revoke excess writes and never touch schema-wide
+// writes. Unsafe or unrecognised SHOW GRANTS shapes still require DBA review.
+export function missingGrants(settings,bundle,partialRevokes,rows){
+  const {conn:{db},accounts,users,host}=settings
+  const scope=scopeFor(db,partialRevokes)
+  const tables=new Map(writeTables(bundle).map(name=>[tableScope(db,name),name]))
+  const recipient=identifier(users[0])+'@'+identifier(host)
+  const refused='unexpected application grants, manual review required'
+  let schema=false
+  const held=new Map()
+  for(const row of rows){
+    const match=/^GRANT ([A-Z, ]+) ON (\S+) TO (.+)$/.exec(row)
+    requireThat(match && match[3]===recipient,refused)
+    const [,list,target]=match
+    if(target==='*.*' && list==='USAGE')continue
+    if(target===scope && list==='SELECT, SHOW VIEW'){schema=true;continue}
+    const name=tables.get(target)
+    requireThat(name,refused)
+    const actual=list.split(', ')
+    requireThat(actual.every(p=>['SELECT','INSERT','UPDATE','DELETE'].includes(p)),refused)
+    const have=held.get(name)??new Set()
+    for(const privilege of actual)have.add(privilege)
+    held.set(name,have)
+  }
+  requireThat(schema,'application schema read grants missing, manual review required')
+  const statements=[]
+  for(const name of tables.values()){
+    const have=held.get(name)??new Set()
+    const missing=rights(name).split(',').filter(privilege=>!have.has(privilege))
+    if(missing.length)statements.push('GRANT '+missing.join(',')+' ON '+tableScope(db,name)+' TO '+accounts[0]+';')
+  }
+  return statements
+}
+
 async function audit(settings,bundle,partial,query){
   const [mandatory]=await query('SELECT LENGTH(@@GLOBAL.mandatory_roles);')
   requireThat(mandatory==='0','mandatory roles require manual review')
@@ -202,6 +239,21 @@ async function provision(settings,bundle,query){
       }finally{await client.close()}
     }
   }
+  if(action==='regrant'){
+    const [mandatory]=await query('SELECT LENGTH(@@GLOBAL.mandatory_roles);')
+    requireThat(mandatory==='0','mandatory roles require manual review')
+    const grantsFor=()=>query('SHOW GRANTS FOR '+accounts[0]+';')
+    const plan=missingGrants(settings,bundle,partial==='1',await grantsFor())
+    for(const sql of plan)console.error('School grants diff: + '+sql)
+    try{
+      for(const sql of plan)await query(sql)
+    }catch(error){
+      const reason=error instanceof Refusal?error.message:(error?.code?'client error '+error.code:'unexpected client failure')
+      throw new Refusal('GRANT statement failed: '+reason)
+    }
+    requireThat(!missingGrants(settings,bundle,partial==='1',await grantsFor()).length,'post-regrant verification failed')
+    return {checked:1,grantsAdded:plan.length}
+  }
   if(action==='audit' || action==='harden'){
     const plan=await audit(settings,bundle,partial==='1',query)
     if(action==='audit'){
@@ -225,6 +277,7 @@ async function provision(settings,bundle,query){
 
 async function main(){
   const settings=setup(process.argv.slice(2),process.env),bundle=scripts()
+  if(settings.conn.tlsWarning)console.error('School grants warning: '+settings.conn.tlsWarning)
   const client=session(settings.conn)
   let exitCode,result
   try{result=await provision(settings,bundle,client.query)}

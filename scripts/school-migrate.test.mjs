@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
 import {resolve} from 'node:path'
 import {columns,expected,options,scripts,validateHistory} from './school-migrate.mjs'
-import {setup,grants,review} from './school-grants.mjs'
+import {setup,grants,review,missingGrants} from './school-grants.mjs'
 
 const bundle=scripts()
 const env={
@@ -51,13 +51,17 @@ test('mysql session uses TLS, explicit schema and no reconnect or password argum
   const ca=resolve('server-ca.pem')
   const remote={...env,CAMPUS_SCHOOL_DB_HOST:'mysql.internal'}
   for(const flag of [undefined,'0','true'])
-    assert.throws(()=>options(['check'],{...remote,CAMPUS_ALLOW_TEST_DB_TLS:flag}),/trusted CA/)
+    assert.throws(()=>options(['check'],{...remote,CAMPUS_ALLOW_TEST_DB_TLS:flag}),error=>
+      /trusted CA/.test(error.message) && /CAMPUS_SCHOOL_DB_CA=\/path\/to\/ca\.pem/.test(error.message) &&
+      /CAMPUS_SCHOOL_DB_TLS=VERIFY_IDENTITY/.test(error.message) && /mount the CA file/.test(error.message))
   assert.ok(options(['plan'],{...remote,CAMPUS_ALLOW_TEST_DB_TLS:'1'}).args.includes('--ssl-mode=REQUIRED'))
   const secure={...remote,CAMPUS_SCHOOL_DB_CA:ca}
   const strict=options(['plan'],secure).args
   assert.ok(strict.includes('--ssl-mode=VERIFY_IDENTITY'))
   assert.ok(strict.includes('--ssl-ca='+ca))
-  assert.throws(()=>options(['apply'],{...secure,CAMPUS_SCHOOL_DB_TLS:'REQUIRED'}))
+  const legacy=options(['apply'],{...secure,CAMPUS_SCHOOL_DB_TLS:'REQUIRED'})
+  assert.ok(legacy.args.includes('--ssl-mode=VERIFY_IDENTITY') && legacy.args.includes('--ssl-ca='+ca))
+  assert.match(legacy.tlsWarning,/deprecated/)
 })
 
 test('journal refuses gaps, changed names or checksums, interrupted migrations and downgrades',()=>{
@@ -130,4 +134,40 @@ test('existing schools require a matching database confirmation and only lose ex
   ])assert.throws(()=>assess([...legacy,extra]),/manual review/)
   assert.throws(()=>assess(legacy,[...rows(backup),'GRANT INSERT ON '+scope+'.`campus_audit` TO '+backup]),/backup/)
   assert.throws(()=>assess(fresh.filter(r=>!r.includes('campus_model_policy'))),/missing required/)
+})
+
+test('existing schools can regrant only missing direct writes without revoking anything',()=>{
+  const admin={...env,CAMPUS_SCHOOL_DB_ADMIN_USER:'root',CAMPUS_SCHOOL_DB_ADMIN_PASSWORD:'synthetic_admin',
+    CAMPUS_SCHOOL_DB_USER:'school_app',CAMPUS_SCHOOL_DB_PASSWORD:'synthetic_application',
+    CAMPUS_SCHOOL_BACKUP_USER:'school_backup',CAMPUS_SCHOOL_BACKUP_PASSWORD:'synthetic_backup'}
+  for(const args of [['regrant'],['regrant','--yes'],['regrant','--confirm=campus_test_02']])
+    assert.throws(()=>setup(args,admin),/usage/)
+  const settings=setup(['regrant','--confirm=campus_test_01'],admin)
+  const app='`school_app`@`127.0.0.1`',scope='`campus_test_01`'
+  const read='GRANT SELECT, SHOW VIEW ON '+scope+'.* TO '+app
+  const full=['GRANT USAGE ON *.* TO '+app,read,
+    ...grants(setup(['activate'],admin),bundle,true).slice(1).map(line=>
+      line.split(' TO ')[0].replaceAll(',',', ')+' TO '+app)]
+  assert.deepEqual(missingGrants(settings,bundle,true,full),[])
+  const missingTables=new Set(['campus_audit','campus_flow_rule','campus_quality_sample','campus_quality_run'])
+  const missing=full.filter(row=>![...missingTables].some(name=>row.includes('.'+ '`'+name+'`')))
+  const plan=missingGrants(settings,bundle,true,missing)
+  assert.equal(plan.length,4)
+  assert.ok(plan.some(sql=>sql==='GRANT INSERT ON '+scope+'.`campus_audit` TO '+"'school_app'@'127.0.0.1';"))
+  assert.ok(plan.some(sql=>sql==='GRANT INSERT,UPDATE ON '+scope+'.`campus_flow_rule` TO '+"'school_app'@'127.0.0.1';"))
+  assert.ok(plan.every(sql=>sql.startsWith('GRANT ') && !sql.includes('REVOKE')))
+  const legacy=full.map(row=>row.includes('`campus_audit`')?row.replace('INSERT','INSERT, UPDATE, DELETE'):row)
+  assert.deepEqual(missingGrants(settings,bundle,true,legacy),[])
+  const partial=full.map(row=>row.includes('`campus_quality_run`')?row.replace('INSERT, UPDATE','SELECT, INSERT'):row)
+  assert.deepEqual(missingGrants(settings,bundle,true,partial),
+    ["GRANT UPDATE ON `campus_test_01`.`campus_quality_run` TO 'school_app'@'127.0.0.1';"])
+  for(const extra of [
+    'GRANT UPDATE ON *.* TO '+app,
+    'GRANT INSERT, UPDATE, DELETE ON '+scope+'.* TO '+app,
+    'GRANT `school_role`@`%` TO '+app,
+    'GRANT UPDATE (`actor_id`) ON '+scope+'.`campus_audit` TO '+app,
+    'GRANT DELETE ON '+scope+'.`campus_schema_history` TO '+app,
+    'GRANT ALL PRIVILEGES ON `campus_test_02`.* TO '+app
+  ])assert.throws(()=>missingGrants(settings,bundle,true,[...full,extra]),/manual review/)
+  assert.throws(()=>missingGrants(settings,bundle,true,full.filter(row=>!row.includes('SELECT, SHOW VIEW'))),/manual review/)
 })
