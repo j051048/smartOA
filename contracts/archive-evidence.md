@@ -57,7 +57,7 @@ python -B scripts/verify-archive.py "归档单.zip" --sha256 "替换为系统中
 
 ## 运维和接口
 
-按[数据库迁移](schema-migrations.md)停写备份，执行 041 并核对应用授权，再同步更新 API、渲染程序和 Web。新表 `campus_archive_evidence`、`campus_archive_part` 对应用只开放查询和追加。旧档保持版本 0。新增档案包含原件副本与底图，需按实际材料量核算主库、备份和恢复空间。整单 ZIP 仅供查阅，整库恢复走[学校恢复流程](school-operations.md)。
+按[数据库迁移](schema-migrations.md)停写备份，按顺序应用至当前基线（含 041 档案表、045 差旅、047 商业授权），核对应用授权，再同步更新 API、渲染程序和 Web。新表 `campus_archive_evidence`、`campus_archive_part` 对应用只开放查询和追加。旧档保持版本 0。新增档案包含原件副本与底图，需按实际材料量核算主库、备份和恢复空间。整单 ZIP 仅供查阅，整库恢复走[学校恢复流程](school-operations.md)。
 
 | 方法与路径 | 作用 |
 | --- | --- |

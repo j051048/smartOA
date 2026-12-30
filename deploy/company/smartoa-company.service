@@ -14,6 +14,8 @@ LoadCredential=issuer.pem:/etc/smartoa-signing/issuer.pem
 LoadCredential=mfa-key:/etc/smartoa-secrets/mfa-key
 LoadCredential=sign-pass:/etc/smartoa-secrets/sign-pass
 Environment=PATH=/usr/bin:/usr/local/bin
+# Optional package catalog, mounted read-only. To enable, append both arguments to ExecStart.
+# --release-root /srv/smartoa-releases --release-public /etc/smartoa-trust/release.pub
 ExecStart=/usr/bin/env node scripts/company-server.mjs serve --data /srv/smartoa-company/data --key ${CREDENTIALS_DIRECTORY}/issuer.pem --pass-file ${CREDENTIALS_DIRECTORY}/sign-pass --mfa-key ${CREDENTIALS_DIRECTORY}/mfa-key --port 17809 --origin https://ops.example.edu
 Restart=on-failure
 RestartSec=5s

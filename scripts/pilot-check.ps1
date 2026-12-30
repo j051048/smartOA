@@ -67,6 +67,8 @@ try{
         Invoke-PilotGate 'company-demo' node.exe @('scripts/company-demo.mjs','--self-test')
         Invoke-PilotGate 'company-https' node.exe @('scripts/company-https-check.mjs')
         Invoke-PilotGate 'company-gateway-probe' node.exe @('scripts/company-gateway-probe.mjs')
+        Invoke-PilotGate 'school-wizard-ui' node.exe @('scripts/school-wizard-ui.mjs')
+        Invoke-PilotGate 'company-package-ui' node.exe @('scripts/company-package-ui.mjs')
         Invoke-PilotGate 'company-mfa-ui' node.exe @('scripts/company-mfa-ui.mjs')
         Invoke-PilotGate 'company-ui' node.exe @('scripts/company-ui.mjs')
         # The fast Python suite skips PDF rendering and real inference without the isolated OCR runtime.

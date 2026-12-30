@@ -59,7 +59,7 @@ export type PersonalAction = {action:'staff';staff?:Employee} | {action:'review'
 export type Employee = {username:string;name:string;role:Role;enabled:boolean;version:number;allSchools:boolean;schoolCodes:string[];mustChange:boolean;factor?:'pending'|'issued'|'bound'}
 type Event = RecordBase & {username:string;name:string;action:string;role:Role;detail:string}
 export type View = {me:Employee;staff:Employee[];reviews:Review[];alerts:RenewalAlert[];income:Income[];csrf:string;role:Role;demo?:boolean;expiresAt?:number;currentMonth:string;today:string;schools:School[];contracts:Contract[];renewals:Renewal[];
-  rollout:Rollout[];dispatches:DispatchOrder[];licenses:License[];orders:Order[];statements:Statement[];deliveries:Delivery[];tickets:Ticket[];audit:Event[]}
+  packages?:boolean;rollout:Rollout[];dispatches:DispatchOrder[];licenses:License[];orders:Order[];statements:Statement[];deliveries:Delivery[];tickets:Ticket[];audit:Event[]}
 export type Draft = {action:Action;schoolCode?:string;school?:School;contract?:Contract;follow?:Renewal;order?:Order;ticket?:Ticket;
   dispatch?:DispatchOrder;mode?:keyof typeof modes;month?:string}
 export class LoginRequired extends Error {}
@@ -78,7 +78,7 @@ export async function request<T>(path:string, data?:object, csrf?:string):Promis
   try {
     response = await fetch('/ops/'+path, {
       credentials:'same-origin',cache:'no-store',mode:'same-origin',redirect:'error',
-      signal:AbortSignal.timeout(path.startsWith('statement')?120000:30000),
+      signal:AbortSignal.timeout(path==='package'?570000:path.startsWith('statement')?120000:30000),
       method:data===undefined?'GET':'POST',
       headers:{'Content-Type':'application/json',...(csrf?{'X-CSRF-Token':csrf}:{})},
       body:data instanceof Blob ? data : JSON.stringify(data)

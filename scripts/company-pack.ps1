@@ -1,20 +1,27 @@
 #requires -Version 7.2
 # Build artifacts are kept separate from the signed, school-specific Docker release.
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$OutputFile,[switch]$SchoolTools)
+param([Parameter(Mandatory)][string]$OutputFile,[switch]$SchoolTools,[switch]$IncludeGuides)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
 $destination=[IO.Path]::GetFullPath($OutputFile)
 if([IO.Path]::GetExtension($destination) -ne '.zip'){throw 'Expected a fresh .zip path'}
 if($SchoolTools){
-$inputs=@('scripts/school-remote.mjs','scripts/school-backup-plan.mjs','contracts/school-remote.md',
+$inputs=@('scripts/school-linux.sh','scripts/school-linux.mjs','scripts/school-mysql-image.mjs',
+  'scripts/school-intake.mjs','scripts/school-restore-drill.mjs','scripts/linux-https.mjs','deploy/compose.restore.yml',
+  'scripts/linux-host-bootstrap.sh','scripts/linux-host-mysql.mjs','contracts/linux-host.md','contracts/linux-delivery.md',
+  'contracts/schema-migrations.md','contracts/school-operations.md','deploy/school-wizard.html','deploy/coolify.md','deploy/coolify.school.env.example',
+  'scripts/school-install.mjs','scripts/school-host-check.mjs','scripts/school-grants.mjs','scripts/school-migrate.mjs',
+  'contracts/school-install.md','contracts/school-host-check.md','scripts/school-remote.mjs','scripts/school-backup-plan.mjs','contracts/school-remote.md',
   'deploy/company/smartoa-school-remote.service','deploy/company/smartoa-school-remote.timer',
   'scripts/school-delivery.mjs','scripts/school-acceptance.mjs','scripts/delivery-format.mjs',
   'scripts/school-release.mjs','scripts/version-check.mjs','scripts/school-license.mjs',
   'apps/web/src/school-readiness.mjs','deploy/school.env.example','contracts/commercial-delivery.md',
   'contracts/school-release.md','contracts/school-onboarding.md','contracts/commercial.md')
 }else{
-$inputs=@('scripts/company-mfa.mjs','contracts/company-mfa.md','contracts/company-isolation.md',
+$inputs=@('scripts/company-school-package.mjs','scripts/school-release.mjs','scripts/version-check.mjs',
+  'scripts/school-mysql-image.mjs','contracts/company-school-package.md','contracts/linux-delivery.md',
+  'contracts/guide-ops.md','scripts/company-mfa.mjs','contracts/company-mfa.md','contracts/company-isolation.md','contracts/company-launch.md',
   'scripts/company-recovery.mjs','contracts/company-recovery.md','scripts/company-gateway-probe.mjs','contracts/company-gateway-probe.md',
   'scripts/company-service.mjs','scripts/company-business.mjs','scripts/company-wecom.mjs',
   'deploy/company/smartoa-wecom.service','deploy/company/smartoa-wecom.timer','contracts/company-service.md','contracts/company-wecom.md',
@@ -43,6 +50,10 @@ node scripts\company-demo.mjs --show
 if errorlevel 1 pause
 '@
 }
+if($IncludeGuides){
+    $guideNames=if($SchoolTools){'01-学校管理员使用手册','02-教师操作教程','04-标准化安装说明','06-Linux一键交付'}else{'03-公司运维手册','07-公司后台出包'}
+    foreach($name in $guideNames){$inputs+='output/商业交付V9/'+$name+'.html'}
+}
 foreach($relative in $inputs){
     $source=Get-Item -LiteralPath (Join-Path $root $relative)
     if(!$source.Length -or $source.LinkType){throw 'Expected regular build inputs'}
@@ -50,7 +61,7 @@ foreach($relative in $inputs){
 $archive=[IO.Compression.ZipFile]::Open($destination,[IO.Compression.ZipArchiveMode]::Create)
 try {
     foreach($relative in $inputs){
-        [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive,(Join-Path $root $relative),$relative)
+        [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive,(Join-Path $root $relative),($relative -replace '^output/商业交付V9/',''))
     }
     if(!$SchoolTools){
         $file=$archive.CreateEntry('start-demo.cmd')

@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';script-src 'unsafe-inline';img-src data:;form-action 'none';base-uri 'none'">
+<title>知行校园 · 新校安装向导</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:15px/1.65 system-ui,"Microsoft YaHei",sans-serif;color:#163532;background:#f0f5f4}header,nav,footer,.row,.top{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header{max-width:1100px;margin:auto;padding:28px 24px;font-size:18px;font-weight:700}.logo{display:flex;align-items:center;gap:10px}.pill{display:inline-flex;align-items:center;gap:7px;font-size:13px;background:#e0eeea;color:#23675c;padding:5px 13px;border-radius:99px;font-weight:500}.pill:before{content:"";width:7px;height:7px;border-radius:50%;background:#039978}main{display:grid;grid-template-columns:265px minmax(0,1fr);max-width:1052px;margin:0 auto 22px;border-radius:24px;box-shadow:0 14px 60px #1e4f4420;overflow:hidden;background:white}
+aside{background:linear-gradient(153deg,#0c4c46,#073631);color:white;display:flex;flex-direction:column;padding:38px 30px 0;position:relative}
+h1,h2,h3,p{margin:0}h1{font-size:24px;margin:6px 0 30px}h2{font-size:26px;letter-spacing:.5px}h3{font-size:17px;margin:20px 0 7px}
+aside small{font:600 12px system-ui;letter-spacing:2px;color:#9ddccd}
+ol{list-style:none;margin:0;padding:0 0 40px}li{display:flex;align-items:center;gap:13px;color:#93bcb5;padding:16px 0;position:relative}li+li:before{content:"";border-left:1px solid #51887e;height:32px;position:absolute;top:-16px;left:16px}
+li b{display:grid;place-items:center;border:1px solid #51887e;border-radius:50%;width:33px;height:33px;font-size:14px}li.on{font-weight:700;color:#fff}li.on b{background:#aff0d5;color:#084840;border-color:#aff0d5}
+aside p{margin-top:auto;color:#bcdfd9;font-size:13px}aside svg{margin:25px -30px 0;width:calc(100% + 60px)}
+article{min-width:0;padding:37px 46px 30px}section>p,.hint,footer,small{color:#59736e;font-size:14px}section>p{margin:4px 0 22px}
+.grid,.options{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:15px 0}label{font-size:14px;font-weight:600;display:block}.options label{border:1px solid #d1dedc;padding:15px;border-radius:13px;cursor:pointer}.options label:has(:checked){background:#effaf6;border-color:#008570;box-shadow:0 0 0 1px #008570}.options small{display:block;margin-top:5px;font-weight:400;font-size:13px}
+input,button,select{font:inherit;accent-color:#017867}input[type=radio]{margin:0 7px 0 0}input:not([type=radio]),select{display:block;max-width:100%;width:100%;border:1px solid #c5d6d3;padding:10px 12px;border-radius:9px;font-weight:400;margin-top:6px;background:white;color:#153a36}
+input:focus,button:focus-visible,select:focus{outline:3px solid #9ae6d5}input::placeholder{color:#778d88}button{padding:10px 20px;cursor:pointer;background:#006e60;border:1px solid transparent;color:white;border-radius:10px;font-weight:600}button:hover{filter:brightness(.93)}
+button.sub{background:#fff;color:#11645b;border:1px solid #bdd2cc}button.mini{padding:5px 12px;font-size:13px}nav{margin-top:24px;padding-top:20px;border-top:1px solid #e1ebe8}pre{margin:8px 0 14px;border-radius:10px;padding:14px;background:#132f30;color:#c4ffeb;font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere}.note{font-size:14px;background:#edf7f4;color:#205c52;padding:13px 16px;border-radius:10px;margin-top:16px}code{overflow-wrap:anywhere}.warn{color:#875122;background:#fff6e8}.fail{color:#a23a2e;background:#fff1ee}.pass{color:#086254;background:#e9f8f1}.bad{color:#a23a2e;font-size:14px}#items div{padding:10px 12px;border-radius:8px;margin:6px 0;overflow-wrap:anywhere;font-size:14px}#items strong{display:block}footer{max-width:1052px;margin:auto;padding:0 6px 30px;font-size:13px}summary{cursor:pointer;color:#096959}details{margin:12px 0}details button{margin-top:10px}[hidden]{display:none!important}
+@media(max-width:850px){main{grid-template-columns:1fr;margin:0 12px 20px}aside{padding:14px 22px}aside small,aside svg,aside p,li+li:before{display:none}h1{font-size:19px;margin:0 0 10px}ol{display:flex;justify-content:space-between;padding:0}li{display:block;text-align:center;font-size:13px;padding:0}li b{margin:0 auto 4px;width:26px;height:26px;font-size:12px}article{padding:22px}footer{padding:0 18px 22px}header{padding:16px 20px}h2{font-size:22px}}
+@media(max-width:560px){.options,.grid{grid-template-columns:1fr;gap:12px}.options label{padding:10px 12px}.grid{margin:12px 0}nav,footer,.row{flex-wrap:wrap}button{padding:10px 13px}.pill{font-size:12px}.logo{font-size:16px}.top{flex-wrap:wrap}article{padding:20px 16px}input:not([type=radio]){font-size:16px}label{min-width:0}}
+</style>
+<header><div class="logo"><svg width="37" height="37" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="12" fill="#017768"/><path d="M6 16 20 9 34 16 20 23Z" fill="#fff"/><path d="M11 21V27Q20 34 29 27V21L20 26Z" fill="#aaf0d1"/></svg>知行校园</div><span class="pill">本地离线工具</span></header>
+<main><aside><small>学校交付　/　09</small><h1>新校安装向导</h1>
+<ol><li class="on"><b>1</b>规划环境</li><li><b>2</b>准备文件</li><li><b>3</b>检查主机</li><li><b>4</b>安装验收</li></ol>
+<p>每所学校独立部署。<br>计划和报告留在本机，口令与密钥只在校方服务器上配置。</p>
+<svg viewBox="0 0 265 126" fill="none" stroke="#75bcab" stroke-width="1.3" aria-hidden="true"><circle cx="195" cy="37" r="24" fill="#ceefb8" stroke="none"/><path d="M0 88Q74 58 135 84T265 68V126H0" fill="#13574d" stroke="none"/><path d="M0 105H265M22 105V64H75M190 64H243V105M75 105V55H190V105M63 55H202L132 21Z" fill="#0e433d"/><path d="M90 61V98M107 61V98M123 61V98M141 61V98M158 61V98M175 61V98M67 100H198M34 75H60M34 87H60M205 75H230M205 87H230M48 113H216M132 12V25M132 12H148L144 16L148 20H132"/><circle cx="132" cy="40" r="5"/></svg></aside>
+<article>
+<section><h2>选择学校部署方式</h2><p>适用于首次建校。已有学校升级请使用原交付工具。</p>
+<form id="plan" autocomplete="off">
+<div class="options"><label><input type="radio" name="mode" value="compose" checked>Docker Compose　·　推荐<small>Ubuntu 一键安装，或自备数据库</small></label>
+<label><input type="radio" name="mode" value="coolify">Coolify　·　已有面板<small>分资源配置，人工部署与核验</small></label></div>
+<div class="grid">
+<label>学校代码<input name="school" required placeholder="例如 zx01" pattern="[a-z][a-z0-9_]{2,31}" maxlength="32" title="3 至 32 位，小写字母开头，可含数字和下划线"></label>
+<label>数据库专用网络<input name="network" required placeholder="例如 zx01-private" pattern="[a-zA-Z0-9_][a-zA-Z0-9_.\-]{0,127}" maxlength="128"></label>
+<label>MySQL 内网主机名<input name="dbHost" required placeholder="与数据库证书匹配" maxlength="253"></label>
+<label>MySQL 端口<input name="dbPort" type="number" required value="3306" min="1" max="65535"></label>
+<label class="automatic">Web 本机端口<input name="port" type="number" required value="18080" min="1024" max="65535"></label>
+<label class="automatic">学校管理员账号<input name="admin" required value="school_admin" pattern="[a-zA-Z0-9_\-]{3,32}" maxlength="32"></label>
+</div>
+<label class="automatic">交付单 SHA-256<input name="sha256" required placeholder="粘贴通过独立渠道确认的 64 位摘要" pattern="[a-fA-F0-9]{64}" maxlength="64" spellcheck="false"></label>
+<div class="note" id="tip">新建数据库可用 mysql.school.lan 和 3306 端口。准备公司下载的学校专属 tar 与两把可信公钥。</div>
+<nav><small>第 1 步，共 4 步</small><button>生成安装计划　→</button></nav></form></section>
+<section hidden><h2>把计划交给校内服务器</h2><p id="info"></p>
+<div class="row"><button id="save">下载 site.json</button><label>目标主机<select id="os"><option value="managed">Ubuntu 24.04 · 自动建库</option><option value="linux">Linux · 自备数据库</option><option value="windows">Windows 演练</option></select></label></div>
+<div id="fastFiles"><h3>1　准备专属目录</h3><p id="place"></p><h3>2　核实独立公钥</h3><p>在 trust 子目录放入 release.pub 和 license.pub，通过第二渠道核对两把公钥及交付单摘要。不要解压学校 tar。</p><div class="note">只用于新校独立服务器。建库要求内网 DNS 名、3306 端口和未占用的专用网络。已有数据库请切换到「自备数据库」。</div></div>
+<div id="manualFiles"><h3>1　创建学校专属目录</h3><div class="hint" id="folder"></div>
+<div id="init"></div><h3>2　放入可信文件</h3><p id="files"></p><div id="prepare"></div>
+<div class="note" id="manual"></div></div>
+<nav><button class="sub" data-go="0">返回修改</button><button data-go="2">检查环境　→</button></nav></section>
+<section hidden><h2>检查服务器环境</h2><div id="fastCheck"><h3>在工具目录运行只读检查</h3><div id="probe"></div><p>核实缺少的依赖、磁盘和端口。执行安装时可以从软件源补齐依赖。离线安装请提前准备依赖。</p><h3>首位学校管理员</h3><label>姓名（只用于本次命令）<input id="realname" maxlength="60" autocomplete="off" placeholder="请填写校方确认的姓名"></label><label style="margin-top:10px"><input type="radio" name="access" value="online" checked>允许从软件源安装依赖</label><label><input type="radio" name="access" value="offline">依赖已备齐，全程离线</label><div class="note warn">生成命令不会改变服务器。请由现场运维核对授权、安装环境和备份措施。</div></div><div id="manualCheck"><p>在目标主机的工具目录执行。遇到阻断项也会生成报告，修复后可重复检查。</p><div id="check"></div>
+<label>载入校方目录中的 inspection-*.json<input type="file" accept=".json" id="report"></label>
+<div id="summary" class="note" role="status">等待本机报告。此页面无法直接访问服务器。</div>
+<div id="items"></div></div><nav><button data-go="1" class="sub">准备文件</button><button id="fastFinish">生成安装命令　→</button><button id="finish" data-go="3" hidden>核对安装步骤　→</button></nav></section>
+<section hidden><h2 id="title4"></h2><p id="review"></p><div id="install"></div>
+<h3>交付前逐项验收</h3><div id="list"></div>
+<div class="note" id="state"></div><nav><button class="sub" data-go="2">返回预检</button><button class="sub" onclick="location.reload()">准备下一所学校</button></nav></section>
+<p role="alert" class="bad" id="error"></p></article></main>
+<footer><span>厦门中合众科技有限公司</span><span>单校独立实例　·　安装预检不代表上线验收</span></footer>
+<script>
+'use strict'
+const $=id=>document.getElementById(id),form=$('plan'),fields=form.elements
+const auto=()=>fields.mode.value==='compose'
+let plan,planHash,reportVersion=0
+function resetReport(){
+  ++reportVersion
+  $('items').replaceChildren()
+  $('finish').hidden=true
+  $('report').value=''
+  $('summary').className='note'
+  $('summary').textContent='等待本机报告。此页面无法直接访问服务器。'
+  $('install').replaceChildren()
+  $('list').replaceChildren()
+}
+function go(step){
+  $('error').textContent=''
+  document.querySelectorAll('section').forEach((s,i)=>s.hidden=i!==step)
+  document.querySelectorAll('li').forEach((s,i)=>s.classList.toggle('on',i===step))
+  window.scrollTo(0,0)
+}
+for(const b of document.querySelectorAll('[data-go]'))b.onclick=()=>go(+b.dataset.go)
+function modeChanged(){
+  for(const l of document.querySelectorAll('.automatic')){l.hidden=!auto();l.querySelector('input').disabled=!auto()}
+  $('tip').textContent=auto()?'新建数据库可用 mysql.school.lan 和 3306 端口。准备公司下载的学校专属 tar 与两把可信公钥。':'仅生成 API 常驻配置草稿。需已有面板、校内专网和独立数据库。建校任务和备份须单独操作。'
+}
+form.oninput=e=>{e.target.setCustomValidity('');modeChanged()}
+modeChanged()
+function bad(field,msg){fields[field].setCustomValidity(msg);fields[field].reportValidity()}
+form.onsubmit=async e=>{
+  e.preventDefault()
+  const {mode,school,network,dbHost,dbPort,port,admin,sha256}=Object.fromEntries(new FormData(form))
+  if(['office','pilot','campus_pilot'].includes(school))return bad('school','请使用本校独立校码')
+  if(['bridge','host','default','none'].includes(network))return bad('network','请使用专用网络')
+  if(/^(localhost$|127\.|0\.0\.0\.0$)/i.test(dbHost)||!dbHost.split('.').every(x=>/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(x)))return bad('dbHost','请填写容器可访问的证书主机名，不含协议和端口')
+  plan={format:1,school,mode,dbHost,dbPort:+dbPort,network,port:+port||18080,admin:admin||'school_admin',sha256:(sha256||'').toLowerCase()}
+  try{
+    const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(plan)))
+    planHash=Array.from(new Uint8Array(hash),x=>x.toString(16).padStart(2,'0')).join('')
+  }catch{$('error').textContent='请用新版 Edge 或 Chrome 双击打开本地向导。';return}
+  $('os').options[0].disabled=!auto();$('os').value=auto()?'managed':'linux';commands();go(1)
+}
+$('save').onclick=()=>{
+  const a=document.createElement('a')
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(plan,null,2)],{type:'application/json'}))
+  a.download='site.json';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)
+}
+function base(){return ($('os').value!=='windows'?'/srv/smartoa/':'D:/smartoa/')+plan.school}
+function command(id,provided){
+  const code=provided||'node scripts/school-install.mjs '+id+' --plan '+base()+'/site.json '+(id==='check'?'--report':'--confirm '+plan.school)
+  const pre=document.createElement('pre'),b=document.createElement('button')
+  b.className='mini sub';b.textContent='复制命令';pre.textContent=code
+  b.onclick=async()=>{try{await navigator.clipboard.writeText(code);b.textContent='已复制'}catch{window.getSelection().selectAllChildren(pre);b.textContent='已选中，请手动复制'}}
+  $(id).replaceChildren(pre,b)
+}
+$('os').onchange=commands
+function commands(){
+  resetReport()
+  $('info').textContent='校码 '+plan.school+'　/　'+(auto()?'签名安装':'Coolify 人工部署')+'　/　数据库 '+plan.dbHost
+  const fast=$('os').value==='managed'
+  for(const k of ['fastFiles','fastCheck','fastFinish'])$(k).hidden=!fast
+  for(const k of ['manualFiles','manualCheck'])$(k).hidden=fast
+  $('place').textContent='在 '+base()+'（权限 0700）放入 site.json 和公司学校交付包，包改名为 new.tar。把可信工具包另行解压到 /opt/smartoa-tools。'
+  command('probe','bash scripts/linux-host-bootstrap.sh --offline --school '+plan.school)
+  $('folder').textContent='将 site.json 放入 '+base()+'，仅限运维账号访问。Linux 设为 700。切换到独立的已解压工具目录，使用 Node.js 22 或以上运行。'
+  $('files').textContent='在校码目录放入 trust/db-ca.pem。'+(auto()?'核准 trust/release.pub 和 trust/license.pub 两把公钥，将交付单保存为 incoming/handoff.json，解压发行包至 incoming/bundle。':'核对面板中的私网、数据库和 API 服务别名。')
+  $('manual').textContent=auto()?'在 config/jobs.env 填写数据库管理账号、口令、授权来源网段及管理员姓名。初始口令和备份密钥由校内生成，请单独保管。已有配置请跳过生成步骤。':'按 deploy/coolify.md 在面板设置 config/api.env.example 中的常驻变量和秘密。不要将一次性任务的口令交给 API。'
+  for(const k of ['init','prepare','check'])command(k)
+}
+$('fastFinish').onclick=()=>{
+  const name=$('realname').value.trim()
+  if(!/^[\p{L}\p{N}· ._-]{1,60}$/u.test(name)||name.startsWith('-')){$('error').textContent='请输入姓名，请勿包含引号或命令符号。';return}
+  if(plan.dbPort!==3306||/^[0-9.]+$|^smartoa-api$/i.test(plan.dbHost)){$('error').textContent='自动建库需要内网主机名和 3306 端口，请返回修改或使用自备数据库。';return}
+  $('title4').textContent='执行 Linux 安装'
+  $('review').textContent='仅在批准的新校主机上，从工具包根目录执行。自动建库和启动服务后，按 06 手册设置 HTTPS 和续期。'
+  const offline=document.querySelector('input[name=access]:checked').value==='offline'
+  command('install',"sudo bash scripts/school-linux.sh install --plan "+base()+"/site.json --archive "+base()+"/new.tar --name '"+name+"'"+(offline?' --offline':'')+" --apply --confirm "+plan.school)
+  checklist()
+  go(3)
+}
+$('report').onchange=async e=>{
+  const file=e.target.files[0];resetReport()
+  if(!file)return
+  const version=reportVersion
+  try{
+    if(file.size>65536)throw Error()
+    const r=JSON.parse(await file.text())
+    if(version!==reportVersion)return
+    const rows=r.checks
+    if(r.format!=='campus-inspection-v1'||r.planHash!==planHash||r.school!==plan.school||r.mode!==plan.mode||
+      !Array.isArray(rows)||!rows.length||rows.length>64||!rows.every(x=>['pass','warn','fail'].includes(x.status)&&
+      typeof x.label==='string'&&typeof x.detail==='string')||!Number.isFinite(Date.parse(r.time)))throw Error()
+    const total=k=>rows.filter(x=>x.status===k).length
+    const pass=total('pass'),warn=total('warn'),fail=total('fail')
+    const ok=!fail&&(!auto()||r.ready===true&&['signature','settings','dryRun'].every(id=>rows.some(x=>x.id===id&&x.status==='pass')))
+    $('summary').className='note '+(!ok?'fail':warn?'warn':'pass')
+    $('summary').textContent=new Date(r.time).toLocaleString()+'　通过 '+pass+'　待核 '+warn+'　阻断 '+fail+'。'+
+      (!ok?'请修复后重新检测。':(warn?'请人工核对黄色提示。':'')+'报告仅供参考，安装时重新检测。')
+    const order={fail:0,warn:1,pass:2}
+    for(const x of rows.sort((a,b)=>order[a.status]-order[b.status])){
+      const row=document.createElement('div'),title=document.createElement('strong')
+      row.className=x.status;title.textContent=({pass:'通过',warn:'待核',fail:'阻断'})[x.status]+'　'+x.label
+      row.append(title,document.createTextNode(x.detail+(x.fix?' '+x.fix:'')));$('items').append(row)
+    }
+    if(!ok)return
+    $('finish').hidden=false
+    $('title4').textContent=auto()?'执行签名安装':'分资源交付'
+    $('review').textContent=plan.school+'　·　'+(auto()?'确认已备份凭据，且目标为新校空库。以下命令会建校并启动服务，遇到中断请按续办流程处理。':'按 deploy/coolify.md 分开执行授权、迁移、建校、备份及 Web 和 API 部署。需人工登记交付结果。')
+    if(auto())command('install')
+    checklist()
+  }catch{if(version===reportVersion)$('summary').textContent='报告无效或与当前计划不一致，请重新检查后导入。'}
+}
+function checklist(){
+    $('list').replaceChildren()
+    const items=['已核对 HTTPS、版本和管理员首次改密','学校已导入本月授权并完成组织、制度和预算配置','首笔试办已核对退回补件、四级审批、归档及支付入账','已验证异机恢复，交接备份密钥及售后联系渠道']
+    const update=()=>{const n=$('list').querySelectorAll(':checked').length;$('state').textContent='本页自查 '+n+' / 4。刷新后清空，正式交接另存验收证据。'}
+    for(const item of items){
+      const l=document.createElement('label'),c=document.createElement('input')
+      c.type='checkbox';c.style.cssText='width:auto;display:inline-block;margin-right:10px';c.onchange=update
+      l.append(c,item);$('list').append(l)
+    }
+    update()
+}
+</script></html>

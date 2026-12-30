@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { CalendarClock, ChevronRight, Copy, Download, FileSignature, Headset, KeyRound, PackageCheck, Plus, Search } from '@lucide/vue'
-import { deliveryLabels, dispatchLabels, modes, nextMonth, pendingReview, progressLabels, rolloutLabels, stamp,
+import { deliveryLabels, dispatchLabels, modes, nextMonth, pendingReview, progressLabels, reason, request, rolloutLabels, stamp,
   type DispatchOrder, type Draft, type Rollout, type Tab, type View } from './company'
 
 const p=defineProps<{v:View}>()
@@ -50,6 +50,42 @@ async function copy(hash:string){
     copyInfo.value='摘要已复制，请使用独立渠道发送给校方。'
   }catch{copyInfo.value='浏览器未允许复制，请手动选择下方交付文件摘要。'}
 }
+const building=ref(false),packageInfo=ref(''),packageFailed=ref(false)
+let generation=0
+function resetPackage(){
+  generation++
+  building.value=false
+  packageInfo.value=''
+  packageFailed.value=false
+}
+async function downloadPackage(d:DispatchOrder){
+  if(building.value||!p.v.packages||d!==pending.value)return
+  const current=++generation
+  building.value=true
+  packageFailed.value=false
+  packageInfo.value='正在核对交付单、镜像和签名，大包需要几分钟。请留在本页。'
+  try{
+    const result=await request<{id:string;filename:string;size:number}>('package',{id:d.id},p.v.csrf)
+    if(current!==generation||pending.value?.id!==result.id)return
+    const a=document.createElement('a')
+    a.href='/ops/package?id='+encodeURIComponent(d.id)
+    a.download=result.filename
+    a.target='_blank'
+    a.rel='noopener'
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    packageInfo.value='已请求下载 '+(result.size/1048576).toFixed(1)+' MiB。请在浏览器核对下载结果，中断时请重新生成。'
+  }catch(e){
+    if(current!==generation)return
+    packageInfo.value=reason(e)
+    packageFailed.value=true
+  }finally{
+    if(current===generation)building.value=false
+  }
+}
+watch(()=>pending.value?.id,resetPackage)
+onBeforeUnmount(resetPackage)
 watch(code,()=>{
   mode.value=history.value.find(d=>d.state==='pending')?.mode??history.value[0]?.mode??'files_only'
 },{immediate:true})
@@ -144,10 +180,18 @@ watch([code,mode,history],()=>{page.value=1;copyInfo.value=''})
         <small>{{stamp(d.createdAt)}} 创建 · 数据库 {{d.target.schema}} · {{d.month}} 授权</small>
         <div v-if="d.state==='pending'" class="guides">
           <div v-if="ops" class="row wrap">
+            <button v-if="d.mode==='docker'&&v.packages" class="btn primary" :disabled="building" data-action="package" @click="downloadPackage(d)">
+              <PackageCheck/>{{building?'正在验签…':'一键生成学校交付包'}}
+            </button>
             <a class="btn" :href="'/ops/dispatch?id='+encodeURIComponent(d.id)" download><Download/>下载交付文件</a>
             <button class="link" data-action="copy" @click="copy(d.sha256)"><Copy/>复制摘要</button>
           </div>
-          <small v-if="ops" role="status">{{copyInfo||'将交付文件和对应安装包发给学校，摘要通过另一可信渠道确认。'}}</small>
+          <template v-if="ops&&d.mode==='docker'">
+            <small v-if="!v.packages" class="hint">{{v.demo?'演示环境未接入正式发行库。':'公司尚未配置签名发行库，请联系运维。'}}仍可单独下载交付文件。</small>
+            <small v-else>含本校交付单、四个已签名镜像{{d.action==='install'?'及 MySQL 8.4 镜像':''}}。安装工具和两把公钥请独立交接。</small>
+            <small v-if="packageInfo" role="status" :class="{problem:packageFailed}">{{packageInfo}}</small>
+          </template>
+          <small v-if="ops" role="status">{{copyInfo||'请通过另一可信渠道向校方确认交付单摘要。该摘要仅对应 handoff.json。'}}</small>
           <small v-else>请联系商务运营下发文件。学校完成验收后，向校方独立核实回执摘要。</small>
           <small>交付文件 SHA-256　<span class="digest">{{d.sha256}}</span></small>
         </div>
@@ -226,6 +270,7 @@ article.current{padding:17px;border:1px solid #bddfd4;border-radius:11px;backgro
 article small{margin-top:4px}
 .guides{border-top:1px solid var(--line);padding-top:13px;margin-top:14px;gap:4px}
 .guides a{text-decoration:none}
+.guides .problem{color:#a73328}
 .digest{user-select:all}
 details{margin:11px 0;color:var(--muted);font-size:13px}
 summary{cursor:pointer;width:fit-content}

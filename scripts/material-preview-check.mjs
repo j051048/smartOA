@@ -1,4 +1,5 @@
 // Dedicated local pilot. No production credentials, existing claims or user files.
+import {pilotJava} from './pilot-java.mjs'
 import { readFileSync, openSync, existsSync } from 'node:fs'
 import { spawn, execFileSync } from 'node:child_process'
 import { randomUUID as key } from 'node:crypto'
@@ -369,7 +370,7 @@ async function main(){
     // route enabled before a policy has been published in the model center.
     Object.assign(env,{CAMPUS_AI_ENABLED:'1',CAMPUS_AI_LEGACY_DEFAULT:'1',CAMPUS_AI_REQUESTS_PER_MINUTE:'180',CAMPUS_AI_TIMEOUT_SECONDS:'2',CAMPUS_AI_CHAT_MODEL:'advice-fixture-'+key().slice(0,8)})
   }
-  const child=spawn(resolve('.local/jdk-25.0.5.1+2/bin/java.exe'),[
+  const child=spawn(pilotJava(),[
     webReview?'-Dcampus.isolated-review=true':formal?'-Dcampus.isolated-formal=true':'-Dcampus.isolated-previews=true',...launcher,'--spring.profiles.active=local','--server.address=127.0.0.1',
     '--server.port='+port,'--campus.risk.port=18010',
     '--spring.datasource.url=jdbc:mysql://127.0.0.1:'+cfg.port+'/campus_office?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&sslMode=REQUIRED'

@@ -30,6 +30,14 @@ test('独立部署模板核对 HTTPS、主机名、保留原始来源和备份�
   assert.throws(()=>checkTemplates(dir))
   write('nginx.conf')
   const unit='smartoa-company.service'
+  const withCatalog=template(unit).replace('--origin https://ops.example.edu',
+    '--origin https://ops.example.edu --release-root /srv/smartoa-releases --release-public /etc/smartoa-trust/release.pub')
+  write(unit,withCatalog)
+  assert.equal(checkTemplates(dir),'https://console.sample.test')
+  write(unit,withCatalog.replaceAll('/etc/smartoa-trust','/srv/smartoa-releases'))
+  assert.throws(()=>checkTemplates(dir))
+  write(unit,withCatalog.replaceAll(' --release-public /etc/smartoa-trust/release.pub',''))
+  assert.throws(()=>checkTemplates(dir))
   for(const invalid of [template(unit).replace('${CREDENTIALS_DIRECTORY}','%d'),template(unit).replace('${CREDENTIALS_DIRECTORY}',m=>'$'+m),
     template(unit).replace('PATH=/usr/bin','PATH=/tmp'),template(unit)+'\nEnvironmentFile=/tmp/env\n']){
     write(unit,invalid)

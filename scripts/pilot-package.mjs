@@ -1,4 +1,5 @@
 import {readFileSync,writeFileSync,mkdirSync,copyFileSync,readdirSync,lstatSync} from 'node:fs'
+import {pilotJava} from './pilot-java.mjs'
 import {sourceVersion} from './release-baseline.mjs'
 import {join,resolve,dirname} from 'node:path'
 import {createHash} from 'node:crypto'
@@ -9,7 +10,7 @@ export const root=fileURLToPath(new URL('..',import.meta.url))
 export const work=join(root,'.local/verification/release')
 export const pilot=join(work,'pilot')
 export const runtime={
-  java:join(root,'.local/jdk-25.0.5.1+2/bin/java.exe'),
+  get java(){return pilotJava(root)},
   python:join(root,'.local/venv/Scripts/python.exe'),
   ocr:join(root,'.local/ocr-venv/Scripts/python.exe'),
   models:join(root,'.local/ocr-runtime/official_models'),

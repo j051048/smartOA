@@ -1,6 +1,8 @@
-# 知行校园 · 公司运营中心 V7
+# 知行校园 · 公司运营中心
 
-正式账号请按[多因素认证说明](company-mfa.md)领取独立激活码、绑定验证器并改密。内存演示沿用临时账号体验，不会发起对外请求。首次交付请同时核对[客户隔离](company-isolation.md)、[加密灾备](company-recovery.md)和[网关联调](company-gateway-probe.md)。
+公司运营库结构为 V7。V9 是交付工具批次，不改变已验收的用户角色和学校授权边界。首次出包请按[学校专属交付包](company-school-package.md)准备受信发行库，签约、当月授权和交付单就绪后按校出包。
+
+正式账号请按[多因素认证说明](company-mfa.md)领取独立激活码、绑定验证器并改密。内存演示沿用临时账号体验，不会发起对外请求。首次交付请按[首校验收单](company-launch.md)执行，同时核对[客户隔离](company-isolation.md)、[加密灾备](company-recovery.md)和[网关联调](company-gateway-probe.md)。
 
 星河路小学的「校方服务」含在办、待授权和已评价样例。商务运营、交付售后在这里处理校方工单。运营和财务可查看「经营看板」。参见[自助服务与经营看板](company-service.md)及[企业微信告警](company-wecom.md)。
 

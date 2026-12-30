@@ -1,5 +1,7 @@
 # 校园智慧办公 · 质量保障（QA）
 
+全新验证机先按[源码交接](../contracts/source-handoff.md)准备前端、Java、浏览器与两个 Python 环境。交付前在项目根目录运行 `node scripts/markdown-audit.mjs`，核对文档索引、源码链接大小写、版本及迁移文件。校级发行包和 Linux 相关离线用例位于 `scripts/*.test.mjs`，Windows 离线回归通过 `scripts/pilot-check.ps1 -Phase Build` 一并执行。按[首校验收清单](../contracts/company-launch.md)单独记录现场 Linux、正式域名、真实网关和微信真机验证。
+
 本目录提供跨 Web、微信小程序、Java API、Python 服务的可重复自动化质量测试。CI 配置位于 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml)，在 `push`、`pull_request` 和 `workflow_dispatch` 时运行；仓库令牌只读，不依赖部署环境、外部服务或任何密钥。
 
 领域映射、测试入口和覆盖范围统一维护在 [`qa/domains.mjs`](domains.mjs)，运行编排器为 [`qa/run-all.mjs`](run-all.mjs)。CI 的 QA matrix、文档自检和结果汇总都严格使用项目的**标准九大领域**，每个测试文件只归属一个领域，避免重复计算或擅自新增、合并领域。

@@ -1,4 +1,5 @@
 // Run after campus.cmd build and scripts/mysql.ps1 start -WechatTest. Loopback only.
+import {pilotJava} from './pilot-java.mjs'
 import { readFileSync, openSync, existsSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { spawn, execFileSync } from 'node:child_process'
@@ -146,7 +147,7 @@ export async function runWechatPilot(partner){
   await once(mock,'listening')
   const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>!/^CAMPUS_|^SPRING_|^JAVA_TOOL_OPTIONS|^JDK_JAVA_OPTIONS/i.test(k)))
   env.CAMPUS_MYSQL_PASSWORD=cfg.password
-  const proc=spawn(resolve('.local/jdk-25.0.5.1+2/bin/java.exe'),[
+  const proc=spawn(pilotJava(),[
     ...(partner?.meals?['-Dcampus.meal.scan-ms=1000']:[]),
     ...(partner?['-Dcampus.isolated-repair-partner=true','-Dcampus.repair.test-seconds=4','-Dcampus.repair.scan-ms=1000']:[]),
     '-Dloader.path='+resolve(apiBuild,'test-classes'),'-Dloader.main=cn.campus.office.platform.WxPilot',

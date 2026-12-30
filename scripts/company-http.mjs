@@ -1,10 +1,12 @@
 // Separate origin from the school site. Direct loopback or one explicitly configured HTTPS reverse proxy.
 import {createServer} from 'node:http'
 import {randomBytes} from 'node:crypto'
+import {pipeline} from 'node:stream/promises'
 import {readFileSync,lstatSync} from 'node:fs'
 import {fileURLToPath} from 'node:url'
 import {extname,join} from 'node:path'
 import {CompanyError,ensure} from './company-core.mjs'
+import {preparePackage} from './company-school-package.mjs'
 
 const web=fileURLToPath(new URL('../apps/web/company/dist/',import.meta.url))
 const mime={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8',
@@ -43,7 +45,7 @@ function asset(path,res){
   res.writeHead(200,{'Content-Type':type})
   res.end(bytes)
 }
-export function companyServer(app,{clock=Date.now,demo=false,origin:site,mfaKey}={}){
+export function companyServer(app,{clock=Date.now,demo=false,origin:site,mfaKey,packages}={}){
   ensure(app.ready(),'请先初始化实名员工目录')
   if(site){
     let url
@@ -51,9 +53,12 @@ export function companyServer(app,{clock=Date.now,demo=false,origin:site,mfaKey}
     ensure(url&&url.protocol==='https:'&&url.origin===site&&url.hostname.includes('.')&&!demo,'请配置独立的 HTTPS 根地址')
   }
   ensure(!demo||app.transient,'演示登录只能用于临时内存库')
+  ensure(!demo||!packages,'演示环境不能接入正式发行库')
   const mfa=demo?null:app.startFactors(mfaKey,clock)
   const sessions=new Map(),failures=new Map()
-  const view=session=>({...app.view(session.person),csrf:session.csrf,demo,
+  const prepared=new WeakMap(),working=new WeakSet()
+  let active=0
+  const view=session=>({...app.view(session.person),csrf:session.csrf,demo,packages:!!packages&&session.person.role==='ops',
     expiresAt:Math.min(session.seen+20*60000,session.since+8*3600000)})
   const expired=(entry,now)=>!entry||now-entry.seen>=20*60000||now-entry.since>=8*3600000
   async function handle(req,res){
@@ -148,6 +153,47 @@ export function companyServer(app,{clock=Date.now,demo=false,origin:site,mfaKey}
       const bytes=app.dispatch(q('id'),person)
       res.writeHead(200,{'Content-Type':'application/json','Content-Disposition':'attachment; filename="'+q('id')+'.dispatch.json"'})
       return res.end(bytes)
+    }
+    if(path==='/ops/package'){
+      const order=post?payload.id:q('id')
+      ensure(typeof order==='string'&&(post?Object.keys(payload).length===1:url.searchParams.size===1),'请指定交付单')
+      const validate=event=>{
+        ensure(sessions.get(id)===sid&&!expired(sid,clock()),'登录已失效',401)
+        return app.dispatch(order,person,event)
+      }
+      ensure(!working.has(sid)&&active<2,'正在核验或发送交付包，请稍后重试',429)
+      const file=validate(post?'requestPackage':'checkPackage')
+      ensure(packages,'公司尚未配置离线发行库，请联系运维或单独交付文件',409)
+      const entry=prepared.get(sid)
+      if(!post)ensure(entry?.order===order&&entry.until>clock(),'请重新生成交付包',409)
+      prepared.delete(sid)
+      working.add(sid)
+      active++
+      try{
+        if(post){
+          const pkg=await preparePackage(packages,file)
+          ensure(!res.destroyed&&validate('readyPackage').equals(file),'交付文件已失效',409)
+          prepared.set(sid,{pkg,order,until:clock()+120000})
+          return json(res,{id:order,filename:pkg.filename,size:pkg.size})
+        }
+        const {pkg}=entry
+        try{pkg.check()}catch{throw new CompanyError('发行文件已变化，请重新生成交付包',409)}
+        validate('startPackage')
+        res.writeHead(200,{'Content-Type':'application/x-tar','Content-Length':pkg.size,
+          'Content-Disposition':'attachment; filename="'+pkg.filename+'"'})
+        let next=clock()+5000
+        await pipeline(pkg.stream(()=>{
+          if(clock()>=next){validate('checkPackage');next=clock()+5000}
+        }),res)
+        validate('sentPackage')
+        return
+      }catch(e){
+        try{validate('failedPackage')}catch{}
+        throw e
+      }finally{
+        active--
+        working.delete(sid)
+      }
     }
     if(!post&&(path==='/ops/license'||path==='/ops/statement')){
       const license=path==='/ops/license'

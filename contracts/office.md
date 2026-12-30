@@ -1,5 +1,7 @@
 # 校园办公接口 v1
 
+路径前缀版本与应用版本分别管理。接口和请求体按[OpenAPI 定义](campus-api.openapi.json)核对，数据结构参考[版本基线](../version-baseline.json)。请同时查阅[差旅借款](travel.md)、[付款与入账](payments.md)、[档案证据](archive-evidence.md)、[商业授权](commercial.md)与[客户服务](company-service.md)。
+
 [新校开通](school-onboarding.md)说明管理员试办检查、风险交接及[后台维护](maintenance.md)的权限和验收入口。
 
 [双端审批与手机行政](mobile-approval.md)说明审批摘要、签收标注页、财务跟进、通知催办和现场签到。
@@ -30,7 +32,7 @@
 
 [行政通知与回执](announcements.md)支持发布、阅读、回执、催办和 Excel 导出。收件名单在发布时固定，发布人可查本人发布的统计与明细。原报账通知的「全部已读」只处理报账。
 
-[请假审批与销假](leaves.md)由教师发起，本部门负责人办理。只向本人展示相撞的个人日程，审批和销假状态同步到工作台及个人日历。
+[请假与考勤](leaves.md)由教师发起，先经部门负责人，达到学校配置门槛时追加分管领导与校领导审批。只向本人展示相撞的个人日程，审批和销假状态同步到工作台及个人日历。
 
 [校园报修与维保](repairs.md)提供派单、费用审批、验收和转报账。维修来源的 POST /claims 另传 repairId，退回补件时沿用。Claim 增加 repair 字段，普通报账返回 null。只有当前原单可访问的审批人或申请人可通过报账查询关联凭据。
 

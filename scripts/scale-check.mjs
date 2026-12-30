@@ -1,5 +1,6 @@
 // Offline, synthetic records only. Started by scale-check.ps1 inside the dedicated 13416 fixture.
 import assert from 'node:assert/strict'
+import {pilotJava} from './pilot-java.mjs'
 import {spawn,spawnSync} from 'node:child_process'
 import {existsSync,openSync,readFileSync,writeFileSync} from 'node:fs'
 import {resolve} from 'node:path'
@@ -71,7 +72,7 @@ async function run(){
   const {port}=portProbe.address()
   await new Promise(ok=>portProbe.close(ok))
   const log=openSync(dir+'/api.log','w')
-  const child=spawn(resolve('.local/jdk-25.0.5.1+2/bin/java.exe'),['-Xmx640m','-jar',jar,
+  const child=spawn(pilotJava(),['-Xmx640m','-jar',jar,
     '--spring.profiles.active=local','--server.address=127.0.0.1','--server.port='+port,'--campus.risk.port=18417',
     '--spring.datasource.url=jdbc:mysql://127.0.0.1:13416/campus_office?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&sslMode=REQUIRED'
   ],{env:{...env,CAMPUS_MYSQL_PASSWORD:cfg.password},cwd:pilot,stdio:['ignore',log,log],windowsHide:true})

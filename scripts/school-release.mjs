@@ -64,7 +64,7 @@ function trust(path,privatePart=false){
   return result
 }
 // The commercial handoff uses the same trusted-path and public-key rules.
-export {Refusal,guard,inside,external,read,trust}
+export {Refusal,guard,inside,external,read,trust,local,docker,imageId,hash,schoolHealth}
 function keygen(o){
   const priv=external(o.private),pub=external(o.public)
   guard(priv!==pub&&!existsSync(priv)&&!existsSync(pub),'禁止覆盖已有密钥')

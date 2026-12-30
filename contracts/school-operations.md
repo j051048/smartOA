@@ -1,6 +1,6 @@
 # 单校 HTTPS 与备份恢复
 
-配合[独立学校部署](school-deployment.md)使用。以下操作均以仓库根目录为工作目录。Linux 容器与 Windows 共用 `CAMPUS01` 加密备份格式，保留原始文件名、校码和密钥即可离线验真。实际恢复还要复核全库 SQL 摘要，跨系统、客户端版本或数据库配置变更须先演练。
+Linux 校内安装与隔离恢复入口见[Linux 交付](linux-delivery.md)。Windows 配合[独立学校部署](school-deployment.md)使用。以下操作均以仓库根目录为工作目录。Linux 容器与 Windows 共用 `CAMPUS01` 加密备份格式，保留原始文件名、校码和密钥即可离线验真。实际恢复还要复核全库 SQL 摘要，跨系统、客户端版本或数据库配置变更须先演练。
 
 ## Linux 自动备份和隔离恢复
 

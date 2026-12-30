@@ -4,6 +4,12 @@
 
 Coolify 的 Dockerfile 应用不会读取 `deploy/compose.*.yml` 里的 `${VAR:-default}` 默认值、`${VAR:?}` 必填提示或外部密钥。**必须在 Coolify 应用的 Environment Variables 页面直接配置 API 运行所需变量**，否则 API 容器会在启动时被 `container_api.py` 拒绝。仓库中的 Compose 文件面向 Docker Compose CLI（外部数据库网络、本机回环 Web 端口、jobs profile），不要把它们当作 Coolify 的整栈一键模板。
 
+## 商业授权与首次安装
+
+商业学校需要通过独立渠道核对授权公钥指纹。把校方保存的 `trust/license.pub` 作为**只读文件**挂到常驻 API 的 `/run/secrets/campus-license-public`，确保容器用户能读取。设置 `CAMPUS_LICENSE_PUBLIC_KEY_FILE=/run/secrets/campus-license-public`。仅接受单个 Ed25519 PEM 公钥，不能使用发行公钥或私钥。缺少或损坏的公钥可能不影响登录，必须另外验证「AI 用量与账单 → 授权与充值」能核对本校当月授权。
+
+学校工具包内打开 `deploy/school-wizard.html` 选择 Coolify 可生成常驻 API 草稿。管理员账号和密码由独立建校任务设置。该路径请独立交接授权原件，人工核对版本和签收，不生成 Compose 自动部署证明。
+
 ## 1. 资源与网络
 
 | Coolify 资源 | 构建 / 镜像 | 端口与域名 | 说明 |
@@ -250,7 +256,7 @@ node scripts/school-ops.mjs restore 20261230T010203Z-0123456789abcdef0123456789a
 | API 容器反复重启/unhealthy | 先看启动日志是否有数据库 TLS/主机名校验、库未迁移或学校未初始化；`health` 失败也说明 `/api/v1/status` 或内部风控未就绪，不要只加大重启次数 |
 | 页面能打开，`/api/` 返回 502 | API 未运行，或 Web 与 API 不在同一网络、API 未设置 `smartoa-api` 网络别名；检查 Web 容器内能否解析并连接 `smartoa-api:8080` |
 | 安装 PWA 无提示 | 确认访问的是 HTTPS 正式域名（本地 localhost 例外），并检查 `/manifest.webmanifest`、`/sw.js` 和 `/icons/` 返回 200 |
-| 学校换库或调岗后余额为 0、旧流水仍在 | 属[智能体中心与用量](../../contracts/AGENTS.md)的既定计费规则：可用余额按 0 展示，已有流水与原部门保留；不是部署错误 |
+| 学校换库或调岗后余额为 0、旧流水仍在 | 属[智能体中心与用量](../contracts/agents.md)的既定计费规则：可用余额按 0 展示，已有流水与原部门保留；不是部署错误 |
 
 ## 9. 官方参考与验证边界
 

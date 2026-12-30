@@ -1,5 +1,7 @@
 # 校园智慧办公容器交付
 
+Ubuntu 24.04 x86-64 新装优先阅读[Linux 一键交付](linux-delivery.md)及[主机准备](linux-host.md)。下文用于构建、验证镜像和人工管理 Compose。不要对已由签名安装工具接管的实例再次执行手工建校操作。
+
 基础镜像按 Linux x86-64 设计，使用 Docker BuildKit 和 Compose v2。Windows 可继续运行[单机学校服务](school-deployment.md)和 PowerShell 验收，也可用 Linux 容器。每所学校单独使用项目名、数据库、网络、卷和密钥。MySQL 8.4 由校方或部署平台单独托管。
 
 ## 先选环境
@@ -97,5 +99,5 @@ docker compose -p "$SCHOOL_PROJECT" --env-file /secure/restore.env \
 ## 健康检查与外部依赖
 
 - Web `/healthz` 检查 Nginx。API `/api/v1/status` 经过数据库读取，容器同时检查内部风控 `/health`。风控进程意外退出时停止同容器的 API 并非零退出。容器 unhealthy 需要外部监控处理，单靠重启策略无法处理所有异常。
-- 超级管理员在 Web「组织管理 → 后台维护」查看三项依赖和四类队列。运维平台采集 `runtime_alert`、`runtime_recovered`、`school_backup_failed` 和备份健康状态。外部通知需单独设定接收人并实测。参见[运行监测](runtime-health.md)。
+- 超级管理员在 Web「运行与交付」查看三项依赖和四类队列。运维平台采集 `runtime_alert`、`runtime_recovered`、`school_backup_failed` 和备份健康状态。外部通知需单独设定接收人并实测。参见[运行监测](runtime-health.md)。
 - Windows 复用现有离线虚拟环境。Linux 使用系统 Python 3.11 和哈希锁定的 x86-64 依赖。默认内置 FastAPI 和本地 OCR，可按需设置内网风控别名。`CAMPUS_AI_ENABLED` 默认关闭。启用模型时仅向 API 进程提供接入设置，迁移、备份、初始化、恢复和演示服务无需密钥。详见[统一大模型接口](ai-gateway.md)。

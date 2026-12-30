@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Linux 一键交付与现场验收 · 校园智慧办公</title>
+<style>
+:root{font:16px/1.78 "PingFang SC","Microsoft YaHei",system-ui,sans-serif;color:#1d3842;
+  --brand:#076b65;--muted:#516a73;--line:#dce6e6;--wash:#f3f8f8;background:var(--wash)}
+*{box-sizing:border-box}
+body,h1,h2,h3,p,ul,ol,figure{margin:0}
+a{color:var(--brand);text-underline-offset:4px}
+a:focus-visible,summary:focus-visible{outline:3px solid #e6aa26;outline-offset:3px}
+header{background:white;border-bottom:1px solid var(--line)}
+.top,main,footer{max-width:1180px;margin:auto;padding:0 32px}
+.top,footer,.brand{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.top{min-height:72px}
+.brand{font-size:18px;letter-spacing:.02em;font-weight:700}
+.mark{width:36px;height:36px;border-radius:10px;background:center/contain no-repeat}
+small,footer{font-size:14px;color:var(--muted)}
+main{display:grid;grid-template-columns:240px minmax(0,1fr);align-items:start;gap:36px;padding-top:36px}
+nav{position:sticky;top:20px;max-height:calc(100vh - 40px);overflow:auto}
+summary{font-weight:700;cursor:pointer;padding:4px 0 12px}
+nav a{display:block;border-left:2px solid #caddda;text-decoration:none;
+  padding:7px 0 7px 14px;font-size:15px;color:#385660;line-height:1.6;overflow-wrap:anywhere}
+nav a:hover,nav a:focus-visible{border-color:var(--brand);background:#e2efec;color:var(--brand)}
+.help{margin-top:24px;border-top:1px solid #cdd;line-height:1.8;padding-top:16px}
+.keys{white-space:nowrap}
+.mobile-title{display:none}
+article{min-width:0;overflow-wrap:anywhere;background:white;border:1px solid var(--line);
+  border-radius:12px;padding:clamp(22px,4vw,52px)}
+.topic{color:var(--brand);font-size:14px;font-weight:700}
+h1,h2,h3,h4{line-height:1.45;text-wrap:balance}
+h1{font-size:clamp(28px,3vw,36px);margin:6px 0 18px}
+h2{font-size:23px;color:#094e50;padding-top:24px;border-top:1px solid var(--line);margin:36px 0 16px;scroll-margin-top:8px}
+h3{font-size:19px;margin:24px 0 10px}
+h4{font-size:17px;margin:20px 0 8px}
+strong,li::marker{color:#075e5c}
+p,ul,ol,table,pre,figure,blockquote{margin-bottom:16px}
+li+li{margin-top:8px}
+ul,ol{padding-left:1.55em}
+table{width:100%;border-collapse:collapse;font-size:15px;line-height:1.68}
+th,td{padding:10px 12px;text-align:left;vertical-align:top;border:1px solid #d6e3e1}
+th{background:#e6f3f0;color:#074f50}
+td:first-child{font-weight:600;color:#224c50}
+code{font: .92em/1.7 Consolas,monospace;background:#edf4f3;border-radius:4px;padding:.1em .22em}
+pre,blockquote{background:var(--wash);border-left:3px solid #70bbb0;padding:14px 18px;
+  white-space:pre-wrap;margin-left:0;margin-right:0}
+pre code{padding:0;background:none}
+blockquote p:last-child{margin:0}
+figure{margin:24px auto;text-align:center}
+figure img{display:block;width:auto;height:auto;max-width:100%;max-height:620px;margin:auto;
+  border:1px solid var(--line);border-radius:8px}
+figcaption{margin-top:8px;font-size:14px;color:var(--muted)}
+footer{padding-top:24px;padding-bottom:34px}
+@media(max-width:880px){
+  .top,main,footer{padding-left:18px;padding-right:18px}
+  .top{min-height:60px}
+  .brand{font-size:16px;gap:8px}
+  main{display:block;padding-top:16px}
+  nav{position:static;max-height:none;margin-bottom:16px}
+  .help{margin-top:14px;padding-top:10px}
+  .mobile-title{display:inline}
+  .audience{display:none}
+  nav a{padding-top:5px;padding-bottom:5px}
+  article{padding:24px 18px}
+  h2{font-size:21px}
+  th,td{padding:7px;font-size:14px}
+}
+@media(max-width:480px){
+  :root{background:white}
+  .top small{font-size:13px}
+  article{border:none;padding:14px 0}
+  .help small{font-size:13px}
+  td:first-child{min-width:4.2em}
+}
+@page{size:A4;margin:14mm 15mm}
+@media print{
+  :root{font-size:10.5pt;line-height:1.6;background:white;color:#172d34}
+  nav,footer{display:none}
+  main,article,.top{display:block;border:none;padding:0;margin:0;max-width:none}
+  .top{min-height:0;display:flex;padding-bottom:2mm}
+  .mark,.mobile-title{display:none}
+  .audience{display:inline}
+  .brand{font-size:12pt}
+  .topic{margin-top:4mm}
+  h1{font-size:20pt}h2{font-size:14pt;margin:5mm 0 2mm;padding-top:3mm}
+  h3,h4{font-size:12pt;margin:4mm 0 1mm}
+  h1,h2,h3,h4,thead{break-after:avoid}
+  p,ul,ol,table,pre,figure,blockquote{margin-bottom:3mm}
+  table{font-size:10pt}
+  th,td{padding:1.5mm 2mm}
+  th{color:#16383e}
+  tr,figure,li{break-inside:avoid}
+  figure{margin:4mm auto}
+  figure img{max-height:136mm}
+  figcaption,small{font-size:9pt}
+  p,li{orphans:2;widows:2}
+  pre{font-size:9.5pt;margin:2mm 0;padding:2mm;overflow-wrap:anywhere}
+}
+.mark{background-image:url("data:image/png;base64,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")}</style>
+</head>
+<body id="top">
+<header><div class="top"><div class="brand"><span class="mark"></span>校园智慧办公</div>
+<small class="audience">校方运维 · 离线手册</small><small class="mobile-title">Linux 一键交付与现场验收</small></div></header>
+<main>
+<nav aria-label="本页目录"><details open><summary>本页目录</summary><a href="#section-1">1　先分清三个包</a><a href="#section-2">2　校内服务器准备</a><a href="#section-3">3　安装新校</a><a href="#section-4">4　启用 HTTPS 与自动续期</a><a href="#section-5">5　首次签收和备份恢复</a><a href="#section-6">6　升级、回退和故障处理</a></details>
+<div class="help"><small>电脑按 <span class="keys">Ctrl + P</span>，Mac 按 <span class="keys">⌘ + P</span>，选择打印机或“另存为 PDF”。</small></div></nav>
+<article><div class="topic">新校安装、证书、升级及恢复演练</div><h1>Linux 一键交付与现场验收</h1>
+<p>适用于学校独占的 Ubuntu Server 24.04 LTS x86-64 主机，使用 systemd、本机 Docker 和新建 MySQL 8.4。一个学校一个实例。本文校码 <code>zx01</code>、域名、人员及路径均为示例。命令中所有校码必须一致。V9 是工具批次，应用和数据库版本取自签名清单。</p>
+<h2 id="section-1">1　先分清三个包</h2>
+<table>
+<thead>
+<tr>
+<th>来源</th>
+<th>文件</th>
+<th>用途</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>公司发布人员</td>
+<td>学校安装与运维工具 V9.zip</td>
+<td>先用独立渠道的 SHA-256 核实，将工具解压到 <code>/opt/smartoa-tools</code>。内含向导、可信脚本和校方手册</td>
+</tr>
+<tr>
+<td>公司运营后台</td>
+<td>本校正式交付 tar</td>
+<td>原件交接。新装包带当月交付单、API、Web、迁移、备份和 MySQL 五份镜像。升级包保留现有数据库，只交付四个应用镜像</td>
+</tr>
+<tr>
+<td>公司运营人员</td>
+<td>客户演示数据 V9.zip</td>
+<td>仅用于演示库，严禁导入真实学校。公司运营中心 ZIP 不交到学校</td>
+</tr>
+</tbody>
+</table>
+<p>另行取得<strong>独立的发行公钥、授权公钥与交付单 SHA-256</strong>。分别核实公钥指纹。摘要是交付单 JSON 原件的摘要，不能用整个 tar 或 ZIP 的摘要代替。校方不接收任何签发私钥。</p>
+<p><strong>公司发布人员</strong>在已完成构建验收、已提交且工作区干净的源码根目录执行下方示例。发行密钥在安全构建环境内，发行库位于工程外。初次生成密钥、版本基线和签名要求详见 <code>contracts/school-release.md</code>。公司运营站按 <code>contracts/company-school-package.md</code> 只读挂载发行库和公钥。不要在运营站放发行私钥。</p>
+<pre><code class="language-sh">node scripts/release-baseline.mjs --clean
+node scripts/school-issue.mjs --root /release/library --school zx01 --sequence 1 --private /vault/release.pem --public /vault/release.pub --build --with-mysql
+</code></pre>
+<p>将输出的已验证版本对象交给运营，在该校合同、当月授权复核后创建对应交付单，选择正式安装并下载学校专属包。构建机需要可信基础镜像和依赖来源。首次 <code>--with-mysql</code> 配合 <code>--build</code> 拉取 MySQL 8.4，已有签名 MySQL 库会复核并复用。省略 <code>--build</code> 仅导出已按对应校码和提交标识生成的本机镜像。镜像导出使用 Docker 的归档机制。<a href="https://docs.docker.com/reference/cli/docker/image/save/">Docker 镜像导出</a></p>
+<h2 id="section-2">2　校内服务器准备</h2>
+<ol>
+<li>校方确认这是新校空白主机。已有数据库、原版 OA 或 Coolify 的学校，改用 <code>04-标准化安装说明.html</code> 中的自备数据库或面板路径。禁止在已有业务库上重复建校。</li>
+<li>准备空间，按实际 tar 大小预留原件、验签暂存和已安装副本，再计入 Docker 镜像、解压层、MySQL、档案和备份空间。为备份准备另一台恢复机和独立保管的备份密钥。</li>
+<li>在电脑打开 <code>deploy/school-wizard.html</code>。选 Docker Compose，输入校码、本校独占的新网络名（如 <code>zx01-private</code>）、MySQL 私网别名（如 <code>mysql.school.lan</code>）、端口 3306、管理员工号及独立摘要。Web 默认 18080 回环端口。下载 <code>site.json</code>，选择「Ubuntu 24.04 · 自动建库」。</li>
+<li>用有授权的运维账号创建以下目录，并在校内安全传输后存放下表中的文件。正式服务器上的工具目录、计划目录和父目录应由可信管理员控制，避免符号链接和他人写入权限。</li>
+</ol>
+<pre><code class="language-sh">sudo install -d -m 0700 /srv/smartoa/zx01 /srv/smartoa/zx01/trust
+cd /opt/smartoa-tools
+bash scripts/linux-host-bootstrap.sh --offline --school zx01
+</code></pre>
+<p>最后一条只读列出缺少的依赖。新机缺依赖会返回非零，先确认允许的软件源。无需先手工启动 Web 或数据库。</p>
+<table>
+<thead>
+<tr>
+<th>校内绝对路径</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>/srv/smartoa/zx01/site.json</code></td>
+<td>安装计划。保持校码及学校目录名一致</td>
+</tr>
+<tr>
+<td><code>/srv/smartoa/zx01/new.tar</code></td>
+<td>本校新装包，改名保存，不手动解压</td>
+</tr>
+<tr>
+<td><code>/srv/smartoa/zx01/trust/release.pub</code></td>
+<td>发行公钥</td>
+</tr>
+<tr>
+<td><code>/srv/smartoa/zx01/trust/license.pub</code></td>
+<td>商业授权公钥</td>
+</tr>
+</tbody>
+</table>
+<h2 id="section-3">3　安装新校</h2>
+<p>以下命令会修改系统并启动服务。先核准维护窗口、软件源、校码、目标主机和可信材料。将姓名换成实际初始管理员，工号取自向导。所有命令在学校工具包根目录执行。</p>
+<pre><code class="language-sh">sudo bash scripts/school-linux.sh install --plan /srv/smartoa/zx01/site.json --archive /srv/smartoa/zx01/new.tar --name '林老师' --apply --confirm zx01
+</code></pre>
+<ul>
+<li><strong>联网准备主机</strong>。上面的命令先通过系统软件源和限定签名源准备依赖，启用本机 Docker。主机依赖阶段在 Node 验签前执行。需要先验签时，可在已有 Node.js 24 的受信主机执行同一命令，删去 <code>--apply --confirm zx01</code>。该预演只暂存并验签发行材料，不更改数据库。</li>
+<li><strong>隔离网络</strong>。提前在基础系统装好 Node.js 22 或 24、Docker、Compose v2、OpenSSL、Nginx、Certbot、系统 CA 和 tar。安装命令追加 <code>--offline</code>。离线模式不从软件源补包，也不进行公网证书申请。发行 tar 包含运行镜像，不含操作系统软件仓库。</li>
+<li><strong>自动步骤</strong>。工具核对交付单和本校版本，校验五份镜像，生成校内独立凭据和数据库 CA，准备专网、数据卷及空库，经加密连接校验数据库身份，完成权限配置、迁移、开校、Web、API 及备份服务启动，版本正确后写入部署证明。详细主机约束见 <code>contracts/linux-host.md</code>。</li>
+<li><strong>保管凭据</strong>。首次成功后通过校内保密渠道把 <code>config/jobs.env</code> 内初始口令交给管理员。首次登录立即改密，数据库管理与迁移凭据限制在校内任务使用。<code>config/runtime.env</code> 内备份密钥必须和备份文件分开托管。<code>mysql/</code> 包含数据库私有材料。不要提交这些文件或发给公司。</li>
+</ul>
+<h2 id="section-4">4　启用 HTTPS 与自动续期</h2>
+<p>确认 DNS 指向学校代理，公网 80 可供 HTTP-01 验证，443 用于正式访问。已有入口不能重复占用同一域名。禁止直接对公网开放数据库、API、Docker 和管理面板。<a href="https://letsencrypt.org/docs/challenge-types/">验证端口说明</a></p>
+<p><strong>由校方先阅读并同意证书机构条款</strong>。以下命令使用真实域名和联系邮箱，申请公网证书、校验代理、启用定时续期并运行续期演练。学校没有公网入口时，保留内网服务，按校方制度接入内网证书或自有代理。</p>
+<pre><code class="language-sh">sudo bash scripts/school-linux.sh https --plan /srv/smartoa/zx01/site.json --domain oa.school.edu --email ops@school.edu --accept-terms --renew-test --apply --confirm zx01
+sudo systemctl list-timers certbot.timer
+sudo nginx -t
+</code></pre>
+<p>若 DNS 和条款已就绪，首次安装命令也可直接追加 <code>--domain oa.school.edu --email ops@school.edu --accept-terms --renew-test</code>。续期成功时仅在本校证书路径匹配、Nginx 配置检查通过后重载。核对实际到期日及定时器上次运行状态。续期指令成功不一定发生了换证。<a href="https://eff-certbot.readthedocs.io/en/stable/using.html">Certbot 续期和部署钩子</a></p>
+<h2 id="section-5">5　首次签收和备份恢复</h2>
+<ol>
+<li>经 HTTPS 登录，确认校名、Web 与 API 版本、管理员改密。按 <code>01-学校管理员使用手册.html</code> 导入组织人员，核对审批分工、制度和预算。</li>
+<li>校方在「AI 用量与账单 → 授权与充值 → 学校交付验收」上传 <code>incoming/handoff.json</code> 和 <code>receipts/deployment.json</code>，输入交付单独立摘要。先预检再确认。下载验收回执，另渠道核对回执摘要，由公司在原单签收。单独授权文件在 <code>receipts/license.json</code>。</li>
+<li>用获批试办事项完成退回补件、四级审批、归档、付款和四方对账。微信、推理、客服与告警分别验证，不能拿本机成功代替外部联调。</li>
+<li>对已安装学校执行下方命令。它会产生新的加密备份、验证摘要，并将备份恢复至新的禁网卷。用恢复后 SQL、对象统计及原始备份摘要交叉核对。不会切换在线数据库。</li>
+</ol>
+<pre><code class="language-sh">sudo bash scripts/school-linux.sh drill --plan /srv/smartoa/zx01/site.json --apply --confirm zx01
+</code></pre>
+<p>证明在 <code>receipts/drill-*.json</code>，含版本、快照标识、摘要、隔离卷名及耗时。隔离卷包含恢复数据，按校方受控保管及到期销毁。异机灾备还须独立转移加密备份、在隔离目标还原并复核档案原件、最近增量及实际恢复时长，按 <code>contracts/school-operations.md</code> 记录。原库和新库不得同时对外写入。</p>
+<h2 id="section-6">6　升级、回退和故障处理</h2>
+<p>先暂停业务写入，确认维护窗口、异机恢复证据和增量核对。公司构建更高序号的已签名版本，按原校码签发升级单。保留原计划和校内密钥。把升级 tar 放入校码目录，下面示例中的 HASH 替换为本次升级交付单独立摘要。</p>
+<pre><code class="language-sh">sudo bash scripts/school-linux.sh upgrade --plan /srv/smartoa/zx01/site.json --archive /srv/smartoa/zx01/update.tar --sha256 HASH --apply --confirm zx01
+</code></pre>
+<p>升级先校验版本、镜像及迁移历史，用原版本生成并复查恢复点，再迁移和启动。证明在 <code>receipts/upgrade-摘要.json</code>，对应原件在 <code>update-摘要/handoff.json</code>。校方重新核对版本、签收和核心业务，确认后开放写入。</p>
+<p><strong>只在批准回退时执行以下命令之一</strong>。上一版本与当前数据库结构、迁移摘要必须兼容。跨结构失败先隔离恢复并核对增量，不做反向 DDL。</p>
+<pre><code class="language-sh"># 已成功升级，需要回退至上一兼容版本
+sudo bash scripts/school-linux.sh rollback --plan /srv/smartoa/zx01/site.json --apply --confirm zx01
+# 升级尚未完成，撤销本次中断的兼容升级
+sudo bash scripts/school-linux.sh rollback --plan /srv/smartoa/zx01/site.json --cancel-upgrade --apply --confirm zx01
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>现象</th>
+<th>先做什么</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>验签失败</td>
+<td>核对校码、原件、授权月份、摘要和两把独立公钥，保留异常原件</td>
+</tr>
+<tr>
+<td>首次建库失败</td>
+<td>核实 Docker、网段、证书和卷归属，不删库或复用其他校的卷</td>
+</tr>
+<tr>
+<td>服务切换中断</td>
+<td>核对 <code>live/state.json</code>、容器和实际库状态。确认无并行任务且可以续办，使用原命令、原交付单加 <code>--resume</code>。跨月中断先联系签发方</td>
+</tr>
+<tr>
+<td>HTTPS 失败</td>
+<td>只执行 https 子命令重试，勿重装已开通学校。核对 DNS、证书、监听和 Nginx 配置</td>
+</tr>
+<tr>
+<td>回退成功</td>
+<td>核对当前版本和最近业务，登记结果。后续重新发布必须使用更高序号的新包</td>
+</tr>
+</tbody>
+</table>
+<p>一校同一时间只执行一项变更。疑似断电留下锁文件时先确认任务状态和恢复方案，禁止自动清锁。售后只提交脱敏步骤、时间、校码、版本和异常提示。</p>
+</article>
+</main>
+<footer><span>校园智慧办公 · 校方运维</span><a href="#top">回到目录 ↑</a></footer>
+</body></html>

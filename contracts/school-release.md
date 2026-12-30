@@ -1,6 +1,6 @@
 # 单校离线安装、升级和回退
 
-已使用公司运营中心 V3 的学校，准备好签名发行包后按[商业交付与学校验收](commercial-delivery.md)生成交付单和部署证明。安装、升级、验真和回退沿用本手册的流程。带交付单的任务请用原单续办。
+V9 交付工具支持按学校生成交付包（公司端操作见源码中的 `contracts/company-school-package.md`），本页说明底层签名发行与版本控制。使用商业交付单的学校，准备好签名发行包后按[商业交付与学校验收](commercial-delivery.md)生成交付单和部署证明。安装、升级、验真和回退沿用本手册的流程。带交付单的任务请用原单续办。
 
 [交付工具](../scripts/school-release.mjs)适用于 Linux x86-64 容器，兼容 Windows 上的本机 Linux 容器引擎。要求 Node.js 22 或 24、Docker 和 Compose v2，数据库为单校专用 MySQL 8.4。使用前准备独立的 Docker 网络、数据库、数据库 CA、可信 HTTPS 入口和异地备份。参见[容器交付](container-deployment.md)与[数据库迁移](schema-migrations.md)。
 

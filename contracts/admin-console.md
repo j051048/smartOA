@@ -1,6 +1,6 @@
 # 学校管理控制台和 AI 积分试算
 
-正式开通请参阅[商业授权与充值](commercial.md)、[月结与独立对账](statement.md)和[安装升级与回退](school-release.md)。
+学校管理员先按[新校开通](school-onboarding.md)和[操作手册](guide-admin.md)落实组织、制度、审批与预算。正式开通请参阅[商业授权与充值](commercial.md)、[月结与独立对账](statement.md)和[安装升级与回退](school-release.md)。
 
 ## 谁可以使用
 

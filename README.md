@@ -1,4 +1,29 @@
-# 校园智慧办公 · V1.0 RC3 后续开发版
+# 知行校园 · 校园智慧办公
+
+新接手源码先读[首次启动与排错](contracts/source-handoff.md)。已收到学校安装包的实施人员，请直接参阅[标准化安装说明](contracts/school-install.md)和[离线向导](deploy/school-wizard.html)。[文档总览](DOCUMENTS.md)按用途区分现行说明、历史验收和上游资料。
+
+| 当前任务 | 推荐顺序 |
+| --- | --- |
+| 运行学校开发版 | 准备 JDK 25、Maven、Node.js、PowerShell 和 uv → 按[首次启动](contracts/source-handoff.md)安装依赖并构建 → `.\campus.cmd start` → `.\campus.cmd check` |
+| 运行公司演示 | 安装 Web 依赖 → `npm.cmd --prefix apps/web run build:company` → `node scripts/company-demo.mjs`，使用独立内存库 |
+| 公司交付客户 | [运营中心](contracts/company-operations.md) → [签名发行](contracts/school-release.md) → [专属 tar 出包](contracts/company-school-package.md) → [商业交付与验收](contracts/commercial-delivery.md) |
+| 校内 Linux 服务器 | [Linux 一键交付](contracts/linux-delivery.md) → [系统依赖和数据库](contracts/linux-host.md) → [主机预检](contracts/school-host-check.md) → [新校开通](contracts/school-onboarding.md) → [备份与恢复](contracts/school-operations.md) |
+| 改动后验证 | [九域质量检查](qa/README.md) → [学校演练](contracts/school-deployment.md) → [微信真机](contracts/mini-device.md) |
+
+**当前基线**　应用 `1.0.0-rc.3`，OpenAPI `0.43.0`，199 条路径。学校数据库 047 含 144 张业务表、8 个视图、1352 个业务列，另有迁移历史表。公司运营库 V7 独立维护。V9 表示交付工具批次。新校采用 Linux + Docker Compose，已有 Coolify 运维团队可走[面板分资源部署](deploy/coolify.md)。Windows 开发预览和公司内存演示均不用于正式校务。
+
+## V9 从签约到校方验收
+
+1. 公司发布人员在受控构建机运行 `node scripts/school-issue.mjs --help`，按校码和递增序号制作签名发行包。新装还需单独签名的 MySQL 镜像。公司管理站只读访问已验收的发行库。
+2. 商务完成签约与当月授权复核，在「交付中心」选择正式交付单，按校下载专属 tar。工具包、对应校的离线 tar、交付摘要和独立核实的公钥分别准备。不要把公司运营包或签名私钥交给客户。
+3. 校方在受信工具根目录运行 `bash scripts/school-linux.sh --help`。确认站点计划与目标为新校空库，核对变更范围后才执行安装。升级、失败回退及禁网恢复演练同用 `node scripts/school-linux.mjs --help` 所列操作。已托管数据库、旧校接管与 Coolify 走各自的交付流程。
+4. 校方确认首次登录、证书和续期、制度预算及审批链，复核首笔业务、支付对账与异机恢复。公司核对校方回执和未验清单。示范数据与正式库分开保管。
+
+## 使用教程与交付沿革
+
+当前 V9 工具提供[离线安装向导](deploy/school-wizard.html)、[标准化安装说明](contracts/school-install.md)和[主机预检](contracts/school-host-check.md)。新校默认采用校内 Linux + Docker Compose，已有 Coolify 的学校可使用面板配置草稿并独立验收。公司运营库沿用 V7。安装工具与每校独立签名的镜像发行包分开发放。
+
+按使用人查看[学校管理员手册](contracts/guide-admin.md)、[教师操作教程](contracts/guide-teacher.md)、[公司运维手册](contracts/guide-ops.md)和[客户演示步骤](contracts/customer-demo.md)。[V9 交付包及复验记录](output/商业交付V9/验收记录.md)列出本批结果和到校核实项。[V8 记录](output/标准化交付与客户演示/验收记录.md)只供历史追踪。
 
 公司运营中心 V7 增加[员工多因素认证](contracts/company-mfa.md)、[客户隔离验收](contracts/company-isolation.md)、[异机灾备工具](contracts/company-recovery.md)和[正式网关联调](contracts/company-gateway-probe.md)。从 V6 升级时备份并恢复至全新目录，按校核对接入，员工逐人激活。运行 `pwsh -NoProfile -File scripts/pilot-check.ps1 -Phase Build -WithSchool` 可在已准备好离线环境的 Windows 主机执行构建、五岗位回归、网关探针与首校验收。默认不触达真实供应商或客户。
 
@@ -22,9 +47,9 @@
 
 学校安装请先核对发布版本、047 迁移和账号权限，统一更新 API、Web 和小程序。首次使用与重置后必须改密。跨机数据库连接必须校验证书和主机名。以下本机预览账号和样例仅适用于开发演示。
 
-[Web 管理与审批](http://127.0.0.1:5173/) · [移动端同源预览](http://127.0.0.1:5174/) · [微信开发者工具导入目录](apps/miniapp/dist/build/mp-weixin/) · [接口文档](contracts/office.md)
+[Web 管理与审批](http://127.0.0.1:5173/) · [移动端同源预览](http://127.0.0.1:5174/) · [微信构建与导入说明](apps/miniapp/README.md) · [接口文档](contracts/office.md)
 
-本机已跑通合同风险初筛、原文定位、财务人工复核、自动票据识别、单价预警、材料核对和疑似重复报账提示。原有两笔 128.50 元的跨端样例 `BX-C285E06BA021` 和 `BX-301B1A4733C9` 仍可查询。归档完成报账审批和预算扣减。付款、回单和会计入账在下一个环节分别确认。
+新目录不含原开发机的报账单据。可在独立试点库使用[合成材料](contracts/customer-demo.md)验证自动识别、单价预警、材料核对、补正和人工复核。归档完成报账审批和预算扣减。付款、回单和会计入账在下一个环节分别确认。
 
 ## Web 集中审核与跨业务搜索
 
@@ -46,7 +71,7 @@ Web 财务打开「归档台账 → 报账详情 → 校验并查看档案」。
 
 ## 正式学校与容器交付
 
-本机开发、独立演示和正式学校分开配置。正式学校使用单校数据库和独立的授权、迁移、建校与备份任务。超级管理员在 Web「运行与交付」查看数据库、风控、OCR 与审核队列。统一模型调用默认关闭，四类辅助建议可直接使用本地规则。
+本机开发、独立演示和正式学校分开配置。每所学校独立管理网络、存储、密钥和签名包。正式学校使用单校数据库和独立的授权、迁移、建校与备份任务。超级管理员在 Web「运行与交付」查看数据库、风控、OCR 与审核队列。统一模型调用默认关闭，四类辅助建议可直接使用本地规则。
 
 [容器交付与新校启动](contracts/container-deployment.md) · [Coolify 部署手册](deploy/coolify.md) · [数据库迁移](contracts/schema-migrations.md) · [备份恢复](contracts/school-operations.md) · [运行监测](contracts/runtime-health.md) · [大模型接口](contracts/ai-gateway.md) · [交付验收](output/容器化交付/验收记录.md)
 
@@ -378,7 +403,7 @@ Web 用 `root` 进入「智能体中心」，可调整默认、岗位、部门�
 | vendor | 外协维保 | 服务号绑定、有效合约内本人获派工单、接单、报价、进度和完工 |
 | other、otherhead、otherleader | 总务处教师、负责人及分管领导 | 另一部门的测试账号，便于验证部门隔离 |
 
-1. **看已经归档的样例**。用 finance 登录 Web，在「归档台账」打开单据详情，可下载两份凭证。用 teacher 登录移动端，点击「归档查询」，可查看相同归档号和历次意见。[Web 归档实测](output/报账联调/archived.png) · [移动端记录](output/报账联调/marchive.png)
+1. **查看已有归档**。新库先做下两步。用 finance 登录 Web，在「归档台账」打开单据详情，可下载两份凭证。用 teacher 登录移动端，点击「归档查询」，可查看相同归档号和历次意见。[Web 归档实测](output/报账联调/archived.png) · [移动端记录](output/报账联调/marchive.png)
 2. **自己办理新单**。在移动端使用 teacher，进入「发起报账」，选类别，填金额、事由和费用说明，再上传 1 至 8 份合成 PDF、JPG 或 PNG，每份不超过 5 MiB。先核对金额，再确认提交。[移动工作台](output/报账联调/mobile.png)
 3. **依次审批**。在 Web 依次使用 head、finance、leader、principal。进入「待我审批」核对单据并确认决定，切换角色前退出。任何一级退回都要写明原因。教师在「退回补件」修订，重提保留单号、生成新版本，从一审重新开始。[审批实测](output/报账联调/review.png)
 4. **配置部门和人员**。用 root 创建部门、录入职工、设置所属部门和业务角色。到「角色权限 → 审批配置检查」展开对应部门，检查每位教师能否匹配四名不同的审批人。[部门目录](output/报账联调/units.png) · [职工账号](output/报账联调/directory.png) · [角色清单](output/报账联调/roles.png) · [审批配置](output/报账联调/route.png)
@@ -391,7 +416,7 @@ Web 工作台同时支持 PWA：未安装微信的教师可以直接用浏览器
 
 - 当前采用单校、每人一个所属部门、九种固定角色。部门负责人限本部门，分管领导可明确指定跨部门人员，自动匹配仍限本部门。财务和校领导按全校岗位分派。管理和维修角色均独立，不兼任经办或审批。
 - 每次提交排除经办人和停用人员，保留指定人，未指定的岗位按用户编号从小到大查找首组四位不重复的审批人。找不到完整配置时拒绝提交。人员停用或调岗前须先解除冲突的配置和代理，并处理在途审批。
-- 服务端在事务中检查分派、当前节点、权限和单据状态。相同请求号重试返回原单，修改内容后复用请求号会被拒绝。终审在同一事务内核实四条通过记录，每张报账单最多一份归档。
+- 服务端在事务中检查分派、当前节点、权限和单据状态。相同请求号重试返回原单，修改内容后复用请求号会被拒绝。终审在同一事务内核对提交时冻结的必经岗位、主审与会签记录。学校模式必须走完四级主审，加签不能替代主审。每张报账单最多一份归档。
 - 登录使用校园账号和密码，数据库存 BCrypt 密码摘要和令牌摘要。登录有效期 8 小时，连续五次输错密码后暂锁 5 分钟。退出撤销当前会话，改密、重置、角色或职工信息变动会使该账号的已有会话失效。关键操作写入审计表。
 - 047 业务结构共 144 张表、8 个视图和 1352 个业务列，正式迁移另有版本记录表。报账附件上传后立即进入私有文件表，审批与已归档凭证按版本关联，下载会校验当前权限和文件摘要。云草稿保存表单、材料分类和文件引用。移除材料或删除草稿只解除该引用，原上传文件和预审记录仍在本地库。
 - 正式材料清单、A/B/C 分档和金额边界等待校方确认。本机试点从 V3 发布为 V4，五类各需至少 1 份通用凭证，可选 0 至 2 份合同，所有材料合计最多 8 份。新空库自动准备支持合同的试点规则。已有定制规则须由超级管理员启用「合同」材料。旧单保留原版本。材料内容、发票真实性仍由人工核对。`rulesReady=false` 表示还未全部核定，单档能否提交由服务器按本次校规判断，预检的 `canSubmit=false` 表示预检本身不授权提交。微信外发默认关闭。当前没有自动审批、病毒扫描或真实支付。只用合成数据，服务限本机回环地址。
@@ -442,14 +467,14 @@ Web 工作台同时支持 PWA：未安装微信的教师可以直接用浏览器
 | [Web](apps/web/README.md) | Vue 3、Vite、TypeScript、Element Plus，5173 |
 | [移动端](apps/miniapp/README.md) | uni-app、Vue 3、Wot UI，微信小程序和 H5 预览，5174 |
 | [Java API](apps/api/src/main/java/cn/campus/office/platform/) | JDK 25、Spring Boot、Spring Security、Spring JDBC，8080。已包含 MyBatis-Plus 依赖 |
-| [接口定义](contracts/campus-api.openapi.json) | OpenAPI 3.1。仅状态检查和登录免认证，其他请求使用 Bearer 令牌 |
+| [接口定义](contracts/campus-api.openapi.json) | OpenAPI 3.1。业务请求使用 Bearer 令牌，免认证的登录、状态和回调路径以契约为准 |
 | [存储](infra/README.md) | MySQL 8.4，13306。[基础表](infra/mysql/init/001_campus_core.sql)与[试点扩展表](infra/mysql/init/002_office.sql) |
 | [风控](services/risk/README.md) | Java 后台任务调用独立的本机 Python 3.12 OCR 进程。FastAPI 在 8010 提供单价或行合计试算和给定引文核对 |
 | [复用资源](vendor/README.md) | 复用会计中台 [PaddleEngine](services/paddle_ocr/engine.py)、[模型](services/paddle_ocr/校园模型准备.md)、票据校验和缓存设计。指挥中台的文本归一化函数用于跨文件文本比对 |
 
 ### 在新的 Windows 开发目录重建
 
-本机已准备依赖。新环境准备 JDK 25、Maven 3.9.11、Node.js 22.13 以上、PowerShell 7.2 以上、uv。设置 JAVA_HOME 并使 java、mvn.cmd、node、npm.cmd、pwsh 位于 PATH。首次安装与构建需联网。
+完整步骤与环境差异见[源码交接](contracts/source-handoff.md)。新环境准备 JDK 25、Maven 3.9.11、Node.js 24 或 26、PowerShell 7.2 以上、uv。设置 JAVA_HOME 并使 java、mvn.cmd、node、npm.cmd、pwsh 位于 PATH。首次安装与构建需联网。
 
 ```powershell
 npm.cmd ci --ignore-scripts --prefix apps/web

@@ -4,7 +4,7 @@
 
 报账财务复核由 Java 校验权限和原件摘要，异步启动本机 [OCR 子进程](OCR.md)，提取每份材料的原文与明细，再按报账规则计算风险并比对其他单据。原件不会发往外部模型或通过公开 HTTP 接口传输。参见[前后端契约](../../contracts/finance-review.md)。识别结果是辅助提示，所有审批仍由人工确认。
 
-合同通过[单独的本机子进程](contract_worker.py)读取原件，Java 按单据版本派发任务。[合同 Agent](contract_agent.py)从校方视角逐项检查中文条款。[精简运行时](contract_runtime.py)移植了 nexus-ai-command 的证据去重与排序、nexus-ai-kuaiji 的工具选择与结果校验，源文件位置和版本摘要见函数注释。此处只调度六个只读规则函数，保留同一引文的各处页码和行号，缺失条款也须返回待核对。每条引文、置信度和坐标逐行回查后才可展示。未启用大模型、联网工具或自动审批。详见[合同接口](../../contracts/contract-review.md)。
+合同通过[单独的本机子进程](contract_worker.py)读取原件，Java 按单据版本派发任务。[合同 Agent](contract_agent.py)从校方视角逐项检查中文条款。[精简运行时](contract_runtime.py)移植了 nexus-ai-command 的证据去重与排序、nexus-ai-kuaiji 的工具选择与结果校验，源文件位置和版本摘要见函数注释。此处只调度六个只读规则函数，保留同一引文的各处页码和行号，缺失条款也须返回待核对。每条引文、置信度和坐标逐行回查后才可展示。此子进程只运行本地规则。学校的模型辅助另经[公司网关](../../contracts/company-ai-gateway.md)按需启用，始终由人工审批。详见[合同接口](../../contracts/contract-review.md)。
 
 独立的本地 FastAPI 服务继续执行两项试算。签收单根据传入单价逐行预警，合同根据传入的页码和原文核对引文。两个试算入口均不访问网络、模型、数据库或文件存储。`/health` 中的 `model_configured` 仅指 FastAPI 服务自身。真实 OCR 的离线自检见上方链接。
 

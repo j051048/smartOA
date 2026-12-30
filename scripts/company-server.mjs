@@ -10,11 +10,12 @@ import {once} from 'node:events'
 import {CompanyError,ensure,createCompany} from './company-core.mjs'
 import {issuerKey} from './school-license.mjs'
 import {companyServer} from './company-http.mjs'
+import {packageSettings} from './company-school-package.mjs'
 
 const home=realpathSync(fileURLToPath(new URL('..',import.meta.url)))
 const operations={
   init:['data','key','pass-file','passwords'],
-  serve:['data','key','pass-file','mfa-key','port','origin'],
+  serve:['data','key','pass-file','mfa-key','port','origin','release-root','release-public'],
   'mfa-key':['out'],
   enroll:['data','key','pass-file','user','out'],
   rebind:['data','key','pass-file','user','out'],
@@ -23,7 +24,7 @@ const operations={
   restore:['data','key','pass-file','passwords','source','sha256']
 }
 const usage=Object.entries(operations).map(([action,args])=>
-  'node scripts/company-server.mjs '+action+' '+args.map(k=>k==='origin'?'[--origin https://ops.example.org]':'--'+k+' '+(k==='port'?'17809':'<'+k+'>')).join(' ')).join('\n')
+  'node scripts/company-server.mjs '+action+' '+args.map(k=>k==='origin'?'[--origin https://ops.example.org]':k.startsWith('release-')?'[--'+k+' FILE_OR_DIR]':'--'+k+' '+(k==='port'?'17809':'<'+k+'>')).join(' ')).join('\n')
 function external(p){
   ensure(isAbsolute(p),'请使用仓库外的绝对路径')
   let current=resolve(p)
@@ -73,7 +74,7 @@ export async function operate(argv){
   ensure(Object.hasOwn(operations,action),'不支持此操作')
   const fields=operations[action]
   const {values:v}=parseArgs({args,options:Object.fromEntries(fields.map(k=>[k,{type:'string'}]))})
-  ensure(fields.every(k=>k==='port'||k==='origin'||k==='mfa-key'||v[k]),'缺少必要参数，请使用 --help 查看')
+  ensure(fields.every(k=>k==='port'||k==='origin'||k==='mfa-key'||k.startsWith('release-')||v[k]),'缺少必要参数，请使用 --help 查看')
   if(action==='mfa-key'){
     restricted(dirname(v.out),true)
     writeFileSync(external(v.out),randomBytes(32),{flag:'wx',mode:0o600})
@@ -138,7 +139,8 @@ export async function operate(argv){
     const port=Number(v.port??17809)
     ensure(Number.isInteger(port)&&port>1023&&port<=65535,'端口须在 1024 到 65535 之间')
     ensure(existsSync(join(home,'apps/web/company/dist/index.html')),'请先在 apps/web 执行 npm run build:company')
-    const server=companyServer(app,{origin:v.origin,mfaKey})
+    const packages=packageSettings(v['release-root'],v['release-public'],createPublicKey(key),dir)
+    const server=companyServer(app,{origin:v.origin,mfaKey,packages})
     server.listen(port,'127.0.0.1')
     await once(server,'listening')
     server.once('close',()=>app.close())

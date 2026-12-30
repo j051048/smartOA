@@ -26,10 +26,16 @@ export function checkTemplates(dir=base){
     const env=source.split('\n').map(line=>line.trim()).filter(line=>/^Environment(File)?\s*=/.test(line))
     requireCheck(env.length===1&&env[0]==='Environment=PATH=/usr/bin:/usr/local/bin','Only a fixed Node search path is permitted')
   }
-  const server=unit.match(/^ExecStart=\/usr\/bin\/env node scripts\/company-server\.mjs serve --data (\S+) --key \$\{CREDENTIALS_DIRECTORY\}\/issuer\.pem --pass-file \$\{CREDENTIALS_DIRECTORY\}\/sign-pass --mfa-key \$\{CREDENTIALS_DIRECTORY\}\/mfa-key --port (\d+) --origin (\S+)$/m)
+  const server=unit.match(/^ExecStart=\/usr\/bin\/env node scripts\/company-server\.mjs serve --data (\S+) --key \$\{CREDENTIALS_DIRECTORY\}\/issuer\.pem --pass-file \$\{CREDENTIALS_DIRECTORY\}\/sign-pass --mfa-key \$\{CREDENTIALS_DIRECTORY\}\/mfa-key --port (\d+) --origin (\S+)(?: --release-root (\/[\w./-]+) --release-public (\/[\w./-]+))?$/m)
   requireCheck(server&&unit.includes('LoadCredential=issuer.pem:')&&unit.includes('LoadCredential=sign-pass:')&&unit.includes('LoadCredential=mfa-key:'),
     'Check the company service startup and systemd credentials')
-  const [,data,port,site]=server,host=origin(site)
+  const [,data,port,site,catalog,trust]=server,host=origin(site)
+  if(catalog){
+    const paths=[data,catalog,trust]
+    requireCheck(paths.every(p=>!p.split('/').some(t=>t==='..'||t==='.')&&!p.endsWith('/')&&!p.includes('//'))&&
+      paths.every((p,i)=>!paths.some((q,j)=>i!==j&&(p===q||p.startsWith(q+'/')))),
+      'Keep releases, trusted public key and company data separate')
+  }
   const backup=job.match(/^ExecStart=\/usr\/bin\/env node deploy\/company\/backup\.mjs --data (\S+) --out-dir (\S+)$/m)
   requireCheck(backup&&data===backup[1]&&data!==backup[2]&&job.includes('ReadOnlyPaths='+data)&&
     job.includes('ReadWritePaths='+backup[2])&&job.includes('PrivateNetwork=true')&&!/LoadCredential|--key|--pass-file/.test(job),

@@ -9,6 +9,11 @@ $work=Join-Path $base '.local/verification/school'
 $jar=Join-Path $work 'target/campus-api.jar'
 $homePath=Join-Path $work "$testId/pilot"
 $java=Join-Path $base '.local/jdk-25.0.5.1+2/bin/java.exe'
+if(!(Test-Path -LiteralPath $java -PathType Leaf)){
+    $java=if($env:JAVA_HOME -and (Test-Path -LiteralPath (Join-Path $env:JAVA_HOME 'bin/java.exe') -PathType Leaf)){
+        Join-Path $env:JAVA_HOME 'bin/java.exe'
+    }else{(Get-Command java.exe -CommandType Application -ErrorAction Stop).Source}
+}
 $mysqlScript=Join-Path $PSScriptRoot 'mysql.ps1'
 if($OnboardingUI){$Operations=$true}
 if($Operations){
@@ -21,8 +26,12 @@ $origin="http://127.0.0.1:$apiPort/api/v1"
 if($Build){
     $oldJava=$env:JAVA_HOME
     try{
-        $env:JAVA_HOME=Join-Path $base '.local/jdk-25.0.5.1+2'
+        $jdk=Join-Path $base '.local/jdk-25.0.5.1+2'
+        if(Test-Path -LiteralPath (Join-Path $jdk 'bin/java.exe') -PathType Leaf){$env:JAVA_HOME=$jdk}
         $maven=Join-Path $base '.local/apache-maven-3.9.11/bin/mvn.cmd'
+        if(!(Test-Path -LiteralPath $maven -PathType Leaf)){
+            $maven=(Get-Command mvn.cmd -CommandType Application -ErrorAction Stop).Source
+        }
         & $maven -o -B -ntp -f (Join-Path $base 'apps/api/pom.xml') "-Dmaven.repo.local=$base/.local/m2" "-Dcampus.build.directory=$work/target" package
         if($LASTEXITCODE){throw 'Independent school JAR build failed.'}
     }finally{ $env:JAVA_HOME=$oldJava }

@@ -63,6 +63,7 @@ const options=computed(()=>{
 })
 const schools=computed(()=>new Map(p.v.schools.map(s=>[s.schoolCode,s])))
 const eventLabels:Record<string,string>={...actions,staff:'调整员工权限',review:'复核签发',readAlert:'已读提醒',password:'更改密码',passwordVerified:'密码已核验',factorIssue:'签发个人激活码',factorReset:'重置验证器',factorBound:'绑定验证器',factorFailed:'动态验证失败',factorPair:'激活码已核验',login:'登录',logout:'退出登录',loginFailed:'登录失败',downloadStatement:'下载账单',downloadLicense:'下载授权',downloadDispatch:'下载交付文件',
+  requestPackage:'申请生成交付包',readyPackage:'交付包验签通过',startPackage:'发送学校交付包',sentPackage:'交付包已发出',failedPackage:'交付包生成或发送中断',
   remote:'远程运维',service:'校方服务',gatewayConfigure:'配置 AI 网关',gatewayIssue:'签发学校密钥',gatewayRotate:'轮换学校密钥',gatewayDisable:'停用学校密钥'}
 type Cell=[string,string?,string?]
 type Row={subject?:string;account?:PersonalAction;alert?:RenewalAlert;schoolCode:string;cells:Cell[];flags?:string[];buttons?:Draft[];download?:string;detail?:string;gatewayMonth?:string}

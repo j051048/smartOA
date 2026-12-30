@@ -17,7 +17,7 @@
 - 按[公司部署手册](company-deployment.md)启用 V7 公司库。V6 及更早版本需先备份，再在全新目录恢复并核对。管理站、AI 网关和运维入口应分别部署在同一主机上，使用同一受限本地数据目录。每种服务仅运行一个实例。三者共享主机与数据库信任边界。
 - 公司推理与运维使用不同域名、端口和凭据。运维服务只读取公司签发公钥 `/etc/smartoa-remote/issuer.pub`，用于核对公司库身份和套餐签名。将 `deploy/company/smartoa-remote.service` 和 `deploy/company/remote.nginx.conf` 拷贝到运维管控目录，替换示例域名、证书、服务账号和目录，沿用管理站的受限目录权限。模板使用 systemd 凭据目录，手工启动可参考以下命令。公网只反代模板内三个精确路径，自助入口为独立的 `POST /service/v1/school`，限制校方来源，17811 只监听回环，禁止记录令牌或原始请求体。
 - 运维域名的 `GET /remote/v1/health` 应返回 `status=ok` 和 `mode=remote`，只说明公司入口及台账维护正常。学校客户端通过 `POST /remote/v1/sync` 交换心跳、领取任务和提交回执，拒绝浏览器会话、附加字段、跨校凭据、重复或倒退序号以及时钟偏差超过两分钟的心跳。
-- 商务运营在已分配学校的「远程运维」中签发独立接入密钥。完整密钥仅显示一次，台账只保存摘要和识别片段。通过校方认可的渠道交接，禁止写入工单、备注、命令或前端。轮换后旧密钥立即失效。学校停用、更名或恢复公司库后须重新核对身份并签发。学校接入使用单独的 V7 学校工具包和其中的 `contracts/school-remote.md`。
+- 商务运营在已分配学校的「远程运维」中签发独立接入密钥。完整密钥仅显示一次，台账只保存摘要和识别片段。通过校方认可的渠道交接，禁止写入工单、备注、命令或前端。轮换后旧密钥立即失效。学校停用、更名或恢复公司库后须重新核对身份并签发。学校接入使用独立学校工具包和其中的 `contracts/school-remote.md`。
 
 ```sh
 node scripts/company-remote-server.mjs --data /srv/smartoa-company/data --public /etc/smartoa-remote/issuer.pub --origin https://remote.example.edu --port 17811

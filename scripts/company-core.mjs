@@ -372,13 +372,17 @@ export function createCompany({path,key,clock=()=>new Date(),gateway}){
       return response
     },false)
   }
-  function dispatch(id,ref){
+  function dispatch(id,ref,event='downloadDispatch'){
     return transaction(()=>{
       const me=directory.identify(ref)
       ensure(me.role==='ops','仅商务运营可以下载交付文件',403)
       const when=dateAt(clock())
       const {schoolCode,bytes}=dispatchFile({db,ensure,publicKey,...when},id,s=>canSee(me,s))
-      record(me,'downloadDispatch',schoolCode,id,when.now)
+      if(event!=='downloadDispatch'){
+        ensure(['requestPackage','readyPackage','startPackage','sentPackage','failedPackage','checkPackage'].includes(event),'无效的交付操作')
+        ensure(JSON.parse(bytes).mode==='docker','演练单不能生成正式离线包',409)
+      }
+      if(event!=='checkPackage')record(me,event,schoolCode,id,when.now)
       return bytes
     })
   }

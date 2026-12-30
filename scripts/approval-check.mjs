@@ -1,4 +1,5 @@
 // Dedicated local pilot. No production credentials, existing claims or user files.
+import {pilotJava} from './pilot-java.mjs'
 import { readFileSync, openSync, existsSync, writeFileSync, unlinkSync } from 'node:fs'
 import { spawn, execFileSync } from 'node:child_process'
 import { randomUUID as key } from 'node:crypto'
@@ -289,7 +290,7 @@ async function main(){
   const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>!/^CAMPUS_|^SPRING_|^JAVA_TOOL_OPTIONS|^JDK_JAVA_OPTIONS/i.test(k)))
   const log=openSync(dir+'/api.log','w')
   env.CAMPUS_MYSQL_PASSWORD=cfg.password
-  const child=spawn(resolve('.local/jdk-25.0.5.1+2/bin/java.exe'),[
+  const child=spawn(pilotJava(),[
     '-jar',resolve(apiBuild,'campus-api.jar'),'--spring.profiles.active=local','--server.address=127.0.0.1',
     '--server.port='+port,'--campus.risk.port=18010',
     '--spring.datasource.url=jdbc:mysql://127.0.0.1:13336/campus_office?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&sslMode=REQUIRED'
