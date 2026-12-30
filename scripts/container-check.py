@@ -33,6 +33,11 @@ def fixture():
     env["CAMPUS_SCHOOL_BACKUP_KEY"] = base64.b64encode(secrets.token_bytes(32)).decode()
     env["CAMPUS_ADMIN_TOTP_SECRET"] = base64.b32encode(secrets.token_bytes(20)).decode()
     env["CAMPUS_MYSQL_PASSWORD"] = secrets.token_hex(24)
+    env["CAMPUS_COMPANY_AI_URL"] = "https://gateway.example.invalid/gateway/v1"
+    env["CAMPUS_COMPANY_AI_KEY"] = "sk_oa_" + secrets.token_urlsafe(32)
+    env["CAMPUS_SERVICE_URL"] = "https://remote.example.invalid/service/v1"
+    env["CAMPUS_SERVICE_KEY"] = "sk_svc_" + secrets.token_urlsafe(32)
+    # Old developer credentials must never reach any rendered service.
     for prefix in ("", "A_", "B_", "C_"):
         env["CAMPUS_AI_" + prefix + "API_KEY"] = secrets.token_hex(24)
     return env
@@ -52,8 +57,10 @@ def config(compose):
             if service != "web":
                 assert env["CAMPUS_ALLOW_TEST_DB_TLS"] == "0"
             assert ("CAMPUS_SCHOOL_BACKUP_KEY" in env) == (service == "backup")
-            for prefix in ("", "A_", "B_", "C_"):
-                assert bool(env.get("CAMPUS_AI_" + prefix + "API_KEY")) == (service == "api")
+            for key in ("CAMPUS_COMPANY_AI_URL", "CAMPUS_COMPANY_AI_KEY", "CAMPUS_SERVICE_URL", "CAMPUS_SERVICE_KEY"):
+                assert (key in env and bool(env[key])) if service == "api" else key not in env
+            assert not any(k.startswith("CAMPUS_AI_") and k.endswith(("API_KEY", "BASE_URL", "CHAT_MODEL", "MODELS"))
+                           for k in env)
             if service != "web":
                 assert not school[service].get("ports")
                 assert env["CAMPUS_SCHOOL_DB_TLS"] == tls
@@ -70,6 +77,8 @@ def config(compose):
         files = {s["source"] for s in service.get("secrets", [])}
         assert ("campus-license-public" in files) == (role == "api")
         assert ("CAMPUS_LICENSE_PUBLIC_KEY_FILE" in env) == (role == "api")
+        assert ("CAMPUS_COMPANY_AI_KEY" in env) == (role == "api")
+        assert ("CAMPUS_SERVICE_KEY" in env) == (role == "api")
         if role == "api":
             assert env["CAMPUS_LICENSE_PUBLIC_KEY_FILE"] == "/run/secrets/campus-license-public"
         if role != "web":
@@ -80,7 +89,7 @@ def config(compose):
     assert {v["target"]: v.get("read_only", False) for v in restore["volumes"]} == {"/backups": True, "/recovery": False}
     demo = load("demo")["api"]["environment"]
     assert demo["CAMPUS_ENV"] == "demo" and not any(k.startswith("CAMPUS_SCHOOL") for k in demo)
-    assert not any(k.startswith("CAMPUS_AI_") and k.endswith("API_KEY")
+    assert not any(k.startswith(("CAMPUS_AI_", "CAMPUS_COMPANY_AI_", "CAMPUS_SERVICE_"))
                    for e in (demo, restore["environment"]) for k in e)
     print("PASS compose school, private CA, license key isolation, demo, job credentials, model isolation, restore isolation")
 

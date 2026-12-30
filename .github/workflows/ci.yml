@@ -106,6 +106,13 @@ jobs:
         run: npm test
       - name: Typecheck and production build
         run: npm run build
+      - name: Build the isolated company console
+        run: npm run build:company
+      - name: Verify the offline company demo
+        run: node ../../scripts/company-demo.mjs --self-test
+      - name: Verify the company gateway and simulated provider over loopback TLS
+        if: matrix.node == '24'
+        run: node ../../scripts/company-https-check.mjs
 
   miniapp:
     name: Miniapp - Node 24

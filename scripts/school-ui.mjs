@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {existsSync,readFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {createRequire} from 'node:module'
+import {createHash} from 'node:crypto'
 
 const runtime=join(process.env.USERPROFILE??process.env.HOME??'.','.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright')
 const {chromium}=createRequire(import.meta.url)(existsSync(runtime)?runtime:'playwright')
@@ -24,6 +25,7 @@ export function schoolUI({call,authority,step}){
         const permitted=stage==='login'?['/api/v1/auth/login','/api/v1/auth/logout']:stage==='import'?['/api/v1/admin/staff-import/preview','/api/v1/admin/staff-import/confirm']:
           stage==='supplement'?['/api/v1/attachments','/api/v1/material-previews','/api/v1/claim-drafts/'+data.id,'/api/v1/reimbursements/precheck']:
           stage==='blocked'?['/api/v1/claim-drafts/'+data.id+'/policy-reminder','/api/v1/claim-drafts/'+data.id,'/api/v1/reimbursements/precheck']:
+          stage==='deliveryAcceptance'?['/api/v1/admin/commercial/license/preview']:
           stage==='print'?['/api/v1/claims/'+data.id+'/archive-document']:[]
         if(method!=='GET' && !(method==='POST' && permitted.includes(url.pathname))){
           errors.push('write')
@@ -58,6 +60,35 @@ export function schoolUI({call,authority,step}){
       await page.addInitScript(t=>sessionStorage.setItem('campus-office.v1.session',t),token)
       await page.goto(home+'/')
       const capture=name=>page.screenshot({path:'.local/'+name+'.png',animations:'disabled',fullPage:true})
+      if(stage==='deliveryAcceptance'){
+        // Only the review endpoint is allowed. An upgrade must not issue a second grant.
+        await page.click('#nav-billing')
+        await page.waitForSelector('#billing-available')
+        await page.click('#billing-license')
+        await page.waitForSelector('#license-validity')
+        assert.match(await page.innerText('#license-validity'),/连续有效至/)
+        await page.click('#delivery-acceptance > summary')
+        const upload=(id,buffer)=>page.setInputFiles('#delivery-'+id,{name:id+'.json',mimeType:'application/json',buffer})
+        await upload('handoff',data.handoff)
+        await upload('proof',Buffer.from(JSON.stringify(data.proof)+'\n'))
+        await page.fill('#delivery-hash',data.sha256)
+        await page.click('#delivery-preview')
+        await page.fill('#delivery-confirm',data.schoolCode)
+        await page.check('#delivery-isolated')
+        await page.click('#delivery-accept')
+        await page.waitForSelector('#delivery-digest')
+        const sha256=(await page.innerText('#delivery-digest')).trim()
+        const [download]=await Promise.all([page.waitForEvent('download'),page.click('#delivery-download')])
+        const receipt=readFileSync(await download.path())
+        assert.equal(createHash('sha256').update(receipt).digest('hex'),sha256)
+        assert.equal(JSON.parse(receipt).versionVerified,false)
+        await capture('school-acceptance')
+        await page.setViewportSize({width:390,height:870})
+        assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1))
+        await capture('school-acceptance-narrow')
+        assert.deepEqual(errors,[])
+        return {receipt,sha256}
+      }
       if(stage==='commercial'){
         // A second, isolated context verifies the school leader's grants without copying the
         // administrator's token. Both stages are read-only under the allow-list above.

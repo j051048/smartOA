@@ -1,0 +1,5 @@
+{
+  "extends": "./tsconfig.json",
+  "include": ["company/**/*.ts", "company/**/*.vue", "vite.company.config.ts"],
+  "exclude": ["company/dist"]
+}

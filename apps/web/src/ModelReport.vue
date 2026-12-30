@@ -60,7 +60,7 @@ onScopeDispose(guard.cancel)
     <label>场景<select id="model-scene" v-model="filters.scene">
       <option value="">全部</option><option v-for="(title,key) in sceneNames" :key="key" :value="key">{{ title }}</option>
     </select></label>
-    <label>供应商<select id="model-slot" v-model="filters.slot">
+    <label v-if="!config.companyManaged">供应商<select id="model-slot" v-model="filters.slot">
       <option value="">全部</option><option v-for="(title,key) in slotLabels" :key="key" :value="key">{{ title }} · {{ name(key) || '当前未绑定' }}</option>
     </select></label>
     <label>状态<select id="model-status" v-model="filters.status">
@@ -77,13 +77,14 @@ onScopeDispose(guard.cancel)
     <div class="metrics" id="model-metrics" aria-live="polite">
       <div class="panel">调用次数<strong id="model-calls">{{ count(totals.calls) }}</strong>成功 {{ count(totals.success) }} 次</div>
       <div class="panel">Token 用量<strong>{{ count(totals.inputTokens + totals.outputTokens) }}</strong>输入 {{ count(totals.inputTokens) }} · 输出 {{ count(totals.outputTokens) }}</div>
-      <div class="panel">估算费用<strong id="model-cost">{{ money(totals.cost) }}</strong>按筛选范围统计</div>
+      <div v-if="config.companyManaged" class="panel">待评价<strong>{{ count(totals.eligible-totals.rated) }}</strong>成功生成且尚未评价</div>
+      <div v-else class="panel">估算费用<strong id="model-cost">{{ money(totals.cost) }}</strong>按筛选范围统计</div>
       <div class="panel rating">反馈准确率<strong id="model-accuracy">{{ accuracy(totals) }}</strong>准确 {{ totals.accurate }} / 已评价 {{ totals.rated }}</div>
     </div>
     <section v-if="!logs" id="model-analysis" class="panel">
       <div class="panel-title">
         <h2><ChartColumn/>用量与反馈</h2>
-        <div class="switch">
+        <div v-if="!config.companyManaged" class="switch">
           <button id="model-by-scene" :aria-pressed="group==='scene'" @click="group='scene'">按场景</button>
           <button id="model-by-slot" :aria-pressed="group==='slot'" @click="group='slot'">按供应商</button>
         </div>
@@ -91,7 +92,7 @@ onScopeDispose(guard.cancel)
       <div v-if="rows.length" class="scroll">
         <table class="office-table" aria-label="调用与准确率统计">
           <thead><tr>
-            <th>{{ group==='scene'?'业务场景':'供应商 · 连接' }}</th><th>成功 / 调用</th><th>输入 / 输出 Token</th><th>估算费用</th>
+            <th>{{ group==='scene'?'业务场景':'供应商 · 连接' }}</th><th>成功 / 调用</th><th>输入 / 输出 Token</th><th v-if="!config.companyManaged">估算费用</th>
             <th>准确 / 已评价</th><th>部分准确</th><th>不准确</th><th>未评价</th><th>准确率</th>
           </tr></thead>
           <tbody><tr v-for="r in rows" :key="r.key">
@@ -100,7 +101,7 @@ onScopeDispose(guard.cancel)
               <div class="bar"><i :style="{width:100*r.calls/(totals.calls||1)+'%'}"></i></div>
             </td>
             <td>{{ count(r.inputTokens) }} / {{ count(r.outputTokens) }}</td>
-            <td>{{ money(r.cost) }}</td><td>{{ r.accurate }} / {{ r.rated }}</td>
+            <td v-if="!config.companyManaged">{{ money(r.cost) }}</td><td>{{ r.accurate }} / {{ r.rated }}</td>
             <td>{{ r.partial }}</td><td>{{ r.wrong }}</td><td>{{ r.eligible-r.rated }}</td><td><b>{{ accuracy(r) }}</b></td>
           </tr></tbody>
         </table>
@@ -112,18 +113,19 @@ onScopeDispose(guard.cancel)
       </div>
     </section>
     <section v-else id="model-log-table" class="panel">
-      <div class="panel-title"><h2><History/>调用日志 <small>共 {{ data.total }} 条</small></h2><small>供应商名称和模型按调用时记录</small></div>
+      <div class="panel-title"><h2><History/>调用日志 <small>共 {{ data.total }} 条</small></h2><small>{{ config.companyManaged?'同一请求号的重试只结算一次':'供应商名称和模型按调用时记录' }}</small></div>
       <div v-if="data.logs.length" class="scroll">
         <table class="office-table" aria-label="模型调用日志">
-          <thead><tr><th>场景与时间</th><th>发起人</th><th>供应商与模型</th><th>状态与耗时</th><th>输入 / 输出 Token</th><th>估算费用</th><th>使用反馈</th></tr></thead>
+          <thead><tr><th>场景与时间</th><th>发起人</th><th>{{ config.companyManaged?'请求号':'供应商与模型' }}</th><th>状态与耗时</th><th>输入 / 输出 Token</th><th v-if="!config.companyManaged">估算费用</th><th>使用反馈</th></tr></thead>
           <tbody><tr v-for="row in data.logs" :key="row.id">
             <td><strong>{{ sceneNames[row.scene] }}</strong><small>{{ localTime(row.createdAt) }} · #{{ row.id }}</small></td>
             <td>{{ row.actor }}</td>
-            <td class="wrap">{{ row.provider || slotLabels[row.slot] }}<small>{{ row.model || '—' }}</small></td>
+            <td v-if="config.companyManaged" class="wrap">{{ row.requestId || '—' }}</td>
+            <td v-else class="wrap">{{ row.provider || slotLabels[row.slot] }}<small>{{ row.model || '—' }}</small></td>
             <td><b :class="{warn:row.status!=='OK'}">{{ statuses[row.status] || row.status }}</b>
               <small>{{ row.latencyMs }} ms · 第 {{ row.attempt }} 次</small></td>
             <td>{{ count(row.inputTokens) }} / {{ count(row.outputTokens) }}</td>
-            <td>{{ money(row.cost) }}</td>
+            <td v-if="!config.companyManaged">{{ money(row.cost) }}</td>
             <td><template v-if="row.scene==='probe' || row.scene==='evaluation' || row.status!=='OK'">不适用</template>
               <template v-else>{{ ratings[row.rating || 'unrated'] }}{{ row.reason ? ' · '+reasons[row.reason] : '' }}
                 <small v-if="row.feedbackAt">{{ localTime(row.feedbackAt) }}</small></template></td>
@@ -139,7 +141,8 @@ onScopeDispose(guard.cancel)
     </section>
     <div class="notes">
       <p>准确率来自使用者反馈。准确数除以已评价数，部分准确和不准确都计入分母。仅成功生成的业务建议可评价，无评价时显示“—”。</p>
-      <p>复用缓存不重复计量。连通测试和质量评测计入用量与费用，费用以供应商账单为准。按供应商汇总时按服务端连接分组，名称显示当前配置。</p>
+      <p v-if="config.companyManaged">调用次数含重试。复用已有建议不重复扣分，积分以「AI 用量与账单」为准。</p>
+      <p v-else>复用缓存不重复计量。连通测试和质量评测计入用量与费用，费用以供应商账单为准。按供应商汇总时按服务端连接分组，名称显示当前配置。</p>
     </div>
   </template>
 </template>

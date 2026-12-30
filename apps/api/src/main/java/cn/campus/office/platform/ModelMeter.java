@@ -67,14 +67,15 @@ class ModelMeter {
         return new Ticket(store.insertedId(),p,admitted,month);
     }
 
-    private Measured send(Ticket ticket,Request request) {
+    private Measured send(Ticket ticket,Request request,CampusAiGateway.Charge charge) {
         var p=ticket.provider();
         if(!ticket.admitted()) return new Measured(new CampusAiGateway.Result(CampusAiGateway.Status.BUSY,Map.of(),0,0),
             new Outcome(ticket.id(),"BUDGET",p.model(),0,0,0,"0"));
         long start=System.nanoTime();
         CampusAiGateway.Result result;
         try {
-            result=request==null?gateway.probe(p.slot(),p.model()):gateway.suggest(p.slot(),p.model(),request);
+            result=charge!=null?gateway.suggest(charge,request):
+                request==null?gateway.probe(p.slot(),p.model()):gateway.suggest(p.slot(),p.model(),request);
         } catch(RuntimeException unavailable) {
             result=new CampusAiGateway.Result(CampusAiGateway.Status.UNAVAILABLE,Map.of(),0,0);
         }
@@ -91,7 +92,21 @@ class ModelMeter {
             yuan(BigDecimal.valueOf(amount))));
     }
 
-    private record Admission(Ticket ticket,Request request) {}
+    private record Admission(Ticket ticket,Request request,CampusAiGateway.Charge charge) {}
+    private CampusAiGateway.Charge charge(long job,long user,String scene) {
+        // Join the original event, not the latest plan. A concurrent top-up or retry cannot reprice it.
+        var found=db.query("""
+            SELECT s.code,e.month_start,g.serial,p.input_price,p.output_price
+            FROM campus_point_event e
+            JOIN campus_school s ON s.id=e.school_id
+            JOIN campus_point_plan p ON p.school_id=e.school_id AND p.month_start=e.month_start AND p.version_no=e.version_no
+            JOIN campus_license_grant g ON g.school_id=e.school_id AND g.month_start=e.month_start AND g.kind='plan'
+            WHERE e.school_id=1 AND e.source_type='model' AND e.source_id=? AND e.user_id=? AND e.service_code=?
+            """,(r,n)->new CampusAiGateway.Charge(r.getString(1),YearMonth.from(r.getObject(2,LocalDate.class)).toString(),
+                    r.getString(3),job,scene,r.getLong(4),r.getLong(5)),job,user,scene);
+        if(found.size()!=1)throw conflict("当月授权记录不完整，暂时使用本地审核");
+        return found.getFirst();
+    }
     Measured analyze(long user,long job,int attempt,String scene,Binding binding,Supplier<Request> project) {
         var admission=tx.execute(t->{
             db.queryForObject("SELECT id FROM campus_school WHERE id=1 FOR UPDATE",Long.class);
@@ -102,13 +117,14 @@ class ModelMeter {
             var ticket=reserve(user,job,attempt,scene,live);
             if(attempt==1 && ticket.admitted())
                 SchoolPoints.record(db,"model",job,ticket.month(),user,scene,ticket.provider().model(),request.facts().size());
-            return new Admission(ticket,request);
+            return new Admission(ticket,request,settings.companyManaged()&&ticket.admitted()?charge(job,user,scene):null);
         });
-        return send(admission.ticket,admission.request);
+        return send(admission.ticket,admission.request,admission.charge);
     }
 
     // Reserve and link each trial in the same transaction. A duplicate pair cannot spend twice.
     Measured trial(long actor,long run,long sample,boolean candidate,Request request,Supplier<Binding> check) {
+        if(settings.companyManaged())throw forbidden();
         var ticket=tx.execute(t->{
             db.queryForObject("SELECT id FROM campus_school WHERE id=1 FOR UPDATE",Long.class);
             ModelSettings.requireAdmin(store.user(actor));
@@ -120,10 +136,11 @@ class ModelMeter {
                 """,reserved.id,run,sample,candidate);
             return reserved;
         });
-        return send(ticket,request);
+        return send(ticket,request,null);
     }
 
     Outcome probe(String token,Map<String,Object> body) {
+        if(settings.companyManaged())throw forbidden();
         var f=new Fields(body).only("version","slot");
         String slot=f.text("slot",16);
         long version=f.id("version");
@@ -144,7 +161,7 @@ class ModelMeter {
             return reserved;
         });
         // The gateway rejects HTTP request and transaction contexts, including connection tests.
-        var task=new FutureTask<>(()->send(ticket,null).outcome());
+        var task=new FutureTask<>(()->send(ticket,null,null).outcome());
         Thread.startVirtualThread(task);
         try { return task.get(12,TimeUnit.SECONDS); }
         catch(InterruptedException e) { Thread.currentThread().interrupt(); throw conflict("测试中断，请查看调用日志"); }
@@ -153,6 +170,8 @@ class ModelMeter {
 
     @Scheduled(initialDelay=5000,fixedDelay=60000)
     public void expire() {
+        // Restarting with AI disabled must not leave outstanding school points on hold.
+        if(!gateway.enabled() && settings.companyManaged())AdviceJobs.expire(db);
         db.update("""
             UPDATE campus_model_call SET status_code='EXPIRED',reserved_units=0,finished_at=UTC_TIMESTAMP(3)
               WHERE school_id=1 AND status_code='RUNNING' AND created_at<TIMESTAMPADD(SECOND,-150,UTC_TIMESTAMP(3))

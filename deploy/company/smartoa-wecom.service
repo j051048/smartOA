@@ -1,0 +1,31 @@
+[Unit]
+Description=ZhiXing company WeCom alerts for explicitly selected schools
+After=local-fs.target network-online.target smartoa-company.service
+Wants=network-online.target
+RequiresMountsFor=/srv/smartoa-company/data
+ConditionPathExists=/etc/smartoa-wecom/wecom.json
+
+[Service]
+Type=oneshot
+User=smartoa-company
+Group=smartoa-company
+WorkingDirectory=/opt/smartoa-company/current
+LoadCredential=wecom.json:/etc/smartoa-wecom/wecom.json
+Environment=PATH=/usr/bin:/usr/local/bin
+ExecStart=/usr/bin/env node scripts/company-wecom.mjs --data /srv/smartoa-company/data --systemd --send
+TimeoutStartSec=90
+UMask=0077
+NoNewPrivileges=true
+CapabilityBoundingSet=
+PrivateDevices=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadWritePaths=/srv/smartoa-company/data
+InaccessiblePaths=-/srv/smartoa-backup -/etc/smartoa-signing -/etc/smartoa-secrets -/etc/smartoa-wecom -/etc/smartoa-remote -/etc/smartoa-gateway -/run/credentials/smartoa-company.service -/run/credentials/smartoa-gateway.service -/run/credentials/smartoa-remote.service
+LimitCORE=0

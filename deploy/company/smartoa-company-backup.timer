@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily ZhiXing company snapshot at 02:15 Beijing time
+
+[Timer]
+OnCalendar=*-*-* 02:15:00 Asia/Shanghai
+Persistent=true
+AccuracySec=1min
+Unit=smartoa-company-backup.service
+
+[Install]
+WantedBy=timers.target

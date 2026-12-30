@@ -1,0 +1,32 @@
+[Unit]
+Description=Snapshot the independent ZhiXing company registry
+After=local-fs.target
+RequiresMountsFor=/srv/smartoa-company/data /srv/smartoa-backup
+
+[Service]
+Type=oneshot
+User=smartoa-company
+Group=smartoa-company
+WorkingDirectory=/opt/smartoa-company/current
+Environment=PATH=/usr/bin:/usr/local/bin
+ExecStart=/usr/bin/env node deploy/company/backup.mjs --data /srv/smartoa-company/data --out-dir /srv/smartoa-backup
+TimeoutStartSec=30min
+UMask=0077
+NoNewPrivileges=true
+CapabilityBoundingSet=
+PrivateDevices=true
+PrivateNetwork=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_UNIX
+ReadOnlyPaths=/srv/smartoa-company/data
+ReadWritePaths=/srv/smartoa-backup
+InaccessiblePaths=-/etc/smartoa-signing -/etc/smartoa-secrets -/run/credentials/smartoa-company.service
+InaccessiblePaths=-/etc/smartoa-wecom -/run/credentials/smartoa-wecom.service
+InaccessiblePaths=-/etc/smartoa-gateway -/run/credentials/smartoa-gateway.service -/etc/smartoa-remote -/run/credentials/smartoa-remote.service
+LimitCORE=0

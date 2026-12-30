@@ -51,17 +51,34 @@ class SchoolPoints {
             SELECT EXISTS(SELECT 1 FROM campus_license_grant WHERE school_id=1 AND kind='plan' AND month_start<=?)
             """,Boolean.class,period));
     }
+    private static Revision licensedPlan(JdbcTemplate db,LocalDate period) {
+        var plans=db.query("""
+            SELECT p.version_no,p.base_points,p.extra_points,p.input_price,p.output_price,p.guide_price,
+                   p.invoice_price,p.receipt_price,p.contract_price FROM campus_point_plan p
+            JOIN campus_license_grant g USING(school_id,month_start,version_no)
+            WHERE p.school_id=1 AND p.month_start=? ORDER BY p.version_no DESC LIMIT 1
+            """,(r,n)->revision(r),period);
+        return plans.isEmpty()?null:plans.getFirst();
+    }
+
+    // Only the current, signed plan and its aggregate. No administrator session or change history.
+    record ServiceBalance(YearMonth month,long quota,String available) {}
+    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public ServiceBalance serviceBalance(){
+        var month=YearMonth.from(AnnouncementRules.today());
+        var period=month.atDay(1);
+        var plan=licensedPlan(db,period);
+        if(plan==null)return null;
+        long quota=plan.base+plan.extra;
+        return new ServiceBalance(month,quota,PointUsage.totals(db,period,quota).available());
+    }
+
     // Caller holds the school's exclusive lock up to insertion. Every in-flight model reserves its
     // full permitted input and output. A retry stays on the original admission and month.
     static boolean allows(JdbcTemplate db,LocalDate period,String service,boolean model){
         if(!managed(db,period))return true;
-        var plans=db.query("""
-            SELECT p.* FROM campus_point_plan p
-            JOIN campus_license_grant g USING(school_id,month_start,version_no)
-            WHERE p.school_id=1 AND p.month_start=? ORDER BY p.version_no DESC LIMIT 1
-            """,(r,n)->revision(r),period);
-        if(plans.isEmpty())return false;
-        var plan=plans.getFirst();
+        var plan=licensedPlan(db,period);
+        if(plan==null)return false;
         var p=plan.prices;
         long units=model?16384*p.input+512*p.output:1000000L*switch(service){
             case "guide" -> p.guide;

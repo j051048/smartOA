@@ -26,7 +26,8 @@ class ModelSettings {
     record RouteView(String scene,String slot,boolean enabled,boolean permitted) {}
     record Change(String actor,String reason,String createdAt,long version) {}
     record Config(long version,boolean enabled,String month,Long monthlyCents,String spent,String reserved,
-                  List<Slot> slots,List<Provider> providers,List<RouteView> routes,List<Change> history) {}
+                  List<Slot> slots,List<Provider> providers,List<RouteView> routes,List<Change> history,
+                  boolean companyManaged,boolean licensed) {}
     record Binding(long version,Provider provider,String engine,Long monthlyCents) {}
 
     private final OfficeStore store;
@@ -39,11 +40,11 @@ class ModelSettings {
     ModelSettings(OfficeStore store,CampusAiGateway gateway,ObjectMapper mapper,Environment environment) {
         this.store=store; this.gateway=gateway; this.mapper=mapper;
         permitted=new HashSet<>(Arrays.asList(environment.getProperty("CAMPUS_AI_SCENES",String.join(",",SCENES)).split(",")));
-        legacyDefault=!environment.matchesProfiles("demo")
+        legacyDefault=!companyManaged() && !environment.matchesProfiles("demo")
             && "1".equals(environment.getProperty("CAMPUS_AI_LEGACY_DEFAULT","0"));
         for(String code:SLOTS) {
             String prefix="CAMPUS_AI_"+(code.equals("default")?"":code.toUpperCase(Locale.ROOT)+"_");
-            fingerprints.put(code,digest(environment.getProperty(prefix+"BASE_URL","")));
+            fingerprints.put(code,digest(environment.getProperty(companyManaged()?"CAMPUS_COMPANY_AI_URL":prefix+"BASE_URL","")));
         }
     }
     static String digest(String text) {
@@ -56,8 +57,35 @@ class ModelSettings {
         var stored=store.db.query("""
             SELECT version_no,policy_json FROM campus_model_policy WHERE school_id=1 ORDER BY version_no DESC LIMIT 1
             """,(r,n)->new Revision(r.getLong(1),mapper.readValue(r.getString(2),Policy.class)));
+        if(companyManaged()) {
+            // Do not transfer permission for an older, locally chosen vendor to a new endpoint.
+            var prior=stored.isEmpty()?null:stored.getFirst();
+            if(prior!=null && prior.policy.monthlyCents==null && prior.policy.providers.equals(List.of(COMPANY)))return prior;
+            return new Revision(prior==null?1:prior.version,companyPolicy(Map.of()));
+        }
         if(!stored.isEmpty()) return stored.getFirst();
         return initial(legacyDefault,gateway.models("default"));
+    }
+    private static final Provider COMPANY=new Provider("default","中合众 AI 服务","company",true,0,0);
+    boolean companyManaged(){return gateway.companyManaged();}
+    static Policy companyPolicy(Map<String,Boolean> switches){
+        return new Policy(null,List.of(COMPANY),SCENES.stream()
+            .map(s->new Route(s,"default",switches.getOrDefault(s,false))).toList());
+    }
+    static Policy companySwitches(Fields f,Set<String> allowed){
+        var switches=new LinkedHashMap<String,Boolean>();
+        for(var row:f.list("routes",SCENES.size())){
+            var toggle=fields(row,"scene","enabled");
+            var scene=toggle.text("scene",16);
+            boolean enabled=toggle.flag("enabled");
+            if(!SCENES.contains(scene)||switches.put(scene,enabled)!=null)throw invalid("场景无效或重复");
+            if(enabled&&!allowed.contains(scene))throw forbidden();
+        }
+        if(switches.size()!=SCENES.size())throw invalid("请配置全部业务场景");
+        return companyPolicy(switches);
+    }
+    private boolean licensed(java.time.LocalDate month){
+        return store.count("SELECT COUNT(*) FROM campus_license_grant WHERE school_id=1 AND month_start=? AND kind='plan'",month)>0;
     }
     static Revision initial(boolean legacyDefault,List<String> models) {
         String model=models.stream().filter(m->m!=null && !m.isBlank()).findFirst().orElse("");
@@ -73,6 +101,7 @@ class ModelSettings {
     }
     Binding route(String scene) {
         if(!gateway.enabled() || !permitted.contains(scene)) return null;
+        if(companyManaged() && !licensed(AnnouncementRules.today().withDayOfMonth(1)))return null;
         var revision=current();
         var route=routable(revision.policy,scene);
         if(route==null) return null;
@@ -80,6 +109,7 @@ class ModelSettings {
     }
     Binding bind(Revision revision,String slot) {
         var provider=revision.policy.bySlot(slot);
+        if(companyManaged()&&!provider.equals(COMPANY))return null;
         if(!gateway.enabled() || !provider.enabled || !gateway.models(slot).contains(provider.model)) return null;
         // A tariff, label or unrelated scene edit must not invalidate a paid result.
         String engine=digest("advice-v3/"+slot+"/"+fingerprints.get(slot)+"/"+provider.model);
@@ -89,17 +119,19 @@ class ModelSettings {
         requireAdmin(actor);
         var rev=current();
         var month=AnnouncementRules.today().withDayOfMonth(1);
-        var meter=ModelMeter.balance(store.db,month);
+        boolean managed=companyManaged();
+        var meter=managed?null:ModelMeter.balance(store.db,month);
         var history=store.db.query("""
             SELECT u.display_name,m.reason,m.created_at,m.version_no FROM campus_model_policy m
             JOIN campus_user u ON u.school_id=m.school_id AND u.id=m.actor_id
             WHERE m.school_id=1 ORDER BY m.version_no DESC LIMIT 20
             """,(r,n)->new Change(r.getString(1),r.getString(2),r.getTimestamp(3).toInstant().toString(),r.getLong(4)));
         return new Config(rev.version,gateway.enabled(),month.toString().substring(0,7),rev.policy.monthlyCents,
-            ModelMeter.yuan(meter.spent()),ModelMeter.yuan(meter.reserved()),
-            gateway.slots().stream().map(s->new Slot(s.code(),s.host(),s.configured(),gateway.models(s.code()))).toList(),
+            managed?"0":ModelMeter.yuan(meter.spent()),managed?"0":ModelMeter.yuan(meter.reserved()),
+            gateway.slots().stream().filter(s->!managed||s.code().equals("default"))
+                .map(s->new Slot(s.code(),managed?"":s.host(),s.configured(),gateway.models(s.code()))).toList(),
             rev.policy.providers,rev.policy.routes.stream().map(r->new RouteView(r.scene,r.slot,r.enabled,
-                gateway.enabled() && permitted.contains(r.scene))).toList(),history);
+                gateway.enabled() && permitted.contains(r.scene))).toList(),history,managed,managed&&licensed(month));
     }
 
     static long integer(Object value) {
@@ -196,6 +228,14 @@ class ModelSettings {
         return new ChangeSet(rev,policy,reason);
     }
     Config save(OfficeStore.Account actor,Map<String,Object> body) {
+        if(companyManaged()){
+            requireAdmin(actor);
+            var fields=new Fields(body).only("version","routes","reason");
+            var rev=current();
+            if(fields.id("version")!=rev.version)throw conflict("配置已更新，请刷新后重新核对");
+            var policy=companySwitches(fields,gateway.enabled()&&!gateway.models("default").isEmpty()?permitted:Set.of());
+            return apply(actor,new ChangeSet(rev,policy,fields.text("reason",160)));
+        }
         var change=draft(actor,body);
         if(!changes(references(change.before),change.policy).isEmpty())
             throw conflict("切换在用模型须先完成升级评测");
@@ -208,6 +248,7 @@ class ModelSettings {
     }
     Config apply(OfficeStore.Account actor,ChangeSet change) {
         requireAdmin(actor);
+        if(companyManaged()&&(!change.policy.providers.equals(List.of(COMPANY))||change.policy.monthlyCents!=null))throw forbidden();
         var rev=current();
         if(!change.before.equals(rev)) throw conflict("配置已更新，请刷新后重新核对");
         if(!change.policy.equals(rev.policy)) {

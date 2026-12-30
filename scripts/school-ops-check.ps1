@@ -19,7 +19,7 @@ function Test-SchoolHttps($ExpectedProof) {
         $stderr=$proc.StandardError.ReadToEndAsync()
         $settings=@{cert=$cert.ExportCertificatePem();key=$rsa.ExportPkcs8PrivateKeyPem();web=$WebRoot;
             admin=$adminSecret;staff=$staffSecret;expected=$ExpectedProof;ui=($OnboardingUI -and !$ExpectedProof);
-            fixture=@{signer=$signer;password=$serviceSecret}}
+            fixture=@{signer=$signer;password=$serviceSecret;gateway=$gatewayFixture}}
         $proc.StandardInput.WriteLine(($settings|ConvertTo-Json -Depth 6 -Compress))
         $proc.StandardInput.Close()
         if(!$proc.WaitForExit(180000)){throw 'HTTPS self-check failed during timeout.'}
@@ -31,6 +31,9 @@ function Test-SchoolHttps($ExpectedProof) {
         $proof=$stdout.Result|ConvertFrom-Json
         if($proof.digest -cnotmatch '^[a-f0-9]{64}$' -or !$proof.id -or !$proof.previous){throw 'HTTPS self-check failed during archive comparison.'}
         Write-Host 'PASS offline license, school cap, leader approval, signed credit replay, monthly freeze and independent reconciliation'
+        if(!$ExpectedProof){Write-Host 'PASS first school MFA, forced password change, customer isolation, school HTTPS to service, scoped creation, retries, approval, revocation, reopening, rating and business metrics'}
+        Write-Host 'PASS school HTTPS to company gateway, token billing, cached replay, invalid result refund, school ledger and margin'
+        if(!$ExpectedProof){Write-Host 'PASS signed files-only install, incomplete setup blocked, school activation, upgrade, receipt, support and replay'}
         if(!$ExpectedProof){Write-Host 'PASS onboarding, XLSX staff, four named approvers, formal material rules, budget, return and replace, finance review, four signatures and archive print data, payment approval, cashier receipt, posting and four-way reconciliation'}
         Write-Host 'PASS draft replay, single return and archive notices, inbox-only delivery, matching message history'
         Write-Host 'PASS quality test set, custom receipt signature label and teacher isolation'

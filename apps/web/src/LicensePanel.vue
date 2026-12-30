@@ -5,17 +5,32 @@ import { BadgeCheck, FileUp, ShieldCheck, Wallet } from '@lucide/vue'
 import { ApiError, errorText, request } from './api'
 import { type Grant, type LicenseView, type Order, creditInput, grantFile, licensePath, orderDraft, orderPath } from './commercial'
 import { points } from './school-billing'
+import { beijingMonth, licenseStatus } from './school-readiness.mjs'
 import { formatAmount } from './reimbursement'
 import { localTime } from './office'
 import CreditOrders from './CreditOrders.vue'
+import DeliveryAcceptance from './DeliveryAcceptance.vue'
 
 const props=defineProps<{month:string}>()
-const emit=defineEmits<{refresh:[]}>()
+const emit=defineEmits<{refresh:[]; delivered:[]}>()
 const controller=new AbortController(),signal=controller.signal
 const view=shallowRef<LicenseView>(),preview=shallowRef<Grant>(),picker=ref<HTMLInputElement>()
 const selected=computed(()=>view.value?.grants.find(g=>g.kind==='plan'))
+const validity=computed(()=>{
+  const v=view.value
+  if(!v||v.month!==v.currentMonth||!v.configured)return
+  const now=new Date()
+  if(beijingMonth(now)!==v.currentMonth)return {issue:true,text:'账期与本机时间不一致，请核对时间并刷新。'}
+  const {valid,through,daysLeft,status,firstMissing,laterPlan}=licenseStatus(v,v.schoolCode,now)
+  const end=valid?'已导入套餐连续有效至 '+through+(daysLeft===0?'，今天到期。':'，剩余 '+daysLeft+' 天。'):
+    status==='expired'?'本月授权已中断。':status==='future'?'已导入未来套餐，本月尚未生效。':'本月尚未导入正式套餐。'
+  const follow=laterPlan?'后续已有套餐，请补齐 '+firstMissing+' 授权。':
+    valid&&daysLeft<=7?'请及时导入 '+firstMissing+' 套餐。':!valid?'请向签发方核对本月套餐。':''
+  return {issue:!!follow,text:end+follow}
+})
 const draft=ref(orderDraft()),requestId=ref(crypto.randomUUID())
 const busy=ref(false),failure=ref(''),orderFailure=ref(''),uncertain=ref(false)
+const deliveryBusy=ref(false)
 const dirty=computed(()=>Object.values(draft.value).some(v=>v.trim()))
 let file=''
 function clear(){
@@ -24,7 +39,7 @@ function clear(){
   if(picker.value)picker.value.value=''
 }
 async function canLeave(){
-  if(busy.value&&view.value)return false
+  if(deliveryBusy.value||(busy.value&&view.value))return false
   if(!dirty.value)return true
   return !!await ElMessageBox.confirm(uncertain.value?'提交结果暂未确认，请刷新后先检查订单列表。':'未提交的充值申请将丢失。','离开授权与充值？',{confirmButtonText:'离开',cancelButtonText:'留在此页'}).catch(()=>false)
 }
@@ -39,7 +54,7 @@ async function load(){
 }
 async function verify(event:Event){
   const chosen=(event.target as HTMLInputElement).files?.[0]
-  if(!chosen||busy.value)return
+  if(!chosen||busy.value||deliveryBusy.value)return
   busy.value=true
   failure.value=''
   clear()
@@ -54,7 +69,7 @@ async function verify(event:Event){
   finally{busy.value=false}
 }
 async function apply(){
-  if(!preview.value || preview.value.importedAt || busy.value || !file || dirty.value)return
+  if(!preview.value || preview.value.importedAt || busy.value || deliveryBusy.value || !file || dirty.value)return
   busy.value=true
   failure.value=''
   try{
@@ -69,7 +84,7 @@ async function apply(){
   }finally{busy.value=false}
 }
 async function submit(){
-  if(busy.value || !view.value?.active || !!preview.value)return
+  if(busy.value || deliveryBusy.value || !view.value?.active || !!preview.value)return
   orderFailure.value=''
   let payload
   try{payload=creditInput(props.month,draft.value,requestId.value)}
@@ -106,11 +121,14 @@ onScopeDispose(()=>controller.abort())
         <div>套餐授权码<strong>{{ selected?.serial || '—' }}</strong></div>
         <div>价格版本<strong>{{ selected?.priceVersion || '—' }}</strong></div>
       </div>
+      <p v-if="validity" id="license-validity" :class="{error:validity.issue}" role="status">{{ validity.text }}</p>
       <details v-if="view.plans.length"><summary>套餐授权记录 · 最近 {{ view.plans.length }} 份</summary>
         <p v-for="g in view.plans" :key="g.serial">{{ g.month }} · {{ g.plan }} · {{ points(g.amount) }} 分 · {{ g.serial }} · 合同 {{ g.contract }} · 价格版本 {{ g.priceVersion }} · {{ localTime(g.importedAt) }} 导入</p>
       </details>
     </section>
-    <div class="tasks">
+    <DeliveryAcceptance v-if="view.configured&&month===view.currentMonth" :school="view.schoolCode"
+      :blocked="busy||!!preview||dirty||uncertain" @pending="deliveryBusy=$event" @completed="load();emit('delivered')"/>
+    <div class="tasks" :inert="deliveryBusy">
       <section class="panel">
         <h2><FileUp :size="19"/>导入离线授权</h2>
         <p v-if="view.configured">选择签发方提供的套餐或充值文件。系统先核验签名与学校代码，确认后才会发放。</p>

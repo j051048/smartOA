@@ -18,6 +18,10 @@ class SchoolRuntimeTest {
     @Test void schoolModeAndPilotAreSeparate() {
         SchoolRuntime.check(new MockEnvironment());
         SchoolRuntime.check(school());
+        for(String key:java.util.List.of("CAMPUS_COMPANY_AI_KEY","CAMPUS_COMPANY_AI_URL")){
+            SchoolRuntime.check(school().withProperty(key,"test"));
+            assertThrows(IllegalStateException.class,()->SchoolRuntime.check(new MockEnvironment().withProperty(key,"test")));
+        }
         var env=school();
         env.setActiveProfiles("local");
         assertThrows(IllegalStateException.class,()->SchoolRuntime.check(env));

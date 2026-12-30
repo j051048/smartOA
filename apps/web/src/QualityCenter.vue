@@ -14,7 +14,7 @@ import QualityReport from './QualityReport.vue'
 const props = defineProps<{ config:Config; loading:boolean; initialId?:number }>()
 const emit = defineEmits<{ saved:[config:Config]; reload:[] }>()
 const tabs = {comparison:'对比评测',samples:'标准测试集',versions:'版本回退'}
-const tab = ref<keyof typeof tabs>('comparison')
+const tab = ref<keyof typeof tabs>(props.config.companyManaged?'samples':'comparison')
 const center = shallowRef<Center>(), detail = shallowRef<Run>()
 const busy = ref(false), reading = ref(false), error = ref('')
 const blocked = computed(()=>busy.value || reading.value || props.loading)
@@ -168,10 +168,10 @@ onScopeDispose(()=>{clearTimeout(timer); guard.cancel(); controller.abort()})
     <template v-if="center">
       <header class="panel head">
         <div>
-          <h2><FlaskConical :size="20"/>审核质量评测</h2>
+          <h2><FlaskConical :size="20"/>{{ config.companyManaged?'校内纠错样本':'审核质量评测' }}</h2>
           <small>配置 V{{ config.version }}　标准集 {{ digestText(center.dataset.digest) }} · {{ samples.filter(enabled).length }} 份生效</small>
         </div>
-        <div class="switch">
+        <div v-if="!config.companyManaged" class="switch">
           <button v-for="(title,key) in tabs" :id="'quality-'+key" :key="key" :aria-pressed="key===tab" :disabled="busy"
             @click="tab=key">{{ title }}<b v-if="key==='samples' && waiting">{{ waiting }}</b></button>
         </div>

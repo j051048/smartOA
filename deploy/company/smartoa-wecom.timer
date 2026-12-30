@@ -1,0 +1,11 @@
+[Unit]
+Description=Run ZhiXing company WeCom alert delivery every minute
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=60s
+AccuracySec=5s
+Unit=smartoa-wecom.service
+
+[Install]
+WantedBy=timers.target

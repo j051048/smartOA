@@ -11,6 +11,7 @@ import sys
 import tempfile
 import time
 from urllib.request import build_opener, ProxyHandler
+from urllib.parse import urlsplit
 
 
 ERROR_MARKER = "DEPLOY_CONFIG_ERROR: "
@@ -138,6 +139,65 @@ def valid_port(value):
     return bool(re.fullmatch(r"[1-9][0-9]{0,4}", value or "")) and int(value) <= 65535
 
 
+def valid_gateway_url(value, path="gateway/v1"):
+    if len(value) > 512 or not re.fullmatch(r"https://[a-zA-Z0-9.:\[\]-]+/" + re.escape(path) + "/?", value):
+        return False
+    try:
+        url = urlsplit(value)
+        if not url.hostname or url.netloc.endswith(":") or url.port == 0:
+            return False
+        if ":" in url.hostname:
+            return bool(re.fullmatch(r"\[[0-9a-fA-F:.]+\](:[0-9]+)?", url.netloc))
+        return len(url.hostname) <= 253 and all(
+            re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", part)
+            for part in url.hostname.split("."))
+    except ValueError:
+        return False
+
+
+def check_school_service(env, initializing, reject):
+    keys = {k for k in env if k.startswith("CAMPUS_SERVICE_")}
+    if not keys:
+        return
+    for key in sorted(keys):
+        if initializing or key not in {"CAMPUS_SERVICE_URL", "CAMPUS_SERVICE_KEY"}:
+            reject(key, "only dedicated service credentials are allowed on the running school API")
+    if not valid_gateway_url(env.get("CAMPUS_SERVICE_URL") or "", "service/v1"):
+        reject("CAMPUS_SERVICE_URL", "use the HTTPS customer service root ending in /service/v1")
+    if not re.fullmatch(r"sk_svc_[A-Za-z0-9_-]{43}", env.get("CAMPUS_SERVICE_KEY") or ""):
+        reject("CAMPUS_SERVICE_KEY", "inject the company-issued customer service key for this school")
+
+
+def check_school_ai(env, initializing, reject):
+    limits = {"CAMPUS_AI_TIMEOUT_SECONDS": 120, "CAMPUS_AI_MAX_CONCURRENCY": 8,
+              "CAMPUS_AI_REQUESTS_PER_MINUTE": 600}
+    controls = {"CAMPUS_AI_ENABLED", "CAMPUS_AI_SCENES", "CAMPUS_COMPANY_AI_URL",
+                "CAMPUS_COMPANY_AI_KEY", *limits}
+    for key in sorted(k for k in env if k.startswith(("CAMPUS_AI_", "CAMPUS_COMPANY_AI_"))):
+        if key == "CAMPUS_AI_LEGACY_DEFAULT" and env[key] == "0":
+            continue  # inert compatibility with old templates
+        if key not in controls:
+            reject(key, "remove development provider settings from school deployments")
+        elif initializing and key.startswith("CAMPUS_COMPANY_AI_"):
+            reject(key, "only the steady-state school API receives company gateway settings")
+    enabled = env.get("CAMPUS_AI_ENABLED", "0")
+    if enabled not in ("0", "1") or (initializing and enabled == "1"):
+        reject("CAMPUS_AI_ENABLED", "set 0 or use 1 only for the steady-state school API")
+    if initializing or enabled != "1":
+        return
+    if not valid_gateway_url(env.get("CAMPUS_COMPANY_AI_URL") or ""):
+        reject("CAMPUS_COMPANY_AI_URL", "use the HTTPS company gateway root ending in /gateway/v1")
+    if not re.fullmatch(r"sk_oa_[A-Za-z0-9_-]{43}", env.get("CAMPUS_COMPANY_AI_KEY") or ""):
+        reject("CAMPUS_COMPANY_AI_KEY", "inject the dedicated company-issued key for this school")
+    for key, maximum in limits.items():
+        if key in env and (not re.fullmatch(r"[1-9][0-9]{0,2}", env[key]) or int(env[key]) > maximum):
+            reject(key, f"set an integer from 1 to {maximum}")
+    if "CAMPUS_AI_SCENES" in env:
+        scenes = env["CAMPUS_AI_SCENES"].split(",")
+        if not set(scenes) <= {"guide", "voucher", "contract", "supplement"} or len(set(scenes)) != len(scenes):
+            reject("CAMPUS_AI_SCENES", "use distinct scene codes separated by commas")
+
+
 def configure(env, args):
     issues = []
 
@@ -174,7 +234,7 @@ def configure(env, args):
     if mode == "demo":
         for key in sorted(k for k in env if k.startswith((
                 "CAMPUS_SCHOOL_", "CAMPUS_WECHAT_", "CAMPUS_OFFICIAL_", "CAMPUS_AI_",
-                "CAMPUS_ADMIN_TOTP_"))):
+                "CAMPUS_COMPANY_AI_", "CAMPUS_SERVICE_", "CAMPUS_ADMIN_TOTP_"))):
             reject(key, "not allowed in demo; remove school, WeChat, official, AI or admin-factor settings")
         for key in ("CAMPUS_MYSQL_PASSWORD", "CAMPUS_DEMO_DB_HOST"):
             if not str(env.get(key) or "").strip():
@@ -182,9 +242,8 @@ def configure(env, args):
         if "CAMPUS_DEMO_DB_PORT" in env and not valid_port(env.get("CAMPUS_DEMO_DB_PORT")):
             reject("CAMPUS_DEMO_DB_PORT", "set an integer from 1 to 65535")
     elif mode == "school":
-        legacy_ai = env.get("CAMPUS_AI_LEGACY_DEFAULT")
-        if legacy_ai is not None and legacy_ai not in ("0", "1"):
-            reject("CAMPUS_AI_LEGACY_DEFAULT", "set 0 (default) or 1 only for an explicit upgrade from 035")
+        check_school_ai(env, bool(args), reject)
+        check_school_service(env, bool(args), reject)
         for key in sorted(k for k in env if k.startswith((
                 "CAMPUS_DEMO_", "CAMPUS_SCHOOL_MIGRATION_", "CAMPUS_SCHOOL_BACKUP_",
                 "CAMPUS_SCHOOL_DB_ADMIN_", "CAMPUS_MYSQL_"))):
@@ -235,6 +294,10 @@ def configure(env, args):
     if mode == "demo":
         env.setdefault("CAMPUS_DEMO_DB_PORT", "3306")
     else:
+        env.pop("CAMPUS_AI_LEGACY_DEFAULT", None)
+        if env.get("CAMPUS_AI_ENABLED") != "1":
+            env.pop("CAMPUS_COMPANY_AI_URL", None)
+            env.pop("CAMPUS_COMPANY_AI_KEY", None)
         env.setdefault("CAMPUS_SCHOOL_DB_PORT", "3306")
         env["CAMPUS_SCHOOL_DB_TLS"] = "VERIFY_IDENTITY" if env.get("CAMPUS_SCHOOL_DB_CA") else "REQUIRED"
         if not args:

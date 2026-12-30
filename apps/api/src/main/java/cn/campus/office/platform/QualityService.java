@@ -42,6 +42,7 @@ class QualityService {
         return restored;
     }
     Center center() {
+        if(settings.companyManaged())return new Center(samples.read(),List.of(),List.of(),List.of());
         var revision=settings.current();
         var versions=db.query("""
             SELECT m.version_no,u.display_name,m.reason,m.created_at,m.policy_json FROM campus_model_policy m
@@ -59,6 +60,9 @@ class QualityService {
         var refs=settings.references(revision).entrySet().stream().map(e->
             new Reference(e.getKey(),e.getValue().slot(),e.getValue().model())).toList();
         return new Center(samples.read(),runs.stream().map(r->r.render(false)).toList(),versions,refs);
+    }
+    void requireLocalModelAdmin(){
+        if(settings.companyManaged())throw forbidden();
     }
 
     // Both sides consume the live budget, even if the submitted draft proposes a higher ceiling.

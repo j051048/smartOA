@@ -110,7 +110,7 @@ onScopeDispose(guard.cancel)
             <th class="money">已结算 / 预留（分）</th></tr></thead>
           <tbody>
             <tr v-for="event in data.events" :key="event.source+event.id">
-              <td><strong>{{ serviceName(event) }}</strong><small>{{ event.source==='model'?'模型':'智能体' }} #{{ event.id }} · V{{ event.version }}</small><small v-if="event.model">{{ event.model }}</small></td>
+              <td><strong>{{ serviceName(event) }}</strong><small>{{ event.source==='model'?'模型请求号':'智能体' }} #{{ event.id }} · V{{ event.version }}</small><small v-if="event.model">{{ event.model==='company'?'中合众 AI 服务':event.model }}</small></td>
               <td data-field="账号 / 部门">{{ event.person }} · {{ event.userId }}<small>{{ event.unit }}</small></td>
               <td data-field="受理时间">{{ localTime(event.createdAt) }}</td>
               <td data-field="输入 / 输出 Token">{{ event.source==='model'? points(event.inputTokens)+' / '+points(event.outputTokens) : '按次' }}</td>

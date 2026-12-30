@@ -9,6 +9,7 @@ import ModelReport from './ModelReport.vue'
 
 const QualityCenter = defineAsyncComponent(() => import('./QualityCenter.vue'))
 const tabs = { overview: '运营概览', settings: '供应商与路由', logs: '调用日志', quality: '质量评测' }
+const schoolTabs = { ...tabs, settings: '场景开关', quality: '纠错样本' }
 const tab = ref<keyof typeof tabs>('overview')
 const settings = ref<InstanceType<typeof ModelSettings>>()
 const report = ref<InstanceType<typeof ModelReport>>()
@@ -21,7 +22,7 @@ const loading = ref(false), failure = ref('')
 const budget = computed(() => config.value && budgetState(config.value))
 const active = computed(() => {
   const c = config.value
-  if (!c?.enabled || budget.value?.stopped) return 0
+  if (!c?.enabled || budget.value?.stopped || (c.companyManaged && !c.licensed)) return 0
   return c.routes.filter(r => r.enabled && r.permitted && c.providers.some(p => p.slot === r.slot && p.enabled &&
     c.slots.some(s => s.code === r.slot && s.configured && s.models.includes(p.model)))).length
 })
@@ -62,8 +63,8 @@ onScopeDispose(guard.cancel)
 <template>
   <div id="model-center" class="models">
     <header class="panel tabs">
-      <h1><Cpu :size="20"/> AI 模型管理</h1>
-      <button v-for="(label,key) in tabs" :id="'models-'+key" :key="key" :aria-pressed="tab===key"
+      <h1><Cpu :size="20"/> {{ config?.companyManaged ? 'AI 审核服务' : 'AI 模型管理' }}</h1>
+      <button v-for="(label,key) in (!config || config.companyManaged ? schoolTabs : tabs)" :id="'models-'+key" :key="key" :aria-pressed="tab===key"
         :disabled="busy" @click="show(key)">{{ label }}</button>
       <button id="model-refresh" class="text-link" :disabled="loading || settings?.dirty || busy" @click="refresh">
         <RefreshCw :size="15" :class="{spin:loading}"/>刷新
@@ -81,7 +82,17 @@ onScopeDispose(guard.cancel)
           </div>
           <p>停用或调用异常时保留本地规则和人工复核。</p>
         </div>
-        <div>
+        <div v-if="config.companyManaged">
+          <div class="summary">
+            <h3>中合众 AI 服务 · {{ config.month }}</h3>
+            <b :class="{warn:!config.slots[0]?.configured}">{{ config.slots[0]?.configured?'密钥已配置':'待配置服务' }}</b>
+            <button v-if="tab==='overview'" class="action-link" @click="show('settings')">调整场景</button>
+          </div>
+          <p v-if="!config.licensed" class="warn">本月尚未授权，请从「AI 用量与账单 → 授权与充值」导入套餐。</p>
+          <p v-if="!config.slots[0]?.configured">请联系运维人员核对学校专属密钥和网关地址。</p>
+          <p>向网关发送授权与请求编号、学校代码、月份、场景和证据代码，原件留在校内。按实际 Token 用量结算积分，明细见「AI 用量与账单」。</p>
+        </div>
+        <div v-else>
           <div class="summary">
             <h3>{{ config.month }} · 模型成本预算（元）</h3>
             <p>此预算控制全校模型调用的费用上限，独立于学校模拟积分池。</p>

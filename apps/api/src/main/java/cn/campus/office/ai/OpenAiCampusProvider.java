@@ -83,6 +83,7 @@ final class OpenAiCampusProvider implements CampusAiProvider.Routed, AutoCloseab
             """;
 
     private final Map<String, Settings> pool;
+    private final String schoolCode;
     private final HttpClient client;
     private final Transport transport;
 
@@ -92,6 +93,7 @@ final class OpenAiCampusProvider implements CampusAiProvider.Routed, AutoCloseab
     }
 
     OpenAiCampusProvider(Environment env, Transport alternative, LongSupplier clock) {
+        schoolCode = env.matchesProfiles("school") ? env.getProperty("CAMPUS_SCHOOL_CODE","") : null;
         var entries = new HashMap<String, Settings>();
         for (String code : CampusAiGateway.SLOTS) {
             var settings = Settings.read(env, code, clock);
@@ -132,6 +134,21 @@ final class OpenAiCampusProvider implements CampusAiProvider.Routed, AutoCloseab
         static Settings read(Environment env, String code, LongSupplier clock) {
             try {
                 if (!"1".equals(env.getProperty("CAMPUS_AI_ENABLED")) || env.matchesProfiles("demo")) return null;
+                if(env.matchesProfiles("school")) {
+                    if(!code.equals("default")) return null;
+                    String key=env.getProperty("CAMPUS_COMPANY_AI_KEY","");
+                    String root=env.getProperty("CAMPUS_COMPANY_AI_URL","").replaceFirst("/$","");
+                    String rpm=env.getProperty("CAMPUS_AI_REQUESTS_PER_MINUTE","30");
+                    if(!key.matches("sk_oa_[A-Za-z0-9_-]{43}") || root.length()>512 ||
+                        !env.getProperty("CAMPUS_SCHOOL_CODE","").matches("[a-z][a-z0-9_]{2,31}") ||
+                        !rpm.matches("[1-9][0-9]{0,2}") || Integer.parseInt(rpm)>600)return null;
+                    URI url=URI.create(root);
+                    if(!"https".equals(url.getScheme()) || url.getHost()==null || url.getRawUserInfo()!=null ||
+                        url.getPort()==0 || url.getPort()>65535 || url.getRawAuthority().endsWith(":") ||
+                        url.getRawQuery()!=null || url.getRawFragment()!=null || !"/gateway/v1".equals(url.getRawPath()))
+                        return null;
+                    return new Settings(URI.create(root+"/advice"),key,List.of("company"),new ModelCallLimit(Integer.parseInt(rpm),clock));
+                }
                 String prefix = code.equals("default") ? "CAMPUS_AI_" : "CAMPUS_AI_" + code.toUpperCase(Locale.ROOT) + "_";
                 String key = env.getProperty(prefix + "API_KEY", "");
                 String model = env.getProperty(prefix + "CHAT_MODEL", "");
@@ -206,11 +223,27 @@ final class OpenAiCampusProvider implements CampusAiProvider.Routed, AutoCloseab
 
     @Override public Proposal suggest(String code, String model, Request request, Duration timeout)
             throws IOException, InterruptedException {
+        if(schoolCode!=null)return null;
         var settings = pool.get(code);
         if (settings == null) throw new IOException();
         String selected = settings.resolve(model);
         if (selected == null || !acceptsSignals(request)) return null;
-        byte[] payload = payload(request, selected);
+        return post(settings, request, payload(request, selected), timeout, null);
+    }
+
+    Proposal suggestCompany(CampusAiGateway.Charge charge,Request request,Duration timeout)
+            throws IOException,InterruptedException {
+        Settings settings=pool.get("default");
+        if(settings==null || !charge.schoolCode().equals(schoolCode) || !charge.matches(request)
+                || !acceptsSignals(request))return null;
+        var payload=JSON.writeValueAsBytes(Map.of("schoolCode",schoolCode,"month",charge.month(),
+            "serial",charge.serial(),"requestId",Long.toString(charge.requestId()),"scene",charge.scene(),
+            "evidence",Map.of("task",request.task(),"facts",request.facts(),"signals",request.signals())));
+        return post(settings,request,payload,timeout,charge);
+    }
+
+    private Proposal post(Settings settings,Request request,byte[] payload,Duration timeout,CampusAiGateway.Charge charge)
+            throws IOException,InterruptedException {
         if (payload.length > 16384) return null;
         var outbound = HttpRequest.newBuilder(settings.endpoint).timeout(timeout)
                 .header("Accept", "application/json").header("Accept-Encoding", "identity")
@@ -230,7 +263,7 @@ final class OpenAiCampusProvider implements CampusAiProvider.Routed, AutoCloseab
             if (!"identity".equalsIgnoreCase(response.encoding())
                     || !"application/json".equalsIgnoreCase(response.type().split(";", 2)[0].strip())
                     || response.body().length > MAX_BYTES) return null;
-            var proposal = parse(request, response.body());
+            var proposal = charge==null?parse(request,response.body()):receipt(request,response.body(),charge);
             success = proposal != null;
             return proposal;
         } finally {
@@ -242,6 +275,23 @@ final class OpenAiCampusProvider implements CampusAiProvider.Routed, AutoCloseab
         if (!value.isIntegralNumber() || !value.canConvertToInt() || value.asInt() < 1 || value.asInt() > maximum)
             throw new IllegalArgumentException();
         return value.asInt();
+    }
+
+    // Verify the entire receipt before the school ledger can switch from reserve to settlement.
+    private static Proposal receipt(Request request,byte[] bytes,CampusAiGateway.Charge charge) {
+        try {
+            var r=JSON.readTree(StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString());
+            if(!r.isObject() || r.size()!=9)return null;
+            int in=usage(r.path("inputTokens"),MAX_INPUT), out=usage(r.path("outputTokens"),MAX_OUTPUT);
+            var expected=Map.of("schoolCode",charge.schoolCode(),"month",charge.month(),"serial",charge.serial(),
+                "scene",charge.scene(),"requestId",Long.toString(charge.requestId()),"settled",charge.points(in,out));
+            for(var e:expected.entrySet()) {
+                var v=r.path(e.getKey());
+                if(!v.isString() || !v.asString().equals(e.getValue()))return null;
+            }
+            var advice=choices(request,r.path("advice"));
+            return advice==null?null:new Proposal(advice,in,out);
+        } catch(RuntimeException | CharacterCodingException invalid) { return null; }
     }
 
     // Meter only an intact, single-choice completion envelope. Its usage is independent
@@ -278,8 +328,13 @@ final class OpenAiCampusProvider implements CampusAiProvider.Routed, AutoCloseab
             if (message.hasNonNull("tool_calls") || message.hasNonNull("function_call")
                     || message.hasNonNull("refusal") || !message.path("content").isString()) return null;
             var data = JSON.readTree(message.get("content").asString());
-            var choicesByField = data.path("advice");
-            if (!data.isObject() || data.size() != 1 || !choicesByField.isObject()
+            return !data.isObject() || data.size()!=1 ? null : choices(request,data.path("advice"));
+        } catch(RuntimeException malformed) { return null; }
+    }
+
+    private static Map<Field,Advice> choices(Request request,JsonNode choicesByField) {
+        try {
+            if (!choicesByField.isObject()
                     || choicesByField.size() != request.facts().size()) return null;
             var advice = new EnumMap<Field, Advice>(Field.class);
             for (var entry : choicesByField.properties()) {

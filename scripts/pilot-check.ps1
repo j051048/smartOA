@@ -62,6 +62,13 @@ try{
     Write-Host "Logs: $logDir"
     if ($Phase -in 'All','Build'){
         Invoke-PilotGate 'offline-build' pwsh.exe @('-NoProfile','-File','scripts/build.ps1','-Offline','-ReleaseTest')
+        Invoke-PilotGate 'company-build' npm.cmd @('--prefix','apps/web','run','build:company')
+        Invoke-PilotGate 'school-service-ui' node.exe @('scripts/school-service-ui.mjs')
+        Invoke-PilotGate 'company-demo' node.exe @('scripts/company-demo.mjs','--self-test')
+        Invoke-PilotGate 'company-https' node.exe @('scripts/company-https-check.mjs')
+        Invoke-PilotGate 'company-gateway-probe' node.exe @('scripts/company-gateway-probe.mjs')
+        Invoke-PilotGate 'company-mfa-ui' node.exe @('scripts/company-mfa-ui.mjs')
+        Invoke-PilotGate 'company-ui' node.exe @('scripts/company-ui.mjs')
         # The fast Python suite skips PDF rendering and real inference without the isolated OCR runtime.
         Invoke-PilotGate 'ocr-smoke' pwsh.exe @('-NoProfile','-File','scripts/setup-ocr.ps1','-Offline','-Smoke')
         Invoke-PilotGate 'wechat-package' npm.cmd @('--prefix','apps/miniapp','run','check:mp-weixin')

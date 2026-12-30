@@ -63,6 +63,8 @@ function trust(path,privatePart=false){
   guard(result.asymmetricKeyType==='ed25519','请使用独立的 Ed25519 交付密钥')
   return result
 }
+// The commercial handoff uses the same trusted-path and public-key rules.
+export {Refusal,guard,inside,external,read,trust}
 function keygen(o){
   const priv=external(o.private),pub=external(o.public)
   guard(priv!==pub&&!existsSync(priv)&&!existsSync(pub),'禁止覆盖已有密钥')
@@ -149,12 +151,19 @@ function writeState(path,state){
   const tmp=path+'.'+randomUUID()
   const fd=openSync(tmp,'wx',0o600)
   try{writeFileSync(fd,JSON.stringify(state)+'\n');fsyncSync(fd)}finally{closeSync(fd)}
-  renameSync(tmp,path)
+  // A short-lived Windows reader can block replacement. Never unlink the last good checkpoint.
+  for(let attempt=0;;attempt++){
+    try{renameSync(tmp,path);return}
+    catch(e){
+      if(process.platform!=='win32'||!['EPERM','EBUSY','EACCES'].includes(e.code)||attempt>=12)throw e
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,40)
+    }
+  }
 }
 
 // One trusted runtime file plus a short-lived overlay. Compose passes each container only
 // its own whitelisted keys. No database or signing secret enters command lines or receipts.
-function runtime(run,target,config,opening,releaseKey){
+function runtime(run,target,config,opening,releaseKey,dispatch){
   const file=join(config,'runtime.env'),jobs=join(config,'jobs.env')
   const keys=path=>read(path).toString().replace(/^\uFEFF/,'').split(/\r?\n/).map(s=>s.trim())
     .filter(s=>s&&!s.startsWith('#')).map(line=>{
@@ -186,12 +195,18 @@ function runtime(run,target,config,opening,releaseKey){
   required(migrate,['MIGRATION_USER','MIGRATION_PASSWORD'])
   required(backup,['BACKUP_USER','BACKUP_PASSWORD','BACKUP_KEY'])
   if(opening)required(initialize,['NAME','ADMIN','ADMIN_NAME','INITIAL_PASSWORD'])
+  if(dispatch){
+    guard(licensing,'商业交付必须挂载独立授权公钥')
+    if(opening)guard(initialize.environment.CAMPUS_SCHOOL_NAME===dispatch.schoolName,'初始化校名与交付单不一致')
+  }
   const ca=external(cfg.secrets['school-db-ca'].file)
   regular(ca)
   if(licensing){
     const path=external(cfg.secrets['campus-license-public'].file)
     regular(path,4096)
-    guard(!inside(target.dir,path)&&!trust(path).equals(releaseKey),'授权公钥必须独立于交付签名密钥和安装包')
+    const publicKey=trust(path)
+    guard(!inside(target.dir,path)&&!publicKey.equals(releaseKey),'授权公钥必须独立于交付签名密钥和安装包')
+    if(dispatch)guard(publicKey.equals(dispatch.licenseKey),'挂载的授权公钥与交付单验签公钥不符')
     guard(api.environment.CAMPUS_LICENSE_PUBLIC_KEY_FILE==='/run/secrets/campus-license-public','授权公钥挂载位置不匹配')
   }
   const port=Number(web.ports[0].published)
@@ -218,7 +233,7 @@ function newerOrEqual(next,prior){
   return true
 }
 const brief=r=>r?label(r,r.id):null
-async function deploy(o,run,health){
+async function deploy(o,run,health,dispatch){
   const key=trust(o.public),school=o.school
   const verifyAt=async(dir,id)=>{
     guard(!inside(dir,location(o.public)),'必须使用独立可信公钥')
@@ -262,9 +277,19 @@ async function deploy(o,run,health){
     }
     const cancel=!!o['cancel-upgrade']||!!state.pending?.cancel
     const pending=o['cancel-upgrade']?null:state.pending
+    if(pending?.dispatch)guard(pending.dispatch===dispatch?.sha256,'续办必须使用原交付单')
     guard(!!pending===!!o.resume&&(!pending||pending.action===action),'中断后请核对状态，用原命令加 --resume 续办')
     let target=cancel?current:rollback?await installed(state.previous):await verifyAt(location(o.bundle))
     guard(!pending||pending.target===target.id,'中断后必须使用同一交付包')
+    // Check inside the operation lock, before trusting an already-current pointer or running Compose.
+    if(dispatch){
+      guard(Object.entries(brief(target)).every(([k,v])=>v===dispatch.target[k]),'已签名安装包版本或清单摘要与交付单不符')
+      if(current?.id===target.id&&!pending){
+        guard(state.dispatch===dispatch.sha256,'当前安装记录不属于此交付单')
+        return {result:'already_current',mode,...brief(target),backup:state.backup,at:state.at}
+      }
+      guard(!dispatch.proofFound,'请使用新的部署证明文件路径')
+    }
     if(current?.id===target.id&&!pending&&!cancel)return {result:'already_current',mode,...brief(target)}
     guard(!!current===!(opening||adopt),'新校安装或存量登记仅限首次，升级和回退须先完成登记')
     if(rollback)guard(sameSchema(current,target),'结构或迁移摘要已变化。禁止数据库降级，请先隔离恢复并核验增量。')
@@ -274,8 +299,8 @@ async function deploy(o,run,health){
         Object.entries(current.migrations).every(([k,v])=>v===target.migrations[k]),'发布版本倒退或迁移历史被改写')
     }
     if(!files)local(run)
-    const pre=files?null:runtime(run,target,config,opening,key)
-    const previous=files||!current?null:runtime(run,current,config,false,key)
+    const pre=files?null:runtime(run,target,config,opening,key,dispatch)
+    const previous=files||!current?null:runtime(run,current,config,false,key,dispatch)
     if(pre)guard((!state.db||state.db===pre.db)&&(!previous||previous.db===pre.db),'数据库、网络或快照卷与本校登记不一致')
     const packageFiles=[...resources,'manifest.json','manifest.sig']
     const required=rollback?0:packageFiles.reduce((sum,f)=>sum+(existsSync(join(root,target.id,f))?0:
@@ -287,7 +312,7 @@ async function deploy(o,run,health){
 
     // Commit the intent before copying. Only atomically switching state.current makes a directory active.
     state.db=pre?.db
-    state.pending=pending??{action,target:target.id,completed:null,cancel}
+    state.pending=pending??{action,target:target.id,completed:null,cancel,dispatch:dispatch?.sha256}
     writeState(statePath,state)
     if(!rollback){
       const destination=join(root,target.id)
@@ -301,7 +326,7 @@ async function deploy(o,run,health){
     const todo=[]
     const step=(name,fn)=>todo.push({name,fn})
     if(!files){
-      const {compose,jobRun,port,db}=runtime(run,target,config,opening,key)
+      const {compose,jobRun,port,db}=runtime(run,target,config,opening,key,dispatch)
       guard(db===state.db,'复制期间运行配置发生变化')
       if(previous&&!cancel)guard(imageId(run,image(school,'backup',current.revision))===current.images.backup,'旧版备份镜像不匹配')
       if(!adopt){
@@ -348,14 +373,14 @@ async function deploy(o,run,health){
       try{await fn()}catch{throw new Refusal('交付停在 '+name+'，保留原指针和中断记录。先检查实际结果再续办。')}
       if(!['start','health'].includes(name)){state.pending.completed=name;writeState(statePath,state)}
     }
-    const next={mode,school,db:state.db,current:target.id,previous:cancel?state.previous:rollback?null:state.current,
+    const next={mode,school,db:state.db,current:target.id,dispatch:dispatch?.sha256,previous:cancel?state.previous:rollback?null:state.current,
       highest:Math.max(state.highest,target.sequence),backup:state.pending.backup??null,at:new Date().toISOString()}
     writeState(statePath,next)
-    return {result:files?'files_switched':'verified_running',...plan,backup:next.backup}
+    return {result:files?'files_switched':'verified_running',...plan,backup:next.backup,...(dispatch?{at:next.at}:{})}
   }finally{if(o.apply)unlinkSync(lock)}
 }
 
-export async function release(argv,{run=docker,version=async()=>(await import('./release-baseline.mjs')).sourceVersion(),health=schoolHealth}={}){
+export async function release(argv,{run=docker,version=async()=>(await import('./release-baseline.mjs')).sourceVersion(),health=schoolHealth,dispatch}={}){
   const action=argv[0]
   guard(['keys','pack','verify','install','adopt','upgrade','rollback'].includes(action),'未知交付操作')
   const allowed=action==='keys'?['private','public']:action==='pack'?['school','sequence','private','bundle']:
@@ -374,7 +399,7 @@ export async function release(argv,{run=docker,version=async()=>(await import('.
   if(action==='keys')return keygen(o)
   guard(/^[a-z][a-z0-9_]{2,31}$/.test(o.school??'')&&!['office','pilot','campus_pilot'].includes(o.school),'校码无效')
   if(action==='pack')return pack(o,run,version)
-  return deploy(o,run,health)
+  return deploy(o,run,health,dispatch)
 }
 
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){

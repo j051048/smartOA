@@ -30,7 +30,7 @@ Coolify 的 Dockerfile 应用不会读取 `deploy/compose.*.yml` 里的 `${VAR:-
 - `CAMPUS_MYSQL_PASSWORD`：演示库 `campus_office` 的应用账号 `campus_app` 的密码
 - `CAMPUS_OCR_MAX_CONCURRENCY=1`（默认值，按机器容量调整）
 
-演示库由 API 启动时自动建表和写入合成数据，必须使用独立、可丢弃的数据库。演示 API 不允许出现任何 `CAMPUS_SCHOOL_*`、`CAMPUS_WECHAT_*`、`CAMPUS_OFFICIAL_*`、`CAMPUS_AI_*` 或 `CAMPUS_ADMIN_TOTP_*` 变量；不要复用正式学校库或正式微信凭据。
+演示库由 API 启动时自动建表和写入合成数据，必须使用独立、可丢弃的数据库。演示 API 不允许出现任何 `CAMPUS_SCHOOL_*`、`CAMPUS_WECHAT_*`、`CAMPUS_OFFICIAL_*`、`CAMPUS_AI_*`、`CAMPUS_COMPANY_AI_*` 或 `CAMPUS_ADMIN_TOTP_*` 变量。请勿复用正式学校库或正式微信凭据。
 
 ### 正式学校（常驻 API）
 
@@ -45,7 +45,12 @@ Coolify 的 Dockerfile 应用不会读取 `deploy/compose.*.yml` 里的 `${VAR:-
 | `CAMPUS_SCHOOL_DB_CA` | 容器内挂载的 CA 文件**绝对路径**，默认 `/run/secrets/school-db-ca` |
 | `CAMPUS_OCR_MAX_CONCURRENCY=2` 等 | 按[配置模板](school.env.example)和容量保留；`CAMPUS_AI_ENABLED=0` 为默认关闭 |
 
-模型启用的完整参数对照表（`default` 与 A/B/C 槽位、共享开关、场景范围、超时、并发、限流）以及 Web 发布策略与 `.env` 的区别见[统一模型接口](../contracts/ai-gateway.md#变量与连接槽位)。环境变量只提供部署许可和连接配置；启用模型还须由超级管理员在 Web「AI 模型管理」中选择已配置槽位和型号、设置单价与月预算、开启业务场景并发布策略。`CAMPUS_AI_ENABLED=0` 始终关闭模型调用；`CAMPUS_AI_LEGACY_DEFAULT=1` 只用于已有 035 安装的显式兼容，新安装保持默认 `0`。
+#### 接入公司 AI 网关
+
+1. 按[公司网关契约](../contracts/company-ai-gateway.md)为当前学校签发专属密钥和当月套餐。升级时先移除各厂商地址、型号、密钥及 `CAMPUS_AI_LEGACY_DEFAULT`。原有四个厂商连接仅用于本地开发。
+2. 只在学校常驻 API 的运行时变量中设置 `CAMPUS_AI_ENABLED=1`、`CAMPUS_COMPANY_AI_URL=https://公司网关域名/gateway/v1` 和 `CAMPUS_COMPANY_AI_KEY`。替换为实际 HTTPS 地址，末尾无需追加 `/advice`。将密钥作为受保护的运行时秘密注入，请勿放入镜像构建参数、前端、初始化任务、日志或诊断截图。可用 `CAMPUS_AI_SCENES` 缩小可用场景。超时、限流等选项见[统一模型接口](../contracts/ai-gateway.md)。
+3. 在相同镜像和运行时环境中执行下方配置预检。它只校验格式和变量隔离，不向网关发送请求。完成 API 更新后，由学校超级管理员在「AI 用量与账单 → 授权与充值」导入当月套餐，再在「AI 服务与模型 → 模型管理 → 场景开关」启用所需功能。首次使用合成示例检查实际调用和积分明细。
+4. 轮换密钥时同步更新公司记录和学校 API 运行时秘密。临时停用可以关闭场景开关。未取得密钥或仅需本地审核时，保留 `CAMPUS_AI_ENABLED=0`。
 
 关于数据库 TLS：
 
@@ -106,7 +111,7 @@ docker run --rm --env-file /secure/init.env \
 
 若修改了 `CAMPUS_SCHOOL_DB_CA` 的容器内路径或 CA 的宿主机路径，同步调整 `-v` 两侧和模板中的值。
 
-只有 `school` 模式允许 `--initialize-school`；`demo`、其他参数和缺失/空白的 `CAMPUS_SCHOOL_INITIAL_PASSWORD` 都会被拒绝。`CAMPUS_AI_LEGACY_DEFAULT` 仅接受 `0` 或 `1`。
+只有 `school` 模式允许 `--initialize-school`。初始化任务拒绝空白初始密码、公司网关地址与密钥，也不能启用模型。旧模板中的 `CAMPUS_AI_LEGACY_DEFAULT=0` 会被忽略。
 
 > 预检通过不代表容器健康。数据库迁移、初始化、证书校验和 Web 代理链路要按下一节和验收清单实测。
 
@@ -157,7 +162,7 @@ python3 -B scripts/container-check.py --live   # 有 Docker + OpenSSL 的 Linux 
 
 | 文件示例 | 用途 | 内容要点 |
 | --- | --- | --- |
-| `/secure/init.env` | `init`（API 镜像的 `--initialize-school`） | 常驻 API 变量（数据库主机/端口/用户/密码/CA、OCR、告警、可选模型配置等）加 `CAMPUS_SCHOOL_NAME`、`CAMPUS_SCHOOL_ADMIN`、`CAMPUS_SCHOOL_ADMIN_NAME`、`CAMPUS_SCHOOL_INITIAL_PASSWORD`、可选 `CAMPUS_SCHOOL_HALLS`。不得包含迁移/备份/数据库管理员/`CAMPUS_MYSQL_*` 变量、管理员 TOTP 或常驻 API 禁止的其它一次性变量 |
+| `/secure/init.env` | `init`（API 镜像的 `--initialize-school`） | 数据库主机、端口、用户、密码、CA，加 `CAMPUS_SCHOOL_NAME`、`CAMPUS_SCHOOL_ADMIN`、`CAMPUS_SCHOOL_ADMIN_NAME`、`CAMPUS_SCHOOL_INITIAL_PASSWORD`、可选 `CAMPUS_SCHOOL_HALLS`。请勿包含迁移、备份、数据库管理员、`CAMPUS_MYSQL_*` 变量、管理员 TOTP 或公司网关配置 |
 | `/secure/grants.env` | `grants prepare\|activate\|regrant\|audit\|harden` | 数据库连接/CA、`CAMPUS_SCHOOL_DB_USER/PASSWORD`、`CAMPUS_SCHOOL_MIGRATION_USER/PASSWORD`、`CAMPUS_SCHOOL_BACKUP_USER/PASSWORD`、`CAMPUS_SCHOOL_DB_ADMIN_USER/PASSWORD`、可选 `CAMPUS_SCHOOL_DB_ACCOUNT_HOST`（默认 `127.0.0.1`）；不包含建校初始化字段 |
 | `/secure/migrate.env` | `migrate plan\|apply\|check` | 数据库连接/CA、`CAMPUS_SCHOOL_MIGRATION_USER/PASSWORD`；可保留 `DB_USER`/`BACKUP_USER` 名称供账号分离核对，不带备份密钥或管理员密码 |
 | `/secure/backup.env` | `backup` | 数据库连接/CA、`CAMPUS_SCHOOL_BACKUP_USER/PASSWORD`、`CAMPUS_SCHOOL_BACKUP_KEY`（32 字节标准 base64），可选 `CAMPUS_BACKUP_HOUR`、`CAMPUS_BACKUP_RETENTION_DAYS` |
@@ -221,7 +226,7 @@ node scripts/school-ops.mjs restore 20261230T010203Z-0123456789abcdef0123456789a
 - [ ] 建校/迁移任务执行成功后才启动常驻 API；API 与 Web 使用同一发布提交或镜像标签，学校库版本匹配。
 - [ ] 存量学校迁移后如新增业务表，已补授应用账号缺失的表级写权限（`grants regrant` 或显式 `GRANT`），并保留审计/追加-only 表的只追加约束。
 - [ ] 通过 Web 域名验证登录、`/api/v1/status` 和业务页面；确认 HTTPS 证书有效、PWA 可安装、`/api/` 返回 JSON 而非 502。
-- [ ] 如启用 AI 模型：确认部署已设置 `CAMPUS_AI_ENABLED=1` 和所需槽位/场景，且超级管理员已在 Web「AI 模型管理」发布供应商、路由、价格与预算；只改 `.env` 不会绕过 Web 发布策略。
+- [ ] 启用 AI 时，核对学校代码、当月套餐、专属密钥、场景权限和积分余额。按请求号核对公司网关与学校账单的 Token 用量和扣分。
 - [ ] 正式学校关闭 `main` 无审批自动部署；仅用经确认的发布标签，先备份/验真再升级。
 - [ ] API 中不包含任何 job-only 凭据；管理员 TOTP 密钥仅在启用后通过受保护方式注入常驻 API。
 
@@ -241,7 +246,7 @@ node scripts/school-ops.mjs restore 20261230T010203Z-0123456789abcdef0123456789a
 | 版本核对提示“版本不一致”或 API 未返回有效 version | API 与 Web 不是同一次发布：用同一提交和发布标签构建并部署两个镜像，API 日志或 `/api/v1/status` 应返回语义化版本（如 `1.0.0-rc.3`） |
 | 建校后没有食堂或启动时报 `CAMPUS_SCHOOL_HALLS` 格式错误 | `CAMPUS_SCHOOL_HALLS` 只在独立 `init.env` 中写一行单引号 JSON 数组、双引号名称、无尾逗号；不传则初始为零个食堂，随后在学校后台创建 |
 | `school-ops.mjs` 提示 `--image`、网络、校码确认或环境文件被拒绝 | 检查镜像角色、完整不可变 tag/digest、`CAMPUS_ENV=school`、`--confirm` 与 `CAMPUS_SCHOOL_CODE` 一致、对应任务环境文件是否含禁止字段；`restore` 不要传 `--network` |
-| 配置了模型地址和密钥但仍走本地规则 | 检查 `CAMPUS_AI_ENABLED=1`、槽位是否在 `CAMPUS_AI_SCENES` 的允许场景内，以及 Web「AI 模型管理」是否已发布并启用对应的供应商/型号/场景；`CAMPUS_AI_LEGACY_DEFAULT=1` 只用于已有 035 安装的显式兼容 |
+| 配置了公司网关但仍走本地规则 | 检查 `CAMPUS_AI_ENABLED=1`、网关 HTTPS 证书链、学校专属密钥、当月套餐与余额、`CAMPUS_AI_SCENES` 和 Web 场景开关。在调用日志中取得请求号供公司核对，请勿传递密钥。 |
 | API 容器反复重启/unhealthy | 先看启动日志是否有数据库 TLS/主机名校验、库未迁移或学校未初始化；`health` 失败也说明 `/api/v1/status` 或内部风控未就绪，不要只加大重启次数 |
 | 页面能打开，`/api/` 返回 502 | API 未运行，或 Web 与 API 不在同一网络、API 未设置 `smartoa-api` 网络别名；检查 Web 容器内能否解析并连接 `smartoa-api:8080` |
 | 安装 PWA 无提示 | 确认访问的是 HTTPS 正式域名（本地 localhost 例外），并检查 `/manifest.webmanifest`、`/sw.js` 和 `/icons/` 返回 200 |

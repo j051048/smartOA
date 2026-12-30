@@ -567,7 +567,17 @@ export async function verifySchoolJourney({call,authority,admin,staff,expected,s
   assert.ok(summary.teachers>=2 && summary.formal)
   const delivery=await api('root','admin/delivery')
   assert.ok(delivery.expectedSchema>=47 && delivery.migration!=='mismatch')
-  const {month,points}=await verifyCommercial({api,ids,tokens,expected,step,screen,fixture})
+  // Earlier assertions deliberately kept one applicant without a funded route. Only the
+  // isolated test school now completes that applicant's planned transfer before acceptance.
+  async function finishTransfer(){
+    assert.ok(fixture&&!expected)
+    const {name,roles}=await api('other','auth/me')
+    await api('root','admin/users/'+ids.other,{name,roles,unitId,enabled:true},200,'PUT')
+    await api('other','auth/me',undefined,401)
+    tokens.other=(await api(null,'auth/login',credentials('other'))).token
+    assert.equal((await api('other','auth/me')).unitId,unitId)
+  }
+  const {month,points}=await verifyCommercial({api,ids,tokens,expected,step,screen,fixture,finishTransfer})
   step('logout and compare')
   for(const who of ['root',...names])await api(who,'auth/logout',{})
   await api('teacher','attachments/'+originals[0],undefined,401)

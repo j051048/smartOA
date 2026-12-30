@@ -1,0 +1,36 @@
+# School-side monitoring only. Activate with a non-overlapping 60-second timer.
+# Set state to /var/lib/smartoa-school-remote. The secret path comes from
+# the unit's credential directory. Omit secretFile in the private JSON.
+# Omit permit for unattended monitoring. Run upgrades separately as the school
+# release operator with an explicit, short-lived local permission.
+[Unit]
+Description=SmartOA school health and delivery status
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=smartoa-monitor
+Group=smartoa-monitor
+WorkingDirectory=/opt/smartoa-school-tools/current
+StateDirectory=smartoa-school-remote
+StateDirectoryMode=0700
+LoadCredential=client.json:/etc/smartoa-school-remote/client.json
+LoadCredential=token:/etc/smartoa-school-remote/token
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/env node scripts/school-remote.mjs --systemd
+TimeoutStartSec=45s
+UMask=0077
+NoNewPrivileges=true
+CapabilityBoundingSet=
+PrivateDevices=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+InaccessiblePaths=-/run/docker.sock -/run/containerd
+LimitCORE=0

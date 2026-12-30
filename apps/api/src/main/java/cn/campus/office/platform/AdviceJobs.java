@@ -134,15 +134,20 @@ class AdviceJobs {
         return new Job("queued");
     }
 
+    // Expire the current queue lease, including the requeue after a long first attempt.
+    static void expire(JdbcTemplate db) {
+        db.update("""
+            UPDATE campus_ai_advice SET state='fallback',error_code='lease_expired',request_json=NULL
+            WHERE school_id=1 AND ((state='running' AND updated_at<TIMESTAMPADD(SECOND,-130,UTC_TIMESTAMP(3)))
+              OR (state='queued' AND updated_at<TIMESTAMPADD(SECOND,-90,UTC_TIMESTAMP(3))))
+            """);
+    }
+
     @Scheduled(initialDelay=2500,fixedDelay=750)
     public void poll() {
         if(!gateway.enabled()) return;
         try {
-            db.update("""
-                UPDATE campus_ai_advice SET state='fallback',error_code='lease_expired',request_json=NULL
-                WHERE school_id=1 AND ((state='running' AND updated_at<TIMESTAMPADD(SECOND,-130,UTC_TIMESTAMP(3)))
-                  OR (state='queued' AND created_at<TIMESTAMPADD(SECOND,-90,UTC_TIMESTAMP(3))))
-                """);
+            expire(db);
             int free=slots.availablePermits();
             if(free==0) return;
             var ids=db.queryForList("""
@@ -186,7 +191,8 @@ class AdviceJobs {
             });
             result=run.result();
             error=run.outcome().status();
-            retry=result.status()==CampusAiGateway.Status.UNAVAILABLE && job.attempt==1
+            retry=(result.status()==CampusAiGateway.Status.UNAVAILABLE ||
+                gateway.companyManaged() && result.status()==CampusAiGateway.Status.TIMEOUT) && job.attempt==1
                 && gateway.available(binding.provider().slot(),binding.provider().model());
         } catch(OfficeError lostAccess) {
             result=new CampusAiGateway.Result(CampusAiGateway.Status.DISABLED,Map.of(),0,0);

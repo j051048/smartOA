@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { ArrowRight, Download, Plus, ReceiptText, RefreshCw, SlidersHorizontal } from '@lucide/vue'
-import { ElButton } from 'element-plus'
+import { ElButton, ElMessage } from 'element-plus'
 import { createReadGuard } from './scoped-read'
 import { errorText, request } from './api'
 import { localTime } from './office'
@@ -37,6 +37,15 @@ async function canLeave() { return await (editor.value?.canLeave() ?? license.va
 async function changeTab(key:BillingTab) { if(!editing.value && key!==tab.value && await canLeave())tab.value=key }
 async function refresh(value:string){ if(await canLeave())await load(value) }
 function imported(){ void load(board.value?.currentMonth); emit('changed') }
+// Keep the local receipt available until the administrator downloads it.
+async function delivered(){
+  const ticket=guard.begin()
+  emit('changed')
+  try{
+    const next=await request<Board>(commercialPath,undefined,undefined,ticket.signal)
+    if(guard.accepts(ticket)&&board.value?.month===next.month)board.value=next
+  }catch(e){if(guard.accepts(ticket))ElMessage.warning(errorText(e)+' 请保存回执后刷新账单。')}
+}
 watch(()=>props.initialTab,key=>changeTab(key??'overview'))
 
 async function load(selected='') {
@@ -96,7 +105,7 @@ onScopeDispose(guard.cancel)
     <p v-if="failure" role="alert" class="error">{{ failure }}</p>
     <p v-else-if="loading" role="status">正在读取学校账单…</p>
     <template v-if="board && pool && totals">
-      <LicensePanel v-if="tab==='license'" ref="license" :month="board.month" @refresh="imported"/>
+      <LicensePanel v-if="tab==='license'" ref="license" :month="board.month" @refresh="imported" @delivered="delivered"/>
       <section v-else-if="!board.enabled && board.managed" class="panel highlight">
         <div class="row"><h2>{{ board.month }} · 未配置套餐</h2><button class="text-link" @click="changeTab('license')">查看授权与充值</button></div>
         <p>请核对授权月份和套餐记录。首个授权月起，未续期将暂停付费服务，常规办公不受影响。</p>
@@ -108,7 +117,7 @@ onScopeDispose(guard.cancel)
         </div>
         <p v-if="current">设置学校共享额度和模拟单价后，按实际业务结果试算。本月此前的调用不补记，下月需重新设置。</p>
         <p v-else>本月没有试算账本。历史月份只供查阅，不能补设额度。</p>
-        <p>试算不会扣减学校经费，不改变原有个人积分、模型预算和审批规则。</p>
+        <p>试算不会扣减学校经费，不改变个人积分和审批规则，也不会开启模型调用。</p>
       </section>
       <template v-else-if="tab==='overview' || tab==='orders'">
         <section class="panel highlight">
@@ -138,8 +147,8 @@ onScopeDispose(guard.cancel)
             <p>基础 {{ points(board.base) }} 分 · 追加 {{ points(board.extra) }} 分 · 已占用 {{ pool.percent }}%</p>
             <p>{{board.licensed?'超额':'模拟超额'}} <strong id="billing-overage">{{ points(totals.overage) }}</strong> 分（含预留）</p>
           </div>
-          <p v-if="board.licensed">学校余额不足时将暂停需要积分的服务。个人额度与模型预算独立检查，常规办公不受影响。</p>
-          <p v-else>仅模拟本月用量，超额不产生应收。原有个人积分和模型成本预算继续生效。</p>
+          <p v-if="board.licensed">学校余额不足时将暂停需要积分的服务。个人额度独立检查，常规办公不受影响。</p>
+          <p v-else>仅模拟本月用量，超额不产生应收。个人积分规则继续生效。</p>
         </section>
       </template>
       <div v-if="tab==='overview' && (board.enabled || !board.managed)" class="split">
@@ -148,7 +157,7 @@ onScopeDispose(guard.cancel)
           <div class="item"><span>按次 · 智能体</span><b>{{ points(totals.agentPoints) }} 分</b></div>
           <div class="item"><span>按 Token · 模型增强</span><b>{{ points(totals.modelPoints) }} 分</b></div>
           <div class="item"><span>输入 / 输出 Token</span><b>{{ points(totals.inputTokens) }} / {{ points(totals.outputTokens) }}</b></div>
-          <p>每笔业务只结算一次。自动预审、模型测试和评测不消耗学校积分。</p>
+          <p>同一请求号只结算一次。失败释放预留积分，自动预审不消耗学校积分。</p>
         </section>
         <section class="panel block">
           <div class="row"><h2>{{ board.licensed?'套餐单价':'模拟单价' }}</h2><button class="action-link" @click="changeTab('orders')">变更记录 <ArrowRight :size="14"/></button></div>

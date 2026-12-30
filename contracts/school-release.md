@@ -1,5 +1,7 @@
 # 单校离线安装、升级和回退
 
+已使用公司运营中心 V3 的学校，准备好签名发行包后按[商业交付与学校验收](commercial-delivery.md)生成交付单和部署证明。安装、升级、验真和回退沿用本手册的流程。带交付单的任务请用原单续办。
+
 [交付工具](../scripts/school-release.mjs)适用于 Linux x86-64 容器，兼容 Windows 上的本机 Linux 容器引擎。要求 Node.js 22 或 24、Docker 和 Compose v2，数据库为单校专用 MySQL 8.4。使用前准备独立的 Docker 网络、数据库、数据库 CA、可信 HTTPS 入口和异地备份。参见[容器交付](container-deployment.md)与[数据库迁移](schema-migrations.md)。
 
 每个学校使用独立项目名 `school-校码` 和独立目录。下面以校码 `zx01` 为例，命令按 POSIX Shell 书写。Windows 传入对应的绝对路径，保留同一套 Node 子命令。配置、密钥、安装目录、来包目录分别存放，均置于源代码目录外。路径不要含上级跳转、符号链接或目录连接。

@@ -81,6 +81,13 @@ function read(name,secret=false) {
   return readFileSync(name,'utf8')
 }
 function put(name,content){writeFileSync(name,content,{flag:'wx',mode:0o600})}
+export function issuerKey(keyFile,passFile){
+  const pem=read(keyFile,true),passphrase=read(passFile,true).trimEnd()
+  assert.ok(passphrase.length>=16 && pem.startsWith('-----BEGIN ENCRYPTED PRIVATE KEY-----'))
+  const key=createPrivateKey({key:pem,format:'pem',passphrase})
+  assert.equal(key.asymmetricKeyType,'ed25519')
+  return key
+}
 function main(){
   const required={keygen:['key','public','pass-file'],'sign-plan':['input','key','pass-file','out'],
     'sign-credit':['plan','order','payment','key','pass-file','out'],verify:['input','public']}
@@ -99,9 +106,9 @@ function main(){
     console.log(JSON.stringify(grant))
     return
   }
-  const passphrase=read(v['pass-file'],true).trimEnd()
-  assert.ok(passphrase.length>=16)
   if(action==='keygen'){
+    const passphrase=read(v['pass-file'],true).trimEnd()
+    assert.ok(passphrase.length>=16)
     external(v.key)
     const pair=generateKeyPairSync('ed25519')
     put(v.public,pair.publicKey.export({format:'pem',type:'spki'}))
@@ -109,9 +116,7 @@ function main(){
     console.log('已生成独立的授权密钥对。仅分发公钥。')
     return
   }
-  const pem=read(v.key,true)
-  assert.ok(pem.startsWith('-----BEGIN ENCRYPTED PRIVATE KEY-----'))
-  const key=createPrivateKey({key:pem,format:'pem',passphrase})
+  const key=issuerKey(v.key,v['pass-file'])
   const grant=action==='sign-plan'?planGrant(JSON.parse(read(v.input))):
     creditGrant(verifyLicense(read(v.plan),createPublicKey(key)),JSON.parse(read(v.order)),v.payment)
   put(v.out,issueLicense(grant,key))

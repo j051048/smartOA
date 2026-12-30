@@ -19,6 +19,13 @@
 *.campus
 .secrets/
 *.db
+*.sqlite
+*.sqlite-*
+*.license.json
+*.dispatch.json
+*.acceptance.json
+*-交付回执.json
+*.deployment.json
 .env
 .env.*
 !.env.example

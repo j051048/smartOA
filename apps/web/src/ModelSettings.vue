@@ -5,7 +5,7 @@ import { History, Network, Plus, Server, Wallet } from '@lucide/vue'
 import { errorText, request, sessionGeneration } from './api'
 import { localTime } from './office'
 import { countSamples, qualityPath, sceneText, upgrades, type Center, type Run } from './quality'
-import { budgetState, configuration, initialDraft, money, sceneNames, slotLabels, statuses, yuan,
+import { budgetState, configuration, initialDraft, money, sceneConfiguration, sceneNames, slotLabels, statuses, yuan,
   type Code, type Config, type DraftProvider, type Probe, type Slot } from './model-center'
 
 const props = defineProps<{ config: Config; loading: boolean }>()
@@ -51,9 +51,28 @@ async function test(p: DraftProvider) {
     if (current()) emit('reload')
   }
 }
+async function publish(body: ReturnType<typeof sceneConfiguration> | ReturnType<typeof configuration>) {
+  const response = await request<Config>('admin/models', body, 'POST', signal.signal)
+  if (!current()) return
+  draft.value = initialDraft(response)
+  reason.value = ''
+  emit('saved',response)
+  ElMessage.success('当前配置 V' + response.version)
+}
 async function save() {
   if (busy.value || props.loading || !changed.value) return
   error.value = ''
+  if (props.config.companyManaged) {
+    saving.value = true
+    try {
+      const body = sceneConfiguration(props.config, draft.value, reason.value)
+      const confirmed = await ElMessageBox.confirm('新设置对全校后续审核生效。启用的场景将通过中合众 AI 服务处理并按用量结算积分。', '发布场景开关？',
+        { confirmButtonText:'确认发布', cancelButtonText:'继续修改' }).catch(() => false)
+      if (confirmed && current()) await publish(body)
+    } catch (e) { if (current()) error.value = errorText(e) }
+    finally { saving.value = false }
+    return
+  }
   let body
   try { body = configuration(props.config, draft.value, reason.value) }
   catch (e) { error.value = (e as Error).message; return }
@@ -75,12 +94,7 @@ async function save() {
       if (current()) emit('evaluation',run.id)
       return
     }
-    const response = await request<Config>('admin/models', body, 'POST', signal.signal)
-    if (!current()) return
-    draft.value = initialDraft(response)
-    reason.value = ''
-    emit('saved',response)
-    ElMessage.success('当前模型配置 V' + response.version)
+    await publish(body)
   } catch (e) {
     if (current()) error.value = errorText(e)
   } finally { saving.value = false }
@@ -105,7 +119,7 @@ defineExpose({ busy, dirty, canLeave })
 
 <template>
   <fieldset :disabled="busy || loading" id="model-settings">
-    <section class="panel quota">
+    <section v-if="!config.companyManaged" class="panel quota">
       <h2><Wallet :size="19"/>月预算</h2>
       <label><input type="radio" v-model="draft.limited" :value="false" id="model-unlimited"/>不限额</label>
       <label><input type="radio" v-model="draft.limited" :value="true" id="model-limited"/>设置上限</label>
@@ -114,7 +128,7 @@ defineExpose({ busy, dirty, canLeave })
       <small>全校按自然月共用。填 0 暂停新调用，最高 100 万元。</small>
       <small>每次调用按输入 16,384、输出 512 Token 的上限预留费用，按可核验的实际用量结算。单价填 0 时，该项按免费计。</small>
     </section>
-    <section class="panel">
+    <section v-if="!config.companyManaged" class="panel">
       <div class="panel-title">
         <h2><Server/>模型供应商</h2><small>服务端管理地址和密钥。单价单位为元 / 百万 Token。</small>
       </div>
@@ -154,18 +168,21 @@ defineExpose({ busy, dirty, canLeave })
       </div>
     </section>
     <section class="panel">
-      <div class="panel-title"><h2><Network/>场景路由</h2><small>部署权限、供应商和场景同时开启后，按预算调用模型。</small></div>
+      <div class="panel-title" v-if="config.companyManaged"><h2><Network/>场景开关</h2><small>仅已授权且积分充足的学校可使用。关闭后仍可使用本地规则。</small></div>
+      <div class="panel-title" v-else><h2><Network/>场景路由</h2><small>部署权限、供应商和场景同时开启后，按预算调用模型。</small></div>
       <div class="routes">
         <div class="route" v-for="r in draft.routes" :key="r.scene">
           <label :for="'model-route-'+r.scene">{{ sceneNames[r.scene] }}</label>
-          <select :id="'model-route-'+r.scene" v-model="r.slot">
+          <span v-if="config.companyManaged"></span>
+          <select v-else :id="'model-route-'+r.scene" v-model="r.slot">
             <option v-for="p in draft.providers" :key="p.slot" :value="p.slot">{{ p.name || slotLabels[p.slot] }} · {{ p.model || '待配置' }}</option>
           </select>
-          <button role="switch" :aria-checked="r.enabled" :id="'model-route-enabled-'+r.scene" @click="r.enabled=!r.enabled">
+          <button role="switch" :aria-label="sceneNames[r.scene]" :aria-checked="r.enabled" :id="'model-route-enabled-'+r.scene"
+            :disabled="config.companyManaged && !r.enabled && (!permitted(r.scene) || !slot(r.slot)?.configured)" @click="r.enabled=!r.enabled">
             {{ r.enabled?'已启用':'已停用' }}
           </button>
           <small v-if="!permitted(r.scene)">部署未开启</small>
-          <small v-else-if="!provider(r.slot)?.enabled || !slot(r.slot)?.configured">供应商未就绪</small>
+          <small v-else-if="!provider(r.slot)?.enabled || !slot(r.slot)?.configured">{{ config.companyManaged?'服务未就绪':'供应商未就绪' }}</small>
         </div>
       </div>
     </section>

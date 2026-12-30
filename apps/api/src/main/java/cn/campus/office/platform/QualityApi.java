@@ -38,23 +38,28 @@ class QualityApi {
     }
     @PostMapping("/run")
     public Run start(@AuthenticationPrincipal Ticket t,@RequestBody Map<String,Object> body) {
+        service.requireLocalModelAdmin();
         return service.start(write(t),body);
     }
     @GetMapping("/run") @Transactional(readOnly=true)
     public Run detail(@AuthenticationPrincipal Ticket t,@RequestParam long id) {
+        service.requireLocalModelAdmin();
         ModelSettings.requireAdmin(t.user());
         return service.row(Fields.positive(id)).render(true);
     }
     @PostMapping("/publish")
     public Config publish(@AuthenticationPrincipal Ticket t,@RequestBody Map<String,Object> body) {
+        service.requireLocalModelAdmin();
         return service.publish(write(t),body);
     }
     @PostMapping("/rollback")
     public Config rollback(@AuthenticationPrincipal Ticket t,@RequestBody Map<String,Object> body) {
+        service.requireLocalModelAdmin();
         return service.rollback(write(t),body);
     }
     @PostMapping("/ack")
     public Center acknowledge(@AuthenticationPrincipal Ticket t,@RequestBody Map<String,Object> body) {
+        service.requireLocalModelAdmin();
         service.acknowledge(write(t),body);
         return service.center();
     }

@@ -129,6 +129,16 @@ function Initialize-SchoolDatabase([string]$RecoveryId) {
 function Start-SchoolJar([string]$operation,$expectedProof){
     $start=New-SchoolProcess $java
     if($Operations){$start.Environment['CAMPUS_LICENSE_PUBLIC_KEY_FILE']=$licensePublic}
+    if($Operations -and $operation -in 'restart','restored'){
+        $start.Environment['CAMPUS_AI_ENABLED']='1'
+        $start.Environment['CAMPUS_COMPANY_AI_URL']='https://127.0.0.1:18487/gateway/v1'
+        $start.Environment['CAMPUS_COMPANY_AI_KEY']=$gatewayToken
+        $start.Environment['CAMPUS_SERVICE_URL']='https://127.0.0.1:18487/service/v1'
+        $start.Environment['CAMPUS_SERVICE_KEY']=$serviceToken
+        $start.ArgumentList.Add("-Djavax.net.ssl.trustStore=$gatewayTrust")
+        $start.ArgumentList.Add('-Djavax.net.ssl.trustStoreType=PKCS12')
+        $start.ArgumentList.Add('-Djavax.net.ssl.trustStorePassword=changeit')
+    }
     $start.Environment['CAMPUS_SCHOOL_CODE']='schooltest'
     $start.Environment['CAMPUS_SCHOOL_DB_USER']='school_service'
     $start.Environment['CAMPUS_SCHOOL_DB_PASSWORD']=$serviceSecret
@@ -264,6 +274,8 @@ function Start-SchoolJar([string]$operation,$expectedProof){
         if(!$proc.HasExited){$proc.Kill();$proc.WaitForExit()}
         $diagnostic=($out.Result+$err.Result).Replace($firstSecret,'***').Replace($serviceSecret,'***').Replace($staffSecret,'***').Replace($adminSecret,'***')
         if($factor){$diagnostic=$diagnostic.Replace($factor,'***')}
+        if($serviceToken){$diagnostic=$diagnostic.Replace($serviceToken,'***')}
+        if($gatewayToken){$diagnostic=$diagnostic.Replace($gatewayToken,'***')}
         [IO.File]::WriteAllText((Join-Path $homePath ".local/$operation.log"),$diagnostic)
         if($_.Exception.Message -match '^HTTPS self-check failed during [a-zA-Z0-9 ]+\.$'){throw}
         if($_.InvocationInfo.ScriptName -like '*maintenance-school.ps1'){
@@ -300,6 +312,32 @@ process.stdout.write(pair.privateKey.export({format:'pem',type:'pkcs8'}))
         $signer=$ephemeral.StandardOutput.ReadToEnd()
         $ephemeral.WaitForExit()
         if($ephemeral.ExitCode -ne 0 -or !$signer){throw 'Could not initialize isolated licensing fixture.'}
+        $init=New-SchoolProcess (Get-Command node.exe -CommandType Application|Select-Object -First 1).Source
+        $init.ArgumentList.Add((Join-Path $PSScriptRoot 'company-ai-journey.mjs'))
+        $init.RedirectStandardInput=$true
+        $init.StandardInputEncoding=[Text.UTF8Encoding]::new($false)
+        $bootstrap=[Diagnostics.Process]::Start($init)
+        $bootstrap.StandardInput.Write($signer)
+        $bootstrap.StandardInput.Close()
+        $gatewayToken,$serviceToken=$bootstrap.StandardOutput.ReadToEnd().Split("`n")
+        $bootstrap.WaitForExit()
+        if($bootstrap.ExitCode -ne 0 -or $serviceToken -cnotmatch '^sk_svc_[a-zA-Z0-9_-]{43}$' -or $gatewayToken -cnotmatch '^sk_oa_[a-zA-Z0-9_-]{43}$'){throw 'Company gateway fixture failed'}
+        # Only the public certificate enters this JAR's temporary trust store.
+        $gatewayTrust=Join-Path $homePath '.local/qa-gateway.p12'
+        $gatewayCert=Join-Path $homePath '.local/qa-gateway.crt'
+        $rsa=[Security.Cryptography.RSA]::Create(2048)
+        try{
+            $req=[Security.Cryptography.X509Certificates.CertificateRequest]::new('CN=127.0.0.1',$rsa,
+                [Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pkcs1)
+            $names=[Security.Cryptography.X509Certificates.SubjectAlternativeNameBuilder]::new()
+            $names.AddIpAddress([Net.IPAddress]::Loopback)
+            $req.CertificateExtensions.Add($names.Build())
+            $cert=$req.CreateSelfSigned([DateTimeOffset]::UtcNow.AddMinutes(-3),[DateTimeOffset]::UtcNow.AddHours(1))
+            $gatewayFixture=@{cert=$cert.ExportCertificatePem();key=$rsa.ExportPkcs8PrivateKeyPem()}
+            [IO.File]::WriteAllText($gatewayCert,$gatewayFixture.cert)
+        }finally{$rsa.Dispose()}
+        & (Join-Path (Split-Path $java) 'keytool.exe') -importcert -alias qa-gateway -file $gatewayCert -storetype PKCS12 -keystore $gatewayTrust -storepass changeit -noprompt
+        if($LASTEXITCODE){throw 'Isolated gateway certificate setup failed'}
     }
     foreach($operation in 'no-profile','empty','bad-halls','setup','duplicate','bad-wechat','start','restart'){Start-SchoolJar $operation}
     if($Operations){Test-SchoolRecovery $sample}

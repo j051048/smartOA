@@ -1,0 +1,40 @@
+[Unit]
+Description=ZhiXing company AI inference gateway
+After=local-fs.target network-online.target smartoa-company.service
+Wants=network-online.target
+RequiresMountsFor=/srv/smartoa-company/data
+StartLimitIntervalSec=300
+StartLimitBurst=4
+
+[Service]
+Type=exec
+User=smartoa-company
+Group=smartoa-company
+WorkingDirectory=/opt/smartoa-company/current
+LoadCredential=issuer.pub:/etc/smartoa-gateway/issuer.pub
+LoadCredential=gateway.json:/etc/smartoa-gateway/gateway.json
+Environment=PATH=/usr/bin:/usr/local/bin
+ExecStart=/usr/bin/env node scripts/company-gateway-server.mjs --data /srv/smartoa-company/data --public ${CREDENTIALS_DIRECTORY}/issuer.pub --config ${CREDENTIALS_DIRECTORY}/gateway.json --port 17810 --origin https://gateway.example.edu
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=150
+UMask=0077
+NoNewPrivileges=true
+CapabilityBoundingSet=
+PrivateDevices=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadWritePaths=/srv/smartoa-company/data
+InaccessiblePaths=-/srv/smartoa-backup -/etc/smartoa-signing -/etc/smartoa-secrets -/run/credentials/smartoa-company.service
+InaccessiblePaths=-/etc/smartoa-wecom -/run/credentials/smartoa-wecom.service
+InaccessiblePaths=-/etc/smartoa-remote -/run/credentials/smartoa-remote.service
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

@@ -3,7 +3,7 @@ import { computed, defineAsyncComponent, onMounted, onBeforeUnmount, ref, shallo
 import { ElButton, ElDrawer, ElMessage, ElMessageBox } from 'element-plus'
 import {
   BadgeHelp, Luggage, Cpu, Landmark, Banknote, ChevronRight, FilePenLine, Files, FolderOpen, MessagesSquare, Soup, Sparkles, ShoppingBasket,
-  ListChecks, Menu, PanelLeftClose, PanelLeftOpen, RefreshCw, ShieldCheck, Trash2, X,
+  ListChecks, Menu, PanelLeftClose, PanelLeftOpen, RefreshCw, ShieldCheck, Trash2, X, Headset,
   ClipboardList, CheckCheck, Archive, ReceiptText, Users, Network, LogOut, KeyRound, UserRoundCog, Wallet,
   LayoutDashboard, CalendarDays, CalendarPlus, CalendarClock, ListTodo, Bell, Search, Wrench, Megaphone, ScanLine, ScanText, Workflow, Clock3,
 } from '@lucide/vue'
@@ -19,6 +19,8 @@ import './admin-nav.css'
 const AdminOverview = defineAsyncComponent(() => import('./AdminOverview.vue'))
 const SchoolBilling = defineAsyncComponent(() => import('./SchoolBilling.vue'))
 const billing = ref<InstanceType<typeof SchoolBilling>>()
+const SchoolService = defineAsyncComponent(() => import('./SchoolService.vue'))
+const support = ref<InstanceType<typeof SchoolService>>()
 const billingTab = ref<BillingTab>('overview')
 const CreditOrders=defineAsyncComponent(()=>import('./CreditOrders.vue'))
 const creditApprovals=ref<InstanceType<typeof CreditOrders>>()
@@ -121,6 +123,7 @@ const sections = {
   budgets: { name: '预算管理', group: '经费管理', icon: Wallet, description: '按年度分配部门和项目经费。采购申请先预占额度，转报账不重复占用，终审通过后扣减。' },
   onboarding: { name:'新校开通',group:'组织管理',icon:ListChecks,description:'选择试办部门，检查首笔报账所需的人员、制度和预算。更新配置后回到这里复检。' },
   maintenance: { name:'运行与交付',group:'管理控制台',icon:ShieldCheck,description:'检查部署版本、备份恢复和服务状态，管理预约到期与临时数据清理。' },
+  service: { name:'客户服务',group:'管理控制台',icon:Headset,description:'' },
   models: { name:'AI 模型管理',group:'组织管理',icon:Cpu,description:'' },
   modules: { name:'学校模块',group:'组织管理',icon:LayoutDashboard,description:'选择核心版、扩展版，或按学校实际需要调整服务。' },
   users: { name: '用户与权限', group: '组织管理', icon: Users, description: '管理职工账号、所属部门及业务角色。' },
@@ -156,7 +159,7 @@ if (mayPay(props.user)) pages.push('payments')
 const mayApproveCredit=access.reviewer && props.user.roles.includes('school_leader')
 if(mayApproveCredit)pages.push('creditApprovals')
 if (mayReview(props.user)) pages.push('budgets')
-if (access.root) pages.push('onboarding','users','modules','models','maintenance')
+if (access.root) pages.push('onboarding','users','modules','models','maintenance','service')
 if (access.admin) pages.push('units')
 if (access.root) pages.push('roles', 'approvals', 'meals', 'policies')
 if (!access.technician) pages.push('expense')
@@ -180,6 +183,7 @@ const menuItems: (Page|Folder)[] = [
   'billing',
   {label:'AI 服务与模型',icon:Cpu,keys:['models','agents']},
   'maintenance',
+  'service',
 ]
 const currentSchool=ref('')
 const compactNames:Partial<Record<Page,string>>={ users:'职工账号',approvals:'审批流程',models:'模型管理',agents:'智能体',meals:'食安排班',risk:'风险管理',attendance:'考勤管理',meetingTasks:'纪要督办',announcements:'行政通知' }
@@ -464,6 +468,7 @@ async function navigate(target: Page, item?: Draft, filter: Role | '' = '', clai
   if (approvals.value && target !== page.value && !await approvals.value.canLeave()) return
   if (agents.value && target !== page.value && !await agents.value.canLeave()) return
   if (billing.value && target !== page.value && !await billing.value.canLeave()) return
+  if (support.value && target !== page.value && !await support.value.canLeave()) return
   if (creditApprovals.value && target !== page.value && !await creditApprovals.value.canLeave()) return
   if (models.value && target !== page.value && !await models.value.canLeave()) return
   if (settings.value && target !== page.value && !await settings.value.canLeave()) return
@@ -639,7 +644,7 @@ onBeforeUnmount(() => {
       </header>
       <main>
         <p v-if="demoService" class="offline-notice">演示环境 · 仅供体验，请勿上传真实合同、票据或个人资料。</p>
-        <section v-if="page !== 'console' && page !== 'billing' && page !== 'home' && page !== 'food' && page !== 'meals' && page !== 'agents' && page !== 'purchases' && page !== 'models'" class="hero">
+        <section v-if="page !== 'console' && page !== 'billing' && page !== 'service' && page !== 'home' && page !== 'food' && page !== 'meals' && page !== 'agents' && page !== 'purchases' && page !== 'models'" class="hero">
           <h1>{{ section.name }}</h1>
           <p>{{ section.description }}</p>
         </section>
@@ -662,6 +667,7 @@ onBeforeUnmount(() => {
           @resume="id => access.teacher && id === desk?.latestDraft?.id && beginDraft({ id })" />
         <SchoolOnboarding v-else-if="page==='onboarding' && access.root" v-model:unit-id="setupUnit" @open="openSetup" />
         <SchoolMaintenance v-else-if="page==='maintenance' && access.root" ref="maintenance" />
+        <SchoolService v-else-if="page==='service' && access.root" ref="support" @billing="openAdmin('billing',undefined,'license')" />
         <ModelCenter v-else-if="page==='models' && access.root" ref="models" />
         <SchoolSettings v-else-if="page==='modules' && access.root" ref="settings" @saved="modules=$event" @handover="navigate('meals')" />
         <AgentCenter v-else-if="page === 'agents'" ref="agents" :user="user" @service="service" @changed="readDesk" />
@@ -828,7 +834,7 @@ onBeforeUnmount(() => {
         </template>
         <template v-if="access.root">
           <h3>如何开通学校积分与办理追加？</h3>
-          <p>从「AI 用量与账单 → 授权与充值」导入签发文件。追加需校领导审批、签发方确认收款，再导入对应文件。试算只供参考。导入授权后，学校额度、个人限额和模型费用预算分别检查。</p>
+          <p>从「AI 用量与账单 → 授权与充值」导入签发文件。追加需校领导审批、签发方确认收款，再导入对应文件。试算只供参考。学校额度和个人限额分别检查，学校的模型服务由中合众统一提供。</p>
           <h3>如何批量新增教职工并指定审批人？</h3>
           <p>在「审批配置中心」下载 Excel 模板，按部门编码填写人员信息，预检通过后确认导入。先配齐默认审批人，再按部门、类别和金额设置审批层级与会签人。临时代理用于短期代办，在途交接用于更换已提交单据的负责人。</p>
           <h3>如何恢复风控规则？</h3>

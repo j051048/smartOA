@@ -36,6 +36,76 @@ class ContainerRuntime(unittest.TestCase):
     school = dict(CAMPUS_ENV="school", CAMPUS_SCHOOL_DB_HOST="127.0.0.1",
                   CAMPUS_SCHOOL_DB_PASSWORD="synthetic")
     demo = dict(CAMPUS_ENV="demo", CAMPUS_DEMO_DB_HOST="demo-db", CAMPUS_MYSQL_PASSWORD="synthetic")
+    gateway = dict(CAMPUS_AI_ENABLED="1", CAMPUS_COMPANY_AI_URL="https://gateway.invalid:8443/gateway/v1",
+                   CAMPUS_COMPANY_AI_KEY="sk_oa_" + "x" * 43)
+
+    def test_customer_service_only_accepts_dedicated_pair_on_running_school_api(self):
+        pair = dict(CAMPUS_SERVICE_KEY="sk_svc_" + "x" * 43,
+                    CAMPUS_SERVICE_URL="https://remote.invalid:8443/service/v1")
+        for role in (self.school, self.school | self.gateway):
+            env = role | pair
+            entry.configure(env, [])
+            self.assertEqual(env["CAMPUS_SERVICE_KEY"], pair["CAMPUS_SERVICE_KEY"])
+        for role, args in ((self.demo, []),
+                           (self.school | {"CAMPUS_SCHOOL_INITIAL_PASSWORD": "test"}, ["--initialize-school"])):
+            with self.assertRaises(entry.ConfigurationRejected):
+                entry.configure(role | pair, args)
+        for change in ({"CAMPUS_SERVICE_KEY": self.gateway["CAMPUS_COMPANY_AI_KEY"]},
+                       {"CAMPUS_SERVICE_KEY": ""}, {"CAMPUS_SERVICE_URL": ""},
+                       {"CAMPUS_SERVICE_URL": "http://remote.invalid/service/v1"},
+                       {"CAMPUS_SERVICE_URL": "https://user@remote.invalid/service/v1"},
+                       {"CAMPUS_SERVICE_URL": self.gateway["CAMPUS_COMPANY_AI_URL"]}):
+            with self.assertRaises(entry.ConfigurationRejected) as raised:
+                entry.configure(self.school | pair | change, [])
+            self.assertNotIn(pair["CAMPUS_SERVICE_KEY"], str(raised.exception))
+            self.assertNotIn(self.gateway["CAMPUS_COMPANY_AI_KEY"], str(raised.exception))
+
+    def test_gateway_credentials_are_limited_to_the_enabled_school_api(self):
+        valid = self.school | self.gateway | {"CAMPUS_AI_SCENES": "guide,contract"}
+        env = dict(valid)
+        entry.configure(env, [])
+        self.assertEqual(env["CAMPUS_COMPANY_AI_KEY"], valid["CAMPUS_COMPANY_AI_KEY"])
+        disabled = valid | {"CAMPUS_AI_ENABLED": "0"}
+        entry.configure(disabled, [])
+        self.assertFalse(any(k.startswith("CAMPUS_COMPANY_AI_") for k in disabled))
+        for key in ("CAMPUS_COMPANY_AI_URL", "CAMPUS_COMPANY_AI_KEY"):
+            conf = {key: valid[key]}
+            for role, args in ((self.demo, []),
+                               (self.school | {"CAMPUS_SCHOOL_INITIAL_PASSWORD": "test"}, ["--initialize-school"])):
+                with self.assertRaises(entry.ConfigurationRejected) as raised:
+                    entry.configure(role | conf, args)
+                self.assertIn(key, str(raised.exception))
+                self.assertNotIn(valid[key], str(raised.exception))
+        for prefix in ("", "A_", "B_", "C_"):
+            for suffix in ("API_KEY", "BASE_URL", "MODELS", "CHAT_MODEL"):
+                with self.assertRaises(entry.ConfigurationRejected) as raised:
+                    entry.configure(valid | {"CAMPUS_AI_" + prefix + suffix: "developer-secret"}, [])
+                self.assertNotIn("developer-secret", str(raised.exception))
+
+    def test_gateway_validation_catches_bad_config_without_echo_or_network(self):
+        valid = self.school | self.gateway
+        for url in ("https://example.invalid/gateway/v1/", "https://127.0.0.1:18487/gateway/v1",
+                    "https://[::1]/gateway/v1"):
+            entry.configure(valid | {"CAMPUS_COMPANY_AI_URL": url}, [])
+        cases = [{"CAMPUS_COMPANY_AI_URL": url} for url in (
+            "", "http://plain.invalid/gateway/v1", "https://user:secret@example.invalid/gateway/v1",
+            "https://example.invalid:65536/gateway/v1", "https://example.invalid:0/gateway/v1",
+            "https://[bad/gateway/v1", "https://example.invalid/gateway/v1?debug=secret",
+            "https://example.invalid/gateway/v1#secret", "https://example.invalid/gateway/v1/advice")]
+        cases.extend([{"CAMPUS_AI_ENABLED": "yes"}, {"CAMPUS_COMPANY_AI_KEY": "secret"},
+                      {"CAMPUS_AI_SCENES": "guide,invalid"}, {"CAMPUS_AI_SCENES": "guide,guide"},
+                      {"CAMPUS_AI_MAX_CONCURRENCY": "9"}, {"CAMPUS_AI_TIMEOUT_SECONDS": "121"},
+                      {"CAMPUS_AI_REQUESTS_PER_MINUTE": "0"}])
+        for case in cases:
+            with self.assertRaises(entry.ConfigurationRejected) as raised:
+                entry.configure(valid | case, [])
+            self.assertIn(next(iter(case)), str(raised.exception))
+            self.assertNotIn("secret", str(raised.exception))
+            self.assertNotIn(valid["CAMPUS_COMPANY_AI_KEY"], str(raised.exception))
+        with self.assertRaises(entry.ConfigurationRejected) as missing:
+            entry.configure(self.school | {"CAMPUS_AI_ENABLED": "1"}, [])
+        self.assertEqual({k for k, reason in missing.exception.issues},
+                         {"CAMPUS_COMPANY_AI_URL", "CAMPUS_COMPANY_AI_KEY"})
 
     def test_remote_requires_verified_identity_unless_explicit_rehearsal(self):
         remote = self.school | {"CAMPUS_SCHOOL_DB_HOST": "school-db"}
@@ -87,10 +157,11 @@ class ContainerRuntime(unittest.TestCase):
         risk.poll.return_value = 7
         api.poll.return_value = None
         launch.side_effect = [risk, api]
-        with patch.dict(os.environ, self.school, clear=True):
+        with patch.dict(os.environ, self.school | self.gateway, clear=True):
             self.assertEqual(entry.serve([]), 1)
         self.assertFalse(any(k.startswith("CAMPUS_") for k in launch.call_args_list[0].kwargs["env"]))
         self.assertIn("CAMPUS_SCHOOL_DB_PASSWORD", launch.call_args.kwargs["env"])
+        self.assertEqual(launch.call_args.kwargs["env"]["CAMPUS_COMPANY_AI_KEY"], self.gateway["CAMPUS_COMPANY_AI_KEY"])
         api.terminate.assert_called_once()
 
     @patch.object(entry.signal, "signal")
@@ -156,9 +227,11 @@ class ContainerRuntime(unittest.TestCase):
         env = dict(self.demo | {"JAVA_OPTS": "-Xmx1g"})
         self.assertEqual(entry.configure(env, []), ("127.0.0.1", "8010", ["-Xmx1g"]))
         self.assertNotIn("JAVA_OPTS", env)
-        legacy = self.school | {"CAMPUS_AI_LEGACY_DEFAULT": "1"}
+        legacy = self.school | {"CAMPUS_AI_LEGACY_DEFAULT": "0"}
         entry.configure(legacy, [])
-        self.assertEqual(legacy["CAMPUS_AI_LEGACY_DEFAULT"], "1")
+        self.assertNotIn("CAMPUS_AI_LEGACY_DEFAULT", legacy)
+        with self.assertRaises(entry.ConfigurationRejected):
+            entry.configure(self.school | {"CAMPUS_AI_LEGACY_DEFAULT": "1"}, [])
 
     def test_config_command_is_diagnostics_only(self):
         with patch.dict(os.environ, self.demo, clear=True):
@@ -326,7 +399,6 @@ class CoolifyDelivery(unittest.TestCase):
             "CAMPUS_ALERT_QUEUE_AGE_SECONDS": "600",
             "CAMPUS_ALERT_FAILURES": "3",
             "CAMPUS_AI_ENABLED": "0",
-            "CAMPUS_AI_LEGACY_DEFAULT": "0",
         })
         env = template | {
             "CAMPUS_SCHOOL_CODE": "schooltest",
@@ -353,6 +425,12 @@ class CoolifyDelivery(unittest.TestCase):
         self.assertNotIn("CAMPUS_SCHOOL_DB_TLS", template)
         self.assertNotIn("CAMPUS_ALLOW_TEST_DB_TLS", template)
         self.assertNotIn("CAMPUS_AI_API_KEY", template)
+        for name in ("coolify.school.env.example", "school.env.example"):
+            raw = (ROOT / "deploy" / name).read_text(encoding="utf-8")
+            self.assertIn("# CAMPUS_COMPANY_AI_URL=", raw)
+            self.assertIn("# CAMPUS_COMPANY_AI_KEY=", raw)
+            self.assertNotIn("CAMPUS_AI_API_KEY", raw)
+            self.assertNotIn("CAMPUS_COMPANY_AI_KEY", read_env_template(name))
         for key in template:
             self.assertFalse(key.startswith((
                 "CAMPUS_SCHOOL_MIGRATION_", "CAMPUS_SCHOOL_BACKUP_", "CAMPUS_SCHOOL_DB_ADMIN_",
@@ -371,7 +449,8 @@ class CoolifyDelivery(unittest.TestCase):
                        "/run/secrets/school-db-ca:ro", "CAMPUS_BUILD_REVISION",
                        "scripts/version-check.mjs", "scripts/school-ops.mjs", "Dockerfile.migrate",
                        "Dockerfile.backup", "init.env", "grants.env", "migrate.env", "backup.env",
-                       "restore.env", "contracts/ai-gateway.md", "CAMPUS_AI_LEGACY_DEFAULT"):
+                       "restore.env", "contracts/ai-gateway.md", "CAMPUS_AI_LEGACY_DEFAULT",
+                       "contracts/company-ai-gateway.md", "CAMPUS_COMPANY_AI_URL", "CAMPUS_COMPANY_AI_KEY"):
             self.assertIn(needle, guide)
         self.assertIn("deploy/coolify.md", contract)
         self.assertIn("deploy/coolify.school.env.example", contract)
@@ -398,6 +477,11 @@ class CoolifyDelivery(unittest.TestCase):
 
     def test_ai_gateway_documents_all_slots_and_web_publish_policy(self):
         doc = (ROOT / "contracts" / "ai-gateway.md").read_text(encoding="utf-8")
+        for name in ("ai-gateway.md", "model-center.md", "model-quality.md"):
+            text = (ROOT / "contracts" / name).read_text(encoding="utf-8")
+            self.assertIn("company-ai-gateway.md", text)
+            self.assertIn("学校", text)
+            self.assertIn("本地开发", text)
         for slot in ("", "_A", "_B", "_C"):
             for suffix in ("_BASE_URL", "_API_KEY", "_CHAT_MODEL", "_MODELS"):
                 self.assertIn("CAMPUS_AI" + slot + suffix, doc)

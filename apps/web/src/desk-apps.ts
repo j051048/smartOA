@@ -25,6 +25,7 @@ const aliases: Record<string,string> = {
   console:'管理控制台 管理首页', billing:'学校统一积分池 模拟计费 用量统计 对账单 额度追加 授权码 套餐 充值 账单冻结',
   creditApprovals:'学校积分充值 追加审批 充值订单',
   maintenance:'后台维护 运行健康 备份 恢复 清理 交付 版本',
+  service:'客户服务 售后工单 进度跟踪 满意度评价 远程运维授权 升级时间 续费提醒 积分不足',
   meetings: '会议材料 会议纪要 出勤 会议签到 会议管理', meetingTasks:'会议督办 会议待办 纪要事项 落实反馈 改派 催办 验收',
   claim: '经费报销 发起报账 新建报账 一句话填单 智能填单',
   scan: '发票识别 扫票 扫描填单 OCR',

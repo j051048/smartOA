@@ -12,7 +12,8 @@ import static cn.campus.office.platform.ModelMeter.yuan;
 @Service @Profile("local")
 class ModelReport {
     private final JdbcTemplate db;
-    ModelReport(OfficeStore store) { db=store.db; }
+    private final boolean managed;
+    ModelReport(OfficeStore store,ModelSettings settings) { db=store.db; managed=settings.companyManaged(); }
     static final int PAGE_SIZE=20;
     static final Set<String> STATES=Set.of("OK","BUSY","TIMEOUT","INVALID","UNAVAILABLE","DISABLED",
         "BUDGET","RUNNING","EXPIRED");
@@ -21,7 +22,7 @@ class ModelReport {
                  long accurate,long partial,long wrong,long rated,long eligible) {}
     record Log(long id,String createdAt,String actor,String scene,String slot,String provider,String model,
                String status,int attempt,long latencyMs,long inputTokens,long outputTokens,String cost,
-               String rating,String reason,String feedbackAt) {}
+               String rating,String reason,String feedbackAt,String requestId) {}
     record Report(String month,long total,int page,int pageSize,Stats summary,List<Stats> byScene,
                   List<Stats> byProvider,List<Log> logs) {}
 
@@ -47,7 +48,7 @@ class ModelReport {
               COALESCE(SUM(m.cost_units),0),SUM(f.rating='accurate'),SUM(f.rating='partial'),SUM(f.rating='wrong'),
               COUNT(f.rating),SUM(
             """+ELIGIBLE+") "+where+group,(r,n)->new Stats(r.getString(1),r.getLong(2),r.getLong(3),r.getLong(4),
-                r.getLong(5),yuan(r.getBigDecimal(6)),r.getLong(7),r.getLong(8),r.getLong(9),r.getLong(10),r.getLong(11)),
+                r.getLong(5),managed?"0":yuan(r.getBigDecimal(6)),r.getLong(7),r.getLong(8),r.getLong(9),r.getLong(10),r.getLong(11)),
                 args.toArray());
     }
     Report report(String requestMonth,String scene,String slot,String status,String rating,int page) {
@@ -59,7 +60,10 @@ class ModelReport {
         params.add(month.atDay(1));
         String scope=FROM;
         if(!scene.isEmpty()) { scope+=" AND "+SCENE+"=?"; params.add(scene); }
-        if(!slot.isEmpty()) { scope+=" AND m.provider_slot=?"; params.add(slot); }
+        if(!slot.isEmpty()) {
+            if(managed) throw invalid("学校统一服务仅支持按场景查询");
+            scope+=" AND m.provider_slot=?"; params.add(slot);
+        }
         if(!status.isEmpty()) { scope+=" AND m.status_code=?"; params.add(status); }
         if(!rating.isEmpty()) {
             scope+=" AND "+ELIGIBLE;
@@ -68,17 +72,17 @@ class ModelReport {
         }
         var summary=totals("",scope,params).getFirst();
         var byScene=totals(SCENE,scope,params);
-        var byProvider=totals("m.provider_slot",scope,params);
+        List<Stats> byProvider=managed?List.of():totals("m.provider_slot",scope,params);
         params.add(PAGE_SIZE); params.add((page-1)*PAGE_SIZE);
         var logs=db.query("""
             SELECT m.id,m.created_at,u.display_name,IF(q.call_id IS NULL,m.scene,'evaluation'),m.provider_slot,m.provider_name,m.model_name,m.status_code,
-                m.attempt,m.latency_ms,m.input_tokens,m.output_tokens,m.cost_units,f.rating,f.feedback_reason,f.feedback_at
+                m.attempt,m.latency_ms,m.input_tokens,m.output_tokens,m.cost_units,f.rating,f.feedback_reason,f.feedback_at,m.advice_id
             """+scope+" ORDER BY m.id DESC LIMIT ? OFFSET ?",(r,n)->{
                 var feedback=r.getTimestamp(16);
                 return new Log(r.getLong(1),r.getTimestamp(2).toInstant().toString(),r.getString(3),r.getString(4),
-                    r.getString(5),r.getString(6),r.getString(7),r.getString(8),r.getInt(9),r.getLong(10),
-                    r.getLong(11),r.getLong(12),yuan(r.getBigDecimal(13)),r.getString(14),r.getString(15),
-                    feedback==null?null:feedback.toInstant().toString());
+                    managed?"default":r.getString(5),managed?"":r.getString(6),managed?"":r.getString(7),r.getString(8),r.getInt(9),r.getLong(10),
+                    r.getLong(11),r.getLong(12),managed?"0":yuan(r.getBigDecimal(13)),r.getString(14),r.getString(15),
+                    feedback==null?null:feedback.toInstant().toString(),r.getString(17));
             },params.toArray());
         return new Report(month.toString(),summary.calls,page,PAGE_SIZE,summary,byScene,byProvider,logs);
     }

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { accuracy, asCents, budgetState, configuration, initialDraft, money, yuan } from '../src/model-center.ts'
+import { accuracy, asCents, budgetState, configuration, initialDraft, money, sceneConfiguration, yuan } from '../src/model-center.ts'
 import { appGroups } from '../src/desk-apps.ts'
 import { permissions } from '../src/office.ts'
 
@@ -21,6 +21,21 @@ test('仅超级管理员拥有入口权限，目录可通过费用或反馈检�
     assert.deepEqual(appGroups(entries,query)[0].entries,entries)
     assert.deepEqual(appGroups([],query),[])
   }
+})
+test('统一服务只提交场景开关，未授权场景不能开启，配置缺失时仍可停用',()=>{
+  const school={...config,companyManaged:true}
+  const draft=initialDraft(school)
+  assert.throws(()=>sceneConfiguration(school,draft,'更新'))
+  draft.routes[1].enabled=false
+  draft.routes[2].slot='a'
+  draft.providers[0].name='随意修改'
+  assert.deepEqual(sceneConfiguration(school,draft,' 调整 '),{version:2,reason:'调整',
+    routes:school.routes.map(({scene,permitted})=>({scene,enabled:permitted}))})
+  const offline={...school,slots:[]}
+  assert.throws(()=>sceneConfiguration(offline,draft,'调整'))
+  for(const r of draft.routes)r.enabled=false
+  assert.ok(sceneConfiguration(offline,draft,'停用').routes.every(r=>!r.enabled))
+  assert.throws(()=>sceneConfiguration(offline,draft,'   '))
 })
 test('元与分换算保留两位小数，拒绝非法、超精度和超限输入',()=>{
   for(const cents of [0,1,29,101,99999999,100000000]) assert.equal(asCents(yuan(cents)),cents)

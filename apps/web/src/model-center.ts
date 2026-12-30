@@ -14,6 +14,7 @@ export type Slot = { code: Code; host: string; configured: boolean; models: stri
 export type Provider = { slot: Code; name: string; model: string; enabled: boolean; inputPrice: number; outputPrice: number }
 export type Route = { scene: Scene; slot: Code; enabled: boolean; permitted: boolean }
 export type Config = {
+  companyManaged?: boolean; licensed?: boolean
   version: number; enabled: boolean; month: string; monthlyCents: number | null; spent: string; reserved: string
   slots: Slot[]; providers: Provider[]; routes: Route[]
   history: { actor: string; reason: string; createdAt: string; version: number }[]
@@ -26,6 +27,7 @@ export type Stats = {
   accurate: number; partial: number; wrong: number; rated: number; eligible: number
 }
 type Log = Probe & {
+  requestId?: string | null
   createdAt: string; actor: string; scene: keyof typeof sceneNames; slot: Code; provider: string; attempt: number
   rating: keyof typeof ratings | null; reason: keyof typeof reasons | null; feedbackAt: string | null
 }
@@ -73,6 +75,18 @@ export function initialDraft(c: Config) {
   }
 }
 export type Draft = ReturnType<typeof initialDraft>
+
+export function sceneConfiguration(c: Config, draft: Draft, note: string) {
+  const reason = note.trim()
+  if (!reason || [...reason].length > 160) throw Error('请填写 1 至 160 字的调整原因。')
+  const routes = c.routes.map(({ scene, permitted }) => {
+    const route = draft.routes.find(r => r.scene === scene)
+    if (!route) throw Error('请刷新后重新核对场景。')
+    if (route.enabled && (!permitted || !c.slots[0]?.configured)) throw Error('请先关闭未获授权或未配置服务的场景。')
+    return { scene, enabled: route.enabled }
+  })
+  return { version: c.version, routes, reason }
+}
 
 export function configuration(c: Config, draft: Draft, note: string) {
   const monthlyCents = draft.limited ? asCents(draft.budget) : null

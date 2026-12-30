@@ -29,9 +29,33 @@ public final class CampusAiGateway {
     private final Semaphore slots;
     private final int concurrency;
     private final boolean enabled;
+    private final boolean company;
+
+    /** Identity and signed tariffs of the existing school points event. Pinned for both attempts. */
+    public record Charge(String schoolCode,String month,String serial,long requestId,String scene,
+                         long inputPrice,long outputPrice) {
+        public Charge {
+            if(!schoolCode.matches("[a-z][a-z0-9_]{2,31}") || !month.matches("20[2-9][0-9]-(0[1-9]|1[0-2])")
+                    || !serial.matches("[a-zA-Z0-9_-]{3,64}") || requestId<=0
+                    || inputPrice<0 || outputPrice<0 || inputPrice>1000000 || outputPrice>1000000)
+                throw new IllegalArgumentException("Invalid company points reference");
+        }
+        boolean matches(Request r) {
+            return scene.equals(switch(r.task()) {
+                case CLAIM_GUIDE -> "guide";
+                case CONTRACT -> "contract";
+                case INVOICE,RECEIPT -> "voucher";
+                case SUPPLEMENT -> "supplement";
+            });
+        }
+        String points(int input,int output) {
+            return java.math.BigDecimal.valueOf(inputPrice*input+outputPrice*output,6).stripTrailingZeros().toPlainString();
+        }
+    }
 
     public CampusAiGateway(Environment env, ObjectProvider<CampusAiProvider> providers) {
         this.providers = providers;
+        company = env.matchesProfiles("school");
         int seconds = bounded(env.getProperty("CAMPUS_AI_TIMEOUT_SECONDS", "60"), 120);
         concurrency = bounded(env.getProperty("CAMPUS_AI_MAX_CONCURRENCY", "2"), 8);
         enabled = !env.matchesProfiles("demo") && "1".equals(env.getProperty("CAMPUS_AI_ENABLED"))
@@ -49,6 +73,7 @@ public final class CampusAiGateway {
     private static Result fallback(Status status) { return new Result(status, Map.of(), 0, 0); }
 
     public boolean enabled() { return enabled; }
+    public boolean companyManaged() { return company; }
     public int maxConcurrency() { return concurrency; }
     public static boolean trustedEvidence(Request input) { return OpenAiCampusProvider.acceptsSignals(input); }
 
@@ -99,7 +124,16 @@ public final class CampusAiGateway {
     }
 
     private Result dispatch(String slot, String model, Request request, Duration deadline) {
+        return dispatch(slot,model,request,deadline,null);
+    }
+
+    public Result suggest(Charge charge,Request request) {
+        return dispatch("default","company",request,timeout,charge);
+    }
+
+    private Result dispatch(String slot,String model,Request request,Duration deadline,Charge charge) {
         if (!enabled) return fallback(Status.DISABLED);
+        if (company!=(charge!=null)) return fallback(Status.DISABLED);
         if (request == null || slot == null || !SLOTS.contains(slot)) return fallback(Status.INVALID);
         if (TransactionSynchronizationManager.isActualTransactionActive()
                 || RequestContextHolder.getRequestAttributes() != null) return fallback(Status.WRONG_CONTEXT);
@@ -109,7 +143,11 @@ public final class CampusAiGateway {
             if (provider == null) return fallback(Status.UNAVAILABLE);
             Proposal answer;
             try {
-                if (provider instanceof Routed routed) answer = routed.suggest(slot, model, request, deadline);
+                if (company) {
+                    if (!(provider instanceof OpenAiCampusProvider client)) return fallback(Status.DISABLED);
+                    answer = client.suggestCompany(charge,request,deadline);
+                }
+                else if (provider instanceof Routed routed) answer = routed.suggest(slot, model, request, deadline);
                 else if (legacy(slot, model)) answer = provider.suggest(request, deadline);
                 else return fallback(Status.INVALID);
             } catch (InvalidAdvice rejected) {

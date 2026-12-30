@@ -1,5 +1,17 @@
 # 校园智慧办公 · V1.0 RC3 后续开发版
 
+公司运营中心 V7 增加[员工多因素认证](contracts/company-mfa.md)、[客户隔离验收](contracts/company-isolation.md)、[异机灾备工具](contracts/company-recovery.md)和[正式网关联调](contracts/company-gateway-probe.md)。从 V6 升级时备份并恢复至全新目录，按校核对接入，员工逐人激活。运行 `pwsh -NoProfile -File scripts/pilot-check.ps1 -Phase Build -WithSchool` 可在已准备好离线环境的 Windows 主机执行构建、五岗位回归、网关探针与首校验收。默认不触达真实供应商或客户。
+
+公司运营中心 V6 增加[学校自助服务与经营看板](contracts/company-service.md)。学校管理员可跟进工单、确认维护时间和评价服务，公司可分校处理、查看续费、余额和月度经营数据。启用前先按[公司部署手册](contracts/company-deployment.md)备份并迁入新目录，再同步更新学校 API 与 Web。独立[企业微信告警](contracts/company-wecom.md)默认关闭。
+
+公司运营中心 V5 增加[远程运维与客户服务](contracts/company-remote.md)。通过[校端客户端](contracts/school-remote.md)主动上报健康摘要。支持告警转工单、实名限时授权、签名升级与兼容回退。学校默认仅监控，需校方另行许可才能执行指定升级。升级公司库请先按[备份和恢复手册](contracts/company-deployment.md)迁入全新目录。
+
+公司运营中心 V4 增加[统一 AI 网关与商业计费](contracts/company-ai-gateway.md)。正式学校升级后默认关闭模型增强，须导入当月授权、由公司分校签发密钥并由校方重新启用场景。学校保留本地规则与人工复核。公司库升级请按[部署手册](contracts/company-deployment.md)恢复至新目录。
+
+公司内部使用[独立运营中心](contracts/company-operations.md)办理客户签约、续费、授权、充值核收、月结、交付和售后。学校管理员沿用原控制台。公司端从源码构建可用 `npm --prefix apps/web run build:company`，随后运行 `node scripts/company-demo.mjs` 体验临时演示。正式签发需单独初始化公司库。
+
+公司运营中心 V3 增加[商业交付中心和学校验收](contracts/commercial-delivery.md)，保留 V2 分岗、客户范围和签发复核。参见[公司部署与升级手册](contracts/company-deployment.md)和[商业交付验收记录](output/商业交付自动化/验收记录.md)。
+
 超级管理员登录后进入学校管理控制台。学校积分池默认关闭，支持试算与按月离线授权，追加需校领导审批及公司签发。[查看界面与本机验收记录](output/Admin管理控制台/验收记录.md)
 
 [商业授权和充值](contracts/commercial.md) · [月结与独立对账](contracts/statement.md) · [安装升级和回退](contracts/school-release.md) · [本次离线验收](output/商业授权与标准化交付/验收记录.md)
@@ -46,11 +58,11 @@ Web 财务打开「归档台账 → 报账详情 → 校验并查看档案」。
 
 ## AI 模型管理
 
-超级管理员从 Web「AI 服务与模型 → 模型管理」查看 Token、费用、评价和逐次日志。可绑定服务端已授权的模型，分别开关四类建议并设置月预算。教师和财务在 Web 或移动端对自己看到的模型建议作出评价。价格、预算与智能体积分分别核算。详见[供应商接入与核算口径](contracts/model-center.md)和[模型中心验收记录](output/模型运营中心/验收记录.md)。
+学校超级管理员从 Web「AI 服务与模型 → 模型管理」开关四类建议，查看 Token、评价和请求号。积分见「AI 用量与账单」。教师和财务可在双端评价模型建议。公司管理供应商、采购价和路由。开发模式仍提供[本地模型配置](contracts/model-center.md)，可查阅[模型中心验收记录](output/模型运营中心/验收记录.md)。
 
 ## AI 审核质量评测
 
-在 Web「AI 服务与模型 → 模型管理 → 质量评测」中标注财务纠错、维护标准测试集、对比模型与处理质量预警。更换在用模型时先回归评测，通过后由超级管理员确认发布。支持回退历史配置并保留现行月预算。详见[操作步骤和指标口径](contracts/model-quality.md)及[离线验收与截图](output/审核质量评测/验收记录.md)。
+在 Web「AI 服务与模型 → 模型管理 → 质量评测」中标注财务纠错、维护标准测试集。学校端不开放付费模型评测和版本操作。开发环境保留模型对比、质量预警、升级回归和回退。详见[操作步骤和指标口径](contracts/model-quality.md)及[离线验收与截图](output/审核质量评测/验收记录.md)。
 
 ## 新校开通与首单验收
 

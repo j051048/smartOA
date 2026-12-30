@@ -1,0 +1,38 @@
+[Unit]
+Description=ZhiXing company school monitoring and delivery synchronization
+After=local-fs.target network-online.target smartoa-company.service
+Wants=network-online.target
+RequiresMountsFor=/srv/smartoa-company/data
+StartLimitIntervalSec=300
+StartLimitBurst=4
+
+[Service]
+Type=exec
+User=smartoa-company
+Group=smartoa-company
+WorkingDirectory=/opt/smartoa-company/current
+LoadCredential=issuer.pub:/etc/smartoa-remote/issuer.pub
+Environment=PATH=/usr/bin:/usr/local/bin
+ExecStart=/usr/bin/env node scripts/company-remote-server.mjs --data /srv/smartoa-company/data --systemd --port 17811 --origin https://remote.example.edu
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=30
+UMask=0077
+NoNewPrivileges=true
+CapabilityBoundingSet=
+PrivateDevices=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadWritePaths=/srv/smartoa-company/data
+InaccessiblePaths=-/srv/smartoa-backup -/etc/smartoa-signing -/etc/smartoa-secrets -/run/credentials/smartoa-company.service -/run/credentials/smartoa-gateway.service -/etc/smartoa-gateway
+InaccessiblePaths=-/etc/smartoa-wecom -/run/credentials/smartoa-wecom.service
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

@@ -10,6 +10,9 @@
 !apps/shared/**
 !apps/web/
 !apps/web/**
+apps/web/company
+apps/web/tsconfig.company.json
+apps/web/vite.company.config.ts
 !apps/miniapp/
 !apps/miniapp/src/
 !apps/miniapp/src/**

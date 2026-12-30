@@ -97,6 +97,10 @@ public final class SchoolRuntime implements SmartInitializingSingleton {
             .stream().noneMatch(k->env.containsProperty("CAMPUS_SCHOOL_"+k)),
             "Operator credentials must not be passed to the API.");
         if(!school) {
+            require(!env.containsProperty("CAMPUS_SERVICE_KEY") && !env.containsProperty("CAMPUS_SERVICE_URL"),
+                "Only the school API may receive customer service settings.");
+            require(!env.containsProperty("CAMPUS_COMPANY_AI_KEY") && !env.containsProperty("CAMPUS_COMPANY_AI_URL"),
+                "Only the school API may receive company gateway settings.");
             require(List.of("CODE","NAME","ADMIN","ADMIN_NAME","DB_PORT","DB_HOST","DB_TLS","DB_CA","DB_USER","DB_PASSWORD","INITIAL_PASSWORD","HALLS")
                 .stream().noneMatch(k->env.containsProperty("CAMPUS_SCHOOL_"+k)),
                 "Use the school profile for school configuration.");
@@ -229,7 +233,11 @@ public final class SchoolRuntime implements SmartInitializingSingleton {
 
     /** Run once, with no Spring web context. No listeners, scheduled work or external providers. */
     public static void initialize() {
+        require(System.getenv("CAMPUS_SERVICE_KEY")==null && System.getenv("CAMPUS_SERVICE_URL")==null,
+            "Remove customer service settings from initialization.");
         require("school".equals(System.getenv().getOrDefault("CAMPUS_ENV","school")),"Initialization requires a school.");
+        require(System.getenv("CAMPUS_COMPANY_AI_KEY")==null && System.getenv("CAMPUS_COMPANY_AI_URL")==null,
+            "Remove company gateway settings from initialization.");
         String jdbc=url(System::getenv);
         String password=required(System::getenv,"CAMPUS_SCHOOL_INITIAL_PASSWORD");
         String school=required(System::getenv,"CAMPUS_SCHOOL_NAME");

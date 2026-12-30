@@ -1,0 +1,42 @@
+[Unit]
+Description=ZhiXing company operations console
+After=local-fs.target network.target
+RequiresMountsFor=/srv/smartoa-company/data
+StartLimitIntervalSec=300
+StartLimitBurst=4
+
+[Service]
+Type=exec
+User=smartoa-company
+Group=smartoa-company
+WorkingDirectory=/opt/smartoa-company/current
+LoadCredential=issuer.pem:/etc/smartoa-signing/issuer.pem
+LoadCredential=mfa-key:/etc/smartoa-secrets/mfa-key
+LoadCredential=sign-pass:/etc/smartoa-secrets/sign-pass
+Environment=PATH=/usr/bin:/usr/local/bin
+ExecStart=/usr/bin/env node scripts/company-server.mjs serve --data /srv/smartoa-company/data --key ${CREDENTIALS_DIRECTORY}/issuer.pem --pass-file ${CREDENTIALS_DIRECTORY}/sign-pass --mfa-key ${CREDENTIALS_DIRECTORY}/mfa-key --port 17809 --origin https://ops.example.edu
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=120
+UMask=0077
+NoNewPrivileges=true
+CapabilityBoundingSet=
+PrivateDevices=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_UNIX AF_INET
+IPAddressDeny=any
+IPAddressAllow=localhost
+ReadWritePaths=/srv/smartoa-company/data
+InaccessiblePaths=-/srv/smartoa-backup
+InaccessiblePaths=-/etc/smartoa-wecom -/run/credentials/smartoa-wecom.service
+InaccessiblePaths=-/etc/smartoa-gateway -/run/credentials/smartoa-gateway.service -/etc/smartoa-remote -/run/credentials/smartoa-remote.service
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target
