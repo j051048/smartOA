@@ -8,6 +8,7 @@ RUN mkdir -p /backups /recovery \
 WORKDIR /app
 COPY scripts/school-backup.mjs scripts/school-backup-plan.mjs scripts/school-snapshot.mjs scripts/archive-integrity.sql scripts/purchase-integrity.sql scripts/travel-integrity.sql scripts/point-integrity.sql /app/scripts/
 COPY scripts/school-watch.mjs scripts/school-replica.mjs /app/scripts/
+RUN chmod -R a+rX,go-w /app/scripts
 USER mysql
 RUN /usr/local/bin/node --check scripts/school-backup.mjs \
     && /usr/local/bin/node --check scripts/school-snapshot.mjs \

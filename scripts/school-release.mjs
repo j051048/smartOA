@@ -274,6 +274,9 @@ async function deploy(o,run,health,dispatch){
       guard(state.pending?.action==='upgrade'&&!o.resume&&current,'只能撤销刚才未完成的升级')
       const abandoned=await installed(state.pending.target)
       guard(sameSchema(current,abandoned),'中断升级涉及结构变化，请先隔离恢复并核验增量')
+      // Save the rejected sequence with the rollback intent. After that checkpoint
+      // --resume refers to the active build and no longer has the rejected target.
+      state.highest=Math.max(state.highest,abandoned.sequence)
     }
     const cancel=!!o['cancel-upgrade']||!!state.pending?.cancel
     const pending=o['cancel-upgrade']?null:state.pending
@@ -373,10 +376,20 @@ async function deploy(o,run,health,dispatch){
       try{await fn()}catch{throw new Refusal('交付停在 '+name+'，保留原指针和中断记录。先检查实际结果再续办。')}
       if(!['start','health'].includes(name)){state.pending.completed=name;writeState(statePath,state)}
     }
-    const next={mode,school,db:state.db,current:target.id,dispatch:dispatch?.sha256,previous:cancel?state.previous:rollback?null:state.current,
-      highest:Math.max(state.highest,target.sequence),backup:state.pending.backup??null,at:new Date().toISOString()}
+    // Cancelling a failed switch does not redeploy the active dispatch. Keep its
+    // exact receipt fields, including its original backup, and its rollback slot.
+    const {pending:finished,...active}=state
+    const backup=finished.backup??null
+    const next=cancel?active:{mode,school,db:state.db,current:target.id,dispatch:dispatch?.sha256,previous:rollback?null:state.current,
+      highest:Math.max(state.highest,target.sequence),backup,at:new Date().toISOString()}
+    if(action==='upgrade'&&state.dispatch){
+      next.previousProof={id:state.current,dispatch:state.dispatch,at:state.at,backup:state.backup}
+    }else if(rollback&&!cancel&&state.previousProof?.id===target.id){
+      const {dispatch,at,backup}=state.previousProof
+      Object.assign(next,{dispatch,at,backup})
+    }
     writeState(statePath,next)
-    return {result:files?'files_switched':'verified_running',...plan,backup:next.backup,...(dispatch?{at:next.at}:{})}
+    return {result:files?'files_switched':'verified_running',...plan,backup,...(dispatch?{at:next.at}:{})}
   }finally{if(o.apply)unlinkSync(lock)}
 }
 

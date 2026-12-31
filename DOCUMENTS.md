@@ -4,7 +4,7 @@
 
 应用 1.0.0-rc.3，接口 0.43.0（199 条路径），学校数据库 047（144 张业务表、8 个视图、1352 个业务列）。[版本基线](version-baseline.json)与[接口定义](contracts/campus-api.openapi.json)可直接比对。
 
-收录 86 份现行项目文档、67 份历史与参考资料、29 份上游说明，另含本索引。路线与命令以现行文档为准。历史报告中的路径、旧版本号与当次测试数量按原样留存。
+收录 87 份现行项目文档、68 份历史与参考资料、29 份上游说明，另含本索引。路线与命令以现行文档为准。历史报告中的路径、旧版本号与当次测试数量按原样留存。
 
 在源码根目录运行 `node scripts/markdown-audit.mjs` 复核。增删文档或修改标题后先用 `node scripts/markdown-audit.mjs --write` 更新本页，再检查差异。工具核对仓库本地链接、标题、迁移清单、锁文件及版本摘要，外链和第三方文档正文不参与。
 
@@ -24,6 +24,7 @@
 - [校园智慧办公容器交付](contracts/container-deployment.md)
 - [Linux 一键交付与现场验收](contracts/linux-delivery.md)
 - [Linux 新校主机和 MySQL 准备](contracts/linux-host.md)
+- [在独立 Ubuntu 24.04 中演练学校交付](contracts/linux-lab.md)
 - [校园 OA 本机试点验收与发布演练](contracts/pilot-deployment.md)
 - [学校数据库迁移](contracts/schema-migrations.md)
 - [Windows 独立学校部署与离线验收](contracts/school-deployment.md)
@@ -133,6 +134,7 @@
 - [公司运营中心V2](output/公司运营中心V2/验收记录.md)
 - [制度核定与必经岗位](output/制度核定与必经岗位/验收记录.md)
 - [商业上线安全与首校验收](output/商业上线安全与首校验收/验收记录.md)　含 2 处交接包外的原始引用
+- [商业交付V10](output/商业交付V10/验收记录.md)
 - [商业交付V9](output/商业交付V9/验收记录.md)
 - [商业交付自动化](output/商业交付自动化/验收记录.md)
 - [商业授权与标准化交付](output/商业授权与标准化交付/验收记录.md)

@@ -5,6 +5,7 @@ COPY --from=node /usr/local/bin/node /usr/local/bin/node
 WORKDIR /app
 COPY scripts/school-migrate.mjs scripts/school-grants.mjs /app/scripts/
 COPY infra/mysql/init /app/infra/mysql/init
+RUN chmod -R a+rX,go-w /app/scripts /app/infra
 USER mysql
 RUN /usr/local/bin/node --check scripts/school-migrate.mjs && /usr/local/bin/node --check scripts/school-grants.mjs && /usr/bin/mysql --version
 ENTRYPOINT ["/usr/local/bin/node","/app/scripts/school-migrate.mjs"]

@@ -155,7 +155,8 @@ async function check(empty=false){
     assert.equal(damaged,0)
     paymentItems=items;paymentReceipts=receipts;paymentVouchers=vouchers
   }
-  const original=restoring && code==='schooltest' && uploads===1
+  // Report the single-fixture digest on both sides of a schooltest rehearsal.
+  const original=code==='schooltest' && uploads===1
     ? await read('SELECT LOWER(HEX(content_sha256)) FROM campus_upload LIMIT 1'):undefined
   return {objects:+objects,uploads,bytes,attachments,archives,ledger,purchases,agents,modules,original,
     paymentItems,paymentReceipts,paymentVouchers,evidenceRecords,evidenceParts,pointPlans,pointEvents,

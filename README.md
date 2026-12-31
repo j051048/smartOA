@@ -7,6 +7,7 @@
 | 运行学校开发版 | 准备 JDK 25、Maven、Node.js、PowerShell 和 uv → 按[首次启动](contracts/source-handoff.md)安装依赖并构建 → `.\campus.cmd start` → `.\campus.cmd check` |
 | 运行公司演示 | 安装 Web 依赖 → `npm.cmd --prefix apps/web run build:company` → `node scripts/company-demo.mjs`，使用独立内存库 |
 | 公司交付客户 | [运营中心](contracts/company-operations.md) → [签名发行](contracts/school-release.md) → [专属 tar 出包](contracts/company-school-package.md) → [商业交付与验收](contracts/commercial-delivery.md) |
+| 本机模拟学校交付 | [独立 WSL 演练](contracts/linux-lab.md) → 查看环境、真实镜像、试办、故障回退和恢复后的业务核验 |
 | 校内 Linux 服务器 | [Linux 一键交付](contracts/linux-delivery.md) → [系统依赖和数据库](contracts/linux-host.md) → [主机预检](contracts/school-host-check.md) → [新校开通](contracts/school-onboarding.md) → [备份与恢复](contracts/school-operations.md) |
 | 改动后验证 | [九域质量检查](qa/README.md) → [学校演练](contracts/school-deployment.md) → [微信真机](contracts/mini-device.md) |
 

@@ -17,6 +17,7 @@ const people=[
 ]
 const approvers=people.slice(1,5)
 const hash=data=>createHash('sha256').update(data).digest('hex')
+const python=process.platform==='win32'?'python':'python3'
 
 // Run on the source and on the isolated restored server. Keep only hashes in the recovery proof.
 async function archiveProof(api,step,sheet,originals,receipt,expected){
@@ -60,7 +61,7 @@ async function archiveProof(api,step,sheet,originals,receipt,expected){
   step('verify archive package offline')
   const zip=await api('finance',path+'/package')
   const verifier=fileURLToPath(new URL('./verify-archive.py',import.meta.url))
-  execFileSync('python',['-B','-c',
+  execFileSync(python,['-B','-c',
     'import io,runpy,sys;runpy.run_path(sys.argv[1])["verify"](io.BytesIO(sys.stdin.buffer.read()),sys.argv[2])',
     verifier,sha256],{input:zip,windowsHide:true,stdio:['pipe','pipe','pipe'],timeout:15000})
   // The ZIP timestamp and live payment appendix can change. Compare the frozen content and actual reprint response.
@@ -72,7 +73,7 @@ async function archiveProof(api,step,sheet,originals,receipt,expected){
 
 // Fill the actual school template, as in approval-check.mjs. No credential files or CLI arguments.
 function workbook(template,rows){
-  return execFileSync('python',['-B','-c',[
+  return execFileSync(python,['-B','-c',[
     'from openpyxl import load_workbook','from io import BytesIO','import sys,json,base64',
     'data=json.loads(sys.stdin.buffer.read())','book=load_workbook(BytesIO(base64.b64decode(data["template"])))',
     'for i,row in enumerate(data["rows"],2):','    for j,value in enumerate(row,1): book.worksheets[0].cell(i,j,value)',
@@ -208,8 +209,8 @@ export async function verifySchoolJourney({call,authority,admin,staff,expected,s
     return result.headers['content-type']?.includes('application/json')?JSON.parse(result.body):result.body
   }
   async function login(who){
-    if(!expected && who!=='root'){
-      const first=temporary(who)
+    if(!expected && (who!=='root'||fixture?.initialPassword)){
+      const first=who==='root'?{...credentials(who),password:fixture.initialPassword}:temporary(who)
       const challenge=await api(null,'auth/login',first)
       assert.deepEqual(challenge,{passwordChangeRequired:true})
       const change={...first,newPassword:credentials(who).password}
@@ -235,6 +236,7 @@ export async function verifySchoolJourney({call,authority,admin,staff,expected,s
   const print=(who,id,status)=>api(who,'claims/'+id+'/archive-document',{kind:'print'},status)
   step('school login')
   await login('root')
+  if(fixture?.checkIdentity)await fixture.checkIdentity(api)
   step('initial quality set')
   const qualityPath='admin/models/quality'
   let quality=await api('root',qualityPath)
@@ -577,7 +579,8 @@ export async function verifySchoolJourney({call,authority,admin,staff,expected,s
     tokens.other=(await api(null,'auth/login',credentials('other'))).token
     assert.equal((await api('other','auth/me')).unitId,unitId)
   }
-  const {month,points}=await verifyCommercial({api,ids,tokens,expected,step,screen,fixture,finishTransfer})
+  const commercial=fixture?.verifyDelivery??verifyCommercial
+  const {month,points}=await commercial({api,ids,tokens,expected,step,screen,fixture,finishTransfer})
   step('logout and compare')
   for(const who of ['root',...names])await api(who,'auth/logout',{})
   await api('teacher','attachments/'+originals[0],undefined,401)

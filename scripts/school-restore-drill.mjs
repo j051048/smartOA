@@ -5,6 +5,17 @@ import {isDeepStrictEqual} from 'node:util'
 import {join} from 'node:path'
 import {read,guard,release,local,imageId,docker} from './school-release.mjs'
 
+export function sameCounts(school,backup,restored){
+  // Older schooltest images only reported the single upload's digest after restoration.
+  // This one legacy field is supplemental. The encrypted snapshot's SQL hash must still match.
+  if(school==='schooltest'&&backup?.uploads===1&&!Object.hasOwn(backup,'original')&&
+    typeof restored?.original==='string'&&/^[a-f0-9]{64}$/.test(restored.original)){
+    const {original,...counts}=restored
+    return isDeepStrictEqual(backup,counts)
+  }
+  return isDeepStrictEqual(backup,restored)
+}
+
 export async function currentBuild(o){
   const school=o.p.school
   const state=JSON.parse(read(o.path('live','state.json'),16384))
@@ -35,7 +46,7 @@ export async function drill(o,{run=docker,apply=false}={}){
   guard(b.code===school&&/^\d{8}T\d{6}Z-[a-f0-9]{32}$/.test(b.id)&&/^[a-f0-9]{64}$/.test(b.hash)&&
     b.counts&&Object.keys(b.counts).length,'备份摘要或对象清单无效')
   function compare(result,restored=true){
-    guard(result.code===school&&result.id===b.id&&result.hash===b.hash&&(!restored||isDeepStrictEqual(result.counts,b.counts)),
+    guard(result.code===school&&result.id===b.id&&result.hash===b.hash&&(!restored||sameCounts(school,b.counts,result.counts)),
       '恢复点、原件或数据清单不一致，禁止切换')
   }
   compare(job('verify',b.id),false)

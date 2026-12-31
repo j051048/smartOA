@@ -69,9 +69,9 @@
     "services/paddle_ocr/requirements.lock": "0bc2f3c78f03f22681c1257dacf4b67e55b79791e74eff8c953813dfcbbdae5e",
     "services/risk/requirements-ocr-win.lock": "3fea156f3241ff2b0cefa30ce5f503ca01b9badd9ba9ddcc6acf08768d4f0356",
     "services/paddle_ocr/model_manifest.json": "02a481da5d74722961ec065739f2adc26a0970e005359da0e7ac5d240ce0f55b",
-    "deploy/Dockerfile.api": "25c9bc3954925024a6fca777f89d64941de40157f7354e45725be0e4f2e12c90",
-    "deploy/Dockerfile.web": "ebd81deb99fefa5e14cbb9fac9c561c080827b8cc90b7b3c98d4903802112424",
-    "deploy/Dockerfile.migrate": "2031b00ed0a36cdb76fe12d69f2332ad13ceb8f0be33519ef4765aa26dac5b42",
-    "deploy/Dockerfile.backup": "0ea6fbc298ec8c99c1c72be13cb080656ab87050e7798b6b4414580709357b0f"
+    "deploy/Dockerfile.api": "2582ff64a8fa6eefc1f2c458e2405c20c644fbe24ca56694bfb4ef7bccdcddca",
+    "deploy/Dockerfile.web": "eb8b990cef2f54c6dcee53bb145b11175226af8dfd56ed9be3db30aa0dfdbe1f",
+    "deploy/Dockerfile.migrate": "61ac426c1880fd9503ee149fbb0c5297a71087bd2157aeed379fdb747cf3539e",
+    "deploy/Dockerfile.backup": "ff2cf6e58017070ce7fc8b685426fb08bdf154355557ea3dccc54bba9214fd0c"
   }
 }
