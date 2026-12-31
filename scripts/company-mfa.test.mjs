@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {generateKeyPairSync,randomBytes,randomUUID} from 'node:crypto'
 import {tmpdir} from 'node:os'
 import {join,basename,dirname} from 'node:path'
-import {mkdtempSync,readFileSync,writeFileSync,realpathSync,rmSync} from 'node:fs'
+import {mkdtempSync,readFileSync,writeFileSync,realpathSync,rmSync,chmodSync} from 'node:fs'
 import {createCompany} from './company-core.mjs'
 import {companyServer} from './company-http.mjs'
 import {operate} from './company-server.mjs'
@@ -13,6 +13,7 @@ import {phone} from './company-factor-fixture.mjs'
 
 function fixture(t){
   const dir=realpathSync(tmpdir()),root=mkdtempSync(join(dir,'office-mfa-'))
+  if(process.platform!=='win32')chmodSync(root,0o700)
   let time=Date.UTC(2026,3,2,1),app
   const {privateKey:key}=generateKeyPairSync('ed25519')
   const path=join(root,'operations.sqlite'),master=randomBytes(32)
@@ -22,6 +23,7 @@ function fixture(t){
     return app
   }
   restart()
+  if(process.platform!=='win32')chmodSync(path,0o600)
   t.after(()=>{
     app?.close()
     assert.equal(dirname(root),dir)
