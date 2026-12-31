@@ -4,7 +4,7 @@ import { onLoad, onPullDownRefresh, onShow, onUnload } from '@dcloudio/uni-app'
 import { currentUser, errorText, listMessages, readMessage, toLogin } from '@/api'
 import { localTime } from '@/office'
 import { openMessageTarget } from '@/routing'
-import { deliveries, filterMessages, kinds, messageFilters, messageId, modules, type MessageFilter, type WxMessage } from '@/wechat'
+import { deliveries, filterMessages, kinds, messageFilters, messageId, modules, paymentGuide, type MessageFilter, type WxMessage } from '@/wechat'
 
 const items = ref<WxMessage[]>([])
 const unread = ref(0)
@@ -13,6 +13,7 @@ const results = computed(() => filterMessages(items.value, filter.value))
 const busy = ref(false)
 const error = ref('')
 const history = ref<WxMessage>()
+const payment = computed(() => paymentGuide(history.value))
 let landing: number | undefined
 let closed = false
 onLoad(query => { landing = messageId(query?.id) })
@@ -31,6 +32,7 @@ async function refresh() {
   try {
     const data = await listMessages()
     items.value = data.items
+    if (history.value) history.value = items.value.find(item => item.id === history.value?.id) ?? history.value
     unread.value = data.unread
   } catch (e) {
     items.value = []
@@ -51,6 +53,7 @@ async function open(id: number) {
     if (item.id !== id) throw new Error('消息编号不匹配，请刷新后重试。')
     if (openMessageTarget(item)) return
     history.value = item
+    if (paymentGuide(item)) uni.pageScrollTo({ scrollTop: 0, duration: 150 })
   } catch (e) {
     issue = errorText(e)
   } finally {
@@ -84,11 +87,12 @@ onPullDownRefresh(async () => {
     <view v-if="error" class="card error">{{ error }}</view>
     <view v-if="history" class="card past">
       <view class="between">
-        <text class="heading">历史消息</text><button class="link" @tap="history = undefined">收起</button>
+        <text class="heading">{{ payment ? '网页端办理' : '历史消息' }}</text><button class="link" @tap="history = undefined">收起</button>
       </view>
       <view class="subject wrap">{{ history.title }}</view>
       <view class="wrap">{{ history.summary }}</view>
-      <view class="hint">{{ localTime(history.createdAt) }} · 原单已不可查看</view>
+      <view v-if="payment" class="hint">在电脑登录学校 OA，打开业务消息，点击本条提醒可直达付款批次。出纳也可进入「付款与入账」的「我的出纳待办」。系统不会自动转账。</view>
+      <view v-else class="hint">{{ localTime(history.createdAt) }} · 原单已不可查看</view>
     </view>
     <view v-if="!results.length && !busy && !error && !history" class="card empty">
       <view class="heading">{{ items.length ? '没有符合条件的消息' : '暂无业务消息' }}</view>
@@ -107,7 +111,7 @@ onPullDownRefresh(async () => {
       <view class="wrap">{{ item.summary }}</view>
       <view class="between footer">
         <text class="hint">{{ item.readAt ? '已读' : '未读' }} · {{ deliveries[item.delivery] }}</text>
-        <text class="link">{{ item.openable ? '查看详情' : '查看历史' }} ›</text>
+        <text class="link">{{ paymentGuide(item) ? '查看办理方式' : item.openable ? '查看详情' : '查看历史' }} ›</text>
       </view>
     </button>
   </view>

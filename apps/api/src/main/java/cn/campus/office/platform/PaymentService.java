@@ -18,8 +18,10 @@ class PaymentService {
     private final ApprovalRouting routing;
     private final VoucherStore revisions;
     private final FinanceFollowups followups;
+    private final WxEvents wx;
     private static final ZoneId SCHOOL_TIME=ZoneId.of("Asia/Shanghai");
-    PaymentService(OfficeStore store,PaymentBook book,ApprovalRouting routing,VoucherStore revisions,FinanceFollowups followups) {
+    PaymentService(OfficeStore store,PaymentBook book,ApprovalRouting routing,VoucherStore revisions,FinanceFollowups followups,WxEvents wx) {
+        this.wx=wx;
         this.store=store; this.book=book; this.routing=routing; this.revisions=revisions; this.followups=followups;
     }
     static String number(String prefix) {
@@ -30,6 +32,7 @@ class PaymentService {
             INSERT INTO campus_pay_event(school_id,batch_id,item_id,actor_id,action,note) VALUES(1,?,?,?,?,?)
             """,batch,item,actor.id(),label,note);
         store.audit(actor.id(),"pay_"+code,item==null?batch:item);
+        if(!code.equals("red")) wx.payment(batch,item,code);
     }
     private static void version(long actual,long expected) {
         if(actual!=expected) throw conflict("付款记录已更新，请刷新后核对");
@@ -51,6 +54,68 @@ class PaymentService {
             throw conflict("归档、经费、付款状态或风险跟进已变化，请重新核对四方对账");
         for(long id:ids) followups.requireSettled(id);
         return rows;
+    }
+
+    /** Caller holds the school's shared policy lock and the archived revision's write lock.
+     * Only a newly archived, separately signed claim can use its existing approvals.
+     * A retry after a failure/reversal must always go through the manual approval path. */
+    void onArchive(Account actor,long revision) {
+        if(!SchoolModules.current(store).budgets()) return;
+        var policy=PaymentPolicyApi.current(store);
+        if(!policy.mode().equals("simple") || store.count(
+            "SELECT COUNT(*) FROM campus_travel_claim WHERE school_id=1 AND revision_id=?",revision)>0) return;
+        var rows=PaymentLedger.claims(store,List.of(revision));
+        var claim=rows.isEmpty()?null:rows.getFirst();
+        var signatures=store.db.query("""
+            SELECT stage,slot,actor_id FROM campus_approval_record
+            WHERE school_id=1 AND revision_id=? AND decision='approved' AND stage IN (2,4)
+            """,(r,i)->new Signature(r.getInt(1),r.getInt(2),r.getLong(3)),revision);
+        long maker=principal(signatures,2),leader=principal(signatures,4);
+        Long cashier=policy.cashierId();
+        String reason="";
+        if(claim==null || !claim.selectable() || !claim.issue().isEmpty()) reason="请先核对预算、归档和风险跟进";
+        else if(maker==0 || leader==0 || maker==leader || !qualified(maker,2) || !qualified(leader,4))
+            reason="原单缺少在岗的独立财务或校领导签署，请人工组批";
+        else if(cashier==null || !qualified(cashier,2)) reason="默认出纳不可用，请重新指定出纳";
+        else if(cashier==claim.submitterId() || maker==claim.submitterId() || leader==claim.submitterId()
+            || signatures.stream().anyMatch(s->s.actor()==cashier))
+            reason="申请人、原单财务和校领导签署人须与出纳分离，请人工组批";
+        else if(followups.unsettled(revision)) reason="有新的识别结果，请财务先跟进";
+
+        Long batch=null;
+        if(reason.isEmpty()) {
+            // decision_by and decided_at identify the underlying signed approval, never a fabricated second vote.
+            String key="archive:"+revision;
+            var digest=OfficeStore.digest((key+"/"+policy.version()+"/"+cashier).getBytes(StandardCharsets.UTF_8));
+            int inserted=store.db.update("""
+                INSERT INTO campus_pay_batch(school_id,batch_no,unit_id,creator_id,cashier_id,approver_id,
+                    request_id,request_hash,total_cents,state,note,decision_by,decided_at,opinion)
+                SELECT 1,?,?,?,?,?,?,?,?,'approved',?,actor_id,decided_at,'沿用报账校领导签署，免付款二次审批'
+                FROM campus_approval_record WHERE school_id=1 AND revision_id=? AND stage=4 AND slot=0
+                    AND actor_id=? AND decision='approved'
+                """,number("FK"),claim.unitId(),maker,cashier,leader,key,digest,claim.amountCents(),
+                "简易模式自动分配 · 规则版本 "+policy.version(),revision,leader);
+            if(inserted!=1) throw conflict("请核对归档签署记录");
+            batch=store.insertedId();
+            store.db.update("""
+                INSERT INTO campus_pay_item(school_id,batch_id,revision_id,active_revision,amount_cents,state)
+                VALUES(1,?,?,?,?,'ready')
+                """,batch,revision,revision,claim.amountCents());
+        }
+        store.db.update("""
+            INSERT INTO campus_pay_dispatch(school_id,revision_id,policy_version,batch_id,reason)
+            VALUES(1,?,?,?,?)
+            """,revision,policy.version(),batch,reason);
+        if(batch!=null) event(actor,batch,null,"ready","归档自动派付","沿用原单签署，未发起银行转账");
+        else store.audit(actor.id(),"pay_manual",revision);
+    }
+
+    private record Signature(int stage,int slot,long actor) {}
+    private static long principal(List<Signature> signatures,int stage) {
+        return signatures.stream().filter(s->s.stage()==stage && s.slot()==0).mapToLong(Signature::actor).findFirst().orElse(0);
+    }
+    private boolean qualified(long user,int stage) {
+        return store.accounts(user).stream().anyMatch(a->Routing.qualified(a,stage,0));
     }
 
     long create(Account actor,Fields f) {

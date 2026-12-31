@@ -1,5 +1,7 @@
 # 合同复核协议
 
+上传、预审和提交后的合同初筛自动使用既有规则。开启合同初筛和 `contract` 场景后，具备完整合同查看权限且非经办人的复核人员可在分析已就绪的合同上点击「合同风险语义分析」。[模型建议](ai-gateway.md)仅基于已提取的证据，不能替代逐项处置。命中初筛缓存不代表发生过模型调用。
+
 前缀 /api/v1。合同上传与其他凭证一起走已有提交流程，材料 code 为 contract。试点允许 0 至 2 份合同。GET /claims/{id}/contracts 返回 Report，上传后并行[预审](material-previews.md)，提交时优先复用同源同版结果，缺失或失效时自动入队，状态 running 时每 3 秒刷新。POST /claims/{id}/contracts {} 仅财务可用，手动启动旧单和重试失败任务。报账无合同无需调用。GET /claims/{id}/contracts/{attachmentId}/pages/{page} 鉴权读取原文预览图，响应 image/jpeg。页码从 1 开始。文件 id 均对应 Claim.attachments 的 id。
 
 ```ts

@@ -5,7 +5,7 @@ import {randomUUID,createHash} from 'node:crypto'
 import {writeFileSync} from 'node:fs'
 import {execFileSync} from 'node:child_process'
 import {samplePdf} from '../apps/miniapp/scripts/sample-pdf.mjs'
-import {paymentUi} from './payment-ui.mjs'
+import {paymentUi,policyUi,teacherPaymentUi} from './payment-ui.mjs'
 
 const reference=()=> 'TEST-'+randomUUID()
 const upload=(item,file)=>{
@@ -67,7 +67,7 @@ print('PASS PaymentCenter schema and three XLSX sheets with signed debit/credit 
   execFileSync('python',['-B','-c',code],{input,windowsHide:true,stdio:['pipe','inherit','inherit']})
 }
 
-export async function payments({origin,raw,tokens,find,center,shift,unitId,financeId,schoolId,payable,d,e,own,financeRole}){
+export async function payments({origin,raw,tokens,find,create,decide,center,shift,unitId,financeId,schoolId,payable,d,e,own,financeRole}){
   const read=(who='finance')=>raw(who,'payments')
   const post=(path,value,status=200,who='finance')=>raw(who,'payments/'+path,value,status)
   const request=(...docs)=>({requestId:randomUUID(),revisionIds:docs.map(c=>c.id),cashierId:financeId,note:'合成付款联调'})
@@ -108,6 +108,22 @@ export async function payments({origin,raw,tokens,find,center,shift,unitId,finan
     // Neither should be consumed by malformed input or a one-cent mismatch.
   }
   const once=[200,409]
+  const messages=async(who,doc,title)=>(await raw(who,'messages')).items.filter(m=>
+    m.module==='claim' && m.objectId===doc.id && m.title===title)
+  const notice=async(who,doc,title,batchId=null)=>{
+    const rows=await messages(who,doc,title)
+    assert.equal(rows.length,1,who+' '+title)
+    assert.equal(rows[0].paymentBatchId,batchId,title)
+    assert.equal(rows[0].openable,true,title)
+    assert.equal(rows[0].kind,batchId?'todo':'progress')
+  }
+  const progress=async(doc,state,receiptUploaded=false)=>{
+    const p=await raw('teacher','claims/'+doc.id+'/payment')
+    assert.deepEqual(Object.keys(p).sort(),['description','entryDate','label','paidOn','receiptUploaded','state'])
+    assert.deepEqual([p.state,p.receiptUploaded],[state,receiptUploaded])
+    assert.doesNotMatch(JSON.stringify(p),/TEST-|银行流水号|开户行/)
+    return p
+  }
   const initial=await read()
   const evidence='claims/'+d.id+'/archive-evidence'
   const frozen=await raw('finance',evidence)
@@ -137,6 +153,9 @@ export async function payments({origin,raw,tokens,find,center,shift,unitId,finan
   assert.equal(first.totalCents,25700)
   assert.equal(first.items.length,2)
   assert.equal(first.state,'pending')
+  assert.equal(first.mode,'strict')
+  await progress(d,'pending')
+  await notice('principal',{id:first.items[0].revisionId},'付款批次待审批',first.id)
   assert.equal(first.canApprove,false)
   for(const id of [financeId,find('principal').id]){
     const {name,unitId,roles}=await raw(id===financeId?'newfinance':'principal','auth/me')
@@ -230,6 +249,8 @@ export async function payments({origin,raw,tokens,find,center,shift,unitId,finan
   claim(await read(),d,'reversing',12850,12850)
   await race(()=>op(action,'review',reversal,once,'principal'))
   console.log('PASS payment and reversal require independent integer cents, both one-cent discrepancies blocked without using the bank reference')
+  await progress(d,'reversed')
+  await notice('teacher',d,'报账付款已冲正')
   const restored=await read()
   claim(restored,d,'waiting')
   const pair=restored.vouchers.filter(v=>v.itemId===action.id).sort((a,b)=>b.direction-a.direction)
@@ -281,4 +302,100 @@ export async function payments({origin,raw,tokens,find,center,shift,unitId,finan
   verifyExport(workbook,final,[d.id,e.id,payable.id])
   writeFileSync('.local/verification/approvals/payment-ledger.xlsx',workbook)
   console.log('PASS all three miniapp claims balanced once after failure, reversal, re-batch and Web posting')
+
+  // Keep the reusable FlowTest database in strict mode, even after a failed UI assertion.
+  const getPolicy=()=>raw('root','admin/payment-policy')
+  const setPolicy=(mode,cashierId,version,status=200,who='root')=>
+    raw(who,'admin/payment-policy',{mode,cashierId,version},status,'PUT')
+  let policy=await getPolicy()
+  assert.equal(policy.mode,'strict')
+  assert.equal(policy.secondaryApproval,true)
+  assert.ok(policy.cashiers.some(c=>c.id===financeId))
+  await raw('finance','admin/payment-policy',null,403)
+  await setPolicy('simple',financeId,policy.version,403,'admin')
+  await setPolicy('simple',null,policy.version,400)
+  await setPolicy('simple',find('teacher').id,policy.version,400)
+  const complete=async()=>{
+    const doc=await create()
+    await raw('teacher','claims/'+doc.id+'/payment',null,403)
+    for(const [n,who] of ['newhead','finance','newleader'].entries())await decide(who,doc,n+1)
+    const closed=await decide('principal',doc,4)
+    assert.equal(closed.state,'archived')
+    assert.equal(closed.budget.state,'spent')
+    return doc
+  }
+  try{
+    await policyUi({origin,tokens,cashierId:financeId})
+    await setPolicy('strict',null,policy.version,409)
+    policy=await getPolicy()
+    assert.equal(policy.mode,'simple')
+    assert.equal(policy.cashierId,financeId)
+    assert.equal(policy.secondaryApproval,false)
+    assert.equal((await read()).defaultCashierId,financeId)
+    claim(await read(),d,'posted',12850,12850)
+    const doc=await complete()
+    const flow=await read('newfinance')
+    claim(flow,doc,'ready')
+    const assigned=flow.batches.filter(b=>b.items.some(i=>i.revisionId===doc.id))
+    assert.equal(assigned.length,1)
+    const [b]=assigned
+    assert.deepEqual([b.mode,b.automatic,b.state,b.canApprove,b.cashierId,b.totalCents],['simple',true,'approved',false,financeId,12850])
+    assert.equal(b.items.length,1)
+    await decision(b,true,'principal',409)
+    await post('batches',request(doc),409)
+    await raw('other','claims/'+doc.id+'/payment',null,403)
+    await raw('finance','claims/'+doc.id+'/payment',null,403)
+    await progress(doc,'ready')
+    await notice('newfinance',doc,'报账待付款',b.id)
+    const ready=b.items[0],payment=pay()
+    assert.equal(ready.canPay,true)
+    await op(ready,'register',payment,403,'finance')
+    await race(()=>op(ready,'register',payment,once))
+    await progress(doc,'paid',false)
+    await notice('teacher',doc,'报账已付款')
+    await notice('newfinance',doc,'付款待补回单',b.id)
+    assert.ok(!(await messages('newfinance',doc,'报账待付款')).some(m=>m.openable||m.paymentBatchId))
+    const paid=await item(b,doc,'paid')
+    await proof(paid,samplePdf(payment.bankRef))
+    await progress(doc,'paid',true)
+    await notice('finance',doc,'报账待入账',b.id)
+    const attached=await item(b,doc,'paid')
+    await op(attached,'post',entry,403,'newfinance')
+    await race(()=>op(attached,'post',entry,once,'finance'))
+    const posted=await progress(doc,'posted',true)
+    assert.equal(posted.paidOn,day)
+    assert.equal(posted.entryDate,day)
+    await notice('teacher',doc,'报账已入账')
+    await teacherPaymentUi({origin,tokens,claim:doc})
+    execFileSync(process.execPath,['scripts/phone-finance-ui.cjs'],{
+      input:JSON.stringify({token:tokens.teacher,port:Number(process.env.CAMPUS_PORT),id:doc.id,flow:true,payment:true}),
+      windowsHide:true,stdio:['pipe','inherit','inherit']})
+    claim(await read(),doc,'posted',12850,12850)
+    const link=await raw('finance','claims/'+doc.id+'/archive-evidence')
+    assert.equal(link.payments.length,1)
+    assert.equal(link.payments[0].vouchers.length,1)
+    console.log('PASS simple automatic routing, one manual bank record, receipt, independent accounting and private teacher messages')
+
+    // A finance signatory cannot also be the automatic cashier. The archived claim stays payable manually.
+    policy=await setPolicy('simple',find('finance').id,policy.version)
+    const conflict=await complete()
+    assert.match(claim(await read(),conflict,'waiting').dispatchReason,/出纳/)
+    await progress(conflict,'waiting')
+    const manual=await post('batches',request(conflict))
+    const pending=batch(await read(),manual.id)
+    assert.deepEqual([pending.state,pending.mode,pending.automatic],['pending','strict',false])
+    await setPolicy('strict',null,policy.version)
+    await progress(conflict,'pending')
+    await decision(pending,true)
+    const readyManual=await item(pending,conflict,'ready')
+    await op(readyManual,'register',{success:false,reason:'银行信息需重新核实'})
+    await progress(conflict,'failed')
+    await notice('teacher',conflict,'报账付款未成功')
+    claim(await read(),conflict,'waiting')
+    assert.equal(batch(await read(),b.id).mode,'simple')
+    console.log('PASS approval switch, stale edits, role conflict fallback, unchanged existing payments and manual retry only')
+  }finally{
+    const last=await getPolicy()
+    if(last.mode!=='strict'||last.cashierId!=null)await setPolicy('strict',null,last.version)
+  }
 }

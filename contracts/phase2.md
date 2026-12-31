@@ -49,4 +49,4 @@ Web「材料规则 → 载入五类分档示例」只替换本地待编辑内容
 
 - 所有业务账号 GET /notifications → {unread:number,items:Notice[]}，倒序，包含已读。Notice = {id:number,claimId:number,claimNo:string,title:string,body:string,kind:'pending'|'progress'|'rejected'|'archived',createdAt:string,read:boolean}。title 和 body 为系统产生的中文标题与简短提示，不包含附件或敏感详情。部门、角色或授权变化后不可见的通知不再返回。
 - POST /notifications/{id}/open {} 重新校验权限并标为已读，返回最新 Claim，可按 canDecide、canResubmit、state 打开相应页面。旧单据的提醒打开对应旧版，不自动跳转新单。POST /notifications/read-all {} → {ok:true}。GET /notifications/unread → {unread:number}。
-- 提交后提醒当前分派人，审批通过后通知经办人和下一位分派人，退回或归档后通知经办人。通知与业务变更在同一事务写入。同一报账版本、节点、接收人和事件只记一次。直接处理待办也会标记对应提醒已读。通知正文区分报账版本，不包含审批意见。旧单不补发历史通知，所有通知仅在本系统内产生，无外部发送。
+- 提交后提醒当前分派人，审批通过后通知经办人和下一位分派人，退回或归档后通知经办人。通知与业务变更在同一事务写入。同一报账版本、节点、接收人和事件只记一次。直接处理待办也会标记对应提醒已读。通知正文区分报账版本，不包含审批意见。旧单不补发历史通知。上述接口管理站内报账提醒。符合绑定、订阅和模板条件时，[业务消息](wechat.md)可另行投递微信短提示。

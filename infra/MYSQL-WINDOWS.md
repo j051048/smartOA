@@ -1,5 +1,7 @@
 # Windows 本机 MySQL
 
+仅用于本机开发库。学校独立 MySQL 的迁移与权限见[学校迁移说明](../contracts/schema-migrations.md)。[公司网关试跑](../contracts/company-coolify.md)使用独立的公司 SQLite 库，不运行本页命令。
+
 适用于 PowerShell 7.2 及以上版本和 Windows x64。在项目根目录运行，全部可执行文件、数据及本地账号配置均放在已被 Git 忽略的 `.local` 中。不会注册 Windows 服务、修改系统 PATH 或连接已有 MySQL 实例。
 
 ```powershell

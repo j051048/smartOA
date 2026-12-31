@@ -10,16 +10,16 @@ final class PaymentLedger {
     private PaymentLedger() {}
     record Claim(long id,String claimNo,String archiveNo,String title,long unitId,String unitName,long submitterId,
                  String submitterName,String archivedAt,String projectCode,long amountCents,long budgetCents,long paidCents,
-                 long voucherCents,String status,String issue,boolean selectable) {}
+                 long voucherCents,String status,String issue,boolean selectable,String dispatchReason) {}
 
     // One row per attempt. Reference and journal legs are unique by item and direction, so
     // retries never multiply the approved amount. Inspect historical attempts even if net zero.
     private static final String LEDGER="""
         SELECT r.id,r.claim_no,a.archive_no,s.title,r.unit_id,s.unit_name,r.submitter_id,s.submitter_name,
                a.archived_at,h.project_code,r.amount_cents,r.state='approved' AND a.claim_no=r.claim_no archived,
-               h.id IS NOT NULL AND e.kind='spend' AND e.budget_year=h.budget_year AND e.version_no=h.version_no
+               h.kind='hold' AND e.kind='spend' AND e.budget_year=h.budget_year AND e.version_no=h.version_no
                  AND e.project_code=h.project_code AND j.unit_id=r.unit_id funded,
-               w.notified_sources IS NOT NULL late_risk,trip.state travel_state,
+               w.notified_sources IS NOT NULL late_risk,trip.state travel_state,pd.reason dispatch_reason,
                (SELECT SUM(IF(m.kind='refund',-CAST(m.amount_cents AS SIGNED),CAST(m.amount_cents AS SIGNED)))
                 FROM campus_travel_money m WHERE m.school_id=r.school_id AND m.travel_id=trip.id AND m.state='confirmed') travel_paid,
                (SELECT SUM(q.amount_cents) FROM campus_travel_entry q WHERE q.school_id=r.school_id AND q.travel_id=trip.id
@@ -48,6 +48,7 @@ final class PaymentLedger {
         LEFT JOIN campus_budget_entry e ON e.school_id=r.school_id AND e.revision_id=r.id AND e.phase=2
         LEFT JOIN campus_budget_project j ON j.school_id=h.school_id AND j.budget_year=h.budget_year
             AND j.version_no=h.version_no AND j.project_code=h.project_code
+        LEFT JOIN campus_pay_dispatch pd ON pd.school_id=r.school_id AND pd.revision_id=r.id
         LEFT JOIN campus_finance_watch w ON w.school_id=r.school_id AND w.revision_id=r.id
         LEFT JOIN campus_travel_claim link ON link.school_id=r.school_id AND link.revision_id=r.id
         LEFT JOIN campus_travel trip ON trip.school_id=link.school_id AND trip.id=link.travel_id
@@ -95,7 +96,8 @@ final class PaymentLedger {
             claims.put(id,new Claim(id,r.getString("claim_no"),r.getString("archive_no"),r.getString("title"),r.getLong("unit_id"),
                 r.getString("unit_name"),r.getLong("submitter_id"),r.getString("submitter_name"),
                 r.getTimestamp("archived_at").toInstant().toString(),Objects.toString(r.getString("project_code"),""),
-                amount,funded?amount:0,paid,booked,status,issue,status.equals("waiting")));
+                amount,funded?amount:0,paid,booked,status,issue,status.equals("waiting"),
+                status.equals("waiting")?Objects.toString(r.getString("dispatch_reason"),""):""));
         },ids.toArray());
         return List.copyOf(claims.values());
     }
@@ -127,7 +129,9 @@ final class PaymentLedger {
             items.put(i.id(),i);
             batches.put(i.id(),b.batchNo());
             payments.add(b.batchNo(),i.archiveNo(),i.claimNo(),i.submitterName(),money(i.amountCents()),LABELS.get(i.state()),
-                b.creatorName(),b.decisionName(),b.cashierName(),i.paidOn(),i.bankRef(),i.receiptName(),i.reverseOn(),i.reverseRef(),i.reverseReason());
+                b.automatic()?"系统分派（原单财务 "+b.creatorName()+"）":b.creatorName(),
+                b.automatic()?b.decisionName()+"（沿用报账签署，免二审）":b.decisionName(),
+                b.cashierName(),i.paidOn(),i.bankRef(),i.receiptName(),i.reverseOn(),i.reverseRef(),i.reverseReason());
         }
         for(var v:center.vouchers()) {
             var i=items.get(v.itemId());

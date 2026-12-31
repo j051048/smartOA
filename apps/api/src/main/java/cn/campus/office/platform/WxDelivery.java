@@ -41,10 +41,20 @@ class WxDelivery {
         }
     }
 
+    private boolean deliverable(Task task) {
+        if(!events.visible(store.user(task.user),task.module,task.objectId,task.eventKey,task.kind)) return false;
+        // Keep previous results in the inbox, but only push the most recent payment outcome.
+        return !task.eventKey.startsWith("pay-result-") || store.count("""
+            SELECT COUNT(*) FROM campus_wx_message
+            WHERE school_id=1 AND recipient_id=? AND module='claim' AND object_id=?
+              AND event_key LIKE 'pay-result-%' AND id>?
+            """,task.user,task.objectId,task.id)==0;
+    }
+
     private String target(Task task) {
         // Credentials may have been withdrawn during access token refresh.
-        if(("repair".equals(task.module) || "food".equals(task.module) || "meal".equals(task.module) || "purchase".equals(task.module) || "travel".equals(task.module) || "followup".equals(task.module))
-            && !events.visible(store.user(task.user),task.module,task.objectId,task.eventKey,task.kind)) return null;
+        if((task.eventKey.startsWith("pay-") || "repair".equals(task.module) || "food".equals(task.module) || "meal".equals(task.module) || "purchase".equals(task.module) || "travel".equals(task.module) || "followup".equals(task.module))
+            && !deliverable(task)) return null;
         return store.db.query("""
             SELECT b.open_id FROM campus_wx_binding b JOIN campus_wx_message m ON m.binding_id=b.id
             WHERE m.id=? AND m.delivery='sending' AND m.read_at IS NULL
@@ -62,7 +72,7 @@ class WxDelivery {
               AND attempts=? AND next_at<=UTC_TIMESTAMP(3) AND read_at IS NULL FOR UPDATE SKIP LOCKED
             """,Long.class,task.id,task.attempts).isEmpty()) return false;
         if(identities.isEmpty() || !task.template.equals(gateway.template(task.kind))
-            || !events.visible(store.user(task.user),task.module,task.objectId,task.eventKey,task.kind)) {
+            || !deliverable(task)) {
             skip(task,"ineligible");
             return false;
         }

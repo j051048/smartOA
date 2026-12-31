@@ -16,7 +16,9 @@ import {acceptSchool} from './school-acceptance.mjs'
 import {checkDeployment,encode,parseDispatch} from './delivery-format.mjs'
 import {compareVersions} from './version-check.mjs'
 
-const school='schooltest',name='隔离验收学校',license='admin/commercial/license'
+import {labContext} from './lab-context.mjs'
+const {school}=labContext()
+const name='隔离验收学校',license='admin/commercial/license'
 const fresh={mode:0o600,flag:'wx'}
 const usage='node scripts/lab-journey.mjs start|upgrade|verify --site /srv/smartoa/schooltest --confirm schooltest [--ui]\n'+
   '仅隔离验收学校。start 和 upgrade 须加 --out 新回执路径。verify 可加 --port 本机同版本恢复站点端口。'
@@ -64,7 +66,7 @@ export function deliveryFixture({action,call,delivery,dispatch,saveReceipt}){
 export async function labJourney([action,...args],step=()=>{}){
   const {values:v,tokens}=parseArgs({args,tokens:true,options:{site:{type:'string'},confirm:{type:'string'},
     port:{type:'string'},ui:{type:'boolean'},out:{type:'string'}}})
-  assert.ok(['start','upgrade','verify'].includes(action)&&v.confirm===school&&tokens.length===Object.keys(v).length)
+  assert.ok(['start','upgrade','verify'].includes(action)&&v.confirm==='schooltest'&&tokens.length===Object.keys(v).length)
   const start=action==='start',verify=action==='verify'
   assert.ok(verify?v.out===undefined&&(!v.port||/^[1-9]\d{3,4}$/.test(v.port)):v.out&&v.port===undefined)
   const out=verify?null:external(v.out)

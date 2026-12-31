@@ -195,6 +195,7 @@ UNION ALL SELECT 'bad_agent_ledger',COUNT(*) FROM campus_agent_month m
       AND EXTRACT(YEAR_MONTH FROM ch.created_at+INTERVAL 8 HOUR)=EXTRACT(YEAR_MONTH FROM m.month_start)),0)
 '@
 Assert-CampusTravelJournal
+Assert-CampusPaymentDispatch
 $proc=Get-CampusPurchaseCheck
 if(!$proc){
     $proc=@'

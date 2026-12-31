@@ -8,7 +8,7 @@ const runtime=path.join(process.env.USERPROFILE||'','.cache/codex-runtimes/codex
 const {chromium}=createRequire(import.meta.url)(existsSync(runtime)?runtime:'playwright')
 const dist=path.resolve('apps/web/dist'),out='.local/verification/approvals'
 
-export async function paymentUi({origin,tokens,claim,cashierId,bankRef,day,receipt,entry,read}){
+async function withPaymentBrowser({origin,tokens,claim},run){
   const url=new URL(origin)
   assert.equal(origin,'http://127.0.0.1:'+process.env.CAMPUS_PORT+'/api/v1/')
   assert.ok(Number(url.port)>1024&&![5173,5174,8080,15173,15174,18180,18181].includes(Number(url.port)))
@@ -26,8 +26,8 @@ export async function paymentUi({origin,tokens,claim,cashierId,bankRef,day,recei
       const req=route.request(),u=new URL(req.url())
       try{
         assert.ok(u.origin===url.origin&&!u.username&&!u.password)
-        if(req.method()==='POST'){
-          assert.ok(armed&&armed.p===p&&armed.url===u.href)
+        if(['POST','PUT'].includes(req.method())){
+          assert.ok(armed&&armed.p===p&&armed.url===u.href&&armed.method===req.method())
           if(armed.check)armed.check(req.postDataJSON())
           armed=null
         }else assert.ok(['GET','HEAD'].includes(req.method()))
@@ -48,6 +48,7 @@ export async function paymentUi({origin,tokens,claim,cashierId,bankRef,day,recei
       if(location.origin===host)sessionStorage.setItem('campus-office.v1.session',token)
     },{host:url.origin,token:tokens[who]})
     await p.goto(url.origin+'/')
+    if(who==='root'||who==='teacher')return p
     await p.click('#nav-payments')
     if(batch){
       await p.click('#pay-batches')
@@ -71,18 +72,88 @@ export async function paymentUi({origin,tokens,claim,cashierId,bankRef,day,recei
     assert.equal(file.suggestedFilename(),name)
     return readFileSync(await file.path())
   }
-  async function post(p,endpoint,check,selector='#pay-submit'){
+  async function write(p,method,endpoint,check,selector){
     step=endpoint
-    const target=origin+'payments/'+endpoint
-    armed={url:target,p,check}
-    const [response]=await Promise.all([p.waitForResponse(r=>r.request().method()==='POST'&&r.url()===target),p.click(selector)])
+    const target=origin+endpoint
+    armed={url:target,p,check,method}
+    const [response]=await Promise.all([p.waitForResponse(r=>r.request().method()===method&&r.url()===target),p.click(selector)])
     assert.ok(response.ok()&&!armed&&!failed)
     return response.json()
   }
   try{
+    return await run({open,photo,download,write,mark:value=>{step=value}})
+  }catch(error){
+    console.error('FAIL Web payment',step,failed||error.name)
+    throw error
+  }finally{await browser.close()}
+}
+
+export async function policyUi({origin,tokens,cashierId}){
+  return withPaymentBrowser({origin,tokens},async({open,photo,write,mark})=>{
+    const p=await open('root')
+    const path='admin/payment-policy'
+    mark('read strict payment policy')
+    const [response]=await Promise.all([
+      p.waitForResponse(r=>r.request().method()==='GET'&&r.url()===origin+path),
+      p.click('#nav-paymentPolicy'),
+    ])
+    const before=await response.json()
+    assert.ok(response.ok()&&before.mode==='strict'&&before.secondaryApproval)
+    assert.ok(before.cashiers.some(c=>c.id===cashierId))
+    assert.ok(await p.isChecked('#pay-mode-strict'))
+    mark('enable simple payment policy')
+    await p.check('#pay-mode-simple')
+    await p.selectOption('#pay-default-cashier',String(cashierId))
+    await p.click('#pay-policy-save')
+    const saved=await write(p,'PUT',path,body=>assert.deepEqual(body,{mode:'simple',cashierId,version:before.version}),
+      '.el-message-box__btns .el-button--primary')
+    assert.equal(saved.mode,'simple')
+    assert.equal(saved.secondaryApproval,false)
+    assert.equal(saved.cashierId,cashierId)
+    assert.equal(saved.version,before.version+1)
+    await p.locator('.payment-policy .tag').filter({hasText:'当前简易模式 · V'+saved.version}).waitFor()
+    await photo(p,'policy-simple')
+    console.log('PASS Web root strict -> simple dispatch',saved.version)
+    return saved
+  })
+}
+
+export async function teacherPaymentUi({origin,tokens,claim}){
+  return withPaymentBrowser({origin,tokens,claim},async({open,photo,mark})=>{
+    const p=await open('teacher')
+    mark('find my archived claim')
+    await p.click('#nav-mine')
+    await p.fill('#claim-search',claim.claimNo)
+    const target=origin+'claims/'+claim.id+'/payment'
+    const [response]=await Promise.all([
+      p.waitForResponse(r=>r.request().method()==='GET'&&r.url()===target),
+      p.click('tr[data-claim-id="'+claim.id+'"] .claim-open'),
+    ])
+    mark('verify posted progress and teacher privacy')
+    assert.ok(response.ok())
+    const result=await response.json()
+    assert.deepEqual(Object.keys(result).sort(),['description','entryDate','label','paidOn','receiptUploaded','state'])
+    assert.deepEqual([result.state,result.receiptUploaded],['posted',true])
+    const card=p.locator('.claim-detail .claim-payment')
+    await card.locator('.status.complete').waitFor()
+    assert.equal(await card.locator('.status').innerText(),'已入账')
+    assert.deepEqual(await card.locator('.milestones .done strong').allInnerTexts(),[result.paidOn,'已上传',result.entryDate])
+    assert.ok((await p.innerText('.claim-detail .claim-summary')).includes(claim.claimNo))
+    assert.ok(!/银行流水|银行账号|收款账号|开户行|下载回单|\.pdf|TEST-[\da-f-]{36}/i.test(await card.innerText()))
+    assert.ok(!/TEST-[\da-f-]{36}/i.test(await p.innerText('.claim-detail')))
+    assert.equal(await p.locator('#nav-payments,.claim-payment a').count(),0)
+    await card.scrollIntoViewIfNeeded()
+    await photo(p,'teacher-posted')
+    console.log('PASS Web teacher archived claim -> posted status, receipt indicator and dates without bank details')
+  })
+}
+
+export async function paymentUi({origin,tokens,claim,cashierId,bankRef,day,receipt,entry,read}){
+  return withPaymentBrowser({origin,tokens,claim},async({open,photo,download,write,mark})=>{
+    const post=(p,endpoint,check,selector='#pay-submit')=>write(p,'POST','payments/'+endpoint,check,selector)
     let p=await open('finance')
     const note='教研采购 · 批次核对'
-    step='select archived claim'
+    mark('select archived claim')
     await p.click('#pay-waiting')
     await p.fill('#pay-search',claim.claimNo)
     await p.check('#pay-select-'+claim.id)
@@ -123,7 +194,7 @@ export async function paymentUi({origin,tokens,claim,cashierId,bankRef,day,recei
     await photo(p,'post')
     await post(p,prefix+'post',b=>assert.deepEqual(b,{version:b.version,...entry}))
     p=await open('finance')
-    step='reconciliation'
+    mark('reconciliation')
     await p.click('#pay-check')
     await p.fill('#pay-search',claim.claimNo)
     const row=p.locator('#pay-row-'+claim.id)
@@ -133,8 +204,5 @@ export async function paymentUi({origin,tokens,claim,cashierId,bankRef,day,recei
     const workbook=await download(p,'#pay-export','会计凭证与四方对账.xlsx')
     console.log('PASS Web finance batch -> principal -> cashier register + receipt -> posting -> reconciliation',claim.archiveNo)
     return {id:item.id,workbook}
-  }catch(error){
-    console.error('FAIL Web payment',step,failed||error.name)
-    throw error
-  }finally{await browser.close()}
+  })
 }

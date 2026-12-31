@@ -1,10 +1,10 @@
-// Local synthetic finance session from material-preview-check.mjs only. No credentials saved.
+// Local synthetic finance, approver or teacher session from isolated regression fixtures. No credentials saved.
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict')
 const runtime=path.join(process.env.USERPROFILE||'','.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright')
 const {chromium}=require(fs.existsSync(runtime)?runtime:'playwright')
 let browser,step='input',failure=''
 async function main(){
-  const {id,token,port,receiptId,invoiceId,contractId,approve=false,late=false,head=false,flow=false,h5Port=5174}=JSON.parse(fs.readFileSync(0,'utf8'))
+  const {id,token,port,receiptId,invoiceId,contractId,approve=false,late=false,head=false,flow=false,payment=false,h5Port=5174}=JSON.parse(fs.readFileSync(0,'utf8'))
   assert.ok(Number.isSafeInteger(port)&&port>1024&&port<=65535&&![5173,5174,8080,15173,15174,18180,18181].includes(port))
   assert.equal(Number(process.env.CAMPUS_PORT),port)
   assert.ok(token&&[id,...(late||flow?[]:approve||head?[receiptId]:[invoiceId,contractId,receiptId])].every(n=>Number.isSafeInteger(n)&&n>0))
@@ -19,11 +19,13 @@ async function main(){
     return r.json()
   }
   const user=await read('/api/v1/auth/me')
-  assert.ok(user.roles.includes(head?'department_head':late?'supervising_leader':'finance'))
+  if(payment)assert.ok(flow&&!head)
+  assert.ok(user.roles.includes(payment?'teacher':head?'department_head':late?'supervising_leader':'finance'))
   const claim=await read(base)
-  if(flow) assert.ok(head && claim.canDecide && claim.stage===1 && claim.flow.steps.some(s=>s.kind==='co'&&s.state==='pending'&&s.name===user.name))
+  if(payment)assert.ok(claim.state==='archived' && claim.submitterId===user.id)
+  else if(flow) assert.ok(head && claim.canDecide && claim.stage===1 && claim.flow.steps.some(s=>s.kind==='co'&&s.state==='pending'&&s.name===user.name))
   else assert.ok(claim.canDecide && (late ? claim.stage===3 : claim.stage===(head?1:2) && claim.attachments.some(f=>f.id===receiptId)))
-  const allowed=new Set((flow?['decisions']:late||head?[]:approve?['clearance','decisions']:['review/preview','review/corrections','contracts/'+contractId+'/review']).map(p=>base+'/'+p))
+  const allowed=new Set((payment?[]:flow?['decisions']:late||head?[]:approve?['clearance','decisions']:['review/preview','review/corrections','contracts/'+contractId+'/review']).map(p=>base+'/'+p))
   browser=await chromium.launch({channel:'msedge',headless:true})
   const p=await browser.newPage({serviceWorkers:'block',viewport:{width:408,height:920},isMobile:true,hasTouch:true,deviceScaleFactor:1.5})
   p.setDefaultTimeout(16000)
@@ -94,6 +96,20 @@ async function main(){
   await p.getByText('登录',{exact:true}).last().tap()
   await p.waitForSelector('#desk-stat-todo')
   await p.goto(h5+'/#/pages/detail/index?id='+id)
+  if(payment) {
+    step='teacher payment status'
+    const card=p.locator('#claim-payment')
+    await card.locator('.status.complete').waitFor()
+    assert.equal(await card.locator('.status').innerText(),'已入账')
+    const progress=await read(base+'/payment')
+    assert.equal(progress.state,'posted')
+    assert.deepEqual(await card.locator('.step.done .value').allInnerTexts(),[progress.paidOn,'已上传',progress.entryDate])
+    assert.doesNotMatch(await card.innerText(),/银行流水|收款账号|开户行|下载回单|TEST-|\.pdf/i)
+    await photo('teacher-posted',card)
+    assert.ok(!failure)
+    console.log('PASS mobile H5 teacher progress after posting, receipt indicator and no bank data')
+    return
+  }
   await p.waitForSelector('#approval-brief .signal')
   assert.ok(await p.locator('#approval-brief .signal').count()>=3)
   if(flow) {

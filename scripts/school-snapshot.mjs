@@ -99,6 +99,12 @@ async function check(empty=false){
     const sizes=await read("SELECT (SELECT COUNT(*) FROM campus_point_plan),(SELECT COUNT(*) FROM campus_point_event)")
     ;[pointPlans,pointEvents]=sizes.split('\t').map(Number)
   }
+  if(schemaVersion>=48){
+    const sql=readFileSync(new URL('./dispatch-integrity.sql',import.meta.url),'utf8').trim()
+    assert.ok(!sql.includes(';'))
+    const problems=(await read(sql)).split(/\r?\n/)
+    assert.ok(problems.length===2 && problems.every(row=>/^bad_dispatch_\w+\t0$/.test(row)), 'Payment dispatch reconciliation failed')
+  }
   if(schemaVersion>=47){
     const problems=await read(`SELECT (SELECT COUNT(*) FROM campus_license_grant g JOIN campus_point_plan p USING(school_id,month_start,version_no)
         LEFT JOIN campus_credit_order o ON o.school_id=g.school_id AND o.order_no=g.order_no

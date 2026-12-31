@@ -6,9 +6,9 @@
 | --- | --- | --- |
 | Windows 本地开发 | [campus.cmd](../campus.cmd) 启动[独立 MySQL](MYSQL-WINDOWS.md)，Java 的 [local 配置](../apps/api/src/main/resources/application-local.yml) 自动运行建表脚本 | 使用 `.local/mysql-instance/data`。空库初次启动生成演示组织和随机密码，重启复用已有数据 |
 | 正式学校 | 按[迁移与授权](../contracts/schema-migrations.md)管理独立 MySQL 8.4 专库。新校先看[安装说明](../contracts/school-install.md)，已有学校先做[备份和恢复演练](../contracts/school-operations.md) | 每校独立校码、账号、网络和恢复点。学校服务不自动建表，禁止导入本机试点库 |
-| 公司运营中心 | 见[独立部署说明](../contracts/company-deployment.md)。公司使用独立 SQLite 台账 | 不复用学校 MySQL 账户、密钥、备份或数据目录 |
+| 公司运营中心 | 见[独立部署说明](../contracts/company-deployment.md)。公司后台与网关在同一主机共用一份本地 SQLite V7 台账，各运行一个实例 | 不复用学校 MySQL 账户、密钥、备份或数据目录 |
 
-当前学校数据库基线 **047**，包含 144 张业务表、8 个视图、1352 个业务列。正式库另有 `campus_schema_history`。核对 [001 至 047 的 SQL 原件](mysql/init)和[版本校验清单](../version-baseline.json)，升级时按已登记版本继续，不单独挑选最后一个 SQL 文件。
+当前学校数据库基线 **048**，包含 146 张业务表、8 个视图、1364 个业务列。正式库另有 `campus_schema_history`。核对 [001 至 048 的 SQL 原件](mysql/init)和[版本校验清单](../version-baseline.json)，升级时按已登记版本继续，不单独挑选最后一个 SQL 文件。
 
 | 版本范围 | 涉及模块 |
 | --- | --- |
@@ -17,6 +17,7 @@
 | 022–034 | 材料制度、风险跟进、外协维修、食安与陪餐、积分、采购、学校模块和临时数据维护 |
 | 035–041 | 模型与评测、灵活审批、付款、必经岗位和电子档案快照 |
 | 042–047 | 考勤、会议督办、物资库存、差旅借款、学校积分和[商业授权](mysql/init/047_commercial.sql) |
+| 048 | [归档付款设置与自动分派记录](mysql/init/048_payment_policy.sql)，升级后默认保留付款二次审批 |
 
 `.local` 可能保存数据库、账号配置和私有运行数据。不要整体清理、复制给其他学校或提交到 Git。
 

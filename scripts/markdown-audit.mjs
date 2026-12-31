@@ -24,7 +24,7 @@ function checkout(){
   return names.filter(f=>f&&!f.split('/').some(x=>ignore.test(x))&&lstatSync(resolve(root,f),{throwIfNoEntry:false})?.isFile())
 }
 const sections=[
-  ['接手源码与操作教程',/^(README|source-handoff|guide-.*|customer-demo)$/],
+  ['接手源码与操作教程',/^(README|source-handoff|guide-.*|customer-demo|正式生产环境部署说明指南)$/],
   ['首校交付与升级',/^(linux-.*|company-school-package|commercial-delivery|school-install|school-host-check|school-release|school-onboarding|school-deployment|container-deployment|coolify|schema-migrations|pilot-deployment)$/],
   ['维护、备份和访问控制',/^(school-operations|school-remote|runtime-health|maintenance|backup|account-security|archive-storage|device-rehearsal|mini-device)$/],
   ['公司运营、授权和计费',/^(company-.*|commercial|statement|admin-console)$/],
@@ -36,8 +36,10 @@ const names=new Set(checkout())
 const baseline=JSON.parse(read('version-baseline.json'))
 const existing=[...names].filter(f=>/\.md$/i.test(f)&&f!==index).sort()
 const firstParty=existing.filter(f=>!f.startsWith('vendor/'))
-const history=f=>/^(output[s]?\/|contracts\/(?:rc[0-9]+-delivery|performance)\.md$)/.test(f)
+const pilotGuide='output/公司网关Coolify/个人Coolify服务器-AI全场景试跑与Tailscale教程.md'
+const history=f=>f!==pilotGuide&&/^(output[s]?\/|contracts\/(?:rc[0-9]+-delivery|performance)\.md$)/.test(f)
 function group(f){
+  if(f===pilotGuide)return '公司运营、授权和计费'
   if(f.startsWith('vendor/'))return '上游与参考代码'
   if(history(f))return /验收记录\.md$/.test(f)?'历次验收证据':'阶段评审、历史基线与参考资料'
   if(/^(apps|services|qa|infra)\//.test(f))return '开发和测试工具'
@@ -90,6 +92,7 @@ function render({texts,archive}){
   const db=baseline.database
   const lines=['# 知行校园源码文档总览','',
     '新成员先读[源码交接与首次启动](contracts/source-handoff.md)。新校安装看[Linux 交付](contracts/linux-delivery.md)，公司端签约与出包看[学校专属交付包](contracts/company-school-package.md)。','',
+    '私人服务器联调从[四场景 SSH 试跑](contracts/company-coolify.md)开始。公司员工登录、设备审批和切换回退见[正式生产环境部署说明指南](正式生产环境部署说明指南.md)。本机验证与现场待验项见[联调包验收记录](output/公司网关Coolify/验收记录.md)。','',
     '应用 '+baseline.release+'，接口 '+baseline.api.version+'（'+baseline.api.paths+' 条路径），学校数据库 '+String(db.version).padStart(3,'0')+'（'+db.tables+' 张业务表、'+db.views+' 个视图、'+db.columns+' 个业务列）。[版本基线](version-baseline.json)与[接口定义](contracts/campus-api.openapi.json)可直接比对。','',
     '收录 '+firstParty.filter(f=>!history(f)).length+' 份现行项目文档、'+firstParty.filter(history).length+' 份历史与参考资料、'+(existing.length-firstParty.length)+' 份上游说明，另含本索引。路线与命令以现行文档为准。历史报告中的路径、旧版本号与当次测试数量按原样留存。','',
     '在源码根目录运行 `node scripts/markdown-audit.mjs` 复核。增删文档或修改标题后先用 `node scripts/markdown-audit.mjs --write` 更新本页，再检查差异。工具核对仓库本地链接、标题、迁移清单、锁文件及版本摘要，外链和第三方文档正文不参与。','']

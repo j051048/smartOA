@@ -41,6 +41,29 @@ export function mysqlConnection(env,linux,restoring){
     '--user='+user,'--ssl-mode='+tls,...(ca?['--ssl-ca='+ca]:[]),
     '--default-character-set=utf8mb4','--max-allowed-packet=64M']
 }
+// Docker can restart the timer and MySQL together. Probe the real database using
+// the same read-only account and TLS policy, before any snapshot work starts.
+export async function waitForBackupDatabase(env,run,delay){
+  const password=env.CAMPUS_SCHOOL_BACKUP_PASSWORD
+  assert.ok(password)
+  const args=[...mysqlConnection(env,true,false),'--connect-timeout=3','--batch','--skip-column-names',
+    '--local-infile=0','--database=campus_'+school(env.CAMPUS_SCHOOL_CODE),'--execute','SELECT 1']
+  const options={env:{LANG:'C',MYSQL_PWD:password},timeout:5000,maxBuffer:4096}
+  const backoff=[1000,2000,4000,8000]
+  for(let attempt=0;;attempt++){
+    try{
+      const {stdout}=await run('/usr/bin/mysql',args,options)
+      assert.equal(stdout.trim(),'1')
+      return
+    }catch(error){
+      // Retry connection refusal, DNS startup and interrupted handshakes only.
+      // Authentication, TLS, privileges and database selection fail immediately.
+      if(attempt===backoff.length || !/^ERROR (?:2003|2005|2013) \(/.test(error.stderr))
+        throw Error('school backup database unavailable')
+      await delay(backoff[attempt])
+    }
+  }
+}
 export function archive(folder,id){
   assert.match(id,idPattern)
   const path=join(folder,id+'.campus')

@@ -42,7 +42,7 @@ python3 -B scripts/container-check.py --live
 
 ## 首次交付
 
-1. DBA 创建空库 `campus_<校码>`，字符集 utf8mb4，排序规则 utf8mb4_0900_ai_ci。为学校准备独立的数据库网络、可在容器中解析的主机名。确认目标为空和来源网段正确。数据库账号授权工具仅适用于新校，已有学校参考下一节。
+1. DBA 创建空库 `campus_<校码>`，字符集 utf8mb4，排序规则 utf8mb4_0900_ai_ci。为学校准备独立的数据库网络、可在容器中解析的主机名。确认目标为空和来源网段正确。核对实际 MySQL 补丁，8.4.7 在迁移 005 语法预检被拒绝，8.4.13 已通过本机演练。按[迁移说明](schema-migrations.md)复核目标环境。数据库账号授权工具仅适用于新校，已有学校参考下一节。
 2. 参考 [配置模板](../deploy/school.env.example)，复制到仓库外仅运维账号可读的位置，填好唯一发布标签、同一次发布的 `CAMPUS_BUILD_REVISION`（API 与 Web 使用同一个完整提交 SHA 或不可变标签）与运行时配置。示例将建校阶段的受限文件记为 `/secure/opening.env`。涉及口令的值用单引号包裹以避免 Compose 插值。三组账号独立，使用不同的随机强密码。`CAMPUS_SCHOOL_DB_ACCOUNT_HOST` 对应数据库看到的客户端来源，须覆盖授权、迁移、API 与备份任务。备份密钥用每校独立随机 32 字节的标准 Base64，单独托管历史版本。
 3. 跨主机正式连接配好 `CAMPUS_DB_CA_FILE`，指向仓库外公共 CA 文件，证书须覆盖数据库域名。命令中保留 `compose.ca.yml`，此时所有客户端强制 VERIFY_IDENTITY。API 启动时复制 JVM 信任库并临时加入该 CA。只有隔离合成测试可显式设置 `CAMPUS_ALLOW_TEST_DB_TLS=1` 并省略第二个 `-f`，此时 REQUIRED 只加密。正式配置应始终保留 CA 文件和主机名校验。涉及凭据时用 `config -q`，避免把渲染后的配置贴进日志。
 4. 在受控终端执行以下步骤。示例变量 SCHOOL_PROJECT 表示同一所学校的固定 Compose 项目名。确认部署终端无同名环境变量覆盖文件配置（若在终端导出 `CAMPUS_BUILD_REVISION`，必须与环境文件中的发布提交一致）。下面的 `build` 会把 `CAMPUS_BUILD_REVISION` 传入 API 与 Web 镜像。各任务只接收各自需要的凭据。
@@ -100,4 +100,6 @@ docker compose -p "$SCHOOL_PROJECT" --env-file /secure/restore.env \
 
 - Web `/healthz` 检查 Nginx。API `/api/v1/status` 经过数据库读取，容器同时检查内部风控 `/health`。风控进程意外退出时停止同容器的 API 并非零退出。容器 unhealthy 需要外部监控处理，单靠重启策略无法处理所有异常。
 - 超级管理员在 Web「运行与交付」查看三项依赖和四类队列。运维平台采集 `runtime_alert`、`runtime_recovered`、`school_backup_failed` 和备份健康状态。外部通知需单独设定接收人并实测。参见[运行监测](runtime-health.md)。
-- Windows 复用现有离线虚拟环境。Linux 使用系统 Python 3.11 和哈希锁定的 x86-64 依赖。默认内置 FastAPI 和本地 OCR，可按需设置内网风控别名。`CAMPUS_AI_ENABLED` 默认关闭。启用模型时仅向 API 进程提供接入设置，迁移、备份、初始化、恢复和演示服务无需密钥。详见[统一大模型接口](ai-gateway.md)。
+- Windows 复用现有离线虚拟环境。Linux 使用系统 Python 3.11 和哈希锁定的 x86-64 依赖。默认内置 FastAPI 和本地 OCR，可按需设置内网风控别名。
+- 学校 AI 增强默认关闭。授权开通后仅给常驻 API 设置 `CAMPUS_AI_ENABLED=1`、以 `/gateway/v1` 结尾的 HTTPS 地址 `CAMPUS_COMPANY_AI_URL` 和本校独立的 `CAMPUS_COMPANY_AI_KEY`。初始化、迁移、备份、恢复、演示、Web 及微信客户端均不接收这些凭据。学校容器会拒绝供应商直连变量，切勿按 `CAMPUS_AI_` 前缀整批清除正式开关、并发、超时和限频配置。
+- `CAMPUS_AI_SCENES` 约束校方可发布的范围，支持 `guide,contract,voucher,supplement`。先核对现有发布状态、当月套餐和余额，再逐项发布批准的场景。学校端应使用公司授权签发公钥的只读副本验签。流程见[学校授权](commercial.md)和[模型服务接口](ai-gateway.md)。

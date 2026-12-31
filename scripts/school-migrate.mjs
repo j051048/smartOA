@@ -16,7 +16,7 @@ export function requireThat(ok,reason){if(!ok)throw new Refusal(reason)}
 export function options(args,env){
   const [action,flag]=args
   requireThat(['check','plan','apply'].includes(action) && args.length<=2 &&
-    (flag===undefined || /^--baseline=0(?:3[2-9]|4[0-7])$/.test(flag)), 'usage: check | plan | apply [--baseline=032|033|034|035|036|037|038|039|040|041|042|043|044|045|046|047]')
+    (flag===undefined || /^--baseline=0(?:3[2-9]|4[0-8])$/.test(flag)), 'usage: check | plan | apply [--baseline=032|033|034|035|036|037|038|039|040|041|042|043|044|045|046|047|048]')
   const {CAMPUS_SCHOOL_CODE:code='',CAMPUS_SCHOOL_DB_PORT:port='',CAMPUS_SCHOOL_DB_HOST:host='127.0.0.1',
     CAMPUS_SCHOOL_MIGRATION_USER:user='',CAMPUS_SCHOOL_MIGRATION_PASSWORD:secret='',
     CAMPUS_MYSQL_BIN:bin='',CAMPUS_SCHOOL_DB_CA:ca='',CAMPUS_SCHOOL_DB_TLS:rawTls}=env
@@ -55,7 +55,7 @@ export function scripts(){
   const dir=join(root,'infra','mysql','init')
   const files=readdirSync(dir,{withFileTypes:true}).filter(f=>/\.sql$/i.test(f.name))
     .sort((a,b)=>a.name<b.name?-1:1)
-  requireThat(files.length>=47,'incomplete migration bundle')
+  requireThat(files.length>=48,'incomplete migration bundle')
   return files.map(({name},i)=>{
     const version=i+1
     requireThat(files[i].isFile() && /^\d{3}_[a-z0-9_]+\.sql$/.test(name) &&
@@ -251,6 +251,15 @@ async function inspect(query,config,bundle,version,objects){
       requireThat(keys.includes('campus_'+table+'\tschool_id,'+cols),'commercial unique index drift')
     }
   }
+  if(version>=48){
+    const keys=await query(`SELECT table_name,GROUP_CONCAT(column_name ORDER BY seq_in_index)
+      FROM information_schema.statistics WHERE table_schema=DATABASE() AND non_unique=0
+        AND table_name IN ('campus_payment_policy','campus_pay_dispatch')
+      GROUP BY table_name,index_name HAVING SUM(sub_part IS NOT NULL OR column_name IS NULL)=0;`)
+    requireThat(keys.includes('campus_payment_policy\tschool_id,version_no') &&
+      keys.includes('campus_pay_dispatch\tschool_id,revision_id') &&
+      keys.includes('campus_pay_dispatch\tschool_id,batch_id'),'payment dispatch unique index drift')
+  }
   if(version>=46){
     const keys=await query(`SELECT table_name,GROUP_CONCAT(column_name ORDER BY seq_in_index)
       FROM information_schema.statistics WHERE table_schema=DATABASE() AND non_unique=0
@@ -325,6 +334,17 @@ export function validateHistory(rows,bundle){
   }
   return rows.length
 }
+// Some MySQL 8.4 builds reject the unquoted identifier in the immutable 005 SQL.
+// Checking information_schema.KEYWORDS alone misses this. Parse only, never execute DDL.
+export async function checkManualSyntax(query){
+  try{
+    await query("PREPARE campus_005 FROM 'CREATE TABLE campus_syntax_probe (manual BOOLEAN NOT NULL)';")
+  }catch(e){
+    if(/\berror 1064\b/i.test(e.message))throw new Refusal('MySQL parser incompatible with migration 005. Upgrade MySQL to a verified 8.4 patch before applying this bundle.')
+    throw e
+  }
+  await query('DEALLOCATE PREPARE campus_005;')
+}
 export async function run(config,bundle,query){
   const {db,baseline,action}=config
   const [who,locked]=await query(`SET autocommit=1;
@@ -340,11 +360,12 @@ export async function run(config,bundle,query){
     current=validateHistory(rows,bundle)
     if(baseline)requireThat(rows.filter(r=>r.split('\t')[3]==='baseline').length===baseline,'unexpected baseline')
   }else if(objects.size){
-    requireThat(baseline,'untracked schema: explicitly verify and supply --baseline=032, 033, 034, 035, 036, 037, 038, 039, 040, 041, 042, 043, 044, 045, 046 or 047')
+    requireThat(baseline,'untracked schema: explicitly verify and supply --baseline=032, 033, 034, 035, 036, 037, 038, 039, 040, 041, 042, 043, 044, 045, 046, 047 or 048')
     current=baseline
   }else requireThat(!baseline,'cannot baseline an empty database')
   await inspect(query,config,bundle,current,objects)
   const pending=bundle.slice(current)
+  if(pending.some(s=>s.name==='005_contract_review.sql'))await checkManualSyntax(query)
   if(action==='check')requireThat(objects.has(history) && !pending.length,'migration required')
   if(action==='apply'){
     if(!objects.has(history)){

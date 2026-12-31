@@ -58,18 +58,20 @@ const mock=createServer(async (req,res)=>{
     assert.ok(data.touser.startsWith('fake_wx_'))
     for(const k of ['thing1','thing2']) assert.ok(data.data[k].value.length>0 && data.data[k].value.length<=20)
     if(data.template_id==='pilot_progress')assert.match(data.data.time3.value,/^\d{4}-\d\d-\d\d \d\d:\d\d$/)
-    assert.ok(!JSON.stringify(data).includes('隐私标记'))
+    assert.doesNotMatch(JSON.stringify(data),/隐私标记|WX-PAY-/)
     const result=scenarios.get(data.touser)?.shift()??0
-    results.push({id:Number(data.page.split('=')[1]),recipient:data.touser,template:data.template_id,result})
+    results.push({id:Number(data.page.split('=')[1]),recipient:data.touser,template:data.template_id,result,
+      title:data.data.thing1.value,summary:data.data.thing2.value})
     if(result==='unknown'){res.writeHead(502);return res.end()}
     return reply({errcode:result,errmsg:'SENSITIVE_SENTINEL'})
   }catch{transportFault=true;res.writeHead(400);res.end()}
 })
 const sessions={}, people={}, passes=new Map()
-async function call(user,route,body,status=200){
-  const headers={'Content-Type':'application/json'}
+async function call(user,route,body,status=200,method=body?'POST':'GET'){
+  const multipart=body instanceof FormData
+  const headers=multipart?{}:{'Content-Type':'application/json'}
   if(user)headers.Authorization='Bearer '+sessions[user]
-  const resp=await fetch(origin+route,{method:body?'POST':'GET',headers,body:body?JSON.stringify(body):undefined,
+  const resp=await fetch(origin+route,{method,headers,body:multipart?body:body?JSON.stringify(body):undefined,
     signal:AbortSignal.timeout(8000),redirect:'error'})
   const raw=await resp.text()
   assert.ok(!/fake_wx_|openid|session_key|SENSITIVE_SENTINEL|access_token|local_fake_value_only/i.test(raw))
@@ -166,6 +168,67 @@ export async function runWechatPilot(partner){
 }
 if(resolve(process.argv[1])===fileURLToPath(import.meta.url))runWechatPilot().catch(err=>{
   console.error(err.message,err.stack?.split('\n').filter(l=>l.includes('wechat-check.mjs')).slice(0,3));process.exitCode=1})
+// Use the existing bound finance account as cashier. Only the isolated test's maker
+// needs a second finance seat. Never change the duties or binding of existing users.
+async function paymentDelivery({claim,amountCents,after,grant,remaining,find}){
+  const {users}=await call('root','admin/directory')
+  const finance=users.find(u=>u.id===people.finance)
+  const spare=users.find(u=>u.enabled && u.id!==finance.id && u.roles.length===1 &&
+    u.roles.includes('finance') && passes.has(u.username))
+  const maker=spare?.username??'wxpay'+key().slice(0,8)
+  const account={name:'微信付款联调财务',unitId:finance.unitId,roles:['finance']}
+  let created
+  try{
+    if(!spare){
+      passes.set(maker,key())
+      created=await call('root','admin/users',{...account,username:maker,password:passes.get(maker),enabled:true})
+    }
+    await login(maker)
+    const {id}=await call(maker,'payments/batches',{requestId:key(),revisionIds:[claim.id],
+      cashierId:finance.id,note:'隐私标记·微信付款联调'})
+    const batch=async user=>(await call(user,'payments')).batches.find(b=>b.id===id)
+    const pending=await batch('principal')
+    assert.ok(pending.canApprove && pending.state==='pending')
+    await grant('finance')
+    await call('principal','payments/batches/'+id+'/decision',{version:pending.version,approve:true,opinion:'隐私标记'})
+    const ready=await find('finance','claim',claim.id,'todo','sent',after)
+    assert.deepEqual([ready.title,ready.paymentBatchId,ready.openable],['报账待付款',id,true])
+    assert.equal(await remaining('finance'),0)
+    await call('teacher','messages/'+ready.id+'/read',{},404)
+    const [item]=(await batch('finance')).items
+    assert.ok(item.canPay && item.revisionId===claim.id)
+    const path='payments/items/'+item.id+'/'
+    const bankRef='WX-PAY-'+key()
+    const paidOn=(await call('teacher','workbench')).today
+    await grant('teacher','progress')
+    await call('finance',path+'register',{version:item.version,success:true,bankAmountCents:amountCents,bankRef,paidOn})
+    const paid=await find('teacher','claim',claim.id,'progress','sent',ready.id)
+    assert.deepEqual([paid.title,paid.paymentBatchId,paid.openable],['报账已付款',null,true])
+    assert.equal(await remaining('teacher','progress'),0)
+    assert.equal((await api.readMessage(paid.id)).objectId,claim.id)
+    const expired=await call('finance','messages/'+ready.id+'/read',{})
+    assert.deepEqual([expired.openable,expired.paymentBatchId],[false,null])
+    const receipt=new FormData()
+    receipt.append('version',String((await batch('finance')).items[0].version))
+    receipt.append('file',new Blob([samplePdf(bankRef)],{type:'application/pdf'}),'隐私标记.pdf')
+    await call('finance',path+'receipt',receipt)
+    const [attached]=(await batch(maker)).items
+    assert.ok(attached.canPost)
+    await grant('teacher','progress')
+    await call(maker,path+'post',{version:attached.version,entryDate:paidOn,
+      debitCode:'教学支出',creditCode:'银行存款',summary:'隐私标记·联调入账'})
+    const posted=await find('teacher','claim',claim.id,'progress','sent',paid.id)
+    assert.deepEqual([posted.title,posted.paymentBatchId,posted.openable],['报账已入账',null,true])
+    assert.equal(await remaining('teacher','progress'),0)
+    const progress=await call('teacher','claims/'+claim.id+'/payment')
+    assert.equal(progress.state,'posted')
+    assert.doesNotMatch(JSON.stringify([ready,paid,posted,progress]),/隐私标记|WX-PAY-|bankRef|receiptName|cashierId/)
+    console.log('PASS simulated WeChat cashier task, expired link, private paid and posted updates, one grant per send')
+  }finally{
+    if(created)await call('root','admin/users/'+created.id,{...account,enabled:false},200,'PUT')
+    if(!spare)passes.delete(maker)
+  }
+}
 async function workflows(){
   const overviewBefore=await call('root','admin/wechat/overview')
   const expected=new Set(['leave','repair','booking','meeting','announcement','claim'])
@@ -185,6 +248,7 @@ async function workflows(){
           delivered.set(item.id,module)
           assert.equal(sent[0].recipient,identity(u))
           assert.equal(sent[0].template,'pilot_'+kind)
+          assert.deepEqual([sent[0].title,sent[0].summary],[item.title,item.summary])
         }
         return item
       }
@@ -257,6 +321,11 @@ async function workflows(){
   const roles=['head','finance','leader','principal']
   for(const role of roles)await grant(role)
   for(let i=0;i<4;i++)await grant('teacher','progress')
+  // The same initial fixture used by repair-partner-check. Keep any published version intact.
+  const budget=await api.getBudgetOptions()
+  if(!budget.version)await call('finance','budgets',{year:budget.year,baseVersion:0,limitCents:50000000,
+    reason:'微信付款隔离测试',warningPercent:80,
+    units:[{unitId:budget.unitId,limitCents:50000000,projects:[{code:'TEST-01',name:'校园设备维修',limitCents:50000000}]}]})
   const form={category:'procurement',title:'耗材'+tag,description:'隐私标记',amountCents:36700,
     ruleVersion:(await api.precheck('procurement',36700)).ruleVersion,requestId:key(),materialCodes:['voucher'],
     attachmentIds:[(await api.uploadAttachment('voucher.pdf')).id],...await sampleBudget(api,36700)}
@@ -274,7 +343,7 @@ async function workflows(){
   assert.equal(await remaining('teacher','progress'),0)
   console.log('PASS repeat submit, four distinct approvers, four progress updates including archive')
 
-  // A newly initialized school may not have a published budget. Never publish one to send a reminder.
+  await paymentDelivery({claim:c,amountCents:form.amountCents,after:progress,grant,remaining,find})
   if(form.projectCode) {
     expected.add('purchase')
     await grant('head')

@@ -22,8 +22,8 @@ Linux 容器与旧校数据接管请参阅[标准安装](school-install.md)、[�
 
 以下步骤供获授权的运维人员执行。先在预发布环境部署，取得校方备份、恢复与切换授权后再接入正式数据。不要将本机演示库复制为学校库。
 
-1. 独立安装或准备 JDK 25、Node.js 24、MySQL 8.4、Python 风控环境、[本机 OCR 运行环境及模型](../services/risk/OCR.md)。应用工作目录中需有匹配版本的 `services/risk`、`services/paddle_ocr`、`.local/ocr-venv/Scripts/python.exe` 和 `.local/ocr-runtime/official_models`。固定运行目录，使用无管理员权限的专用系统账号。
-2. DBA 在同机创建专属空库，库名为 `campus_` 加校码，字符集 `utf8mb4`，排序规则 `utf8mb4_0900_ai_ci`。按[迁移与授权手册](schema-migrations.md)准备独立业务、备份和迁移账号，在空库执行 `prepare`，按登记顺序执行 `plan / apply / check`，再做 `activate` 与 `audit`。当前[建表脚本](../infra/mysql/init)覆盖 001 至 047，正式启动会核对历史版本。审计及归档证据等表仅允许应用读取和追加。旧学校先停写、备份并核实可恢复性，按原版本升级后复查权限，禁止再次建校或直接向业务账号授予整库写权限。
+1. 独立安装或准备 JDK 25、Node.js 24、MySQL 8.4、Python 风控环境、[本机 OCR 运行环境及模型](../services/risk/OCR.md)。新库安装前确认实际补丁能通过迁移 005 的语法预检，现有演练已验证 8.4.13，8.4.7 不兼容。应用工作目录中需有匹配版本的 `services/risk`、`services/paddle_ocr`、`.local/ocr-venv/Scripts/python.exe` 和 `.local/ocr-runtime/official_models`。固定运行目录，使用无管理员权限的专用系统账号。
+2. DBA 在同机创建专属空库，库名为 `campus_` 加校码，字符集 `utf8mb4`，排序规则 `utf8mb4_0900_ai_ci`。按[迁移与授权手册](schema-migrations.md)准备独立业务、备份和迁移账号，在空库执行 `prepare`，按登记顺序执行 `plan / apply / check`，再做 `activate` 与 `audit`。当前[建表脚本](../infra/mysql/init)覆盖 001 至 048，正式启动会核对历史版本。审计及归档证据等表仅允许应用读取和追加。旧学校先停写、备份并核实可恢复性，按原版本升级后复查权限，禁止再次建校或直接向业务账号授予整库写权限。
 3. 服务端通过受控的环境变量注入以下配置。密码不能放在命令行、客户端、Git 仓库或访问日志中。学校库仅连接本机 MySQL 并强制 TLS，外部流量通过同机受控 HTTPS 代理进入。
 
 | 环境变量 | 用途 |
@@ -76,6 +76,10 @@ java -jar campus-api.jar --spring.profiles.active=school
 ```
 
 仅选择 `school`。配置组内部复用已有业务组件和认证策略，禁用演示初始化与自动运行建表 SQL。不得另加 `local`、`storage` 或覆盖 Spring 数据源。正常启动前校验配置、库名、关键表和视图、校码、唯一学校、正式制度及风控版本。未配置微信时可用校园账号和站内消息。启用微信时按[小程序配置](wechat.md)填全 AppID、密钥及两组订阅模板。外协渠道另按[服务号配置](repair-official.md)准备独立身份、模板和回调。
+
+### 选用公司 AI 服务
+
+学校通过[公司网关](company-ai-gateway.md)调用模型。授权文件验签使用 `CAMPUS_LICENSE_PUBLIC_KEY_FILE` 指向本机可读的签发公钥副本。公司服务配置只传给常驻学校 API，建校进程不得接收。开启时设置 `CAMPUS_AI_ENABLED=1`、`CAMPUS_COMPANY_AI_URL`（HTTPS 且以 `/gateway/v1` 结尾）和 `CAMPUS_COMPANY_AI_KEY`（本校独立密钥）。供应商原始密钥留在公司网关。校方在 Web 导入已核准的当月套餐并发布允许的场景。未开通模型时可先验收本地规则、OCR 和人工复核。
 
 ## 4. 由超级管理员检查新校开通条件
 

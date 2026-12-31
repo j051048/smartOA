@@ -16,7 +16,7 @@ test('发布端清洁检出、合成构建配置、五份镜像签名和原子�
   const root=join(f.dir,'library')
   const args=['--school','zx01','--sequence','1','--root',root,'--private',f.priv,'--public',f.pub,'--build','--with-mysql']
   const src={clean:true,commit:'a'.repeat(40),release:JSON.parse(baseline).release,
-    baseline:digest(baseline.replaceAll('\\r\\n','\\n')),schema:47}
+    baseline:digest(baseline.replaceAll('\\r\\n','\\n')),schema:48}
   const tasks=[]
   const run=(args,rev)=>{
     if(args[0]==='compose'){
@@ -79,9 +79,9 @@ async function setup(t){
           environment:{CAMPUS_SCHOOL_CODE:school,CAMPUS_SCHOOL_BACKUP_KEY:'fixture'},
           volumes:[{source:'snapshots',target:'/backups',read_only:true},{source:'recovery',target:'/recovery'}]}},
         volumes:{snapshots:{name:project+'-snapshots'},recovery:{name:project+'-recovery-'+id}}})
-      return JSON.stringify({...f.okBackup,counts:{tables:f.mock.wrongRestore?1:144}})
+      return JSON.stringify({...f.okBackup,counts:{tables:f.mock.wrongRestore?1:146}})
     }
-    if(cmd.endsWith('backup backup'))return JSON.stringify({...f.okBackup,counts:{tables:144}})
+    if(cmd.endsWith('backup backup'))return JSON.stringify({...f.okBackup,counts:{tables:146}})
     return f.run(args,rev)
   }
   let created=0
@@ -105,7 +105,7 @@ async function setup(t){
     const root=a.settings.root
     const target=await issue(['--root',root,'--school',school,'--private',f.priv,'--public',f.pub,'--sequence','2'],{
       run,version:()=>({clean:true,commit:'a'.repeat(39)+'2',release:JSON.parse(baseline).release,
-        baseline:digest(baseline.replaceAll('\r\n','\n')),schema:47})})
+        baseline:digest(baseline.replaceAll('\r\n','\n')),schema:48})})
     const next=a.ops('dispatch',{mode:'docker',action:'upgrade',target})
     return ['upgrade','--archive',await archive(next),'--sha256',next.sha256]
   }

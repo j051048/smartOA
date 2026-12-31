@@ -12,7 +12,9 @@ import {packageSettings,preparePackage} from './company-school-package.mjs'
 import {beijingMonth,checkTarget,digest,encode} from './delivery-format.mjs'
 import {external,guard,read,Refusal,release,trust} from './school-release.mjs'
 
-const schoolCode='schooltest',name='隔离验收学校',format='campus-lab-issuer-v1'
+import {labContext} from './lab-context.mjs'
+const {school:schoolCode}=labContext()
+const name='隔离验收学校',format='campus-lab-issuer-v1'
 const usage=[
   '仅限独立本机演练。请在工程外使用全新空目录，禁止导入正式学校环境。',
   'node scripts/lab-issuer.mjs init --dir /tmp/lab-XXXX',

@@ -1,5 +1,7 @@
 # 校园智慧办公 · 两个 Nexus 项目复用清单
 
+> **交付复核 · 2026-12-31**　历史复用候选与实际纳入的文件分开核对。已引入的来源和授权见[复用来源](../vendor/nexus/README.md)，当前学校与公司的模型边界见[建议接口](../contracts/ai-gateway.md)。
+
 建议保留现有 Java 审批、权限和 MySQL 归档。下一轮先提取材料判断和测试用例，台账与通知复用已有规则和接口思路。合同风控沿用已准备的 Python 组件，增加证据校验、按页分段和脱敏。未复制新业务源码，未修改源项目或访问线上服务。
 
 [按模块检索的源码索引](nexus-reuse-index.json)记录 22 个候选文件的相对路径、函数、建议首读行号、文件摘要及相关测试。C 表示 [nexus-ai-command](../../nexus-ai-command/)（HEAD `f3ddb525`），K 表示 [nexus-ai-kuaiji](../../nexus-ai-kuaiji/)（HEAD `931b6ae5`）。以下 Python 路径以各自的 `nexus_backend/app/` 为起点。核对以本地工作区文件为准。已存的 [24 个 Nexus 文件](../vendor/nexus/manifest.json) 与 K 当前来源和本地副本逐个 SHA-256 比对一致，含 13 个 OCR 服务文件、11 个参考文件。无需重复复制。

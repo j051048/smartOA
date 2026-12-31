@@ -1,0 +1,8 @@
+FROM node:24-slim
+WORKDIR /opt/smartoa-gateway
+COPY scripts/company-gateway-server.mjs scripts/company-gateway.mjs scripts/company-inference.mjs scripts/school-license.mjs scripts/delivery-format.mjs ./scripts/
+COPY deploy/company/coolify-gateway.mjs ./deploy/company/
+USER 10042:10042
+EXPOSE 8080
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 CMD ["node","deploy/company/coolify-gateway.mjs","health"]
+ENTRYPOINT ["node","deploy/company/coolify-gateway.mjs"]

@@ -11,6 +11,8 @@ node --test scripts/school-host-check.test.mjs
 
 Windows 演练可用盘符绝对路径，Docker Desktop 需运行 Linux 容器。推荐在 Linux x86-64 目标机使用 Node.js 22 或 24。检测工具只读取本机状态，不拉镜像、不创建目录或网络、不占用端口，不发起 DNS、数据库或互联网连接，不修改部署配置。
 
+本检查不判断 MySQL 实际补丁能否解析历史 SQL。现场仍须按[迁移说明](schema-migrations.md)检查数据库版本、TLS、账号和待执行脚本。公司网关健康、四项真实 AI 请求及微信真机也需另行验收。
+
 ## 判断结果
 
 | 结果 | 现场处理 |

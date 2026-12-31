@@ -61,9 +61,12 @@ class FinanceFollowups {
             VALUES(1,?,?,?,?)
             """,id,actor,s.token,s.waiting);
     }
-    void requireSettled(long id) {
+    boolean unsettled(long id) {
         var w=find(id);
-        if(w!=null && w.changed(sources(id,true)))
+        return w!=null && w.changed(sources(id,true));
+    }
+    void requireSettled(long id) {
+        if(unsettled(id))
             throw conflict("二审后有新的识别结果，请当前财务负责人先完成跟进，或退回补件。");
     }
     void close(long id,Status s) {

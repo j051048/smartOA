@@ -13,6 +13,22 @@ function reply(text=content,reason='stop'){
 const json=r=>new Response(typeof r==='string'?r:JSON.stringify(r),{headers:{'Content-Type':'application/json; charset=utf-8'}})
 const one=r=>infer(config,request,{fetchImpl:()=>json(r)})
 
+test('DeepSeek 官方端点只请求非思考 JSON，其他兼容端点仍禁用存储',async()=>{
+  for(const host of ['api.deepseek.com','api.deepseek.com.example.org']){
+    const body=await infer({...config,baseUrl:'https://'+host,model:'deepseek-flash'},request,{fetchImpl:(url,opts)=>{
+      assert.equal(url,'https://'+host+'/chat/completions')
+      const payload=JSON.parse(opts.body)
+      const official=host==='api.deepseek.com'
+      assert.deepEqual(payload.thinking,official?{type:'disabled'}:undefined)
+      assert.equal(payload.store,official?undefined:false)
+      assert.equal(payload.max_tokens,512)
+      assert.equal(payload.response_format.type,'json_object')
+      return json(reply())
+    }})
+    assert.deepEqual(body.advice,valid)
+  }
+})
+
 test('公司只接收校园枚举证据，严格限定连接，不转发学校元数据、任意字段或候选动作',async()=>{
   let calls=0
   const fetchImpl=async(url,opts)=>{

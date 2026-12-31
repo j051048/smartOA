@@ -1,0 +1,70 @@
+# Linux host only. Private HTTPS via the host Tailscale Serve process. Run this dedicated project from the host, never as a public Coolify app.
+services:
+  office:
+    image: "${OFFICE_NODE_IMAGE:-node:24-slim}"
+    pull_policy: never
+    user: "${OFFICE_UID:-10042}:${OFFICE_GID:-10042}"
+    working_dir: /app
+    network_mode: host
+    restart: unless-stopped
+    stop_grace_period: 30s
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      OPS_ORIGIN: "${OPS_ORIGIN:?Set private HTTPS origin with port}"
+    entrypoint: ["node", "scripts/company-server.mjs", "serve"]
+    command:
+      - --data
+      - /srv/smartoa-company/data
+      - --key
+      - /etc/smartoa-signing/issuer.pem
+      - --pass-file
+      - /etc/smartoa-secrets/sign-pass
+      - --mfa-key
+      - /etc/smartoa-secrets/mfa-key
+      - --port
+      - "17809"
+      - --origin
+      - "${OPS_ORIGIN:?Set private HTTPS origin with port}"
+    volumes:
+      - type: bind
+        source: /opt/smartoa-company/current
+        target: /app
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /srv/smartoa-company/data
+        target: /srv/smartoa-company/data
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/smartoa-signing/issuer.pem
+        target: /etc/smartoa-signing/issuer.pem
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/smartoa-secrets/sign-pass
+        target: /etc/smartoa-secrets/sign-pass
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: /etc/smartoa-secrets/mfa-key
+        target: /etc/smartoa-secrets/mfa-key
+        read_only: true
+        bind: {create_host_path: false}
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          const h=new URL(process.env.OPS_ORIGIN).host;
+          require('node:http').get({hostname:'127.0.0.1',port:17809,path:'/ops/health',
+          headers:{host:h,'x-forwarded-proto':'https'},signal:AbortSignal.timeout(4000)},r=>{
+          let b='';r.on('data',s=>b+=s);r.on('end',()=>{const d=JSON.parse(b);
+          if(r.statusCode!==200||d.status!=='ok'||d.mode!=='company'||d.schema!==7)process.exit(1)})})
+          .on('error',()=>process.exit(1))
+      start_period: 15s
+      interval: 30s
+      timeout: 6s
+      retries: 3

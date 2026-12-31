@@ -53,13 +53,15 @@ async function payload(req){
   return data
 }
 
-// Direct HTTPS for isolated integration; the production listener requires an explicit loopback proxy.
-export function gatewayHandler(app,{origin,ready=()=>true}={}){
+// Native deployments trust only a loopback proxy. The container entry point
+// additionally accepts a named proxy on its private Docker network.
+export function gatewayHandler(app,{origin,ready=()=>true,trustPeer}={}){
   const host=origin===undefined?null:originHost(origin)
   async function handle(req,res){
     const h=req.headers
-    ensure(host?req.socket.remoteAddress==='127.0.0.1'&&req.headersDistinct.host?.length===1&&h.host===host&&
-      req.headersDistinct['x-forwarded-proto']?.length===1&&h['x-forwarded-proto']==='https':
+    ensure(host?req.headersDistinct.host?.length===1&&h.host===host&&
+      req.headersDistinct['x-forwarded-proto']?.length===1&&h['x-forwarded-proto']==='https'&&
+      (req.socket.remoteAddress==='127.0.0.1'||await trustPeer?.(req.socket.remoteAddress)):
       req.socket.encrypted===true&&h['x-forwarded-proto']===undefined,'代理不可用',403)
     ensure(!Object.keys(h).some(name=>name.startsWith('sec-fetch-')||['origin','referer','cookie'].includes(name)),
       '不允许浏览器调用',403)
@@ -115,7 +117,8 @@ function configuration(file){
   }
   return {routes,timeoutMs}
 }
-export async function startGateway(argv){
+export async function startGateway(argv,{trustPeer}={}){
+  ensure(trustPeer===undefined||typeof trustPeer==='function','代理配置不正确')
   const flags=['data','public','config','origin','port']
   const {tokens,values:v}=parseArgs({args:argv,options:Object.fromEntries(flags.map(k=>[k,{type:'string'}])),tokens:true})
   ensure(new Set(tokens.map(t=>t.name)).size===tokens.length&&flags.slice(0,4).every(k=>v[k]),'参数缺失或重复')
@@ -148,8 +151,8 @@ export async function startGateway(argv){
     const app=createGateway({db,publicKey,ensure,transaction,gateway})
     const pulse=()=>{healthy=false;app.sweep();app.heartbeat();healthy=true}
     server=createServer({requestTimeout:15000,headersTimeout:10000,maxHeaderSize:8192},
-      gatewayHandler(app,{origin:v.origin,ready:()=>healthy}))
-    server.listen(port,'127.0.0.1')
+      gatewayHandler(app,{origin:v.origin,ready:()=>healthy,trustPeer}))
+    server.listen(port,trustPeer?'0.0.0.0':'127.0.0.1')
     await once(server,'listening')
     pulse()
     timer=setInterval(()=>{

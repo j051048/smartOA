@@ -39,6 +39,11 @@ export interface WxMessage {
   readAt: string | null
   delivery: keyof typeof deliveries
   openable: boolean
+  paymentBatchId?: number | null
+}
+export function paymentGuide(message?: WxMessage) {
+  return message?.openable === true && message.module === 'claim' && message.paymentBatchId != null &&
+    Number.isSafeInteger(message.paymentBatchId) && message.paymentBatchId > 0
 }
 export interface Messages { unread: number; items: WxMessage[] }
 

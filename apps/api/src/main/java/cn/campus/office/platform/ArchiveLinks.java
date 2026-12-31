@@ -31,10 +31,11 @@ class ArchiveLinks {
                 r.getTimestamp(6).toInstant().toString()),m.revisionId());
         var payments=store.db.query("""
             SELECT i.id,b.batch_no,i.state,i.amount_cents,i.paid_on,p.bank_ref,i.reverse_on,i.reverse_reason,x.bank_ref,
-                u.display_name,d.display_name,t.item_id,t.file_name,LOWER(HEX(t.content_sha256)),SHA2(t.payload,256)
+                u.display_name,IF(pd.batch_id IS NULL,d.display_name,CONCAT(d.display_name,'（报账签署，免二审，付款设置 V',pd.policy_version,'）')),t.item_id,t.file_name,LOWER(HEX(t.content_sha256)),SHA2(t.payload,256)
             FROM campus_pay_item i JOIN campus_pay_batch b ON b.school_id=i.school_id AND b.id=i.batch_id
             JOIN campus_user u ON u.school_id=b.school_id AND u.id=b.cashier_id
             LEFT JOIN campus_user d ON d.school_id=b.school_id AND d.id=b.decision_by
+            LEFT JOIN campus_pay_dispatch pd ON pd.school_id=b.school_id AND pd.batch_id=b.id
             LEFT JOIN campus_pay_reference p ON p.school_id=i.school_id AND p.item_id=i.id AND p.kind='payment'
             LEFT JOIN campus_pay_reference x ON x.school_id=i.school_id AND x.item_id=i.id AND x.kind='reversal'
             LEFT JOIN campus_pay_receipt t ON t.school_id=i.school_id AND t.item_id=i.id

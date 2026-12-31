@@ -116,7 +116,7 @@ function Initialize-SchoolDatabase([string]$RecoveryId) {
     $schema=@()
     if(!$RecoveryId -and !$Operations){
         $schema=@(Get-ChildItem -LiteralPath (Join-Path $base 'infra/mysql/init') -Filter '*.sql' -File |Sort-Object Name)
-        if($schema.Count -lt 47){throw 'Incomplete schema.'}
+        if($schema.Count -lt 48){throw 'Incomplete schema.'}
     }
     # Restores and the quick bootstrap use the same per-table policy as new schools.
     $rights=@(& node (Join-Path $PSScriptRoot 'school-migrate-fixture.mjs'))

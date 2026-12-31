@@ -9,16 +9,19 @@
 | 只看产品与操作方法 | [教师教程](guide-teacher.md)、[管理员手册](guide-admin.md)、[客户演示步骤](customer-demo.md) | 能描述首单及退回补件，无需学校账号 |
 | 本机修改学校功能 | 下方 Windows 路径、[Web](../apps/web/README.md)、[微信小程序](../apps/miniapp/README.md) | Web、H5 和本地 API 可用，试点数据隔离 |
 | 本机体验公司业务 | 下方公司演示路径、[运营操作](company-operations.md) | 独立演示库可登录，关闭进程后清空 |
-| 公司正式运行与出包 | [公司部署](company-deployment.md)、[学校专属交付包](company-school-package.md)、[运维手册](guide-ops.md) | 对应学校、合同、套餐、镜像版本、摘要和签名可核对 |
+| 私人服务器联调 | [Coolify 与 SSH 试跑](company-coolify.md)、[微信真机验收](mini-device.md) | 每个场景同时有真机结果、学校日志、对应公司流水和上游用量证据 |
+| 公司正式运行与出包 | [正式生产环境部署说明指南](../正式生产环境部署说明指南.md)、[公司部署](company-deployment.md)、[学校专属交付包](company-school-package.md)、[运维手册](guide-ops.md) | 对应学校、合同、套餐、镜像版本、摘要和签名可核对 |
 | 到校安装与升级 | [Linux 正式交付](linux-delivery.md)、[安装向导](school-install.md)、[签名版本管理](school-release.md) | 学校可登录并改密，完成上网入口、权限、业务及恢复核验 |
 | 接管已有学校 | [数据迁移](schema-migrations.md)、[备份与恢复](school-operations.md) | 有版本与恢复点记录，切换后仅一处可写 |
 | 改动后复测 | [质量保障](../qa/README.md)、[试点演练](pilot-deployment.md) | 各项退出码为 0，未验证的外部依赖单独登记 |
+| 发布前复验 | [固定 WSL 验收](linux-release-lab.md)、[隔离灾备](linux-dr.md) | 将本次提交、镜像摘要及验收证据对应起来，区分双引擎模拟与物理异机实测 |
 
 ## 2　先核对交接内容
 
 - 需要包含 `apps/`、`services/`、`scripts/`、`contracts/`、`infra/`、`deploy/`、`vendor/`、`qa/`、`output/`、根目录启动脚本及锁文件。`vendor/` 中有来源校验依赖。生成带截图的手册和验证演示包依赖 `output/` 中已登记的样例文件。仓库外的两套 Nexus 工程不参与日常构建。
 - 使用团队审核过的源码提交。请不要把工作电脑整目录发给他人。排除 `.local/`、公司台账、真实学校 data 目录、环境文件、数据库、密钥、凭据、员工名册、真机 AppSecret、登录二维码、真实票据和原始日志。核对 `output/`、`outputs/` 中的历史报告与截图能否向接手方提供，只给学校发校方材料。对有访问限制的内容单独授权交接。
 - 在已安装 Node 的根目录运行 `node scripts/markdown-audit.mjs` 检查本地文档引用及迁移编号。打开[全量目录](../DOCUMENTS.md)查找各模块。以 [version-baseline.json](../version-baseline.json) 核对应用版本、接口、迁移和依赖，历史记录只代表当时环境。学校业务数据库与公司 SQLite 运营台账分开升级。
+- 学校应用基线 `1.0.0-rc.3`、接口 `0.44.0`、学校数据库 `048`、公司台账 `V7` 分别核对。工具包文件名中的 V9、V10 和[商业交付 V11 验收记录](../output/商业交付V11/验收记录.md)属于不同批次，无法据此推断服务器已部署版本。V11 记录包含不同快照的补测，正式候选仍须按同一提交复验。
 
 ## 3　首次运行学校演示
 
@@ -49,6 +52,8 @@ pwsh -NoProfile -File scripts/build.ps1
 ### 微信小程序
 
 桌面模拟使用 `apps/miniapp/dist/build/mp-weixin`。真机试点需按[真机验收](mini-device.md)准备测试 AppID 和手机可访问的 HTTPS 服务根地址，配置 `apps/miniapp/.env.device.local`，运行 `npm.cmd --prefix apps/miniapp run build:device`，导入 `apps/miniapp/dist/device/mp-weixin`。不要把学校服务端密钥放入前端构建。H5 与离线回调测试无法验收微信真机授权、相机和订阅推送。
+
+四场景真机联调使用独立的学校模式实例。微信仍访问学校 HTTPS 域名，学校常驻 API 经公司 AI 网关调用。先在普通教师端验证报账智能引导，再由有权限的财务人员在合成待审单上核对合同风险语义分析、票据异常解释和材料补正建议。开通条件见[学校管理控制台](admin-console.md)。禁用模型增强时可继续验证本地规则与人工复核。
 
 ## 4　独立运行公司演示
 

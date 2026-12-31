@@ -10,6 +10,7 @@ const identifier=name=>'`'+name+'`'
 const quote=value=>"'"+value.replaceAll('\\','\\\\').replaceAll("'","''")+"'"
 const roles=['DB','BACKUP','MIGRATION']
 const appendOnly=new Set([
+  'campus_payment_policy','campus_pay_dispatch',
   'campus_audit','campus_approval_record','campus_archive','campus_archive_evidence','campus_archive_part','campus_budget_entry',
   'campus_flow_history','campus_flow_snapshot','campus_flow_requirement','campus_finance_handover','campus_voucher_edit','campus_rule_version',
   'campus_material_release','campus_risk_policy','campus_risk_basis','campus_agent_change',

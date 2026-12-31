@@ -45,6 +45,8 @@ node "$tool" verify --school zx01 --public "$pub" --bundle /incoming/zx01-41
 
 如需在校方导入商业授权文件，在 runtime.env 添加 `CAMPUS_LICENSE_PUBLIC_KEY_FILE=/secure/zx01/license.pub`。这里填写**宿主机绝对路径**，验证后仅挂载单个独立 Ed25519 PEM 公钥供 API 读取，容器内路径为 `/run/secrets/campus-license-public`。确保容器非特权用户可以只读访问该公钥和数据库 CA。私钥、混合 PEM、重复使用交付密钥均会被拒绝。未启用时删去此项。
 
+签名发行包不包含学校专属模型密钥。开通 AI 时由校方运维在受控的 `runtime.env` 配置 `CAMPUS_AI_ENABLED=1`、`CAMPUS_COMPANY_AI_URL`、`CAMPUS_COMPANY_AI_KEY` 和核准的 `CAMPUS_AI_SCENES`。沿用模板按服务分发，仅常驻 API 接收网关凭据。不要填供应商密钥或把整份文件传给单次任务。校方另按[商业授权](commercial.md)核对当月套餐。升级前后分别核对授权验签公钥、网关配置和已发布场景，不能靠重新安装或再次签发解决配置问题。
+
 ```sh
 run_school() {
   node "$tool" "$@" --school zx01 --public "$pub" --root /srv/zx01 --config /secure/zx01

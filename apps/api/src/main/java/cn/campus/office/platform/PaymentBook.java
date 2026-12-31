@@ -23,8 +23,8 @@ class PaymentBook {
                 String reverseRef,boolean canPay,boolean canUpload,boolean canPost,boolean canReverse,boolean canReview,boolean canDownload) {}
     record Batch(long id,String batchNo,long unitId,String unitName,String creatorName,long cashierId,String cashierName,
                  String approverName,String decisionName,long totalCents,String state,int version,String note,String opinion,
-                 String createdAt,boolean canApprove,List<Item> items) {}
-    record Center(List<Cashier> cashiers,List<PaymentLedger.Claim> claims,List<Batch> batches,List<Voucher> vouchers,List<Event> events) {}
+                 String createdAt,boolean canApprove,List<Item> items,String mode,boolean automatic) {}
+    record Center(List<Cashier> cashiers,List<PaymentLedger.Claim> claims,List<Batch> batches,List<Voucher> vouchers,List<Event> events,Long defaultCashierId) {}
 
     // Only public projections are serialized. In particular the original cashier, applicant and
     // principal cannot be replaced by identities supplied in a payment request.
@@ -51,7 +51,7 @@ class PaymentBook {
     }
 
     private static final String BATCHES="""
-        SELECT b.*,u.name unit_name,m.display_name maker,c.display_name cashier,a.display_name principal,
+        SELECT b.*,pd.batch_id IS NOT NULL dispatched,u.name unit_name,m.display_name maker,c.display_name cashier,a.display_name principal,
                decider.display_name decision,d.agent_id,agent.display_name proxy,
                c.enabled AND EXISTS (SELECT 1 FROM campus_role_grant g WHERE g.school_id=b.school_id
                   AND g.user_id=c.id AND g.role_code='finance') cashier_active,
@@ -59,6 +59,7 @@ class PaymentBook {
                   AND g.user_id=a.id AND g.role_code='school_leader') principal_active,
                r.principal_id replacement,nextlead.display_name new_leader
         FROM campus_pay_batch b
+        LEFT JOIN campus_pay_dispatch pd ON pd.school_id=b.school_id AND pd.batch_id=b.id
         JOIN campus_org_unit u ON u.school_id=b.school_id AND u.id=b.unit_id
         JOIN campus_user m ON m.school_id=b.school_id AND m.id=b.creator_id
         JOIN campus_user c ON c.school_id=b.school_id AND c.id=b.cashier_id
@@ -92,7 +93,7 @@ class PaymentBook {
     private static String text(ResultSet r,String key) throws SQLException { return Objects.toString(r.getString(key),""); }
     private record Header(long id,String no,long unit,String unitName,long maker,String creator,long cashier,String cashierName,
                           long principal,long reviewer,String approverName,long decision,String decisionName,long total,String state,
-                          int version,String note,String opinion,String time,boolean cashierActive) {
+                          int version,String note,String opinion,String time,boolean cashierActive,boolean dispatched) {
         Header(ResultSet r) throws SQLException {
             this(r.getLong("id"),r.getString("batch_no"),r.getLong("unit_id"),r.getString("unit_name"),
                 r.getLong("creator_id"),r.getString("maker"),r.getLong("cashier_id"),r.getString("cashier"),
@@ -102,7 +103,7 @@ class PaymentBook {
                     r.getString("proxy")+"（代理 "+r.getString("principal")+"）":r.getString("principal"),
                 r.getLong("decision_by"),text(r,"decision"),r.getLong("total_cents"),r.getString("state"),
                 r.getInt("version_no"),r.getString("note"),text(r,"opinion"),r.getTimestamp("created_at").toInstant().toString(),
-                r.getBoolean("cashier_active"));
+                r.getBoolean("cashier_active"),r.getBoolean("dispatched"));
         }
         boolean reviews(Account a) {
             return a.has("school_leader") && reviewer==a.id() && reviewer!=cashier && reviewer!=maker;
@@ -125,7 +126,8 @@ class PaymentBook {
         }
         Group group(Account actor,List<Line> lines) {
             var batch=new Batch(id,no,unit,unitName,creator,cashier,cashierName,approverName,decisionName,total,state,
-                version,note,opinion,time,reviews(actor) && state.equals("pending"),lines.stream().map(Line::item).toList());
+                version,note,opinion,time,reviews(actor) && state.equals("pending"),lines.stream().map(Line::item).toList(),
+                dispatched?"simple":"strict",dispatched);
             return new Group(batch,maker,principal,decision,reviewer,lines);
         }
     }
@@ -171,6 +173,7 @@ class PaymentBook {
             WHERE e.school_id=1 ORDER BY e.id DESC
             """,(r,n)->new Event(r.getLong(1),r.getObject(2,Long.class),r.getString(3),r.getString(4),r.getString(5),
                 r.getTimestamp(6).toInstant().toString())).stream().filter(e->visible.containsKey(e.batchId)).toList();
-        return new Center(cashiers,finance?PaymentLedger.claims(store,List.of()):List.of(),List.copyOf(visible.values()),vouchers,events);
+        return new Center(cashiers,finance?PaymentLedger.claims(store,List.of()):List.of(),List.copyOf(visible.values()),vouchers,events,
+            finance?PaymentPolicyApi.current(store).cashierId():null);
     }
 }

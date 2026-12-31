@@ -8,9 +8,9 @@
 type Kind = 'todo'|'progress'
 type WxConfig = {enabled:boolean,templates:{kind:Kind,templateId:string}[]}
 type WxStatus = WxConfig & {bound:boolean,boundAt:string|null,subscriptions:{kind:Kind,remaining:number,decision:'accept'|'reject'|'ban'|'filter'|'off'|'none',updatedAt:string|null}[]}
-type Module = 'claim'|'leave'|'repair'|'booking'|'announcement'|'meeting'|'followup'|'food'|'meal'|'purchase'
+type Module = 'claim'|'leave'|'repair'|'booking'|'announcement'|'meeting'|'followup'|'food'|'meal'|'purchase'|'travel'
 type Delivery = 'inbox'|'queued'|'sending'|'retry'|'sent'|'failed'|'skipped'|'unknown'
-type WxMessage = {id:number,module:Module,objectId:number,kind:Kind,title:string,summary:string,createdAt:string,readAt:string|null,delivery:Delivery,openable:boolean}
+type WxMessage = {id:number,module:Module,objectId:number,kind:Kind,title:string,summary:string,createdAt:string,readAt:string|null,delivery:Delivery,openable:boolean,paymentBatchId:number|null}
 type Messages = {unread:number,items:WxMessage[]}
 type WxOverview = {enabled:boolean,bound:number,counts:Record<Delivery,number>,modules:{module:Module,total:number,sent:number,failed:number}[]}
 ```
@@ -18,9 +18,10 @@ type WxOverview = {enabled:boolean,bound:number,counts:Record<Delivery,number>,m
 - 公开 GET /auth/wechat/config 返回 WxConfig，enabled 表示已配置微信登录；无对应模板则不提供授权按钮。公开 POST /auth/wechat/login 传 {code}，微信已绑定时返回现有 {token,user}，未绑定返回 409 引导先用校园账号登录、在「我的」中绑定。无配置 503。
 - 已登录 GET /auth/wechat 返回 WxStatus。POST /auth/wechat/bind 传 {code,password} 复核本人当前校园密码，返回 WxStatus。POST /auth/wechat/unbind 传 {password}，成功返回 {ok:true}，所有会话退出。密码错误 400，连续失败可 429。绑定冲突 409。绑定不等于授权。
 - 已登录 POST /auth/wechat/subscribe 传 {requestId,code,decisions:{todo?:string,progress?:string}}，每项值 accept、reject、ban 或 filter，至少一项。requestId 12–64 英数字或下划线短横线。用户点击后先调 wx.requestSubscribeMessage，再取新 wx.login code 复核同一微信身份；按模板映射结果。一次性订阅每次接受记 1 次本地可用数，拒绝或停用清空对应剩余。POST /auth/wechat/disable 传 {kind} 停用本系统对应类别。两者返回 WxStatus。偏好与可用数是本地记录，最终发送以微信为准。
-- 已登录 GET /messages 返回 Messages（本人最近 100 条，含站内兜底）。POST /messages/{id}/read 传 {} 返回 WxMessage 并标已读。打开前重验 openable，false 仅查看历史，true 按 module 和 objectId 进入本人可读原单。原报账、通知铃铛计数保持原样，业务消息独立展示。微信推送落地路径 pages/messages/index?id=消息id，未登录时引导登录后继续，必须再次校验本人权限。管理员 GET /admin/wechat/overview 返回 WxOverview（仅 super_admin）。
+- 已登录 GET /messages 返回 Messages（本人最近 100 条，含站内兜底）。POST /messages/{id}/read 传 {} 返回 WxMessage 并标已读。打开前重验 openable，false 仅查看历史。可打开的消息若带有非空 paymentBatchId，按下文的付款批次权限处理，其余按 module 和 objectId 进入本人可读原单。原报账、通知铃铛计数保持原样，业务消息独立展示。微信推送落地路径 pages/messages/index?id=消息id，未登录时引导登录后继续，必须再次校验本人权限。管理员 GET /admin/wechat/overview 返回 WxOverview（仅 super_admin）。
 - [食堂安全](food.md)按在岗职责发送待办和超时提醒，提交人收到进度消息。消息正文只用固定短语。退回、办结或调岗后进入旧消息会重新核验权限。
 - [采购对账](purchases.md)使用 purchase 通知当前办理人和申请人。过期版本的待办失效，查看原单时按现有岗位校验。
+- [差旅与借款](travel.md)使用 travel 提醒当前办理人，申请人没有待办时接收进度。发起本次操作的人不收到自己的事件提醒。待办仅对最新版本和当前处理人有效，进度入口限申请人。
 - [陪餐管理](meals.md)使用 meal 发送排班、当日待办、手动催交及超时督办。换人、取消和填报后原待办失效。异常工单后续使用 food 通知。
 - delivery 中 inbox 表示仅站内，queued 排队，sending 投递中，retry 待重试，sent 微信接口已受理，failed 失败，skipped 停止投递，unknown 回执不确定。只对授权后新产生的消息排队。
 
@@ -53,7 +54,9 @@ type WxOverview = {enabled:boolean,bound:number,counts:Record<Delivery,number>,m
 | 业务 | 提醒对象及动作 |
 | --- | --- |
 | 报账 | 逐级通知当前审批人，退回通知经办人修改，每级通过和归档通知经办人 |
-| 请假 | 申请、重提和销假报告通知部门负责人，退回、批复和销假确认通知申请人 |
+| 付款办理 | 人工组批提醒校领导或当前有效代理审批，退回告知制单财务。审批通过或简易模式自动派单后提醒指定出纳，付款登记成功提醒补回单，回单上传后提醒有记账权限的制单财务。申请冲正提醒复核人，驳回后按当前可办步骤提醒 |
+| 付款结果 | 出纳登记成功或失败、会计入账、冲正通过，分别向原报账教师发送业务进度。以原单最新状态和实际银行记录为准 |
+| 请假 | 申请、重提和销假报告提醒当前审批人。分级审批通过后通知下一岗位并告知申请人进度。退回、批复和销假确认通知申请人 |
 | 报修 | 待派工通知行政人员，派工通知有效维修人员，报价通知部门负责人，进展与验收通知申请人。改派、服务合同和账号状态会影响可访问性 |
 | 场馆 | 申请、重提通知行政人员，审批结果、行政取消和关联会议通知申请人 |
 | 行政通知 | 发布按接收名单通知，催办只通知选中的未回执收件人 |
@@ -65,6 +68,13 @@ type WxOverview = {enabled:boolean,bound:number,counts:Record<Delivery,number>,m
 - 后台每秒取最多 30 条，按绑定和消息加锁，重新核对授权及原单权限。首次投递预扣一次本地额度，重试不再扣次。获取令牌失败、令牌明确失效或系统繁忙最多重试两次，约 2 秒及 15 秒后重试。拒收码 43101 清理旧授权余额。超时、非正常 HTTP 响应、发送中断超过两分钟等结果不明的情况保留站内记录，不自动重复投递。预扣后保守计数，失败或结果不明不自动增加本地余额。
 - 微信只收到固定短文案、目标微信标识和消息页路径。原始通知、金额、事由、附件、审批意见和人员姓名不写入推送文案。标准接口不返回 OpenID、AppSecret 或 session_key。保护数据库中的身份映射，关闭包含请求 URL 和报文的 HTTP 调试日志。
 - 原审批待办和铃铛的统计规则保持不变。打开消息只标记消息已读，原业务仍需用户完成审批、回执或签到。
+
+## 付款提醒的入口与隐私
+
+1. 在小程序「我的 → 微信绑定与订阅」按需点「授权一次」。办理人订阅「待办提醒」，教师订阅「业务进度」。学校未配置模板、本人未授权或可用次数用完时，请从「我的 → 业务消息」查看站内记录。
+2. 付款消息沿用 `module=claim`，`objectId` 为报账版本编号。办理人消息在打开时重新校验预算模块、批次分工和当前版本，只有仍可办理或查看的批次消息返回非空 `paymentBatchId`。Web「业务消息 → 查看付款批次」进入批次。小程序只提示回电脑办理，不能凭出纳待办打开教师报账原件。出纳也可在「付款与入账 → 我的出纳待办」查看待登记和待上传回单事项。
+3. 教师结果消息的 `paymentBatchId` 为空，点击进入本人原报账版本，查看[付款进度](payments.md)。同一报账版本有更新结果时，旧结果保留在站内，尚能取消的旧推送停止投递。办理人的旧待办随办理步骤、权限或版本变化失效。
+4. 提醒文案仅写办理动作或结果，不含姓名、金额、单号、银行流水号、回单内容、审批意见或失败原因。订阅消息不授予财务权限。点击、已读、收到「报账已付款」都不会发起转账。出纳须在银行渠道核实实际结果，再回 Web 登记。
 
 ## 真机验收顺序
 

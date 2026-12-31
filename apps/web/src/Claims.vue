@@ -9,6 +9,8 @@ import { fundingStates } from './budgets'
 import ArchiveDocuments from './ArchiveDocuments.vue'
 import ApprovalBrief from './ApprovalBrief.vue'
 import ClaimFlow from './ClaimFlow.vue'
+import ClaimPayment from './ClaimPayment.vue'
+import { canViewClaimPayment } from '../../shared/claim-payment'
 import { onAgreement, signLabel, type SignRequest } from '../../shared/claim-flow'
 import { phrases, lateNotice, type Light, type Brief } from '../../shared/approval-brief'
 import { claimReceipt } from '../../shared/claim-receipt'
@@ -454,7 +456,7 @@ async function decide(decision: Decision, next = false) {
                 <small v-if="pending" class="flag" :class="flags.get(item.id)?.tone">{{ flags.get(item.id)?.text }}</small>
               </td>
               <td>{{ localTime(archive && item.archivedAt ? item.archivedAt : item.createdAt) }}</td>
-              <td><button class="action-link claim-open" :disabled="batching" @click="show(item)">{{ mayDecide(item) ? '审批' : '详情' }}</button></td>
+              <td><button class="action-link claim-open" :disabled="batching" @click="show(item)">{{ mayDecide(item) ? '审批' : scope === 'mine' && item.state === 'archived' ? '详情与付款进度' : '详情' }}</button></td>
             </tr>
           </tbody>
         </table>
@@ -482,6 +484,7 @@ async function decide(decision: Decision, next = false) {
         <p>{{ detail.claimNo }} · 第 {{ detail.revision }} 版 · {{ categories[detail.category] }}</p>
         <strong>¥ {{ formatAmount(detail.amountCents) }}</strong>
       </div>
+      <ClaimPayment v-if="open && canViewClaimPayment(detail, user)" :key="'payment-'+user.id+'-'+detail.id" :claim-id="detail.id" />
       <ArchiveDocuments v-if="open && detail.state==='archived' && detail.archiveNo" :key="'doc-'+user.id+'-'+detail.id" :claim="detail" :finance="mayReview(user)" />
       <ApprovalBrief v-if="open" :key="'brief-'+user.id+'-'+detail.id" ref="brief" :claim="detail"
         :finance="mayReview(user)" :contract="!!hasContracts" @jump="jump" @update="updateLights" />

@@ -11,6 +11,7 @@ const data = { today: task.date, mine: [claim, { ...claim, id: 3, title: '图书
 test('workbench includes only actionable items and keeps schedule and revision ids distinct', () => {
   assert.deepEqual(queues(data).todo.map(r=>r.key),['task-2','claim-8','claim-2','task-7'])
   assert.deepEqual(queues(data).mine.map(r=>r.label),['待补件','已归档'])
+  assert.deepEqual(deskSearch(data,'付款进度').map(r=>r.key), ['claim-3'])
   assert.equal(findRows(queues(data).todo,'','return').length,1)
   assert.deepEqual(queues(undefined),{todo:[],mine:[]})
 })

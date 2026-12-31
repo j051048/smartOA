@@ -37,6 +37,7 @@ apps/web/vite.company.config.ts
 !scripts/purchase-integrity.sql
 !scripts/travel-integrity.sql
 !scripts/point-integrity.sql
+!scripts/dispatch-integrity.sql
 !scripts/school-watch.mjs
 !scripts/school-replica.mjs
 !scripts/school-grants.mjs

@@ -54,7 +54,7 @@ export type DeskRow = {
 function claimRow(c: DeskClaim, application = false): DeskRow {
   const label = c.canResubmit ? '待补件' : c.canDecide ? '待审批'
     : c.state === 'archived' ? '已归档' : c.state === 'rejected' ? '已退回' : '待' + approvalPath[c.stage - 1] + '审批'
-  const subtitle = [!application && !c.canResubmit ? c.submitterName : '', categories[c.category] + '报账', '¥ ' + formatAmount(c.amountCents), c.claimNo, c.archiveNo]
+  const subtitle = [application && c.state === 'archived' ? '查看付款进度' : '', !application && !c.canResubmit ? c.submitterName : '', categories[c.category] + '报账', '¥ ' + formatAmount(c.amountCents), c.claimNo, c.archiveNo]
     .filter(Boolean).join(' · ')
   return { id: c.id, key: 'claim-' + c.id, item: c, kind: application ? 'application' : c.canResubmit ? 'return' : 'approval',
     title: c.title, label, subtitle, keywords: ['报账 报销', c.title, subtitle, c.submitterName, c.unitName, label, c.canResubmit ? '退回 待补正' : ''].join(' ') }

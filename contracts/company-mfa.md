@@ -1,4 +1,4 @@
-# 公司运营中心 V7 登录保护与设备恢复
+# 公司运营中心登录保护与设备恢复
 
 所有使用持久公司库的员工都需要密码和独立的身份验证器，包括员工管理员、商务运营、财务、签发复核和交付售后。首次绑定还需要单独交付的激活码。没有配置保护密钥时正式管理服务拒绝启动。临时演示程序使用独立内存库，关闭即清空，不能用于接管正式库。
 
@@ -13,7 +13,7 @@ node scripts/company-server.mjs mfa-key --out /etc/smartoa-secrets/mfa-key
 node scripts/company-server.mjs enroll --data /srv/smartoa-company/data --key /etc/smartoa-signing/issuer.pem --pass-file /etc/smartoa-secrets/sign-pass --user ops.jia --out /secure/handover/ops-jia.txt
 ```
 
-4. 只在正式 HTTPS 反向代理后启用公司管理服务。使用随包的 `deploy/company/smartoa-company.service`，确认新增的 `LoadCredential=mfa-key` 路径和服务账号权限。手动启动示例如下。
+4. 正式管理服务在受限的 HTTPS 入口后运行。若使用[生产部署指南](../正式生产环境部署说明指南.md)中的私网方案，`--origin` 填完整私网 HTTPS 根地址及 8443 端口。登录设备网络不能代替员工验证器。首次[SSH 试跑](company-coolify.md)省略 `--origin`，保留 MFA，后台仍只监听回环。下方示例仅供独立标准 443 代理部署，使用随包的 `deploy/company/smartoa-company.service` 时核对 `LoadCredential=mfa-key` 路径和服务账号权限。
 
 ```sh
 node scripts/company-server.mjs serve --data /srv/smartoa-company/data --key /etc/smartoa-signing/issuer.pem --pass-file /etc/smartoa-secrets/sign-pass --mfa-key /etc/smartoa-secrets/mfa-key --origin https://ops.example.edu --port 17809

@@ -2,9 +2,11 @@
 
 新成员先读[源码交接与首次启动](contracts/source-handoff.md)。新校安装看[Linux 交付](contracts/linux-delivery.md)，公司端签约与出包看[学校专属交付包](contracts/company-school-package.md)。
 
-应用 1.0.0-rc.3，接口 0.43.0（199 条路径），学校数据库 047（144 张业务表、8 个视图、1352 个业务列）。[版本基线](version-baseline.json)与[接口定义](contracts/campus-api.openapi.json)可直接比对。
+私人服务器联调从[四场景 SSH 试跑](contracts/company-coolify.md)开始。公司员工登录、设备审批和切换回退见[正式生产环境部署说明指南](正式生产环境部署说明指南.md)。本机验证与现场待验项见[联调包验收记录](output/公司网关Coolify/验收记录.md)。
 
-收录 87 份现行项目文档、68 份历史与参考资料、29 份上游说明，另含本索引。路线与命令以现行文档为准。历史报告中的路径、旧版本号与当次测试数量按原样留存。
+应用 1.0.0-rc.3，接口 0.44.0（201 条路径），学校数据库 048（146 张业务表、8 个视图、1364 个业务列）。[版本基线](version-baseline.json)与[接口定义](contracts/campus-api.openapi.json)可直接比对。
+
+收录 92 份现行项目文档、71 份历史与参考资料、29 份上游说明，另含本索引。路线与命令以现行文档为准。历史报告中的路径、旧版本号与当次测试数量按原样留存。
 
 在源码根目录运行 `node scripts/markdown-audit.mjs` 复核。增删文档或修改标题后先用 `node scripts/markdown-audit.mjs --write` 更新本页，再检查差异。工具核对仓库本地链接、标题、迁移清单、锁文件及版本摘要，外链和第三方文档正文不参与。
 
@@ -16,6 +18,7 @@
 - [公司运维手册](contracts/guide-ops.md)
 - [教师操作教程](contracts/guide-teacher.md)
 - [知行校园源码交接与首次启动](contracts/source-handoff.md)
+- [正式生产环境部署说明指南](正式生产环境部署说明指南.md)
 
 ## 首校交付与升级
 
@@ -23,8 +26,10 @@
 - [公司后台生成学校专属离线包](contracts/company-school-package.md)
 - [校园智慧办公容器交付](contracts/container-deployment.md)
 - [Linux 一键交付与现场验收](contracts/linux-delivery.md)
+- [跨主机离线灾备验收](contracts/linux-dr.md)
 - [Linux 新校主机和 MySQL 准备](contracts/linux-host.md)
 - [在独立 Ubuntu 24.04 中演练学校交付](contracts/linux-lab.md)
+- [固定 WSL 发布前验收](contracts/linux-release-lab.md)
 - [校园 OA 本机试点验收与发布演练](contracts/pilot-deployment.md)
 - [学校数据库迁移](contracts/schema-migrations.md)
 - [Windows 独立学校部署与离线验收](contracts/school-deployment.md)
@@ -50,18 +55,20 @@
 
 - [学校管理控制台和 AI 积分试算](contracts/admin-console.md)
 - [学校授权与积分充值](contracts/commercial.md)
-- [公司统一 AI 服务网关与商业计费 · V7](contracts/company-ai-gateway.md)
+- [公司统一 AI 服务网关与商业计费](contracts/company-ai-gateway.md)
+- [在私人 Coolify 上联调学校 OA、公司 AI 网关和 DeepSeek](contracts/company-coolify.md)
 - [知行校园公司运营中心 · 独立部署与恢复](contracts/company-deployment.md)
 - [公司 AI 网关联调验收](contracts/company-gateway-probe.md)
-- [公司运营中心 V7 · 客户隔离复验](contracts/company-isolation.md)
+- [公司运营中心 · 客户隔离复验](contracts/company-isolation.md)
 - [首校上线验收单](contracts/company-launch.md)
-- [公司运营中心 V7 登录保护与设备恢复](contracts/company-mfa.md)
+- [公司运营中心登录保护与设备恢复](contracts/company-mfa.md)
 - [知行校园 · 公司运营中心](contracts/company-operations.md)
-- [公司运营中心 V7 · 异机灾备与切换演练](contracts/company-recovery.md)
-- [公司远程运维与客户服务 · V7](contracts/company-remote.md)
-- [知行校园 V7 · 客户服务与经营看板](contracts/company-service.md)
+- [公司运营中心 · 异机灾备与切换演练](contracts/company-recovery.md)
+- [公司远程运维与客户服务](contracts/company-remote.md)
+- [知行校园 · 客户服务与经营看板](contracts/company-service.md)
 - [公司内部企业微信告警](contracts/company-wecom.md)
 - [学校积分月结与库外对账](contracts/statement.md)
+- [个人 Coolify 试跑与微信四场景验收](output/公司网关Coolify/个人Coolify服务器-AI全场景试跑与Tailscale教程.md)
 
 ## 财务、采购与审批
 
@@ -131,10 +138,12 @@
 - [会议纪要与督办](output/会议纪要与督办/验收记录.md)
 - [公司AI网关与商业计费](output/公司AI网关与商业计费/验收记录.md)
 - [公司商业运营后台](output/公司商业运营后台/验收记录.md)
+- [公司网关Coolify](output/公司网关Coolify/验收记录.md)
 - [公司运营中心V2](output/公司运营中心V2/验收记录.md)
 - [制度核定与必经岗位](output/制度核定与必经岗位/验收记录.md)
 - [商业上线安全与首校验收](output/商业上线安全与首校验收/验收记录.md)　含 2 处交接包外的原始引用
 - [商业交付V10](output/商业交付V10/验收记录.md)
+- [商业交付V11](output/商业交付V11/验收记录.md)
 - [商业交付V9](output/商业交付V9/验收记录.md)
 - [商业交付自动化](output/商业交付自动化/验收记录.md)
 - [商业授权与标准化交付](output/商业授权与标准化交付/验收记录.md)
@@ -146,6 +155,7 @@
 - [小程序体验升级](output/小程序体验升级/验收记录.md)
 - [工作台升级联调](output/工作台升级联调/验收记录.md)　含 1 处交接包外的原始引用
 - [差旅报销与借款](output/差旅报销与借款/验收记录.md)
+- [归档付款分派](output/归档付款分派/验收记录.md)
 - [微信消息联调](output/微信消息联调/验收记录.md)
 - [扫描智能填单联调](output/扫描智能填单联调/验收记录.md)
 - [报修维保联调](output/报修维保联调/验收记录.md)

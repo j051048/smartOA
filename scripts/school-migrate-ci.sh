@@ -55,7 +55,7 @@ deny() {
   [[ $message == *'ERROR 1142 '* ]]
 }
 
-for previous in 0 35 36 37 38 39 40 41 42 43 44 45 46 47; do
+for previous in 0 35 36 37 38 39 40 41 42 43 44 45 46 47 48; do
   code="ci$previous"
   db="campus_$code"
   app="app_$code"
@@ -84,7 +84,7 @@ for previous in 0 35 36 37 38 39 40 41 42 43 44 45 46 47; do
     grants audit
     deny "$app" "$CAMPUS_SCHOOL_DB_PASSWORD" "UPDATE campus_flow_snapshot SET school_id=school_id;"
     deny "$app" "$CAMPUS_SCHOOL_DB_PASSWORD" "DELETE FROM campus_flow_rule;"
-    for table in campus_credit_order campus_credit_review campus_license_grant campus_point_statement campus_point_plan campus_point_event campus_travel_entry campus_travel_policy campus_travel_fund campus_travel_event campus_travel_claim campus_purchase_allocation campus_purchase_credit_part campus_stock_item campus_stock_move campus_meeting_minutes campus_meeting_event campus_office_file campus_minute_request campus_leave_work campus_leave_file campus_leave_policy campus_archive_evidence campus_archive_part campus_flow_requirement campus_pay_event campus_pay_reference campus_pay_receipt campus_pay_voucher; do
+    for table in campus_payment_policy campus_pay_dispatch campus_credit_order campus_credit_review campus_license_grant campus_point_statement campus_point_plan campus_point_event campus_travel_entry campus_travel_policy campus_travel_fund campus_travel_event campus_travel_claim campus_purchase_allocation campus_purchase_credit_part campus_stock_item campus_stock_move campus_meeting_minutes campus_meeting_event campus_office_file campus_minute_request campus_leave_work campus_leave_file campus_leave_policy campus_archive_evidence campus_archive_part campus_flow_requirement campus_pay_event campus_pay_reference campus_pay_receipt campus_pay_voucher; do
       deny "$app" "$CAMPUS_SCHOOL_DB_PASSWORD" "UPDATE $table SET school_id=school_id;"
       deny "$app" "$CAMPUS_SCHOOL_DB_PASSWORD" "DELETE FROM $table;"
     done
@@ -92,7 +92,7 @@ for previous in 0 35 36 37 38 39 40 41 42 43 44 45 46 47; do
       application "UPDATE $table SET version_no=version_no WHERE FALSE;"
       deny "$app" "$CAMPUS_SCHOOL_DB_PASSWORD" "DELETE FROM $table;"
     done
-    for table in campus_credit_order campus_credit_review campus_license_grant campus_point_statement campus_point_plan campus_point_event; do
+    for table in campus_payment_policy campus_pay_dispatch campus_credit_order campus_credit_review campus_license_grant campus_point_statement campus_point_plan campus_point_event; do
       application "INSERT INTO $table SELECT * FROM $table WHERE FALSE;"
       deny "$backup" "$CAMPUS_SCHOOL_BACKUP_PASSWORD" "INSERT INTO $table SELECT * FROM $table WHERE FALSE;"
       [[ $(sql "$backup" "$CAMPUS_SCHOOL_BACKUP_PASSWORD" --database="$db" -e "SELECT COUNT(*) FROM $table;") == 0 ]]
@@ -111,7 +111,7 @@ for previous in 0 35 36 37 38 39 40 41 42 43 44 45 46 47; do
     [[ $(admin --database="$db" -e "SELECT name FROM campus_school WHERE id=1;") == Previous ]]
   fi
   migrate check
-  [[ $(admin --database="$db" -e "SELECT (SELECT COUNT(*) FROM campus_point_plan)+(SELECT COUNT(*) FROM campus_point_event)") == 0 ]]
+  [[ $(admin --database="$db" -e "SELECT (SELECT COUNT(*) FROM campus_point_plan)+(SELECT COUNT(*) FROM campus_point_event)+(SELECT COUNT(*) FROM campus_payment_policy)+(SELECT COUNT(*) FROM campus_pay_dispatch)") == 0 ]]
   [[ $(migrate apply) == *'"applied":0'* ]]
   echo "PASS MySQL 8.4 migration from $previous and idempotent rerun"
 done

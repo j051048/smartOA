@@ -17,9 +17,11 @@ class WxEvents {
     private final WxInbox inbox;
     private final RepairProviders providers;
     private final RepairOfficial official;
+    private final WxPaymentMessages payments;
     private final NamedParameterJdbcTemplate jdbc;
 
-    WxEvents(OfficeStore store,WxInbox inbox,RepairProviders providers,RepairOfficial official) {
+    WxEvents(OfficeStore store,WxInbox inbox,RepairProviders providers,RepairOfficial official,WxPaymentMessages payments) {
+        this.payments=payments;
         this.official=official;
         this.store=store; this.inbox=inbox; this.providers=providers;
         this.jdbc=new NamedParameterJdbcTemplate(store.db);
@@ -43,8 +45,13 @@ class WxEvents {
             "请在"+ApprovalRound.steps().get(stage-1)+"环节审批");
     }
 
+    void payment(long batchId,Long itemId,String action) {
+        payments.enqueue(batchId,itemId,action);
+    }
+
     private boolean claimVisible(Account actor,long id,String key,boolean todo) {
         if(!AnnouncementRules.eligible(actor)) return false;
+        if(key.startsWith(WxPaymentMessages.WORK)) return payments.visible(actor,id,key,todo);
         var params=ClaimAccess.args(actor);
         params.put("id",id); params.put("key",key);
         String match;
@@ -236,6 +243,7 @@ class WxEvents {
         return store.db.queryForList("""
             SELECT event_key FROM campus_wx_message
             WHERE school_id=1 AND recipient_id=? AND module=? AND object_id=? AND kind='todo'
+              AND event_key NOT LIKE 'pay-work-%'
             ORDER BY id DESC LIMIT 1
             """,String.class,actor.id(),module,id).contains(key);
     }

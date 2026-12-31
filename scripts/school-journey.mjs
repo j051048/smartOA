@@ -498,14 +498,21 @@ export async function verifySchoolJourney({call,authority,admin,staff,expected,s
   // Never issue a second payment when verifying recovery.
   step('school payments')
   const pay=()=>api('finance','payments')
+  const policy=await api('root','admin/payment-policy')
+  assert.equal(policy.mode,'strict')
+  assert.equal(policy.secondaryApproval,true)
+  assert.ok(policy.cashiers.some(c=>c.id===ids.cashier))
+  const progress=()=>api('teacher','claims/'+id+'/payment')
   const bankRef='TEST-'+claim.archiveNo
   const proof=samplePdf(bankRef)
   if(!expected){
     const day=(await center()).now.slice(0,10)
+    assert.equal((await progress()).state,'waiting')
     const {id:batchId}=await api('finance','payments/batches',{
       revisionIds:[id],cashierId:ids.cashier,requestId:randomUUID(),note:'隔离学校演练'})
     const batch=(await api('principal','payments')).batches.find(b=>b.id===batchId)
-    assert.ok(batch?.canApprove && batch.totalCents===amountCents)
+    assert.ok(batch?.canApprove && batch.totalCents===amountCents && !batch.automatic && batch.mode==='strict')
+    assert.equal((await progress()).state,'pending')
     await api('principal','payments/batches/'+batchId+'/decision',{version:batch.version,approve:true,opinion:'已核对归档'})
     const item=async()=>(await pay()).batches[0].items[0]
     const path='payments/items/'+batch.items[0].id+'/'
@@ -517,6 +524,10 @@ export async function verifySchoolJourney({call,authority,admin,staff,expected,s
   }
   step('verify bank receipt and four ledgers')
   const paid=await pay()
+  const posted=await progress()
+  assert.ok(posted.state==='posted' && posted.receiptUploaded && posted.entryDate && posted.paidOn)
+  assert.ok(!JSON.stringify(posted).includes(bankRef))
+  await api('other','claims/'+id+'/payment',undefined,403)
   const receiptPath='payments/items/'+paid.batches[0].items[0].id+'/receipt'
   assert.ok((await api('finance',receiptPath)).equals(proof))
   for(const who of ['teacher','root','other'])await api(who,receiptPath,undefined,403)
@@ -568,7 +579,7 @@ export async function verifySchoolJourney({call,authority,admin,staff,expected,s
   assert.equal(summary.school,school)
   assert.ok(summary.teachers>=2 && summary.formal)
   const delivery=await api('root','admin/delivery')
-  assert.ok(delivery.expectedSchema>=47 && delivery.migration!=='mismatch')
+  assert.ok(delivery.expectedSchema>=48 && delivery.migration!=='mismatch')
   // Earlier assertions deliberately kept one applicant without a funded route. Only the
   // isolated test school now completes that applicant's planned transfer before acceptance.
   async function finishTransfer(){

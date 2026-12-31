@@ -17,7 +17,9 @@ import {scripts} from './school-migrate.mjs'
 import {currentBuild,drill} from './school-restore-drill.mjs'
 import {external,guard,imageId,read,Refusal,trust} from './school-release.mjs'
 
-const school='schooltest',project='school-schooltest',site='/srv/smartoa/schooltest',company='/srv/lab-company'
+import {labContext} from './lab-context.mjs'
+const {school,project,site,company,port,dbHost,network:database,restorePort}=labContext()
+const volumeName=new RegExp('^'+project+'-recovery-[a-f0-9]{24}$')
 const usage='仅限 SmartOA-Lab2404 本机演练。node scripts/lab-recovery.mjs --confirm schooltest'
 const socket='unix:///var/run/docker.sock',label='cn.smartoa.lab.recovery',hex=/^[a-f0-9]{64}$/
 const restoreTemplate=fileURLToPath(new URL('../deploy/compose.restore.yml',import.meta.url))
@@ -30,19 +32,19 @@ const bind=(file,name)=>['--mount','type=bind,src='+file+',dst=/run/'+name+',rea
 function command(file,args,revision,input){
   const env={HOME:'/root',PATH:'/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'}
   if(revision)env.CAMPUS_RELEASE=env.CAMPUS_BUILD_REVISION=revision
-  const r=spawnSync(file,args,{env,input,timeout:args.includes('compose')?4000000:120000,maxBuffer:4*1024*1024,encoding:'utf8'})
+  const r=spawnSync(file,args,{env,input,timeout:args.some(a=>['compose','load','run'].includes(a))?4000000:120000,maxBuffer:4*1024*1024,encoding:'utf8'})
   const op=file.endsWith('/openssl')?'openssl':args[0]==='--host'?args[2]:args[0]
   guard(!r.error&&r.status===0,'演练命令未通过，请检查本机状态 '+op)
   return r.stdout.trim()
 }
-const docker=(args,revision,input)=>command('/usr/bin/docker',args[0]==='context'?args:['--host',socket,...args],revision,input)
+export const docker=(args,revision,input)=>command('/usr/bin/docker',args[0]==='context'?args:['--host',socket,...args],revision,input)
 
 // Release verification returns a status alongside the exact six signed fields.
 export function matchesRelease({result,...fields},expected){
   return result==='verified'&&same(fields,expected)
 }
 
-async function identity(o){
+export async function identity(o){
   const file=k=>external(join(company,k))
   const marker=load(file('.lab-issuer.json'))
   guard(marker.format==='campus-lab-issuer-v1'&&marker.schoolCode===school&&marker.name==='隔离验收学校','演练标记不符')
@@ -51,21 +53,23 @@ async function identity(o){
     guard(digest(pub)===marker.keys[k]&&pub.equals(read(o.path('trust',k+'.pub'),16384)),'演练公钥不符')
   }
   const sha=n=>read(file(n+'.sha256'),128).toString().trim()
-  guard(same(o.p,{format:1,school,mode:'compose',admin:'school_admin',dbHost:'mysql.school.lan',dbPort:3306,
-    network:'schooltest-private',port:18080,sha256:sha(1)}),'仅允许固定演练安装')
+  guard(same(o.p,{format:1,school,mode:'compose',admin:'school_admin',dbHost,dbPort:3306,
+    network:database,port,sha256:sha(1)}),'仅允许固定演练安装')
   checkSettings(o)
   const {target,images,dir}=await currentBuild(o)
-  const state=load(o.path('live','state.json')),sha256=sha(2)
-  const order=parseDispatch(read(file('2.handoff.json'),32768),{school,sha256,publicKey:trust(o.path('trust','license.pub'))})
-  guard(target.sequence===2&&matchesRelease(target,order.target)&&order.action==='upgrade'&&order.mode==='docker'&&
-    order.schoolName===marker.name&&order.month===marker.month&&state.dispatch===sha256&&[2,3].includes(state.highest),
-    '需要已签收的演练版本 2')
-  const proof=checkDeployment(load(o.path('receipts','upgrade-'+sha256+'.json')),order,sha256)
-  const receipt=read(file('2.acceptance.json'),16384)
+  const sequence=target.sequence,initial=sequence===1
+  guard([1,2].includes(sequence),'仅支持前两批隔离验收版本')
+  const state=load(o.path('live','state.json')),sha256=sha(sequence)
+  const order=parseDispatch(read(file(sequence+'.handoff.json'),32768),{school,sha256,publicKey:trust(o.path('trust','license.pub'))})
+  guard(matchesRelease(target,order.target)&&order.action===(initial?'install':'upgrade')&&order.mode==='docker'&&
+    order.schoolName===marker.name&&order.month===marker.month&&state.dispatch===sha256&&state.highest>=sequence&&state.highest<=3,
+    '需要已签收的演练版本')
+  const proof=checkDeployment(load(o.path('receipts',initial?'deployment.json':'upgrade-'+sha256+'.json')),order,sha256)
+  const receipt=read(file(sequence+'.acceptance.json'),16384)
   const accepted=parseAcceptance(receipt,digest(receipt),order,sha256,proof.deployedAt,new Date())
   const status=await labIssuer(['status','--dir',company])
-  guard(same(accepted.deployment,proof)&&state.at===proof.deployedAt&&state.backup===proof.backup&&
-    status.acceptedSequence===2&&status.dispatches.some(d=>d.sequence===2&&d.state==='accepted'&&d.receiptHash===digest(receipt)),
+  guard(same(accepted.deployment,proof)&&state.at===proof.deployedAt&&(state.backup??'')===proof.backup&&
+    status.acceptedSequence===sequence&&status.dispatches.some(d=>d.sequence===sequence&&d.state==='accepted'&&d.receiptHash===digest(receipt)),
     '公司和学校验收记录不符')
   const expected=load(o.path('lab','baseline.json'))
   guard(expected.id&&expected.previous&&expected.pointsMonth===marker.month&&hex.test(expected.digest)&&hex.test(expected.archive?.manifest),
@@ -78,7 +82,7 @@ async function identity(o){
 }
 
 // A new CA and leaf, valid only for the temporary MySQL alias. The original server key is never mounted.
-function certificates(path){
+export function certificates(path){
   const ssl=(...args)=>command('/usr/bin/openssl',args)
   ssl('req','-new','-x509','-nodes','-newkey','rsa:2048','-days','2','-subj','/CN=SmartOA lab recovery CA',
     '-keyout',path('ca.key'),'-out',path('ca.pem'),'-addext','basicConstraints=critical,CA:TRUE,pathlen:0',
@@ -110,7 +114,7 @@ export async function restoreLab(o,run,path,password){
       const raw=run(withSecret,rev),cfg=JSON.parse(raw)
       volume=cfg.volumes.recovery.name
       guard(cfg.services.restore.environment.CAMPUS_SCHOOL_RESTORE_ADMIN_PASSWORD===password&&
-        /^school-schooltest-recovery-[a-f0-9]{24}$/.test(volume),'恢复专用凭据或卷名未通过核对')
+        volumeName.test(volume),'恢复专用凭据或卷名未通过核对')
       return raw
     }})
     guard(result.recoveryVolume===volume&&result.school===school&&result.result==='isolated_restore_verified','恢复卷来源不符')
@@ -118,8 +122,8 @@ export async function restoreLab(o,run,path,password){
   }finally{unlinkSync(file)}
 }
 
-function inspectVolume(run,volume){
-  guard(/^school-schooltest-recovery-[a-f0-9]{24}$/.test(volume),'非演练恢复卷')
+export function inspectVolume(run,volume){
+  guard(volumeName.test(volume),'非演练恢复卷')
   const v=JSON.parse(run(['volume','inspect','--format','{{json .}}',volume]))
   guard(v.Name===volume&&v.Driver==='local'&&!Object.keys(v.Options??{}).length&&
     v.Labels?.['com.docker.compose.project']===project&&v.Labels?.['com.docker.compose.volume']==='recovery'&&
@@ -135,8 +139,8 @@ async function waitFor(check,pause){
 }
 
 // No live defaults. Tests supply a command recorder and never create a container.
-export async function reopen({run,path,images,target,volume,verify,pause,step}){
-  guard(target.school===school&&target.sequence===2&&['backup','web','api'].every(k=>/^sha256:[a-f0-9]{64}$/.test(images[k])),
+export async function reopen({run,path,images,target,volume,verify,pause,step,labSite=site}){
+  guard(target.school===school&&[1,2].includes(target.sequence)&&['backup','web','api'].every(k=>/^sha256:[a-f0-9]{64}$/.test(images[k])),
     '恢复镜像身份不符')
   inspectVolume(run,volume)
   const token=volume.slice(-24),stamp=label+'='+token,base='smartoa-recovered-'+token
@@ -174,7 +178,7 @@ export async function reopen({run,path,images,target,volume,verify,pause,step}){
     step('恢复数据库')
     const dbNet=network(true)
     const host=accountHost(dbNet.subnet),user='lab_restored',account="'"+user+"'@'"+host+"'"
-    const grantsFor={action:'activate',conn:{db:'campus_schooltest'},accounts:[account],users:[user],host}
+    const grantsFor={action:'activate',conn:{db:'campus_'+school},accounts:[account],users:[user],host}
     const db=create('backup',dbNet,['--network-alias','restore-db','--cap-drop','ALL','--read-only','--tmpfs','/tmp',
       '--tmpfs','/var/lib/mysql','--no-healthcheck','--entrypoint','/usr/sbin/mysqld',
       '--mount','type=volume,src='+volume+',dst=/recovery,volume-nocopy',...bind(path('root.cnf'),'root.cnf'),
@@ -183,12 +187,12 @@ export async function reopen({run,path,images,target,volume,verify,pause,step}){
       '--mysqlx=OFF','--skip-log-bin','--skip-name-resolve','--secure-file-priv=NULL','--require-secure-transport=ON',
       '--ssl-ca=/run/ca.pem','--ssl-cert=/run/db.pem','--ssl-key=/run/db.key','--bind-address=0.0.0.0','--port=3306'])
     const sql=input=>run(['exec','-i',db,'mysql','--defaults-extra-file=/run/root.cnf','--protocol=socket',
-      '--socket=/recovery/mysql.sock','--batch','--raw','--skip-column-names','--database=campus_schooltest'],undefined,input+'\n')
+      '--socket=/recovery/mysql.sock','--batch','--raw','--skip-column-names','--database=campus_'+school],undefined,input+'\n')
     await waitFor(()=>{
       guard(run(['container','inspect','--format','{{.State.Running}}',db])==='true','恢复数据库未启动')
       try{return sql('SELECT 1;')==='1'}catch{return false}
     },pause)
-    guard(sql('SELECT code,@@require_secure_transport,@@partial_revokes FROM campus_school WHERE id=1;')==='schooltest\t1\t0',
+    guard(sql('SELECT code,@@require_secure_transport,@@partial_revokes FROM campus_school WHERE id=1;')===school+'\t1\t0',
       '恢复数据库身份或连接安全设置不符')
     step('临时最小权限')
     const password='Ax7!'+randomBytes(24).toString('hex'),bundle=scripts()
@@ -197,29 +201,29 @@ export async function reopen({run,path,images,target,volume,verify,pause,step}){
     guard(!missingGrants(grantsFor,bundle,false,rows).length,'临时账号缺少业务表权限')
     // Remove the bootstrap credential before allowing any other service onto this network.
     sql("ALTER USER 'root'@'localhost' IDENTIFIED BY '"+secret()+"';")
-    writeFileSync(path('api.env'),['CAMPUS_ENV=school','CAMPUS_SCHOOL_CODE=schooltest','CAMPUS_SCHOOL_DB_HOST=restore-db',
+    writeFileSync(path('api.env'),['CAMPUS_ENV=school','CAMPUS_SCHOOL_CODE='+school,'CAMPUS_SCHOOL_DB_HOST=restore-db',
       'CAMPUS_SCHOOL_DB_PORT=3306','CAMPUS_SCHOOL_DB_USER='+user,'CAMPUS_SCHOOL_DB_PASSWORD='+password,
       'CAMPUS_SCHOOL_DB_CA=/run/ca.pem','CAMPUS_SCHOOL_DB_TLS=VERIFY_IDENTITY','CAMPUS_LICENSE_PUBLIC_KEY_FILE=/run/license.pub',
       'CAMPUS_AI_ENABLED=0','CAMPUS_MAINTENANCE_PURGE=false',''].join('\n'),fresh)
     step('隔离 API')
     const api=create('api',dbNet,['--network-alias','smartoa-api','--init','--cap-drop','ALL','--env-file',path('api.env'),
-      ...bind(path('ca.pem'),'ca.pem'),...bind(site+'/trust/license.pub','license.pub')])
+      ...bind(path('ca.pem'),'ca.pem'),...bind(labSite+'/trust/license.pub','license.pub')])
     await ready(api)
     step('隔离 Web')
     // Only nginx has a separate port-publishing bridge. MySQL and API stay on the new internal network.
     const front=network(false)
-    const web=create('web',front,['--publish','127.0.0.1:18081:80'])
+    const web=create('web',front,['--publish','127.0.0.1:'+restorePort+':80'])
     run(['network','connect',dbNet.id,web])
     await ready(web)
     const ports=JSON.parse(run(['container','inspect','--format','{{json .HostConfig.PortBindings}}',web]))
-    guard(same(ports,{'80/tcp':[{HostIp:'127.0.0.1',HostPort:'18081'}]}),'恢复站点端口不符')
+    guard(same(ports,{'80/tcp':[{HostIp:'127.0.0.1',HostPort:String(restorePort)}]}),'恢复站点端口不符')
     for(const [networkId,ids] of [[front.id,[web]],[dbNet.id,[api,web,db]]]){
       const peers=JSON.parse(run(['network','inspect','--format','{{json .Containers}}',networkId]))
       guard(same(Object.keys(peers).sort(),ids.sort()),'演练网络出现非预期成员')
     }
     step('恢复站点业务核验')
-    const result=await verify(['verify','--site',site,'--confirm',school,'--port','18081'])
-    guard(result.school===school&&result.sequence===2&&result.revision===target.revision&&result.action==='verify',
+    const result=await verify(['verify','--site',labSite,'--confirm','schooltest','--port',String(restorePort)])
+    guard(result.school===school&&result.sequence===target.sequence&&result.revision===target.revision&&result.action==='verify',
       '恢复站点版本或业务核验不符')
     return result
   }finally{
@@ -235,7 +239,7 @@ export async function reopen({run,path,images,target,volume,verify,pause,step}){
 }
 
 export async function labRecovery(args,step=()=>{}){
-  guard(same(args,['--confirm',school])&&process.platform==='linux'&&process.arch==='x64'&&process.getuid()===0&&
+  guard(same(args,['--confirm','schooltest'])&&process.platform==='linux'&&process.arch==='x64'&&process.getuid()===0&&
     process.env.WSL_DISTRO_NAME==='SmartOA-Lab2404'&&/microsoft/i.test(readFileSync('/proc/sys/kernel/osrelease','utf8'))&&
     /^ID=ubuntu$/m.test(readFileSync('/etc/os-release','utf8'))&&
     /^VERSION_ID="24\.04"$/m.test(readFileSync('/etc/os-release','utf8')),usage)
@@ -262,7 +266,7 @@ export async function labRecovery(args,step=()=>{}){
       inspectVolume(docker,evidence.recoveryVolume)
       guard(same(await identity(o),before)&&result.digest===before.expected.digest&&result.manifest===before.expected.archive.manifest,
         '原站点或试办对照发生变化')
-      return {...evidence,result:'isolated_site_verified',sequence:2,port:18081,digest:result.digest,manifest:result.manifest,
+      return {...evidence,result:'isolated_site_verified',sequence:before.target.sequence,port:restorePort,digest:result.digest,manifest:result.manifest,
         bytes:result.bytes,temporaryServicesRemoved:true}
     }finally{
       for(const k of ['restore.env','api.env','root.cnf','ca.key','ca.pem','db.key','db.pem','db.ext','db.csr']){

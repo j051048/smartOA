@@ -8,6 +8,8 @@ import Resubmissions from '@/components/Resubmissions.vue'
 import { lateNotice } from '../../../../shared/approval-brief'
 import ApprovalBrief from '@/components/ApprovalBrief.vue'
 import ClaimFlow from '@/components/ClaimFlow.vue'
+import ClaimPayment from '@/components/ClaimPayment.vue'
+import { canViewClaimPayment } from '../../../../shared/claim-payment'
 import { onAgreement, signLabel, type Signer, type SignRequest } from '../../../../shared/claim-flow'
 import ReviewLights from '@/components/ReviewLights.vue'
 import { addSigner, currentUser, decide, errorText, getClaim, getContracts, request, requireUser } from '@/api'
@@ -23,6 +25,7 @@ import { claimReceipt, type ClaimAction } from '@/processing-result'
 import { returnOpinion, type Position } from '@/correction-items'
 
 const claim = ref<Claim>()
+const ownArchived = computed(() => claim.value && canViewClaimPayment(claim.value, currentUser()))
 const opinion = ref('')
 const corrections = ref<{ text:string; file:number; position?:Position }[]>([])
 const composing = ref(false)
@@ -394,6 +397,7 @@ onPullDownRefresh(async () => {
         <view class="heading subject wrap">{{ claim.title }}</view>
         <view class="amount">¥{{ formatCents(claim.amountCents) }}</view>
         <view class="address">{{ claim.claimNo }} · 第 {{ claim.revision }} 版</view>
+        <ClaimPayment v-if="!suspended && ownArchived" :claim-id="claim.id" :revision-key="revisionKey" />
         <view v-if="claim.archiveNo" class="notice">
           <view class="link">归档号 · {{ claim.archiveNo }}</view>
           <view>归档时间 · {{ localTime(claim.archivedAt) }}</view>

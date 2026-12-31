@@ -163,7 +163,7 @@ onBeforeUnmount(reset)
         <strong>{{ item.title }}</strong>
         <span>{{ item.summary }}</span>
         <span class="row-actions">{{ deliveries[item.delivery] }}
-          <span class="row-actions" v-if="item.openable">查看详情<ChevronRight :size="15" /></span>
+          <span class="row-actions" v-if="item.openable">{{ item.paymentBatchId ? '查看付款批次' : '查看详情' }}<ChevronRight :size="15" /></span>
           <span v-else>{{ item.readAt ? '仅历史记录' : '仅历史记录 · 标为已读' }}</span>
         </span>
       </button>

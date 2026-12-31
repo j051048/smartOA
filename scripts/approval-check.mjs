@@ -94,6 +94,11 @@ async function verify(){
   await raw('teacher',base,null,403)
   await raw('admin',staff+'template',null,403)
   await raw('admin',base+'/routes',{},403)
+  if(process.argv.includes('--payments')){
+    const p=await raw('root','admin/payment-policy')
+    if(p.mode!=='strict'||p.cashierId!=null)
+      await raw('root','admin/payment-policy',{mode:'strict',cashierId:null,version:p.version},200,'PUT')
+  }
   const {users,units}=await raw('root','admin/directory')
   const find=name=>users.find(u=>u.username===name)
   const unitId=find('teacher').unitId
@@ -269,7 +274,7 @@ print('PASS OpenAPI import and approval center')`
       },200,'PUT')
       tokens.agent=(await raw(null,'auth/login',{username:rows[1][0],password:rows[1][4]})).token
     }
-    await payments({origin,raw,tokens,find,center,shift,unitId,financeId,schoolId,payable,d,e,own,financeRole})
+    await payments({origin,raw,tokens,find,create,decide,center,shift,unitId,financeId,schoolId,payable,d,e,own,financeRole})
   }
   if(process.argv.includes('--bulk')){
     const hundred=workbook(template,Array.from({length:100},(_,i)=>row('bulk'+i,'样例教师'+i,'经办教师')))

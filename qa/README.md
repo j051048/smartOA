@@ -2,9 +2,11 @@
 
 全新验证机先按[源码交接](../contracts/source-handoff.md)准备前端、Java、浏览器与两个 Python 环境。交付前在项目根目录运行 `node scripts/markdown-audit.mjs`，核对文档索引、源码链接大小写、版本及迁移文件。校级发行包和 Linux 相关离线用例位于 `scripts/*.test.mjs`，Windows 离线回归通过 `scripts/pilot-check.ps1 -Phase Build` 一并执行。按[首校验收清单](../contracts/company-launch.md)单独记录现场 Linux、正式域名、真实网关和微信真机验证。
 
-本目录提供跨 Web、微信小程序、Java API、Python 服务的可重复自动化质量测试。CI 配置位于 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml)，在 `push`、`pull_request` 和 `workflow_dispatch` 时运行；仓库令牌只读，不依赖部署环境、外部服务或任何密钥。
+本目录提供跨 Web、微信小程序、Java API、Python 服务的可重复自动化质量测试。CI 配置位于 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml)，在推送到 `main`、`pull_request` 和 `workflow_dispatch` 时运行。仓库令牌只读，不依赖部署环境、外部服务或任何密钥。
 
 领域映射、测试入口和覆盖范围统一维护在 [`qa/domains.mjs`](domains.mjs)，运行编排器为 [`qa/run-all.mjs`](run-all.mjs)。CI 的 QA matrix、文档自检和结果汇总都严格使用项目的**标准九大领域**，每个测试文件只归属一个领域，避免重复计算或擅自新增、合并领域。
+
+四个 AI 场景在[本机网关检查](../output/公司网关Coolify/验收记录.md)中对应五项任务，发票和签收分开测试。在源码根目录运行 `node scripts/company-gateway-probe.mjs`（不带参数）使用合成台账和本机回环 TLS。真实调用另按[试跑说明](../contracts/company-coolify.md)逐项授权，测试需区分离线模拟、Web 和真实微信结果。
 
 ## 标准九大领域
 

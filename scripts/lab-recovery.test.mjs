@@ -5,7 +5,8 @@ import {join} from 'node:path'
 import {deliveryFixture,digest} from './school-delivery-fixture.mjs'
 import {labRecovery,matchesRelease,reopen,restoreLab} from './lab-recovery.mjs'
 
-const school='schooltest',project='school-schooltest',token='a'.repeat(24)
+import {labContext} from './lab-context.mjs'
+const {school,project,site,network}=labContext(),token='a'.repeat(24)
 const volume=project+'-recovery-'+token
 const images=Object.fromEntries(['api','web','backup'].map(k=>[k,'sha256:'+digest(k)]))
 const target={school,sequence:2,revision:'b'.repeat(40)}
@@ -43,7 +44,7 @@ test('禁网恢复只向 restore 注入私密凭据，拒绝复用现有卷及�
     if(args[0]==='volume')return busy?busy:''
     if(!cmd.includes('compose.restore.yml')){
       assert.ok(!args.includes(path('restore.env')))
-      if(cmd.endsWith('backup backup'))return JSON.stringify({...f.okBackup,counts:{uploads:1}})
+      if(cmd.endsWith('backup backup'))return JSON.stringify({...f.okBackup,counts:school==='schooltest'?{uploads:1}:{uploads:1,original:digest('original')}})
       return f.run(args,rev)
     }
     const file=args[args.lastIndexOf('--env-file')+1]
@@ -118,11 +119,11 @@ async function fixture(t){
     if(a[0]==='exec'){
       assert.equal(a[2],ids.backup)
       if(input.startsWith('SELECT 1'))return '1'
-      if(input.startsWith('SELECT code'))return 'schooltest\t1\t0'
+      if(input.startsWith('SELECT code'))return school+'\t1\t0'
       if(input.startsWith('CREATE USER')){
         assert.ok(input.startsWith("CREATE USER 'lab_restored'@'172.31.0.0/255.255.0.0'"))
         assert.ok(!input.includes('ALL PRIVILEGES')&&!input.includes('WITH GRANT OPTION'))
-        assert.ok(input.includes('GRANT INSERT ON '+String.fromCharCode(96)+'campus_schooltest'+String.fromCharCode(96)+'.'+String.fromCharCode(96)+'campus_audit'))
+        assert.ok(input.includes('GRANT INSERT ON '+String.fromCharCode(96)+'campus_'+school+String.fromCharCode(96)+'.'+String.fromCharCode(96)+'campus_audit'))
         transient.push(input.match(/IDENTIFIED BY '([^']+)'/)[1])
         granted.push(...input.trim().split('\n').slice(1).map(s=>s.replaceAll("'",String.fromCharCode(96)).replaceAll(',',', ').slice(0,-1)))
         return ''
@@ -136,7 +137,7 @@ async function fixture(t){
     assert.fail(a[0])
   }
   const verify=async args=>{
-    assert.deepEqual(args,['verify','--site','/srv/smartoa/schooltest','--confirm',school,'--port','18081'])
+    assert.deepEqual(args,['verify','--site',site,'--confirm','schooltest','--port','18081'])
     return {...target,action:'verify'}
   }
   return {args:{run,path,images,target,volume,verify,step:()=>{},pause:async()=>assert.fail('unexpected wait')},calls,bad,
@@ -149,14 +150,26 @@ test('只启动同版本镜像和独立网络，凭据不进命令行，保留�
   assert.equal(result.sequence,2)
   assert.equal(transient.length,2)
   assert.ok(transient[0]===transient[1]&&!JSON.stringify(calls).includes(transient[0]))
-  assert.ok(!/schooltest-private|mysql.school.lan|volume","rm|18080/.test(JSON.stringify(calls)))
+  assert.ok(!JSON.stringify(calls).includes(network)&&!/mysql.school.lan|volume","rm|1?8080\b|28080\b/.test(JSON.stringify(calls)))
   assert.deepEqual(stopped,[ids.web,ids.api,ids.backup])
   assert.deepEqual(removed,[...stopped,ids.front,ids.net])
+})
+test('首批恢复只向目标机本轮业务验证目录传递复核路径',async t=>{
+  const {args,calls}=await fixture(t)
+  const labSite='/srv/smartoa-dr/'+token+'/'+school
+  const first={...target,sequence:1}
+  const result=await reopen({...args,target:first,labSite,verify:async argv=>{
+    assert.deepEqual(argv,['verify','--site',labSite,'--confirm','schooltest','--port','18081'])
+    return {...first,action:'verify'}
+  }})
+  assert.equal(result.sequence,1)
+  const commands=JSON.stringify(calls)
+  assert.ok(commands.includes(labSite+'/trust/license.pub')&&!commands.includes(site+'/'))
 })
 test('拒绝错误版本、卷、端口和不属于本次演练的容器，启动失败也清理已建服务',async t=>{
   const f=await fixture(t)
   await assert.rejects(reopen({...f.args,target:{...target,sequence:3}}),/身份不符/)
-  await assert.rejects(reopen({...f.args,volume:'school-schooltest-snapshots'}),/非演练/)
+  await assert.rejects(reopen({...f.args,volume:project+'-snapshots'}),/非演练/)
   f.bad.volume=true
   await assert.rejects(reopen(f.args),/标签/)
   assert.ok(!f.calls.some(a=>a.includes('create')))

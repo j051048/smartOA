@@ -10,9 +10,10 @@ import {linux} from './school-linux.mjs'
 import {currentBuild} from './school-restore-drill.mjs'
 import {docker,external,guard,read,Refusal,schoolHealth,trust} from './school-release.mjs'
 
-const school='schooltest',project='school-schooltest',name='隔离验收学校'
-const site='/srv/smartoa/schooltest',company='/srv/lab-company',plan=site+'/site.json'
-const origin='http://127.0.0.1:18080',hex=/^[0-9a-f]{64}$/
+import {labContext} from './lab-context.mjs'
+const {school,project,site,company,port,network,dbHost}=labContext()
+const name='隔离验收学校',plan=site+'/site.json'
+const origin='http://127.0.0.1:'+port,hex=/^[0-9a-f]{64}$/
 const common=['--plan',plan,'--offline','--apply','--confirm',school]
 const load=file=>JSON.parse(read(file,16384))
 const usage='仅限 SmartOA-Lab2404 本机隔离演练。node scripts/lab-outage.mjs --confirm schooltest'
@@ -43,8 +44,8 @@ function evidence(o){
   guard(old.schema===next.schema&&old.revision!==next.revision&&old.dispatch.license===next.dispatch.license,
     '仅允许同结构、同授权且构建标识不同的 2 → 3 演练')
   const initial=read(file('1.sha256'),128).toString().trim()
-  guard(same(o.p,{format:1,school,admin:'school_admin',mode:'compose',network:'schooltest-private',
-    dbHost:'mysql.school.lan',dbPort:3306,port:18080,sha256:initial}),'演练学校安装参数不符')
+  guard(same(o.p,{format:1,school,admin:'school_admin',mode:'compose',network,
+    dbHost,dbPort:3306,port,sha256:initial}),'演练学校安装参数不符')
   const base=load(o.path('lab','baseline.json'))
   guard(base.id&&base.previous&&base.pointsMonth===marker.month&&hex.test(base.digest)&&hex.test(base.archive?.manifest)&&
     lstatSync(o.path('lab','accounts.json')).isFile(),'缺少学校试办基线')
@@ -67,7 +68,7 @@ export function webId(run,target,web){
     '{{json (index .NetworkSettings.Ports "80/tcp")}}'
   const info=run(['inspect','--type','container','--format',format,id])
   const prefix=[id,'true','healthy',web,ref,project,'web',''].join(' ')
-  guard(info.startsWith(prefix)&&same(JSON.parse(info.slice(prefix.length)),[{HostIp:'127.0.0.1',HostPort:'18080'}]),
+  guard(info.startsWith(prefix)&&same(JSON.parse(info.slice(prefix.length)),[{HostIp:'127.0.0.1',HostPort:String(port)}]),
     '演练 Web 项目、服务、镜像、构建或回环端口不匹配')
   return id
 }
@@ -123,7 +124,7 @@ export async function exercise({old,next,proof,state,deploy,health,run,image,ins
 }
 
 export async function labOutage(args){
-  guard(same(args,['--confirm',school])&&process.platform==='linux'&&process.arch==='x64'&&process.getuid()===0&&
+  guard(same(args,['--confirm','schooltest'])&&process.platform==='linux'&&process.arch==='x64'&&process.getuid()===0&&
     process.env.WSL_DISTRO_NAME==='SmartOA-Lab2404'&&/microsoft/i.test(readFileSync('/proc/sys/kernel/osrelease','utf8')),usage)
   engine()
   const o=installationOptions(['check','--plan',plan])

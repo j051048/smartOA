@@ -110,7 +110,11 @@ function open() {
       <view v-else class="name">{{ row.kind === 'leave' ? (row.item.mine ? '我的请假' : row.item.applicant) + ' · ' + row.item.kind : row.item.title }}</view>
       <view class="caption"><text v-if="hint" class="due">{{ hint }} · </text>{{ content.caption }}</view>
     </view>
-    <text class="badge">{{ content.label }}</text>
+    <view v-if="!searchResult && row.kind === 'mine' && row.item.state === 'archived'" class="payment-link">
+      <text class="badge">{{ content.label }}</text>
+      <view>查看付款进度</view>
+    </view>
+    <text v-else class="badge">{{ content.label }}</text>
     <view class="chevron" />
   </button>
 </template>
@@ -124,6 +128,8 @@ function open() {
 .caption { margin-top: 3rpx; font-size: 23rpx; color: var(--muted); }
 .due { color: #a44619; font-weight: 600; }
 .badge { font-size: 22rpx; font-weight: 500; background: #e8f1ff; color: #265cb5; padding: 4rpx 10rpx; border-radius: 10rpx; }
+.payment-link { color: var(--brand); flex-shrink: 0; text-align: right; font-size: 23rpx; }
+.payment-link view { margin-top: 6rpx; }
 .rejected .badge, .rejected .symbol { background: #fff0df; color: #a44619; }
 .announcement .symbol, .announcement.overdue .badge { background: #fff0ea; color: #ad412a; }
 .meeting .symbol, .meeting .badge, .followup .symbol, .followup .badge { background: #f0ecff; color: #6548b1; }

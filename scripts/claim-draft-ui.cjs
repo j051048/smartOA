@@ -9,11 +9,25 @@ const allowedPost=/^\/api\/v1\/(?:auth\/login|attachments|material-previews|reim
 let stalePage
 let browser,users,step='pilot accounts',failure=''
 
+// Closing a page while the post-submit refresh is being proxied can abort route.fetch
+// before Playwright reports the page as closed. Drain business traffic without dropping API errors.
+const refresh=new WeakMap()
+async function closeAfterRefresh(p) {
+  const state=refresh.get(p),deadline=Date.now()+15000
+  do {
+    assert.ok(Date.now()<deadline,'business requests did not finish before page close')
+    await p.waitForTimeout(100)
+  } while(state.pending || Date.now()-state.last<100)
+  await p.close()
+}
+
 async function pageFor(origin) {
   const mobile=origin===h5
   const p=await browser.newPage({serviceWorkers:'block',viewport:mobile?{width:408,height:920}:{width:1490,height:1310},
     isMobile:mobile,hasTouch:mobile,deviceScaleFactor:mobile?1.5:1})
   p.setDefaultTimeout(15000)
+  const state={pending:0,last:Date.now()}
+  refresh.set(p,state)
   p.on('pageerror',()=>{failure ||= 'page script error'})
   if(p.routeWebSocket) await p.routeWebSocket('**/*',socket=>{
     if(new URL(socket.url()).origin===origin.replace('http:','ws:')) socket.connectToServer()
@@ -28,6 +42,7 @@ async function pageFor(origin) {
       failure ||= 'blocked unexpected request '+(business?url.pathname:'asset')
       return route.abort()
     }
+    if(business)state.pending++
     try {
       if(!business && process.env.CAMPUS_QA_BUILD==='release'){
         const dist=path.resolve(mobile?'apps/miniapp/dist/build/h5':'apps/web/dist')
@@ -47,8 +62,10 @@ async function pageFor(origin) {
       if(business && code>=400 && !expectedConflict) failure ||= 'API HTTP '+code+' '+url.pathname
       await route.fulfill({response})
     } catch {
-      if(!p.isClosed() && business) failure ||= 'local route failure'
+      if(!p.isClosed() && business) failure ||= 'local route failure '+method+' '+url.pathname
       await route.abort().catch(()=>{})
+    } finally {
+      if(business){state.pending--;state.last=Date.now()}
     }
   })
   return p
@@ -136,7 +153,7 @@ async function mobileDraft(previous) {
     assert.equal((await download.body()).length,file.size)
     await p.waitForSelector('.preview img')
   }
-  await p.close()
+  await closeAfterRefresh(p)
   return item
 }
 
@@ -178,7 +195,7 @@ async function submit(p,id,count) {
   await p.waitForSelector('.claim-summary')
   assert.ok((await p.innerText('.claim-summary')).includes(title))
   if(count===2)await photo(p,'web-resubmitted')
-  await p.close()
+  await closeAfterRefresh(p)
   return claim
 }
 
@@ -195,7 +212,7 @@ async function reject(first) {
   assert.equal(returned.state,'rejected')
   assert.equal(returned.records.at(-1).opinion,opinion)
   await p.waitForSelector('#opinion',{state:'hidden'})
-  await p.close()
+  await closeAfterRefresh(p)
 }
 
 async function supplement(first) {
@@ -261,7 +278,7 @@ async function supplement(first) {
   await p.tap('#claim-back')
   await p.waitForSelector('#claim-step-2.active')
   assert.equal(await p.inputValue('#claim-title input'),title)
-  await p.close()
+  await closeAfterRefresh(p)
   return saved
 }
 
@@ -299,7 +316,7 @@ async function main() {
   await stalePage.click('.el-message-box .el-button--primary')
   await stalePage.waitForFunction(t=>document.querySelector('#draft-title')?.value===t,title)
   await stalePage.waitForSelector('#draft-version[data-state="saved"]')
-  await stalePage.close()
+  await closeAfterRefresh(stalePage)
   console.log('PASS Web autosave and stale device conflict, local edits retained until explicit reload')
   await mobileDraft(saved)
   console.log('PASS H5 cloud photo and amount, Web edit, H5 reload and same attachment')

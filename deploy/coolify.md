@@ -2,6 +2,8 @@
 
 本手册面向在 Coolify 上把 **Web、API、MySQL 作为独立资源**部署的运维人员。部署契约、数据库角色和 Compose 命令仍以[容器交付契约](../contracts/container-deployment.md)为准；本手册只补充 Coolify 路线。
 
+**已有学校只接入公司 AI 时**，先核对现有版本、数据与备份，直接阅读下方「接入公司 AI 网关」。不要重走新校授权、建库、迁移、初始化或整栈部署。四场景试跑包配套的后台经 SSH 本地转发访问。已有正式私网后台继续使用原入口。公司管理地址不能填作学校网关地址。
+
 Coolify 的 Dockerfile 应用不会读取 `deploy/compose.*.yml` 里的 `${VAR:-default}` 默认值、`${VAR:?}` 必填提示或外部密钥。**必须在 Coolify 应用的 Environment Variables 页面直接配置 API 运行所需变量**，否则 API 容器会在启动时被 `container_api.py` 拒绝。仓库中的 Compose 文件面向 Docker Compose CLI（外部数据库网络、本机回环 Web 端口、jobs profile），不要把它们当作 Coolify 的整栈一键模板。
 
 ## 商业授权与首次安装
@@ -53,10 +55,14 @@ Coolify 的 Dockerfile 应用不会读取 `deploy/compose.*.yml` 里的 `${VAR:-
 
 #### 接入公司 AI 网关
 
-1. 按[公司网关契约](../contracts/company-ai-gateway.md)为当前学校签发专属密钥和当月套餐。升级时先移除各厂商地址、型号、密钥及 `CAMPUS_AI_LEGACY_DEFAULT`。原有四个厂商连接仅用于本地开发。
+尚无公司网关时，由公司运维按[私人 Coolify 部署公司网关和 DeepSeek](../contracts/company-coolify.md)建立独立公司资源。四场景试跑包在解压后的 `company/` 下构建，完整 V9 公司程序包在解压根目录构建。将该目录的 `compose.company-ai.local.yml` 用于同一 Docker 引擎上的 Docker Compose Empty 网关资源。学校应用仍按本手册的独立资源方式运行。DeepSeek Key 只保存在公司网关主机，学校常驻 API 只持有本校网关密钥及签发公钥，微信小程序仍访问原学校 API。未部署前保留 `CAMPUS_AI_ENABLED=0`，校内规则和人工审核可继续使用。
+
+1. 按[公司网关契约](../contracts/company-ai-gateway.md)核对当前学校的当月套餐、签发公钥和专属密钥。有效且一致时复用，缺失才按授权流程新办。仅在待生效的配置副本中逐一移除旧厂商地址、型号、直连密钥等废弃变量。不要按 `CAMPUS_AI_` 前缀批量删除，不用示例覆盖现有学校配置。
 2. 只在学校常驻 API 的运行时变量中设置 `CAMPUS_AI_ENABLED=1`、`CAMPUS_COMPANY_AI_URL=https://公司网关域名/gateway/v1` 和 `CAMPUS_COMPANY_AI_KEY`。替换为实际 HTTPS 地址，末尾无需追加 `/advice`。将密钥作为受保护的运行时秘密注入，请勿放入镜像构建参数、前端、初始化任务、日志或诊断截图。可用 `CAMPUS_AI_SCENES` 缩小可用场景。超时、限流等选项见[统一模型接口](../contracts/ai-gateway.md)。
-3. 在相同镜像和运行时环境中执行下方配置预检。它只校验格式和变量隔离，不向网关发送请求。完成 API 更新后，由学校超级管理员在「AI 用量与账单 → 授权与充值」导入当月套餐，再在「AI 服务与模型 → 模型管理 → 场景开关」启用所需功能。首次使用合成示例检查实际调用和积分明细。
-4. 轮换密钥时同步更新公司记录和学校 API 运行时秘密。临时停用可以关闭场景开关。未取得密钥或仅需本地审核时，保留 `CAMPUS_AI_ENABLED=0`。
+3. 若已批准四项且为独立测试校，先核对历史场景开关，再一次设置 `CAMPUS_AI_SCENES=guide,contract,voucher,supplement`。它限定最大范围。已有开关可能在更新后生效，先评估影响。只获准引导时限定 `guide`。其他场景保持待测。
+4. 使用现有 API 固定镜像、同等网络、挂载和拟生效配置，覆盖入口只执行 `python3 -B /app/container_api.py config --probe-db`。核对退出码 0、`DEPLOY_CONFIG_OK: mode=school task=serve` 及 `DEPLOY_PROBE_OK`。此步骤不会向网关发送请求，须另查公钥、套餐、计费权限和网关连通性。不得启动第二个业务实例。待学校批准备份、回退、费用和变更窗口后，仅使目标 API 的配置生效。若自动部署会重建其他资源，先暂停。
+5. 学校超级管理员在「AI 用量与账单 → 授权与充值」预览并核对当月套餐。每月基础套餐导入后不可撤回，已有匹配授权则跳过。进入「AI 服务与模型 → 模型管理 → 场景开关」先只发布报账引导，核对相关智能体已启用。教师在小程序点引导并核对首笔新流水，获准后逐项发布合同风险、票据异常和材料补正，在合成单的财务节点用手机分别验证。每项核对新请求号、模型、Token、积分和上游账单。人工复核始终保留。
+6. 轮换密钥时同步更新公司记录和学校 API 运行时秘密。临时停用可以关闭场景开关。未取得密钥或仅需本地审核时，保留 `CAMPUS_AI_ENABLED=0`。
 
 关于数据库 TLS：
 
@@ -200,7 +206,7 @@ node scripts/school-ops.mjs grants activate --image "$MIGRATE_IMAGE" --env-file 
 node scripts/school-ops.mjs init --image "$API_IMAGE" --env-file /secure/init.env --network "$NET" --ca-file "$CA" --confirm "$CODE"
 ```
 
-旧校升级时在 `migrate plan` 或 `migrate apply` 增加已核实的 `--baseline=<032..047>`。只在环境文件带 `CAMPUS_SCHOOL_DB_CA` 时需 `--ca-file`，正式学校必须带 CA。可按以下步骤备份与恢复。
+旧校升级时在 `migrate plan` 或 `migrate apply` 增加已核实的 `--baseline=<032..048>`。只在环境文件带 `CAMPUS_SCHOOL_DB_CA` 时需 `--ca-file`，正式学校必须带 CA。可按以下步骤备份与恢复。
 
 存量学校完成本次迁移后，如应用账号缺少新增表的写权限，直接运行 `node scripts/school-grants.mjs regrant --confirm=campus_<校码>`；用包装器时为 `node scripts/school-ops.mjs grants regrant --image "$MIGRATE_IMAGE" --env-file /secure/grants.env --network "$NET" --ca-file "$CA" --confirm "$CODE"`（包装器自动追加库确认），Compose 则为 `grants regrant --confirm=campus_<校码>`。它先核对迁移已完成，只补充缺失的受控表级写权限，不执行迁移、不创建账号、不修改密码、不撤销已有超额权限；授予前会在任务日志逐条打印 `School grants diff: + <GRANT 语句>`，便于核对本次差异。应用账号若缺库级 `SELECT, SHOW VIEW` 读授权会拒绝并需 DBA 人工处理；其他异常授权形态也须由 DBA 核定。需要收窄权限时继续使用 `harden`。命令可重复执行，已存在权限不会再次授予。
 

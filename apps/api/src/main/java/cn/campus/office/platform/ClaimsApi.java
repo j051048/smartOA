@@ -23,7 +23,9 @@ class ClaimsApi {
     private final ClaimFlow flow;
     private final ArchiveEvidence evidence;
     private final ApprovalSummary summary;
-    ClaimsApi(OfficeStore store,ClaimAccess access,NoticeService notices,PurchaseSettlement purchases,TravelService travel,ClaimSubmissions submissions,FinanceClearance clearance,ClaimFlow flow,ArchiveEvidence evidence,ApprovalSummary summary) {
+    private final PaymentService payments;
+    ClaimsApi(OfficeStore store,ClaimAccess access,NoticeService notices,PurchaseSettlement purchases,TravelService travel,ClaimSubmissions submissions,FinanceClearance clearance,ClaimFlow flow,ArchiveEvidence evidence,ApprovalSummary summary,PaymentService payments) {
+        this.payments=payments;
         this.summary=summary;
         this.evidence=evidence;
         this.flow=flow;
@@ -157,7 +159,10 @@ class ClaimsApi {
         notices.outcome(id,stage,claim.submitterId(),archive?"archived":accept?"progress":"rejected");
         if(accept && !archive) notices.pending(id,next.stage());
         var result=access.get(actor,id);
-        if(archive) evidence.freeze(result);
+        if(archive) {
+            evidence.freeze(result);
+            payments.onArchive(actor,id);
+        }
         return result;
     }
 }

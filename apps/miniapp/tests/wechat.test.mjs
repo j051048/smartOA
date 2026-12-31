@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert'
 import { test } from 'node:test'
-import { currentAssignment, filterMessages, messageId, modules, repairLanding, requestSubscription, wechatCode } from '../src/wechat.ts'
+import { currentAssignment, filterMessages, messageId, modules, paymentGuide, repairLanding, requestSubscription, wechatCode } from '../src/wechat.ts'
 import { openMessageTarget } from '../src/routing.ts'
 
 test('服务号派单回跳须同时匹配工单、外协本人和现行派单代次', () => {
@@ -38,6 +38,24 @@ test('打开消息只按服务端允许的业务路由跳转，历史或异常�
     assert.equal(openMessageTarget({ module: 'meeting', openable: true, objectId: 2, ...invalid }), false)
   }
   assert.deepEqual(visited, [])
+})
+
+test('出纳待办仅显示网页端办理指引，教师结果仍能查看原单进度', t => {
+  const visited = []
+  globalThis.uni = { navigateTo: ({ url }) => visited.push(url) }
+  t.after(() => { delete globalThis.uni })
+  const work = { module: 'claim', objectId: 123, openable: true, paymentBatchId: 45 }
+  assert.equal(paymentGuide(work), true)
+  assert.equal(openMessageTarget(work), false)
+  for (const patch of [{ module: 'meeting' }, { openable: false }, { paymentBatchId: '45' }, { paymentBatchId: -1 }]) {
+    assert.equal(paymentGuide({ ...work, ...patch }), false)
+    assert.equal(openMessageTarget({ ...work, ...patch }), false)
+  }
+  assert.deepEqual(visited, [])
+  const teacher = { ...work, paymentBatchId: null }
+  assert.equal(paymentGuide(teacher), false)
+  assert.equal(openMessageTarget(teacher), true)
+  assert.deepEqual(visited, ['/pages/detail/index?id=123'])
 })
 
 test('未读状态与待办或进度分类互相独立', () => {

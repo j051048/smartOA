@@ -1,5 +1,7 @@
 # 校园风险复核服务
 
+四场景试跑用两张合成发票和一份正常签收单核对 169.50 元。差异签收样本仅做独立预审，不和正常签收一起提交。识别及模型建议的验收边界见[试跑记录](../../output/公司网关Coolify/验收记录.md)。
+
 [联合审核](../../contracts/joint-review.md)使用 [joint_fields.py](joint_fields.py)按五类材料的标题与标签提取有来源的字段。[finance_pair.py](finance_pair.py)与合同子进程的 joint_policy 模式从原识别页行补充联合数据。补充提取失败时保留专审结果，[joint_worker.py](joint_worker.py)单独执行补录。原件摘要、引文、置信度和定位框均需校验。
 
 报账财务复核由 Java 校验权限和原件摘要，异步启动本机 [OCR 子进程](OCR.md)，提取每份材料的原文与明细，再按报账规则计算风险并比对其他单据。原件不会发往外部模型或通过公开 HTTP 接口传输。参见[前后端契约](../../contracts/finance-review.md)。识别结果是辅助提示，所有审批仍由人工确认。

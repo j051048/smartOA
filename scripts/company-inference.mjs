@@ -155,7 +155,9 @@ export async function infer(config,input,{timeoutMs=30000,fetchImpl=globalThis.f
   const url=providerEndpoint(config),{model,key}=config
   const options={}
   for(const [field,fact] of Object.entries(evidence.facts))options[field]=candidates(field,fact,evidence.signals[field])
-  const payload=JSON.stringify({model,stream:false,store:false,max_tokens:512,response_format:{type:'json_object'},
+  // Keep DeepSeek's default reasoning tokens from exhausting the bounded JSON answer.
+  const mode=new URL(url).origin==='https://api.deepseek.com'?{thinking:{type:'disabled'}}:{store:false}
+  const payload=JSON.stringify({model,stream:false,...mode,max_tokens:512,response_format:{type:'json_object'},
     messages:[{role:'system',content:instructions},{role:'user',content:JSON.stringify({...evidence,candidates:options})}]})
   guard(Buffer.byteLength(payload)<=16384,'INVALID_INPUT')
   const controller=new AbortController()

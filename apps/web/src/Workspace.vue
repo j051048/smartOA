@@ -48,6 +48,8 @@ import AnnouncementsView from './AnnouncementsView.vue'
 const VenuesView = defineAsyncComponent(() => import('./VenuesView.vue'))
 const LeaveAttendance = defineAsyncComponent(() => import('./LeaveAttendance.vue'))
 const PaymentsView = defineAsyncComponent(() => import('./PaymentsView.vue'))
+const PaymentPolicyView = defineAsyncComponent(() => import('./PaymentPolicyView.vue'))
+const paymentPolicy = ref<InstanceType<typeof PaymentPolicyView>>()
 const payments = ref<InstanceType<typeof PaymentsView>>()
 const AgentCenter = defineAsyncComponent(() => import('./AgentCenter.vue'))
 const agents = ref<InstanceType<typeof AgentCenter>>()
@@ -57,6 +59,7 @@ const focusPurchase = ref<number>()
 const TravelsView = defineAsyncComponent(() => import('./TravelsView.vue'))
 const travels = ref<InstanceType<typeof TravelsView>>()
 const focusTravel = ref<number>()
+const focusPayment = ref<number>()
 const FoodView = defineAsyncComponent(() => import('./FoodView.vue'))
 const MealsView = defineAsyncComponent(() => import('./MealsView.vue'))
 const meals = ref<InstanceType<typeof MealsView>>()
@@ -119,7 +122,8 @@ const sections = {
       : access.technician ? '接单后请先到场检查。收费维修须待使用部门批准后施工。'
       : access.teacher ? '提交故障说明和现场照片，跟踪维修进度，完工后验收。' : '核对本部门的维修报价、现场照片与费用依据。' },
   archive: { name: '归档台账', group: '经费管理', icon: Archive, description: '查看终审通过的报账单、归档编号与完整审批记录。' },
-  payments: { name: '付款与入账', group: '经费管理', icon: Banknote, description: '从归档单发起付款审批，按实际银行流水登记付款并核对入账。系统不发起银行转账。' },
+  payments: { name: '付款与入账', group: '经费管理', icon: Banknote, description: '出纳在付款批次中按实际银行结果登记并上传回单，其他财务核对后入账。系统不发起银行转账。' },
+  paymentPolicy: { name: '付款设置', group: '经费管理', icon: Banknote, description: '设置报账归档后的出纳分配和付款审批流程，已归档单据和已有付款批次保持原流程。' },
   budgets: { name: '预算管理', group: '经费管理', icon: Wallet, description: '按年度分配部门和项目经费。采购申请先预占额度，转报账不重复占用，终审通过后扣减。' },
   onboarding: { name:'新校开通',group:'组织管理',icon:ListChecks,description:'选择试办部门，检查首笔报账所需的人员、制度和预算。更新配置后回到这里复检。' },
   maintenance: { name:'运行与交付',group:'管理控制台',icon:ShieldCheck,description:'检查部署版本、备份恢复和服务状态，管理预约到期与临时数据清理。' },
@@ -161,7 +165,7 @@ if(mayApproveCredit)pages.push('creditApprovals')
 if (mayReview(props.user)) pages.push('budgets')
 if (access.root) pages.push('onboarding','users','modules','models','maintenance','service')
 if (access.admin) pages.push('units')
-if (access.root) pages.push('roles', 'approvals', 'meals', 'policies')
+if (access.root) pages.push('roles', 'approvals', 'meals', 'policies', 'paymentPolicy')
 if (!access.technician) pages.push('expense')
 if (access.business) pages.push('drafts')
 if (access.business || access.root) pages.push('risk')
@@ -169,7 +173,7 @@ const modules=ref<Modules>(preset(0,false))
 const settings=ref<InstanceType<typeof SchoolSettings>>()
 const simple=access.teacher && !access.reviewer
 function available(key:string){
-  if (key==='payments' || key==='travels') return modules.value.budgets
+  if (key==='payments' || key==='travels' || key==='paymentPolicy') return modules.value.budgets
   return enabled(modules.value,access.root && key==='meals' ? 'food' : key)
 }
 const visiblePages=computed(()=>pages.filter(k=>available(k) && !(access.teacher && k==='expense') &&
@@ -179,7 +183,7 @@ type Folder = {label:string;icon:typeof Users;keys:Page[];daily?:boolean}
 const menuItems: (Page|Folder)[] = [
   'console',
   {label:'学校与人员',icon:Users,keys:['onboarding','modules','units','users','roles','attendance','meals']},
-  {label:'审批与制度',icon:Workflow,keys:['approvals','policies','risk']},
+  {label:'审批与制度',icon:Workflow,keys:['approvals','policies','paymentPolicy','risk']},
   'billing',
   {label:'AI 服务与模型',icon:Cpu,keys:['models','agents']},
   'maintenance',
@@ -307,6 +311,13 @@ function openDeskRow(row: DeskRow) {
   return openRecord(row)
 }
 async function openRecord(row: RecordTarget, expectedArchive?:string) {
+  if (row.kind === 'payment') {
+    if (!mayPay(props.user) || !modules.value.budgets) {
+      ElMessage.warning('当前无法办理付款，请刷新后检查权限。')
+      return
+    }
+    return navigate('payments', undefined, '', undefined, undefined, row.id)
+  }
   if (row.kind === 'travel') return navigate('travels', undefined, '', undefined, undefined, row.id)
   if (row.kind === 'purchase') return navigate('purchases', undefined, '', undefined, undefined, row.id)
   if (row.kind === 'meal') return navigate('meals', undefined, '', undefined, undefined, row.id)
@@ -463,9 +474,10 @@ async function navigate(target: Page, item?: Draft, filter: Role | '' = '', clai
   if (meetingTasks.value && target !== page.value && !await meetingTasks.value.canLeave()) return
   if (page.value === 'policies' && target !== page.value && policies.value && !await policies.value.canLeave()) return
   if (page.value === 'budgets' && target !== page.value && budgets.value && !await budgets.value.canLeave()) return
-  if (payments.value && target !== page.value && !payments.value.canLeave()) return
+  if (payments.value && (target !== page.value || focusId) && !payments.value.canLeave()) return
   if (page.value === 'risk' && target !== page.value && risk.value && !await risk.value.canLeave()) return
   if (approvals.value && target !== page.value && !await approvals.value.canLeave()) return
+  if (paymentPolicy.value && target !== page.value && !await paymentPolicy.value.canLeave()) return
   if (agents.value && target !== page.value && !await agents.value.canLeave()) return
   if (billing.value && target !== page.value && !await billing.value.canLeave()) return
   if (support.value && target !== page.value && !await support.value.canLeave()) return
@@ -481,6 +493,7 @@ async function navigate(target: Page, item?: Draft, filter: Role | '' = '', clai
   if (target === 'repairs') focusRepair.value = focusId
   if (target === 'food') focusFood.value = focusId
   if (target === 'travels') focusTravel.value = focusId
+  if (target === 'payments') focusPayment.value = focusId
   if (target === 'purchases') focusPurchase.value = focusId
   if (target === 'meals') focusMeal.value = focusId
   if (target === 'leaves') focusLeave.value = focusId
@@ -706,8 +719,10 @@ onBeforeUnmount(() => {
           ref="claims" :key="page" :scope="page" :user="user" :notice-claim="noticeClaim"
           @opened="noticeClaim = undefined" @decided="notifications?.count(); readDesk()" @resume="beginDraft({ previousId: $event })" />
         <PoliciesView v-else-if="page === 'policies'" ref="policies" />
+        <PaymentPolicyView v-else-if="page === 'paymentPolicy' && access.root && modules.budgets" ref="paymentPolicy" />
         <BudgetsView v-else-if="page === 'budgets' && mayReview(user)" ref="budgets" />
         <PaymentsView v-else-if="page === 'payments' && mayPay(user)" ref="payments" :user="user"
+          :focus-id="focusPayment" @opened="focusPayment = undefined"
           @claim="id => openRecord({kind:'approval',id})" />
         <DirectoryView v-else-if="page === 'users' || page === 'units'" :key="page + userFilter" :page="page" :user="user" :initial-role="userFilter"
           @configure="importStaff = $event; navigate('approvals')" />
@@ -826,7 +841,7 @@ onBeforeUnmount(() => {
         </template>
         <template v-if="mayPay(user) && modules.budgets">
           <h3>归档后怎样付款？</h3>
-          <p>在「付款与入账」勾选同一部门的待付款单，指定另一名财务担任出纳。校领导审批后，出纳按银行结果逐笔登记并上传回单，其他财务核对后生成凭证。付款和冲正都保留历史，不会再次扣减报账预算。</p>
+          <p>在「付款与入账」查看「我的出纳待办」。简易模式下符合条件的归档单自动派单，免付款二次审批。其余待付款单由财务按部门组批、指定出纳，交校领导审批。出纳在银行付款后逐笔登记并上传回单，其他财务核对后生成凭证。付款和冲正都保留历史，不会再次扣减报账预算。</p>
         </template>
         <h3>草稿保存在何处？</h3>
         <p v-if="access.teacher">「保存云草稿」会将表单和附件同步到本人账号，其他设备刷新草稿箱后即可续填。同一份草稿请勿两端同时编辑。</p>

@@ -182,6 +182,16 @@ SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE()
     if($checks.Count -ne 8 -or $errors.Count){throw ('Travel reconciliation failed: '+($errors -join ', '))}
 }
 
+function Assert-CampusPaymentDispatch {
+    $objects=Invoke-CampusSnapshotClient -Mode Read -Query "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_type='BASE TABLE' AND table_name IN ('campus_payment_policy','campus_pay_dispatch')"
+    if($objects -eq '0'){return}
+    if($objects -ne '2'){throw 'Incomplete payment routing schema.'}
+    $sql=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'dispatch-integrity.sql')).Trim()
+    $checks=(Invoke-CampusSnapshotClient -Mode Read -Query $sql) -split '\r?\n'
+    $errors=@($checks -notmatch '^bad_dispatch_\w+\t0$')
+    if($checks.Count -ne 2 -or $errors.Count){throw ('Payment dispatch reconciliation failed: '+($errors -join ', '))}
+}
+
 function Assert-CampusPointSimulation {
     $probe=@'
 SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_type='BASE TABLE'
@@ -241,6 +251,7 @@ SELECT (SELECT COUNT(*) FROM campus_pay_item),(SELECT COUNT(*) FROM campus_pay_r
     }
     Assert-CampusTravelJournal
     Assert-CampusPointSimulation
+    Assert-CampusPaymentDispatch
     $proc=Get-CampusPurchaseCheck
     if($proc){
         $errors=(Invoke-CampusSnapshotClient -Mode Read -Query $proc) -split '\r?\n'

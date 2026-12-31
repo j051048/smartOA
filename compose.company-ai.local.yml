@@ -1,0 +1,27 @@
+# Coolify Docker Compose Empty. Build this image on the same target Docker host first.
+services:
+  gateway:
+    image: localhost/smartoa-company-gateway:v9-local.1
+    pull_policy: never
+    user: "${GATEWAY_UID:-10042}:${GATEWAY_GID:-10042}"
+    restart: unless-stopped
+    stop_grace_period: 150s
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    expose: ["8080"]
+    environment:
+      GATEWAY_ORIGIN: "${GATEWAY_ORIGIN:?}"
+      GATEWAY_PROXY: "${GATEWAY_PROXY:-coolify-proxy}"
+    volumes:
+      - type: bind
+        source: /srv/smartoa-company/data
+        target: /srv/smartoa-company/data
+        bind:
+          create_host_path: false
+      - type: bind
+        source: /etc/smartoa-gateway
+        target: /etc/smartoa-gateway
+        read_only: true
+        bind:
+          create_host_path: false

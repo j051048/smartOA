@@ -8,7 +8,7 @@ import {tmpdir} from 'node:os'
 import {join,dirname} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {gzipSync} from 'node:zlib'
-import {archive,backupId,checkHealth,lastBackup,mysqlConnection,privateDirectory,school,settings,slot,tick,tlsWarning} from './school-backup-plan.mjs'
+import {archive,backupId,checkHealth,lastBackup,mysqlConnection,privateDirectory,school,settings,slot,tick,tlsWarning,waitForBackupDatabase} from './school-backup-plan.mjs'
 
 const start=Date.parse('2027-01-01T18:00:00Z'),day=86400000
 const config=settings({})
@@ -63,6 +63,46 @@ test('failure marks unhealthy; only verified, scheduled, expired files can be pr
   assert.ok(archive(folder,manual) && archive(folder,result.id))
   assert.equal((await tick(folder,{hour:2,keep:0},run,start+20*day)).removed,0)
   assert.ok(archive(folder,result.id))
+})
+test('scheduled backup waits for MySQL after a simultaneous restart without weakening TLS',async t=>{
+  const ca=join(directory(t),'ca.pem'),delays=[]
+  writeFileSync(ca,'test')
+  const env={CAMPUS_SCHOOL_CODE:'schooltest',CAMPUS_SCHOOL_DB_HOST:'mysql.school.lan',CAMPUS_SCHOOL_DB_PORT:'3306',
+    CAMPUS_SCHOOL_BACKUP_USER:'backup_user',CAMPUS_SCHOOL_BACKUP_PASSWORD:'test-only',CAMPUS_SCHOOL_DB_CA:ca}
+  let calls=0
+  const run=async(bin,args,options)=>{
+    assert.equal(bin,'/usr/bin/mysql')
+    assert.ok(args.includes('--ssl-mode=VERIFY_IDENTITY')&&args.includes('--ssl-ca='+ca))
+    assert.ok(args.includes('--database=campus_schooltest')&&args.includes('--user=backup_user'))
+    assert.deepEqual(args.slice(-2),['--execute','SELECT 1'])
+    assert.ok(!args.join(' ').includes('test-only'))
+    assert.deepEqual(options.env,{LANG:'C',MYSQL_PWD:'test-only'})
+    assert.ok(options.timeout<=5000)
+    const code=[2005,2003,2013][calls++]
+    if(code)throw {stderr:'ERROR '+code+' (HY000): startup'}
+    return {stdout:'1\n'}
+  }
+  await waitForBackupDatabase(env,run,ms=>delays.push(ms))
+  assert.equal(calls,4)
+  assert.deepEqual(delays,[1000,2000,4000])
+})
+test('outage marks backup unhealthy and authentication, TLS or access failures fail immediately',async t=>{
+  const folder=directory(t),env={CAMPUS_SCHOOL_CODE:'schooltest',CAMPUS_SCHOOL_DB_HOST:'127.0.0.1',
+    CAMPUS_SCHOOL_DB_PORT:'3306',CAMPUS_SCHOOL_BACKUP_USER:'backup_user',CAMPUS_SCHOOL_BACKUP_PASSWORD:'test-only'}
+  for(const code of [2003,1045,1044,1049,2026,1142,0]){
+    let calls=0
+    const delays=[]
+    const run=async()=>{
+      calls++
+      if(!code)return {stdout:'0'}
+      throw {stderr:'ERROR '+code+' (HY000): test-only'}
+    }
+    const check=()=>waitForBackupDatabase(env,run,ms=>delays.push(ms))
+    await assert.rejects(tick(folder,config,check,start),{message:'school backup database unavailable'})
+    assert.equal(checkHealth(folder,start),false)
+    assert.equal(calls,code===2003?5:1)
+    assert.deepEqual(delays,code===2003?[1000,2000,4000,8000]:[])
+  }
 })
 test('one-shot Windows scheduler retries failures, respects current slot and checks health without a key',
   {skip:process.platform!=='win32'},async t=>{

@@ -7,16 +7,16 @@ import type { User } from './office'
 import { formatAmount, toCents } from './reimbursement'
 import { beijingToday } from './schedule'
 import {
-  batchStates, cashierChoices, itemStates, operationBody, paymentActions, paymentForm, sumCents, timestamp,
+  approvalLabel, cashierChoices, itemStates, operationBody, paymentActions, paymentForm, preferredCashier, skipsApproval, sumCents, timestamp,
   type PayBatch, type PayBoard, type PayClaim, type PayItem, type PayOperation,
 } from './payments'
 
 const props = defineProps<{ board: PayBoard; selected: PayClaim[]; batch?: PayBatch; user: User }>()
 const emit = defineEmits<{ close: []; reload: [batchId?: number] }>()
-const cashierId = ref<number | ''>('')
 const note = ref('')
 const requestId = props.batch ? '' : crypto.randomUUID()
 const cashiers = computed(() => cashierChoices(props.board, props.selected, props.user.id))
+const cashierId = ref<number | ''>(preferredCashier(cashiers.value, props.board.defaultCashierId))
 const history = computed(() => props.board.events.filter(e => e.batchId === props.batch?.id))
 const itemById = computed(() => new Map(props.batch?.items.map(i => [i.id, i])))
 const vouchers = computed(() => props.board.vouchers.filter(v => itemById.value.has(v.itemId)))
@@ -86,7 +86,7 @@ function create() {
 }
 function decide(approve: boolean) {
   const b = props.batch
-  if (!b?.canApprove || !f.value.opinion.trim()) return
+  if (!b?.canApprove || skipsApproval(b) || !f.value.opinion.trim()) return
   void submit('batches/' + b.id + '/decision', { version: b.version, approve, opinion: f.value.opinion.trim() },
     approve ? '已批准，等待出纳登记' : '已退回，可重新组批')
 }
@@ -120,14 +120,16 @@ function save() {
         <template v-else-if="batch">
           {{ batch.unitName }} · {{ batch.items.length }} 笔 · {{ timestamp(batch.createdAt) }}
           <strong>¥ {{ formatAmount(batch.totalCents) }}</strong>
-          <p>发起人 {{ batch.creatorName }}　出纳 {{ batch.cashierName }}　校领导 {{ batch.approverName }}</p>
+          <p v-if="skipsApproval(batch)">简易模式 · 归档自动派单 · {{ approvalLabel(batch) }}<br />
+            原单财务 {{ batch.creatorName }}　原单校领导 {{ batch.decisionName }}　出纳 {{ batch.cashierName }}</p>
+          <p v-else>严格模式 · 发起人 {{ batch.creatorName }}　出纳 {{ batch.cashierName }}　校领导 {{ batch.approverName }}</p>
           <p v-if="batch.note">用途　{{ batch.note }}</p>
-          <p>{{ batchStates[batch.state] }}　{{ batch.decisionName }} {{ batch.opinion }}</p>
+          <p v-if="!skipsApproval(batch)">{{ approvalLabel(batch) }}　{{ batch.decisionName }} {{ batch.opinion }}</p>
         </template>
         <template v-else>
           {{ selected[0]?.unitName }} · 已选 {{ selected.length }} 笔
           <strong>¥ {{ formatAmount(sumCents(selected)) }}</strong>
-          <p>将按部门审批配置交校领导审核。请核对全部单据和金额。</p>
+          <p>手动组批按严格模式交校领导审批。请核对全部单据和金额。</p>
         </template>
       </div>
       <form v-if="target && mode" class="editor" @submit.prevent="save">
@@ -200,7 +202,7 @@ function save() {
               :type="action.key==='reverse' ? 'default' : 'primary'" :disabled="saving || stale" @click="act(item, action)">{{ action.name }}</ElButton>
           </div>
         </article>
-        <div v-if="batch.canApprove" class="editor">
+        <div v-if="batch.canApprove && !skipsApproval(batch)" class="editor">
           <label>审批意见<input id="pay-opinion" v-model="f.opinion" required maxlength="200" placeholder="核对本批次后填写意见" /></label>
           <div class="actions">
             <ElButton id="pay-reject" :disabled="saving || stale || !f.opinion.trim()" @click="decide(false)">退回批次</ElButton>
@@ -221,9 +223,10 @@ function save() {
         <form class="editor" @submit.prevent="create">
           <label>指定出纳<select id="pay-cashier" v-model="cashierId" required>
             <option value="" disabled>选择另一名财务人员</option>
-            <option v-for="person in cashiers" :value="person.id" :key="person.id">{{ person.name }} · #{{ person.id }}</option>
+            <option v-for="person in cashiers" :value="person.id" :key="person.id">{{ person.name }} · #{{ person.id }}{{ person.id === board.defaultCashierId ? '（默认）' : '' }}</option>
           </select></label>
           <p v-if="!cashiers.length" class="error">暂无适用出纳。请配置另一名在岗财务，并避开本批单据的申请人。</p>
+          <p v-else-if="board.defaultCashierId && !preferredCashier(cashiers, board.defaultCashierId)">默认出纳不适用于本批次，请指定其他财务。</p>
           <label>用途说明（可选）<input id="pay-note" v-model="note" maxlength="200" /></label>
           <ElButton type="primary" id="pay-submit" native-type="submit" :disabled="!cashierId || stale" :loading="saving">提交付款审批</ElButton>
         </form>

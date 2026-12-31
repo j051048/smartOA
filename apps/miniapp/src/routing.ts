@@ -81,6 +81,8 @@ export function openDetail(id: number, replace = false, event?: 'submitted') {
 }
 
 export function openMessageTarget(message: WxMessage) {
+  // 付款批次仅在网页端办理。不得凭出纳待办打开教师的原报账单。
+  if (message.paymentBatchId != null) return false
   if (message.openable !== true || !Number.isSafeInteger(message.objectId) || message.objectId <= 0) return false
   const routes = {
     claim: openDetail, leave: openLeave, repair: openRepair, booking: openBooking, travel: openTravel,

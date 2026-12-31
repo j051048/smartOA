@@ -67,14 +67,15 @@ class WxApi {
     }
 
     record Message(long id,String module,long objectId,String kind,String title,String summary,
-                   String createdAt,String readAt,String delivery,boolean openable) {}
+                   String createdAt,String readAt,String delivery,boolean openable,Long paymentBatchId) {}
     private Message message(ResultSet rs,OfficeStore.Account user) throws SQLException {
         long id=rs.getLong("object_id");
-        String module=rs.getString("module"), kind=rs.getString("kind");
+        String module=rs.getString("module"), kind=rs.getString("kind"), key=rs.getString("event_key");
+        boolean openable=events.visible(user,module,id,key,kind);
         Timestamp read=rs.getTimestamp("read_at");
         return new Message(rs.getLong("id"),module,id,kind,rs.getString("title"),rs.getString("summary"),
             rs.getTimestamp("created_at").toInstant().toString(),read==null?null:read.toInstant().toString(),
-            rs.getString("delivery"),events.visible(user,module,id,rs.getString("event_key"),kind));
+            rs.getString("delivery"),openable,openable && "claim".equals(module)?WxPaymentMessages.batchId(key):null);
     }
 
     @GetMapping("/messages") @Transactional(readOnly=true)

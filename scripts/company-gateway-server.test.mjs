@@ -9,6 +9,7 @@ import {join} from 'node:path'
 import {DatabaseSync} from 'node:sqlite'
 import {createCompany} from './company-core.mjs'
 import {gatewayHandler,startGateway} from './company-gateway-server.mjs'
+import {proxyCheck} from '../deploy/company/coolify-gateway.mjs'
 
 const host='gateway.test',origin='https://'+host,path='/gateway/v1/advice',health='/gateway/v1/health'
 const secret='sk_oa_'+'a'.repeat(43)
@@ -31,6 +32,32 @@ function client(server){
   })
 }
 async function stop(server){await new Promise(resolve=>server.close(resolve))}
+
+test('Coolify 网关仅接受唯一解析的代理，代理失联、地址变化、多个同名代理时拒绝旧来源',async()=>{
+  let addresses=['172.21.0.2']
+  const trusted=proxyCheck('coolify-proxy',async name=>{
+    assert.equal(name,'coolify-proxy')
+    return addresses.map(address=>({address}))
+  })
+  assert.equal(await trusted('172.21.0.2'),true)
+  addresses.push('172.21.0.3')
+  assert.equal(await trusted('172.21.0.2'),false)
+  addresses.shift()
+  assert.equal(await trusted('172.21.0.2'),false)
+  assert.equal(await trusted('172.21.0.3'),true)
+  assert.equal(await proxyCheck('proxy',async()=>{throw Error()})('172.21.0.2'),false)
+  assert.equal(await proxyCheck('172.21.0.2')('172.21.0.2'),true)
+  for(const value of ['*','http://proxy','proxy.other.test','0.0.0.0/0'])assert.throws(()=>proxyCheck(value))
+  const read=path=>readFileSync(new URL('../'+path,import.meta.url),'utf8')
+  const compose=read('compose.company-ai.yml')
+  const local=read('compose.company-ai.local.yml')
+  assert.match(local,/image: localhost\/smartoa-company-gateway:v9-local\.1\s+pull_policy: never/)
+  assert.equal(local.slice(local.indexOf('    user:')),compose.slice(compose.indexOf('    user:')))
+  assert.doesNotMatch(local,/\bbuild:|\bports:/)
+  assert.doesNotMatch(compose,/\bports:|network_mode:|issuer\.pem|sign-pass|mfa-key|COMPANY_AI_KEY|DEEPSEEK_API_KEY/)
+  assert.match(compose,/read_only: true/)
+  assert.doesNotMatch(read('deploy/company/Dockerfile.coolify'),/COPY \. |company-server\.mjs|company-core\.mjs/)
+})
 
 test('独立网关仅接受受信入口和学校令牌，隔离网页、运营接口与重复或越界参数',async t=>{
   let calls=0

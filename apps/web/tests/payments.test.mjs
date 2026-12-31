@@ -4,7 +4,8 @@ import { appGroups, shortcutsFor } from '../src/desk-apps.ts'
 import { mayPay } from '../src/office.ts'
 import { downloadBankReceipt, downloadPayments, setToken } from '../src/api.ts'
 import {
-  actionLabel, cashierChoices, exception, operationBody, paymentActions, paymentForm, selectionError, sumCents, timestamp,
+  actionLabel, approvalLabel, batchMatches, cashierChoices, cashierTask, exception, operationBody, paymentActions, paymentForm,
+  policyBody, policyIssue, preferredCashier, selectionError, sumCents, timestamp,
 } from '../src/payments.ts'
 
 test('付款台账仅对财务及校领导开放，工作台入口受已启用服务约束', () => {
@@ -19,6 +20,44 @@ test('付款台账仅对财务及校领导开放，工作台入口受已启用�
     assert.equal(mayPay({ roles: [role] }), false)
   assert.deepEqual(appGroups([app], '银行回单')[0].entries, [app])
   assert.deepEqual(appGroups([], '银行回单'), [])
+})
+
+test('付款设置仅发送模式、默认出纳和原版本号，简易模式必须选在岗财务', () => {
+  const policy = { mode: 'strict', cashierId: null, version: 7, secondaryApproval: true, cashiers: [{ id: 2, name: '陈老师' }] }
+  assert.deepEqual(policyBody(policy, policy), { mode: 'strict', cashierId: null, version: 7 })
+  assert.deepEqual(policyBody(policy, { mode: 'strict', cashierId: 2 }), { mode: 'strict', cashierId: 2, version: 7 })
+  assert.deepEqual(policyBody(policy, { mode: 'simple', cashierId: 2, version: 9, secondaryApproval: true }), { mode: 'simple', cashierId: 2, version: 7 })
+  assert.match(policyIssue({ mode: 'simple', cashierId: null }, policy.cashiers), /在岗财务/)
+  assert.equal(policyBody(policy, { mode: 'simple', cashierId: null }), undefined)
+  for (const mode of ['strict', 'simple']) assert.equal(policyBody(policy, { mode, cashierId: 5 }), undefined)
+  const app = { key: 'paymentPolicy', label: '付款设置', group: '经费管理' }
+  assert.deepEqual(appGroups([app], '二次审批')[0].entries, [app])
+  assert.deepEqual(appGroups([], '二次审批'), [])
+})
+
+test('组批预选出纳须在可选名单中，不会绕开申请人和组批人回避', () => {
+  const choices = cashierChoices({ cashiers: [1, 2, 3, 4].map(id => ({ id })) }, [{ submitterId: 2 }, { submitterId: 3 }], 1)
+  for (const id of [null, 1, 2, 3, 9]) assert.equal(preferredCashier(choices, id), '')
+  assert.equal(preferredCashier(choices, 4), 4)
+})
+
+test('自动派单免付款二次审批，出纳待办仅含本人可登记或可上传回单的明细', () => {
+  const batch = { state: 'approved', automatic: true, mode: 'simple', canApprove: false,
+    items: [{ canPay: true }, { canUpload: true }, { canPost: true }, { state: 'ready' }] }
+  assert.equal(approvalLabel(batch), '免二次审批')
+  assert.equal(batchMatches(batch, 'automatic'), true)
+  assert.equal(batchMatches(batch, 'approved'), false)
+  assert.equal(batchMatches(batch, 'cashier'), true)
+  assert.equal(batch.items.filter(cashierTask).length, 2)
+  assert.equal(actionLabel({ ...batch, canApprove: true }), '登记付款、上传回单、生成凭证')
+  const strict = { ...batch, mode: 'strict', automatic: false, items: [{ canPost: true }] }
+  assert.equal(approvalLabel(strict), '已批准')
+  assert.equal(batchMatches(strict, 'automatic'), false)
+  assert.equal(batchMatches(strict, 'approved'), true)
+  assert.equal(batchMatches(strict, 'mine'), true)
+  assert.equal(batchMatches(strict, 'cashier'), false)
+  assert.equal(batchMatches({ ...strict, items: [{ state: 'failed' }] }, 'failed'), true)
+  assert.equal(batchMatches({ ...strict, items: [{ state: 'ready' }] }, 'cashier'), false)
 })
 
 test('组批按部门、金额分、单据上限和身份分离校验', () => {

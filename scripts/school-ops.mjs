@@ -26,7 +26,7 @@ export const USAGE = `用法：node scripts/school-ops.mjs <grants|migrate|init|
 
 子命令：
   grants  <prepare|activate|regrant|audit|harden> --network <网络> [--ca-file <CA 宿主机文件>] --confirm <校码>
-  migrate <plan|apply|check> [--baseline=032..047] --network <网络> [--ca-file <CA 宿主机文件>] --confirm <校码>
+  migrate <plan|apply|check> [--baseline=032..048] --network <网络> [--ca-file <CA 宿主机文件>] --confirm <校码>
   init    --network <网络> [--ca-file <CA 宿主机文件>] --confirm <校码>
   backup  --network <网络> --backup-volume <备份卷> [--ca-file <CA 宿主机文件>] --confirm <校码>
   restore <备份编号> --backup-volume <备份卷> --recovery-volume <新恢复卷> --confirm <校码>   # 固定 --network none
@@ -219,8 +219,8 @@ export function buildPlan(argv) {
   const recoveryVolume = options['recovery-volume'] ? validateName(options['recovery-volume'], '--recovery-volume') : null
   if ((command === 'backup' || command === 'restore') && !backupVolume) refuse(`${command} 缺少必需参数 --backup-volume`)
   if (command === 'restore' && !recoveryVolume) refuse('restore 缺少必需参数 --recovery-volume')
-  if (command === 'migrate' && options.baseline && !/^0(?:3[2-9]|4[0-7])$/.test(options.baseline)) {
-    refuse('--baseline 只接受 032..047（旧校升级的已记录基线）')
+  if (command === 'migrate' && options.baseline && !/^0(?:3[2-9]|4[0-8])$/.test(options.baseline)) {
+    refuse('--baseline 只接受 032..048（旧校升级的已记录基线）')
   }
 
   const dockerArgs = ['run', '--rm', '--init', '--env-file', envPath]

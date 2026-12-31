@@ -1,0 +1,172 @@
+{
+  "baseCommit": "79046e27d4e5a97add765cd304b13450d58c21fa",
+  "labCommit": "adfe1e4d449a1498795cc70381bfaa9db594b786",
+  "coldBuildSeconds": 146.9,
+  "build": {
+    "version": {
+      "release": "1.0.0-rc.3",
+      "schema": 47,
+      "api": "0.43.0",
+      "baseline": "e2f674724437d238091040442d87ed4426c491e8fff5836a1d43790c0b232a1b",
+      "commit": "adfe1e4d449a1498795cc70381bfaa9db594b786",
+      "tree": "4184d8898d5b67e21ee5987ffa885e94ee0f222d",
+      "clean": true
+    },
+    "regional": true,
+    "cold": true,
+    "roles": {
+      "api": {
+        "image": "sha256:37796ea7cad145201e3f6c0b91889a219c4ac9aa632876f5a62e5afe24a4bf64",
+        "recipe": "65577bc14cc910e057e474be89828aab87e337fa06e5210f84b87bff2684eb1b",
+        "flags": [
+          "--no-cache",
+          "--pull"
+        ]
+      },
+      "web": {
+        "image": "sha256:76873b71005eefb8441e1316ef3a230d229d44a56b94b8935fa15cf005e6b29a",
+        "recipe": "175577b1682375b8ca480695817df205c8f0f89f7c7b105ab17b326e68698665",
+        "flags": [
+          "--no-cache",
+          "--pull"
+        ]
+      },
+      "backup": {
+        "image": "sha256:d65fea76547aa9a90e90e1eb8d895ec8db33dc01be31f50ee16efa4ba036d6dd",
+        "recipe": "d3c1c802076f3367b7c65c181212ca43a2a90f89b9158010d330f135cfa043a2",
+        "flags": [
+          "--no-cache",
+          "--pull"
+        ]
+      },
+      "migrate": {
+        "image": "sha256:69d72d33d0518f05a6fb2db6c889fe16f9c2ea122924d270e11198ba214b7ee3",
+        "recipe": "a8400a04eef47ee978becf2985c824ff99cd5403b5f48b81c77f6af0db1509ff",
+        "flags": [
+          "--no-cache",
+          "--pull"
+        ]
+      }
+    }
+  },
+  "issuer": [
+    {
+      "sequence": 3,
+      "state": "cancelled"
+    },
+    {
+      "sequence": 2,
+      "state": "accepted"
+    },
+    {
+      "sequence": 1,
+      "state": "accepted"
+    }
+  ],
+  "upgrade": {
+    "action": "upgrade",
+    "school": "rc6233bda37849",
+    "sequence": 2,
+    "revision": "adfe1e4d449a1498795cc70381bfaa9db594b786",
+    "digest": "03230ee442756cba510ecc065294c67e5172739aec8adba50459c63bdcbbf83d",
+    "manifest": "a0a61d1ccb706dd687e4a9d94083e0d34a2c7ef34416d574bc247e794b73fc78",
+    "bytes": 4347,
+    "accepted": true,
+    "browser": false
+  },
+  "rollback": {
+    "school": "rc6233bda37849",
+    "from": 2,
+    "rejected": 3,
+    "restored": 2,
+    "backup": "20261231T014610Z-7f5783aecb4d4eefa4c9f0490e399ae7",
+    "revision": "adfe1e4d449a1498795cc70381bfaa9db594b786",
+    "healthFailure": true,
+    "receiptPreserved": true
+  },
+  "afterRollback": {
+    "action": "verify",
+    "school": "rc6233bda37849",
+    "sequence": 2,
+    "revision": "adfe1e4d449a1498795cc70381bfaa9db594b786",
+    "digest": "03230ee442756cba510ecc065294c67e5172739aec8adba50459c63bdcbbf83d",
+    "manifest": "a0a61d1ccb706dd687e4a9d94083e0d34a2c7ef34416d574bc247e794b73fc78",
+    "bytes": 4347,
+    "accepted": false,
+    "browser": false
+  },
+  "separateEngineRecovery": [
+    {
+      "school": "rcd8c2e47f059a",
+      "sequence": 2,
+      "schema": 47,
+      "revision": "79046e27d4e5a97add765cd304b13450d58c21fa",
+      "digest": "4df2badd10862bc545260504884caabbc0d93ce1bfc52ba0986098c62ca58012",
+      "manifest": "ccae622564f42065e2cc7f4c626ecc48dbe0d2fb10606d1fc5136b1a560e7d81",
+      "bytes": 4347,
+      "elapsedMs": 120330,
+      "sourceEngine": "54d31a18ece9c5a6d7084ce33c23831addb0c866751a886191feff82416b962a",
+      "targetEngine": "8878d47fba064a32233d33659f21ca2285bc971c6f13366bd92ec8582ce9baa8",
+      "temporaryServicesRemoved": true
+    },
+    {
+      "school": "rc6233bda37849",
+      "sequence": 2,
+      "schema": 47,
+      "revision": "adfe1e4d449a1498795cc70381bfaa9db594b786",
+      "digest": "03230ee442756cba510ecc065294c67e5172739aec8adba50459c63bdcbbf83d",
+      "manifest": "a0a61d1ccb706dd687e4a9d94083e0d34a2c7ef34416d574bc247e794b73fc78",
+      "bytes": 4347,
+      "elapsedMs": 123412,
+      "sourceEngine": "54d31a18ece9c5a6d7084ce33c23831addb0c866751a886191feff82416b962a",
+      "targetEngine": "8878d47fba064a32233d33659f21ca2285bc971c6f13366bd92ec8582ce9baa8",
+      "temporaryServicesRemoved": true
+    }
+  ],
+  "simulatedGateway": {
+    "simulated": true,
+    "passed": true
+  },
+  "additionalChecksAfterMigrationGuard": {
+    "patch": {
+      "result": "mysql_patch_verified",
+      "from": "8.4.7",
+      "to": "8.4.13",
+      "rollback": "8.4.7",
+      "schema": 47,
+      "fromImage": "sha256:0426ec38c7a10aa45ba383887df7878f74ee70e2fd589c7b69207f3577901903",
+      "toImage": "sha256:40cbe63f35f4ebcf8261d4bf3eceabce8a7d0043fef38b36315206a0c91a60ea",
+      "fromSchema": 4,
+      "rollbackSchema": 4,
+      "incompatibleRejected": true,
+      "before": "101959ab7a6acb8aa1fed8810f350855138c8a021dad35b76bc44ea4cd5123ec",
+      "after": "101959ab7a6acb8aa1fed8810f350855138c8a021dad35b76bc44ea4cd5123ec",
+      "restored": "101959ab7a6acb8aa1fed8810f350855138c8a021dad35b76bc44ea4cd5123ec",
+      "newWrite": "8fbdc2e0f9ccf13c0f282c1c24c2cd3379d45754e07da1c8bb1c339aa0fd60b4",
+      "original": "807f0a26783f5df2958bfc447164e01d8628423a8a0ca2eaf60af196e403c2f2",
+      "elapsedMs": 42073
+    },
+    "schema": {
+      "result": "schema_recovery_verified",
+      "from": 46,
+      "to": 47,
+      "migration47": "66b77e64d6bf0330f8622b16883b3945ed0ddc93234b775f8f2e03c15afbe405",
+      "interrupted": "running",
+      "replayRejected": true,
+      "downgradeRejected": true,
+      "reapplied": 0,
+      "regranted": 0,
+      "licenseGrants": 0,
+      "mysql": "8.4.13",
+      "backup": "346375e30594be1995ed84415e44bfe19a59ebc75e2ce50191cc1eb2ea3b6dcb",
+      "restored": "346375e30594be1995ed84415e44bfe19a59ebc75e2ce50191cc1eb2ea3b6dcb",
+      "grantsAdded": 4,
+      "after": "62bc3d1ee7081dc3bd60c57e417a621d350189c4cce7600f2ba0aaf91bfa94f1",
+      "oldBusiness": "eddce5fcf296c02d904bba6741a8871eb53da2666b8f1391795e271646cc9fd6",
+      "original": "094c113ff147d53eb93ab71f0cadc7bb0f330d22c4bd14f3ae0ba85be5d88fcd",
+      "elapsedMs": 24094,
+      "image": "school-rc6233bda37849-backup:adfe1e4d449a1498795cc70381bfaa9db594b786",
+      "imageId": "sha256:d65fea76547aa9a90e90e1eb8d895ec8db33dc01be31f50ee16efa4ba036d6dd"
+    }
+  }
+}

@@ -1,0 +1,7 @@
+**
+!scripts/company-gateway-server.mjs
+!scripts/company-gateway.mjs
+!scripts/company-inference.mjs
+!scripts/school-license.mjs
+!scripts/delivery-format.mjs
+!deploy/company/coolify-gateway.mjs

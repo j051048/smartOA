@@ -161,7 +161,7 @@ function Assert-DamagedBackupRejected {
     }
     if(!$blocked){throw 'Damaged content accepted by backup.'}
 }
-function Test-PaymentJournal([switch]$Evidence,[switch]$WithTravel) {
+function Test-PaymentJournal([switch]$Evidence,[switch]$WithTravel,[switch]$WithDispatch) {
     $source=[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'reconcile-archives.ps1'))
     $checks=[regex]::Match($source,"(?s)SELECT 'claims',.*?(?=\r?\n'@)").Value
     if(!$checks -or $checks.Contains(';') -or !$checks.Contains('bad_payment_book')){throw 'Expected one aggregate payment query.'}
@@ -184,6 +184,23 @@ INSERT INTO campus_pay_voucher(id,school_id,item_id,voucher_no,entry_date,direct
        (2,1,1,'J2','2026-01-02',-1,12345,'A','B','QA',4,1),
        (3,1,2,'J3','2026-01-03',1,12345,'A','B','QA',2,NULL);
 '@
+    if($WithDispatch){
+        # Automatic first attempt, then a reversal and a strictly approved manual retry.
+        $null=Invoke-IsolatedSql @'
+UPDATE campus_claim_revision SET current_stage=4 WHERE id=1;
+UPDATE campus_flow_snapshot SET stages_json=JSON_ARRAY(1,2,4) WHERE revision_id=1;
+INSERT INTO campus_assignment(school_id,revision_id,stage,user_id,actor_name) VALUES(1,1,4,4,'D');
+INSERT INTO campus_approval_record(school_id,revision_id,stage,actor_id,decision,decided_at)
+ SELECT 1,1,4,4,'approved',decided_at FROM campus_pay_batch WHERE id=1;
+INSERT INTO campus_payment_policy(school_id,version_no,mode,cashier_id,actor_id)
+ VALUES (1,1,'simple',3,5),(1,2,'strict',NULL,5);
+UPDATE campus_pay_batch SET request_id='archive:1' WHERE id=1;
+INSERT INTO campus_pay_dispatch(school_id,revision_id,policy_version,batch_id,reason) VALUES (1,1,1,1,'');
+'@
+        $checks+="`nUNION ALL "+[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'dispatch-integrity.sql')).Trim()
+        $rows=Invoke-IsolatedSql "START TRANSACTION; DELETE FROM campus_pay_dispatch; $checks; ROLLBACK;"
+        if($rows -notmatch "bad_dispatch_origin`t1"){throw 'Missing automatic payment origin was not detected.'}
+    }
     $rows=Invoke-IsolatedSql $checks
     if($rows -match "bad_\w+`t[1-9]" -or $rows -notmatch "payment_vouchers`t3"){throw 'Valid payment and red voucher failed reconciliation.'}
     $change="START TRANSACTION; UPDATE campus_pay_item SET amount_cents=12346 WHERE id=2;"
@@ -212,6 +229,11 @@ INSERT INTO campus_pay_voucher(id,school_id,item_id,voucher_no,entry_date,direct
     try{
         $saved=& $backup -Action backup -Directory $folder
         $expectedLedger=2
+        if($WithDispatch){
+            $null=Invoke-IsolatedSql "UPDATE campus_pay_dispatch SET policy_version=2;"
+            Assert-DamagedBackupRejected
+            $null=Invoke-IsolatedSql "UPDATE campus_pay_dispatch SET policy_version=1;"
+        }
         if($WithTravel){
             $expectedLedger+=2
             $null=Invoke-IsolatedSql "UPDATE campus_travel_entry SET amount_cents=15001 WHERE kind='refund';"
@@ -242,6 +264,7 @@ INSERT INTO campus_pay_voucher(id,school_id,item_id,voucher_no,entry_date,direct
             }
             Write-Host 'PASS damaged evidence blocked by backup, manifest, binary and OCR annotation bytes preserved across restore'
         }
+        if($WithDispatch){Write-Host 'PASS missing automatic payment or wrong policy rejected, signed dispatch preserved after restore'}
         Write-Host 'PASS damaged original blocked by reconciliation and backup, isolated restore hash matched, 2 receipts and 3 vouchers'
     }finally{foreach($k in $old.Keys){[Environment]::SetEnvironmentVariable($k,$old[$k])}}
 }
@@ -437,13 +460,16 @@ function Test-MigrationScenario([int]$Version,[switch]$DenyAlter){
             $null=Invoke-IsolatedSql "SELECT * FROM campus_model_policy; SELECT * FROM campus_ai_feedback; UPDATE campus_model_call SET status_code=status_code WHERE FALSE;" school_service $service
             Invoke-IsolatedSql "UPDATE campus_model_call SET status_code=status_code WHERE FALSE;" school_read $readOnlySecret -Denied
             Write-Host 'PASS advice queue and model operations grants, backup account cannot write'
-            foreach($table in @('campus_quality_sample','campus_quality_run','campus_quality_charge','campus_flow_rule','campus_pay_batch','campus_pay_item')){
+            foreach($table in @('campus_quality_sample','campus_quality_run','campus_quality_charge','campus_flow_rule','campus_pay_batch','campus_pay_item','campus_payment_policy','campus_pay_dispatch')){
                 $null=Invoke-IsolatedSql "SELECT * FROM $table; INSERT INTO $table SELECT * FROM $table WHERE FALSE;" school_service $service
                 Invoke-IsolatedSql "DELETE FROM $table WHERE FALSE;" school_service $service -Denied
                 Invoke-IsolatedSql "INSERT INTO $table SELECT * FROM $table WHERE FALSE;" school_read $readOnlySecret -Denied
             }
             $null=Invoke-IsolatedSql "UPDATE campus_pay_batch SET version_no=version_no WHERE FALSE; UPDATE campus_pay_item SET version_no=version_no WHERE FALSE;" school_service $service
-            Write-Host 'PASS payment permissions: append-only bank references, receipts, vouchers and events'
+            foreach($table in 'campus_payment_policy','campus_pay_dispatch'){
+                Invoke-IsolatedSql "UPDATE $table SET school_id=school_id WHERE FALSE;" school_service $service -Denied
+            }
+            Write-Host 'PASS payment permissions: append-only policies, dispatches, bank references, receipts, vouchers and events'
             $null=Invoke-IsolatedSql "UPDATE campus_flow_rule SET enabled=enabled WHERE FALSE; UPDATE campus_quality_sample SET active=active WHERE FALSE; UPDATE campus_quality_run SET state=state WHERE FALSE;" school_service $service
             Invoke-IsolatedSql "UPDATE campus_quality_charge SET candidate=candidate WHERE FALSE;" school_service $service -Denied
             Write-Host 'PASS quality sample and run update, append-only charge links, read-only backup'
@@ -509,6 +535,11 @@ VALUES(1,1,1,'QA',1,'QA','2026-12-01','guide',2,'success',JSON_OBJECT(),'',UTC_T
         }
         Test-Run 'check'
         Test-Run 'apply' '' '' 0
+        if($Version -eq 47){
+            if((Invoke-IsolatedSql "SELECT COUNT(*) FROM campus_payment_policy;") -ne 0){throw 'Unexpected active policy on upgrade.'}
+            New-PaymentArchive -Evidence
+            Test-PaymentJournal -Evidence -WithDispatch
+        }
         if($Version -eq 43){Test-PurchaseMigration}
         if($Version -in 45,46){Test-PointMigration}
         if($Version -eq 44){
@@ -628,6 +659,7 @@ if($PointsOnly){
     Test-MigrationScenario 45
     Test-MigrationScenario 46
     Test-MigrationScenario 47
+    Test-MigrationScenario 48
     return
 }
 if($TravelOnly){
@@ -647,11 +679,14 @@ if($ArchiveOnly){
     Test-MigrationScenario 45
     Test-MigrationScenario 46
     Test-MigrationScenario 47
+    Test-MigrationScenario 48
     return
 }
 if($PaymentOnly){
     Test-MigrationScenario 38
     Test-MigrationScenario 39
+    Test-MigrationScenario 47
+    Test-MigrationScenario 48
     return
 }
 if($ApprovalOnly){
@@ -674,6 +709,7 @@ if($RcUpgrades){
     Test-MigrationScenario 45
     Test-MigrationScenario 46
     Test-MigrationScenario 47
+    Test-MigrationScenario 48
     return
 }
 Test-MigrationScenario 0
@@ -692,5 +728,6 @@ Test-MigrationScenario 43
 Test-MigrationScenario 44
 Test-MigrationScenario 45
 Test-MigrationScenario 46
-    Test-MigrationScenario 47
+Test-MigrationScenario 47
+Test-MigrationScenario 48
 Test-MigrationScenario 32 -DenyAlter

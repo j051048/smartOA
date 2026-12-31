@@ -59,7 +59,7 @@ class OfficeSecurity {
                 .requestMatchers("/api/v1/commercial/approvals")
                     .access((identity,ctx)->new AuthorizationDecision(
                         identity.get().getPrincipal() instanceof Ticket ticket && ticket.user().has("school_leader")))
-                .requestMatchers("/api/v1/admin/console","/api/v1/admin/delivery","/api/v1/admin/service",
+                .requestMatchers("/api/v1/admin/payment-policy","/api/v1/admin/console","/api/v1/admin/delivery","/api/v1/admin/service",
                     "/api/v1/admin/commercial","/api/v1/admin/commercial/**",
                     "/api/v1/admin/material-policies","/api/v1/admin/material-policies/**",
                     "/api/v1/admin/onboarding","/api/v1/admin/maintenance","/api/v1/admin/runtime-health",

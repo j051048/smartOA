@@ -36,6 +36,7 @@ export interface WxMessage {
   readAt: string | null
   delivery: keyof typeof deliveries
   openable: boolean
+  paymentBatchId?: number | null
 }
 export interface Messages { unread: number; items: WxMessage[] }
 export interface WxOverview {
@@ -45,9 +46,12 @@ export interface WxOverview {
   modules: { module: Module; total: number; sent: number; failed: number }[]
 }
 
-export type RecordTarget = Pick<DeskRow, 'kind' | 'id'>
+export type RecordTarget = Pick<DeskRow, 'kind' | 'id'> | { kind: 'payment'; id: number }
 export function applyRead(messages: Messages, item: WxMessage, latest: WxMessage): RecordTarget | null {
+  const batch = latest.paymentBatchId
   if (!latest.readAt || latest.id !== item.id || latest.module !== item.module || latest.objectId !== item.objectId ||
+      (batch != null && (latest.module !== 'claim' || !Number.isSafeInteger(batch) || batch <= 0)) ||
+      (item.openable && latest.openable && (batch ?? null) !== (item.paymentBatchId ?? null)) ||
       !Object.hasOwn(modules, latest.module) || !Number.isSafeInteger(latest.objectId) || latest.objectId <= 0) {
     throw new ApiError('消息已变更，请刷新列表。')
   }
@@ -55,6 +59,7 @@ export function applyRead(messages: Messages, item: WxMessage, latest: WxMessage
   const open = item.openable && latest.openable
   Object.assign(item, latest)
   if (!open) return null
+  if (batch != null) return { kind: 'payment', id: batch }
   // 复用工作台审批入口，读取最新报账单后再按当前权限选择待办、已办、本人申请或归档。
   return { kind: latest.module === 'claim' ? 'approval' : latest.module, id: latest.objectId }
 }

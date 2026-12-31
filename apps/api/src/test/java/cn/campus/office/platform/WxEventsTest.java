@@ -38,7 +38,7 @@ class WxEventsTest {
         var official=new RepairOfficial(store,null,null) {
             @Override void enqueue(long repair,String key) { deliveries.add(repair+" "+key); }
         };
-        var events=new WxEvents(store,inbox,null,official);
+        var events=new WxEvents(store,inbox,null,official,null);
         var admin=user(4,10,"administrator");
         events.claim(2,7,1,"pending");
         events.claim(1,7,1,"progress");
