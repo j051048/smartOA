@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, type Component } from 'vue'
 import { ElButton, ElMessageBox } from 'element-plus'
-import { UserRoundPlus } from '@lucide/vue'
+import { Check, Circle, Clock3, Minus, UserRoundPlus, X } from '@lucide/vue'
 import { flowGroups, signRequest, type Signer, type SignRequest } from '../../shared/claim-flow'
 import { errorText, request } from './api'
 import { approvalPath } from './reimbursement'
 import type { Claim } from './office'
 
+const stateIcons = { approved: Check, pending: Clock3, rejected: X, waiting: Circle, closed: Minus } as Record<string, Component>
 const props = defineProps<{ claim: Claim; editable: boolean; disabled: boolean }>()
 const emit = defineEmits<{ add: [body: SignRequest]; editing: [active: boolean] }>()
 const groups = computed(() => flowGroups(props.claim, approvalPath))
@@ -58,10 +59,20 @@ async function submit() {
     </header>
     <ol>
       <li v-for="group in groups" :key="group.stage" :class="group.state">
+        <span class="state-watermark" :class="group.state" aria-hidden="true">
+          <component :is="stateIcons[group.state]" :size="38" />
+        </span>
+        <span class="state-badge" :class="group.state" aria-hidden="true">
+          <component :is="stateIcons[group.state]" :size="14" />
+        </span>
         <div><b>{{ group.name }}</b><small v-if="group.progress">{{ group.progress }}</small></div>
         <div v-for="(member, index) in group.members" :key="index" class="member">
           <span>{{ member.name }}<small v-if="group.members.length > 1">{{ member.role }}</small></span>
-          <strong :class="member.state">{{ member.status }}</strong>
+          <strong :class="member.state">
+            <span class="state-icon" :class="member.state" aria-hidden="true">
+              <component :is="stateIcons[member.state]" :size="13" />
+            </span>{{ member.status }}
+          </strong>
           <p v-if="member.reason">加签原因　{{ member.reason }}</p>
         </div>
       </li>
@@ -98,14 +109,34 @@ header { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; mar
 #claim-flow h3 { margin: 0; }
 header span { flex: 1; min-width: 70px; color: var(--muted); font-size: 13px; }
 ol { list-style: none; display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,195px),1fr)); gap: 8px; padding: 0; }
-li { background: #f5f8fa; border-top: 3px solid #dce5eb; border-radius: 7px; padding: 10px 12px; font-size: 14px; }
+li { position: relative; overflow: hidden; min-height: 82px; background: #f5f8fa; border-top: 3px solid #dce5eb; border-radius: 7px; padding: 10px 52px 10px 12px; font-size: 14px; }
+li > div { position: relative; z-index: 1; }
 li.approved { border-color: #25947d; }
 li.pending { border-color: #377dc6; background: #eef6ff; }
 li.rejected { border-color: #c56037; }
 small, strong, .member p { color: var(--muted); font-weight: 400; font-size: 12px; }
 small { margin-left: 7px; }
-.member { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 3px 5px; align-items: center; margin-top: 7px; }
+.member { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 3px 5px; align-items: center; margin-top: 5px; }
 .member p { grid-column: 1/-1; white-space: pre-wrap; }
+strong { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
+strong.approved .state-icon { color: #1e8f76; }
+strong.pending .state-icon { color: #377dc6; }
+strong.rejected .state-icon { color: #c25a32; }
+strong.waiting .state-icon, strong.closed .state-icon { color: #8295a3; }
+.state-icon { display: inline-flex; flex-shrink: 0; }
+.state-badge { position: absolute; top: 10px; right: 10px; z-index: 2; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 50%; color: #fff; box-shadow: 0 1px 2px rgba(16,56,67,.12); }
+.state-badge :deep(svg) { width: 14px; height: 14px; stroke-width: 2.4; }
+.state-badge.approved { background: #1e8f76; }
+.state-badge.pending { background: #377dc6; }
+.state-badge.rejected { background: #c25a32; }
+.state-badge.waiting { background: #94a5b1; }
+.state-badge.closed { background: #7d8e9b; }
+.state-watermark { position: absolute; top: 35px; right: 9px; z-index: 0; display: inline-flex; width: 38px; height: 38px; opacity: .16; pointer-events: none; }
+.state-watermark :deep(svg) { width: 38px; height: 38px; stroke-width: 1.8; }
+.state-watermark.approved { color: #1e8f76; }
+.state-watermark.pending { color: #377dc6; }
+.state-watermark.rejected { color: #c25a32; }
+.state-watermark.waiting, .state-watermark.closed { color: #8295a3; }
 strong.pending { color: #245995; }
 strong.approved { color: #006357; }
 strong.rejected { color: #a2421e; }
