@@ -16,7 +16,10 @@ function Test-CampusRequest([string]$Route, [string]$Body, [int]$Expected = 200)
         $definition = $operation.responses[[string]$Expected]
         if ($definition['$ref']) { $definition = $contract.components.responses[$definition['$ref'].Split('/')[-1]] }
         $schema = $definition.content['application/json'].schema
-        if ($schema['$ref']) { $schema = @{ '$ref'=$schema['$ref']; components=$contract.components } }
+        if (!$schema) { throw "Missing response schema: $method $path $Expected" }
+        # Inline response objects may contain local references in nested properties too.
+        # Keep local resolution available without fetching a remote schema.
+        $schema = @{ allOf=@($schema); components=$contract.components }
         if (!(Test-Json -Json $response.Content -Schema ($schema | ConvertTo-Json -Depth 20))) {
             throw "OpenAPI mismatch: $Route $Expected"
         }

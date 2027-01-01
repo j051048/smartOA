@@ -35,7 +35,7 @@ def recipe(role, text, regional):
                         "<url>https://maven.aliyun.com/repository/public</url></mirror></mirrors></settings>")
             text = text.replace("RUN mvn -B -ntp -DskipTests package",
                                 f"RUN echo '{settings}' >/tmp/settings.xml && mvn -s /tmp/settings.xml -B -ntp -DskipTests package")
-            text = text.replace("pip install --no-cache-dir", "pip install --index-url https://pypi.tuna.tsinghua.edu.cn/simple --no-cache-dir")
+            text = text.replace("pip install --no-cache-dir", "pip install --index-url https://mirrors.aliyun.com/pypi/simple --extra-index-url https://pypi.org/simple --no-cache-dir")
         required = ["-DskipTests package", "--require-hashes", "python -B scripts/prepare-ocr.py",
                     "COPY --from=build /src/apps/api/target/campus-api.jar", "runtime_probe check"]
         if not all(token in text for token in required):
