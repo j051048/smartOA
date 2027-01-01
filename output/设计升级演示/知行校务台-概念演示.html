@@ -1,0 +1,2210 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#0d5b50">
+  <title>知行校园 · 校务工作台（概念演示）</title>
+  <style>
+    :root {
+      --paper: #f2eee4;
+      --paper-deep: #e9e3d6;
+      --surface: #fbf9f4;
+      --surface-raised: #ffffff;
+      --ink: #152e29;
+      --ink-2: #334b45;
+      --muted: #51645d;
+      --faint: #5c6e67;
+      --teal: #0d6154;
+      --teal-deep: #0a473e;
+      --teal-soft: #e1ede7;
+      --ochre: #92591e;
+      --ochre-soft: #f2e5d1;
+      --clay: #9c3e31;
+      --clay-soft: #f3e1da;
+      --line: #dad3c6;
+      --line-strong: #c5bdad;
+      --font-sans: "PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+      --font-display: "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", "SimSun", serif;
+      --font-mono: "SFMono-Regular", "Cascadia Mono", Consolas, "Liberation Mono", monospace;
+      --shadow-soft: 0 1px 2px rgba(21, 46, 41, .05), 0 10px 24px -20px rgba(21, 46, 41, .28);
+      --ease-out: cubic-bezier(.2, .8, .2, 1);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    html { font-size: 16px; -webkit-text-size-adjust: 100%; scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--paper);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+    }
+    body::before {
+      content: "";
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      pointer-events: none;
+      opacity: .3;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.14'/%3E%3C/svg%3E");
+    }
+    button, input { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    a { color: inherit; text-decoration: none; }
+    [hidden] { display: none !important; }
+    ::selection { background: #cfe2da; color: #0a322a; }
+    :focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+    .sr-only {
+      position: absolute !important;
+      width: 1px; height: 1px;
+      margin: -1px; padding: 0;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
+    .skip-link {
+      position: fixed;
+      top: -64px;
+      left: 16px;
+      z-index: 100;
+      padding: 10px 14px;
+      border-radius: 8px;
+      background: var(--ink);
+      color: #f8f4ea;
+      font-size: 12px;
+      font-weight: 600;
+      transition: top .18s var(--ease-out);
+    }
+    .skip-link:focus { top: 12px; }
+    .icon {
+      display: block;
+      width: 18px;
+      height: 18px;
+      flex: none;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.65;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      overflow: visible;
+    }
+    number-flow {
+      display: inline-block;
+      color: inherit;
+      font: inherit;
+      font-variant-numeric: tabular-nums;
+      line-height: 1;
+      vertical-align: baseline;
+    }
+    h1, h2, h3, p { margin-top: 0; }
+
+    /* ── App shell ───────────────────────────────────────────── */
+    .app {
+      position: relative;
+      z-index: 1;
+      display: grid;
+      grid-template-columns: 224px minmax(0, 1fr);
+      min-height: 100vh;
+    }
+    .sidebar {
+      position: sticky;
+      top: 0;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      padding: 0 12px;
+      background: rgba(249, 246, 238, .72);
+      border-right: 1px solid var(--line);
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      margin: 0 -12px;
+      padding: 24px 22px 20px;
+      border-radius: 0;
+    }
+    .brand-logo {
+      width: 34px;
+      height: 34px;
+      flex: none;
+      border-radius: 9px;
+      box-shadow: 0 9px 16px -12px rgba(11, 74, 63, .84);
+    }
+    .brand-text strong {
+      display: block;
+      font-size: 16px;
+      font-weight: 700;
+      line-height: 1.25;
+      letter-spacing: .01em;
+    }
+    .brand-text small {
+      display: block;
+      margin-top: 3px;
+      font-size: 11px;
+      font-weight: 500;
+      line-height: 1.3;
+      letter-spacing: .12em;
+      color: var(--muted);
+    }
+    .nav { padding-top: 4px; }
+    .nav-label {
+      padding: 18px 12px 7px;
+      font-size: 11px;
+      font-weight: 600;
+      line-height: 1.3;
+      letter-spacing: .16em;
+      color: var(--faint);
+    }
+    .nav-item {
+      position: relative;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      width: 100%;
+      height: 40px;
+      margin: 1px 0;
+      padding: 0 12px;
+      border: 0;
+      border-radius: 8px;
+      background: transparent;
+      color: var(--ink-2);
+      font-size: 13.5px;
+      font-weight: 500;
+      line-height: 1;
+      text-align: left;
+      transition: background-color .16s ease, color .16s ease;
+    }
+    .nav-item .icon { width: 17px; height: 17px; color: var(--muted); transition: color .16s ease; }
+    .nav-item:hover { background: rgba(255, 255, 255, .58); color: var(--ink); }
+    .nav-item.is-active { background: var(--teal-soft); color: var(--teal-deep); font-weight: 600; }
+    .nav-item.is-active::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 11px;
+      bottom: 11px;
+      width: 2px;
+      border-radius: 2px;
+      background: var(--teal);
+    }
+    .nav-item.is-active .icon { color: var(--teal); }
+    .nav-badge {
+      display: inline-grid;
+      place-items: center;
+      min-width: 20px;
+      height: 20px;
+      margin-left: auto;
+      padding: 0 6px;
+      border-radius: 5px;
+      background: var(--ink);
+      color: #f8f3e7;
+      font-size: 11px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: 0;
+    }
+    .nav-item.is-active .nav-badge { background: var(--teal-deep); color: #f3eee0; }
+    .sidebar-foot {
+      margin-top: auto;
+      padding: 18px 10px 22px;
+      border-top: 1px solid var(--line);
+    }
+    .service-line {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--ink-2);
+    }
+    .service-dot {
+      width: 6px;
+      height: 6px;
+      flex: none;
+      border-radius: 50%;
+      background: #2f8b6d;
+      box-shadow: 0 0 0 3px rgba(47, 139, 109, .13);
+    }
+    .sidebar-foot p {
+      margin: 8px 0 15px;
+      font-size: 11.5px;
+      line-height: 1.7;
+      color: var(--muted);
+    }
+    .demo-mark {
+      display: block;
+      font-family: var(--font-mono);
+      font-size: 10px;
+      font-weight: 500;
+      letter-spacing: .08em;
+      color: var(--faint);
+    }
+
+    .workbench { min-width: 0; }
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      height: 68px;
+      padding: 0 max(40px, calc((100% - 1300px) / 2));
+    }
+    .mobile-brand { display: none; align-items: center; gap: 9px; min-width: 0; }
+    .mobile-brand .brand-logo { width: 30px; height: 30px; box-shadow: none; }
+    .mobile-brand span { font-size: 14px; font-weight: 700; letter-spacing: .01em; white-space: nowrap; }
+    .crumbs {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+    .crumbs .slash { color: var(--faint); }
+    .crumbs .current { color: var(--ink-2); font-weight: 600; }
+    .top-actions { display: flex; align-items: center; gap: 8px; flex: none; }
+    .palette-trigger {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      width: 248px;
+      height: 38px;
+      padding: 0 10px 0 12px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: rgba(251, 249, 244, .6);
+      color: var(--muted);
+      text-align: left;
+      transition: border-color .16s ease, background-color .16s ease, box-shadow .16s ease, transform .16s var(--ease-out);
+    }
+    .palette-trigger .icon { width: 16px; height: 16px; color: var(--teal); }
+    .palette-trigger .trigger-text { flex: 1; min-width: 0; font-size: 13px; white-space: nowrap; }
+    .palette-trigger:hover {
+      border-color: var(--line-strong);
+      background: var(--surface);
+      box-shadow: var(--shadow-soft);
+    }
+    .palette-trigger:active { transform: translateY(1px); }
+    .palette-trigger kbd { flex: none; }
+    kbd {
+      display: inline-block;
+      padding: 2px 6px;
+      border: 1px solid var(--line);
+      border-radius: 5px;
+      background: var(--paper);
+      color: var(--muted);
+      font-family: var(--font-sans);
+      font-size: 10.5px;
+      font-weight: 600;
+      line-height: 1.45;
+      letter-spacing: .02em;
+      white-space: nowrap;
+    }
+    .icon-btn {
+      position: relative;
+      display: grid;
+      place-items: center;
+      width: 38px;
+      height: 38px;
+      flex: none;
+      border: 1px solid transparent;
+      border-radius: 8px;
+      background: transparent;
+      color: var(--ink-2);
+      transition: background-color .16s ease, border-color .16s ease;
+    }
+    .icon-btn:hover { background: rgba(255, 255, 255, .62); border-color: var(--line); }
+    .notif-dot {
+      position: absolute;
+      top: 9px;
+      right: 9px;
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: var(--clay);
+      box-shadow: 0 0 0 2px var(--paper);
+    }
+    .user {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      margin-left: 3px;
+      padding-left: 11px;
+      border-left: 1px solid var(--line);
+    }
+    .avatar {
+      display: grid;
+      place-items: center;
+      width: 34px;
+      height: 34px;
+      flex: none;
+      border-radius: 50%;
+      background: var(--ink);
+      color: #f4eddc;
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: .04em;
+    }
+    .user-copy strong { display: block; font-size: 12.5px; font-weight: 600; line-height: 1.35; }
+    .user-copy span { display: block; margin-top: 1px; font-size: 11px; line-height: 1.35; color: var(--muted); }
+
+    .main {
+      width: 100%;
+      max-width: 1380px;
+      padding: 8px 40px 56px;
+    }
+
+    /* ── Masthead ────────────────────────────────────────────── */
+    .masthead {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 24px;
+      padding: 22px 0 28px;
+    }
+    .date-line {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      margin-bottom: 13px;
+      font-size: 12px;
+      font-weight: 500;
+      line-height: 1.5;
+      letter-spacing: .06em;
+      color: var(--muted);
+    }
+    .dot-sep { width: 3px; height: 3px; flex: none; border-radius: 50%; background: var(--faint); }
+    .masthead h1 {
+      margin-bottom: 0;
+      font-family: var(--font-display);
+      font-size: clamp(34px, 3.15vw, 46px);
+      font-weight: 700;
+      line-height: 1.18;
+      letter-spacing: -.015em;
+      color: var(--ink);
+    }
+    .lede {
+      margin: 11px 0 0;
+      font-size: 14px;
+      line-height: 1.65;
+      color: var(--muted);
+    }
+    .masthead-actions { flex: none; padding-bottom: 3px; }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 38px;
+      padding: 0 14px;
+      border: 1px solid transparent;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 600;
+      line-height: 1;
+      letter-spacing: .01em;
+      white-space: nowrap;
+      transition: background-color .16s ease, border-color .16s ease, color .16s ease, box-shadow .16s ease, transform .12s ease;
+    }
+    .btn .icon { width: 15px; height: 15px; stroke-width: 1.9; }
+    .btn:active:not(:disabled) { transform: translateY(1px); }
+    .btn:disabled { opacity: .6; cursor: default; }
+    .btn-primary {
+      border-color: var(--teal);
+      background: var(--teal);
+      color: #f8f5ec;
+      box-shadow: 0 8px 18px -12px rgba(10, 87, 74, .8), inset 0 1px 0 rgba(255, 255, 255, .12);
+    }
+    .btn-primary:hover { background: var(--teal-deep); border-color: var(--teal-deep); }
+    .btn-primary:active:not(:disabled) { box-shadow: 0 2px 5px -3px rgba(10, 87, 74, .7); }
+    .btn-lg { height: 42px; padding: 0 17px; font-size: 13.5px; }
+    .btn-sm { height: 34px; padding: 0 12px; border-radius: 7px; font-size: 12.5px; }
+    .btn-quiet { border-color: transparent; background: transparent; color: var(--muted); padding: 0 8px; }
+    .btn-quiet:hover { background: rgba(255, 255, 255, .62); color: var(--teal); }
+    .btn-outline { border-color: #b5c9c0; background: transparent; color: var(--teal); }
+    .btn-outline:hover { background: var(--teal-soft); border-color: #99b8ac; }
+
+    /* ── Ledger strip ────────────────────────────────────────── */
+    .ledger {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      border-top: 1px solid var(--line-strong);
+      border-bottom: 1px solid var(--line);
+    }
+    .stat {
+      position: relative;
+      display: block;
+      min-width: 0;
+      padding: 17px 22px 19px;
+    }
+    .stat:first-child { padding-left: 0; }
+    .stat:last-child { padding-right: 0; }
+    .stat + .stat::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 18px;
+      bottom: 18px;
+      width: 1px;
+      background: var(--line);
+    }
+    .stat-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 9px; }
+    .stat-label {
+      font-size: 11.5px;
+      font-weight: 600;
+      line-height: 1.4;
+      letter-spacing: .07em;
+      color: var(--muted);
+      transition: color .16s ease;
+    }
+    .stat-arrow {
+      width: 13px;
+      height: 13px;
+      flex: none;
+      color: var(--teal);
+      opacity: .25;
+      transform: translate(-3px, 3px);
+      transition: opacity .16s ease, transform .2s var(--ease-out);
+    }
+    .stat:hover .stat-label { color: var(--teal); }
+    .stat:hover .stat-arrow { opacity: 1; transform: translate(0, 0); }
+    .stat-value {
+      display: flex;
+      align-items: baseline;
+      gap: 5px;
+      font-size: 34px;
+      font-weight: 700;
+      line-height: 1.05;
+      letter-spacing: -.035em;
+      color: var(--ink);
+      font-variant-numeric: tabular-nums;
+    }
+    .stat-value number-flow { font-size: 34px; font-weight: 700; line-height: 1.05; letter-spacing: -.035em; }
+    .stat-value .unit {
+      margin-left: 2px;
+      font-size: 12px;
+      font-weight: 500;
+      line-height: 1.3;
+      letter-spacing: 0;
+      color: var(--muted);
+    }
+
+    /* ── Content layout ──────────────────────────────────────── */
+    .layout {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 292px;
+      gap: 0 40px;
+      align-items: start;
+      margin-top: 30px;
+    }
+    .primary-col { min-width: 0; }
+    .section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 15px;
+    }
+    .section-head > div { display: flex; align-items: baseline; flex-wrap: wrap; gap: 5px 9px; }
+    .section-head h2, .rail-head h2 {
+      margin-bottom: 0;
+      font-size: 17.5px;
+      font-weight: 700;
+      line-height: 1.35;
+      letter-spacing: -.01em;
+      color: var(--ink);
+    }
+    .section-count {
+      display: inline-flex;
+      align-items: center;
+      height: 21px;
+      padding: 0 7px;
+      border-radius: 5px;
+      background: var(--teal-soft);
+      color: var(--teal-deep);
+      font-size: 11px;
+      font-weight: 600;
+      line-height: 1;
+      letter-spacing: .02em;
+      white-space: nowrap;
+    }
+    .section-sub { font-size: 11.5px; color: var(--muted); }
+    .text-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      flex: none;
+      padding: 4px 0;
+      border: 0;
+      border-radius: 4px;
+      background: none;
+      color: var(--teal);
+      font-size: 12px;
+      font-weight: 600;
+      line-height: 1.4;
+      transition: color .16s ease;
+    }
+    .text-link .icon { width: 12px; height: 12px; stroke-width: 1.9; transition: transform .2s var(--ease-out); }
+    .text-link:hover { color: var(--teal-deep); }
+    .text-link:hover .icon { transform: translateX(2px); }
+
+    /* ── Decision list ───────────────────────────────────────── */
+    .decision-list { border-top: 1px solid var(--line-strong); }
+    .decision {
+      position: relative;
+      border-bottom: 1px solid var(--line);
+    }
+    .decision::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 20px;
+      bottom: 20px;
+      z-index: 1;
+      width: 2px;
+      border-radius: 1px;
+      background: var(--teal);
+      transform: scaleY(0);
+      transform-origin: top;
+      transition: transform .2s var(--ease-out);
+    }
+    .decision:hover::before, .decision:focus-within::before { transform: scaleY(1); }
+    .decision.is-leaving::before { display: none; }
+    .decision-clip {
+      display: grid;
+      grid-template-rows: 1fr;
+      transition: grid-template-rows .28s var(--ease-out), opacity .2s ease;
+    }
+    .decision.is-leaving .decision-clip { grid-template-rows: 0fr; opacity: 0; }
+    .decision.is-leaving { border-bottom-color: transparent; }
+    .decision-inner {
+      min-height: 0;
+      overflow: hidden;
+      display: grid;
+      grid-template-columns: 36px minmax(0, 1fr) auto;
+      align-items: start;
+      gap: 15px;
+      padding: 20px 6px 21px 15px;
+      transition: background-color .25s ease;
+    }
+    .decision.is-spotted .decision-inner { background: rgba(255, 255, 255, .62); }
+    .doc-glyph {
+      display: grid;
+      place-items: center;
+      width: 36px;
+      height: 40px;
+      margin-top: 1px;
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      background: rgba(255, 255, 255, .46);
+      color: var(--ink-2);
+      transition: border-color .16s ease, background-color .16s ease;
+    }
+    .doc-glyph .icon { width: 17px; height: 17px; }
+    .decision:hover .doc-glyph { border-color: #c2bbab; background: rgba(255, 255, 255, .78); }
+    .decision-copy { min-width: 0; }
+    .decision-meta {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 5px 8px;
+      margin-bottom: 5px;
+      font-size: 11.5px;
+      line-height: 1.5;
+      color: var(--muted);
+    }
+    .doc-id {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: .01em;
+      color: var(--ink-2);
+    }
+    .meta-sep { width: 1px; height: 10px; flex: none; background: var(--line-strong); }
+    .tag {
+      display: inline-flex;
+      align-items: center;
+      height: 21px;
+      padding: 0 7px;
+      border-radius: 4px;
+      font-size: 10.5px;
+      font-weight: 600;
+      line-height: 1;
+      letter-spacing: .02em;
+      white-space: nowrap;
+    }
+    .tag-clay { background: var(--clay-soft); color: var(--clay); }
+    .tag-ochre { background: var(--ochre-soft); color: #794a15; }
+    .tag-neutral { background: #e8e2d6; color: var(--ink-2); }
+    .tag-ghost { background: transparent; border: 1px solid var(--line); color: var(--muted); }
+    .decision h3 {
+      margin-bottom: 0;
+      font-size: 17.5px;
+      font-weight: 600;
+      line-height: 1.42;
+      letter-spacing: -.005em;
+      color: var(--ink);
+      text-wrap: balance;
+    }
+    .decision-note {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px 9px;
+      margin: 6px 0 0;
+      font-size: 13px;
+      line-height: 1.6;
+      color: var(--ink-2);
+    }
+    .note-warning { color: var(--ochre); font-weight: 600; }
+    .note-warning::before { content: "·"; margin-right: 8px; color: var(--faint); font-weight: 400; }
+    .note-muted { color: var(--muted); }
+    .decision-actions {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding-top: 1px;
+    }
+    .decision-actions .view-btn { color: var(--muted); }
+    .decision-actions .view-btn:hover { color: var(--teal); }
+    .decision .approve-btn {
+      border-color: #b5c9c0;
+      background: transparent;
+      color: var(--teal);
+    }
+    .decision.is-priority .approve-btn,
+    .decision:hover .approve-btn,
+    .decision:focus-within .approve-btn {
+      border-color: var(--teal);
+      background: var(--teal);
+      color: #f8f5ec;
+      box-shadow: 0 8px 18px -13px rgba(10, 87, 74, .85);
+    }
+    .decision.is-priority .approve-btn:hover,
+    .decision:hover .approve-btn:hover,
+    .decision:focus-within .approve-btn:hover {
+      border-color: var(--teal-deep);
+      background: var(--teal-deep);
+    }
+    .decision-empty {
+      padding: 42px 18px 44px;
+      border-top: 1px solid var(--line-strong);
+      border-bottom: 1px solid var(--line);
+      text-align: center;
+      color: var(--muted);
+    }
+    .decision-empty:focus { outline: none; }
+    .empty-mark {
+      display: grid;
+      place-items: center;
+      width: 42px;
+      height: 42px;
+      margin: 0 auto 13px;
+      border: 1px solid var(--line-strong);
+      border-radius: 50%;
+      background: rgba(255, 255, 255, .46);
+      color: var(--teal);
+    }
+    .decision-empty strong { display: block; margin-bottom: 5px; font-size: 14px; font-weight: 600; color: var(--ink); }
+    .decision-empty p { margin: 0 0 9px; font-size: 12px; line-height: 1.65; }
+    .demo-caption {
+      margin: 12px 0 0;
+      font-size: 11px;
+      line-height: 1.7;
+      color: var(--faint);
+    }
+
+    /* ── Recent table ────────────────────────────────────────── */
+    .recent { margin-top: 34px; }
+    .table-wrap { overflow-x: auto; border-top: 1px solid var(--line-strong); }
+    .recent table { width: 100%; min-width: 560px; border-collapse: collapse; font-size: 12.5px; }
+    .recent th {
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--line);
+      color: var(--muted);
+      font-size: 10.5px;
+      font-weight: 600;
+      line-height: 1.4;
+      letter-spacing: .07em;
+      text-align: left;
+      white-space: nowrap;
+    }
+    .recent td {
+      padding: 13px 12px;
+      border-bottom: 1px solid var(--line);
+      color: var(--ink-2);
+      line-height: 1.5;
+      vertical-align: middle;
+    }
+    .recent th:first-child, .recent td:first-child { padding-left: 0; }
+    .recent th:last-child, .recent td:last-child { padding-right: 0; text-align: right; }
+    .recent td.item { color: var(--ink); font-size: 13px; font-weight: 600; }
+    .recent td.time { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .recent tbody tr:hover { background: rgba(255, 255, 255, .34); }
+    .status {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      color: var(--ink-2);
+      font-size: 11.5px;
+      line-height: 1.4;
+      white-space: nowrap;
+    }
+    .status::before { content: ""; width: 5px; height: 5px; flex: none; border-radius: 50%; background: var(--teal); }
+    .status.wait::before { background: var(--ochre); }
+    .status.done { color: var(--muted); }
+    .status.done::before { background: #96998d; }
+
+    /* ── Data rail ───────────────────────────────────────────── */
+    .rail {
+      min-width: 0;
+      padding-left: 29px;
+      border-left: 1px solid var(--line);
+    }
+    .rail-section {
+      padding: 21px 0 23px;
+      border-bottom: 1px solid var(--line);
+    }
+    .rail-section:first-child { padding-top: 0; }
+    .rail-section:last-child { padding-bottom: 0; border-bottom: 0; }
+    .rail-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+    .rail-head h2:focus { outline: none; }
+    .rail-label {
+      display: block;
+      margin-bottom: 7px;
+      color: var(--muted);
+      font-size: 11.5px;
+      font-weight: 500;
+      line-height: 1.4;
+      letter-spacing: .04em;
+    }
+    .segmented {
+      position: relative;
+      display: grid;
+      grid-template-columns: 44px 44px;
+      flex: none;
+      padding: 3px;
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      background: #e9e3d7;
+    }
+    .seg-thumb {
+      position: absolute;
+      top: 3px;
+      left: 3px;
+      width: 44px;
+      height: 26px;
+      border-radius: 5px;
+      background: var(--surface);
+      box-shadow: 0 1px 2px rgba(21, 46, 41, .1), 0 4px 10px -6px rgba(21, 46, 41, .24);
+      transition: transform .24s var(--ease-out);
+    }
+    .segmented.is-month .seg-thumb { transform: translateX(44px); }
+    .seg-btn {
+      position: relative;
+      z-index: 1;
+      height: 26px;
+      padding: 0;
+      border: 0;
+      border-radius: 5px;
+      background: transparent;
+      color: var(--muted);
+      font-size: 11.5px;
+      font-weight: 600;
+      line-height: 1;
+      transition: color .16s ease;
+    }
+    .seg-btn:hover, .seg-btn.is-active { color: var(--ink); }
+    .summary-main {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+    .summary-value {
+      display: flex;
+      align-items: baseline;
+      gap: 5px;
+      color: var(--ink);
+      font-size: 34px;
+      font-weight: 700;
+      line-height: 1.05;
+      letter-spacing: -.04em;
+      font-variant-numeric: tabular-nums;
+    }
+    .summary-value number-flow { font-size: 34px; font-weight: 700; line-height: 1.05; letter-spacing: -.04em; }
+    .summary-value .unit {
+      margin-left: 2px;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 500;
+      line-height: 1.3;
+      letter-spacing: 0;
+    }
+    .trend {
+      display: inline-flex;
+      align-items: center;
+      height: 21px;
+      margin-top: 5px;
+      padding: 0 7px;
+      border-radius: 4px;
+      background: var(--teal-soft);
+      color: var(--teal-deep);
+      font-size: 10.5px;
+      font-weight: 600;
+      line-height: 1;
+      white-space: nowrap;
+    }
+    .summary-pair {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+      padding-top: 14px;
+      border-top: 1px solid var(--line);
+    }
+    .summary-pair > div > span { display: block; margin-bottom: 4px; font-size: 11px; line-height: 1.4; color: var(--muted); }
+    .mini-value {
+      display: flex;
+      align-items: baseline;
+      gap: 4px;
+      color: var(--ink);
+      font-size: 20px;
+      font-weight: 700;
+      line-height: 1.2;
+      letter-spacing: -.025em;
+      font-variant-numeric: tabular-nums;
+    }
+    .mini-value number-flow { font-size: 20px; font-weight: 700; line-height: 1.2; letter-spacing: -.025em; }
+    .mini-value small { font-size: 11px; font-weight: 500; line-height: 1.3; letter-spacing: 0; color: var(--muted); }
+    .chart { margin-top: 18px; padding-top: 15px; border-top: 1px solid var(--line); }
+    .bars {
+      display: flex;
+      align-items: flex-end;
+      gap: 10px;
+      height: 78px;
+      padding: 6px 2px 0;
+    }
+    .bar-col {
+      position: relative;
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      flex: 1;
+      height: 100%;
+      min-width: 0;
+    }
+    .bar {
+      display: block;
+      width: 100%;
+      max-width: 22px;
+      height: 100%;
+      min-height: 3px;
+      border-radius: 4px 4px 2px 2px;
+      background: #c5d8d0;
+      transform-origin: 50% 100%;
+      transform: scaleY(var(--h, .25));
+      transition: background-color .18s ease;
+      animation: bar-grow .4s var(--ease-out) both;
+    }
+    .bar-col.is-peak .bar { background: var(--teal); }
+    .bar-col:hover .bar { background: var(--teal-deep); }
+    .bar-col::after {
+      content: attr(data-value);
+      position: absolute;
+      left: 50%;
+      bottom: calc(100% + 5px);
+      z-index: 2;
+      padding: 5px 6px;
+      border-radius: 4px;
+      background: var(--ink);
+      color: #f8f4ea;
+      font-size: 10.5px;
+      line-height: 1;
+      white-space: nowrap;
+      opacity: 0;
+      pointer-events: none;
+      transform: translate(-50%, 4px);
+      transition: opacity .14s ease, transform .18s var(--ease-out);
+      box-shadow: 0 4px 10px -4px rgba(0, 0, 0, .35);
+    }
+    .bar-col:hover::after { opacity: 1; transform: translate(-50%, 0); }
+    @keyframes bar-grow { from { transform: scaleY(0); } to { transform: scaleY(var(--h, .25)); } }
+    .bar-labels { display: flex; gap: 10px; padding: 7px 2px 0; }
+    .bar-labels span { flex: 1; text-align: center; color: var(--faint); font-size: 10px; line-height: 1.4; white-space: nowrap; }
+    .chart-caption { margin: 10px 0 0; color: var(--muted); font-size: 11px; line-height: 1.55; }
+    .status-inline {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      flex: none;
+      height: 21px;
+      padding: 0 7px;
+      border-radius: 4px;
+      background: var(--teal-soft);
+      color: var(--teal-deep);
+      font-size: 10.5px;
+      font-weight: 600;
+      line-height: 1;
+    }
+    .status-inline i { width: 5px; height: 5px; border-radius: 50%; background: #2f8b6d; }
+    .ai-cost { margin-bottom: 16px; }
+    .summary-value .currency {
+      margin-right: -1px;
+      color: var(--ink-2);
+      font-size: 19px;
+      font-weight: 600;
+      line-height: 1.2;
+      letter-spacing: 0;
+    }
+    .ai-pair { margin-bottom: 17px; }
+    .meter-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 8px;
+      margin-bottom: 7px;
+      color: var(--muted);
+      font-size: 11px;
+      line-height: 1.5;
+    }
+    .meter-head strong { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+    .meter-track { height: 5px; overflow: hidden; border-radius: 3px; background: #e6e0d4; }
+    .meter-track span { display: block; height: 100%; border-radius: inherit; background: var(--teal); }
+    .rail-note { margin: 12px 0 0; color: var(--muted); font-size: 11px; line-height: 1.7; }
+
+    /* ── Command palette ─────────────────────────────────────── */
+    dialog.palette {
+      width: min(640px, calc(100vw - 32px));
+      max-height: 84vh;
+      margin: 12vh auto auto;
+      padding: 0;
+      overflow: hidden;
+      border: 1px solid #c8c0b1;
+      border-radius: 14px;
+      background: var(--surface);
+      color: var(--ink);
+      box-shadow: 0 32px 80px -24px rgba(13, 36, 31, .46), 0 8px 20px -12px rgba(13, 36, 31, .22);
+    }
+    dialog.palette::backdrop { background: rgba(16, 33, 29, .42); }
+    dialog.palette[open] { animation: palette-in .19s var(--ease-out) both; }
+    dialog.palette[open]::backdrop { animation: backdrop-in .16s ease both; }
+    @keyframes palette-in { from { opacity: 0; transform: translateY(-8px) scale(.985); } to { opacity: 1; transform: translateY(0) scale(1); } }
+    @keyframes backdrop-in { from { opacity: 0; } to { opacity: 1; } }
+    .palette-search {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      padding: 15px 18px;
+      border-bottom: 1px solid var(--line);
+    }
+    .palette-search > .icon { width: 19px; height: 19px; color: var(--teal); }
+    #paletteInput {
+      flex: 1;
+      min-width: 0;
+      height: 30px;
+      padding: 0;
+      border: 0;
+      outline: 0;
+      background: transparent;
+      color: var(--ink);
+      font-size: 15px;
+      font-weight: 500;
+      letter-spacing: .005em;
+    }
+    #paletteInput::placeholder { color: var(--faint); font-weight: 400; }
+    .palette-search kbd { flex: none; }
+    .palette-results { max-height: min(56vh, 420px); overflow-y: auto; padding: 8px 8px 10px; overscroll-behavior: contain; }
+    .palette-group {
+      padding: 10px 10px 4px;
+      color: var(--faint);
+      font-size: 10.5px;
+      font-weight: 600;
+      line-height: 1.5;
+      letter-spacing: .11em;
+    }
+    .cmd {
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      width: 100%;
+      padding: 8px 10px;
+      border: 0;
+      border-radius: 8px;
+      background: transparent;
+      color: var(--ink-2);
+      text-align: left;
+      transition: background-color .12s ease;
+    }
+    .cmd.is-active { background: var(--teal-soft); }
+    .cmd-icon {
+      display: grid;
+      place-items: center;
+      width: 30px;
+      height: 30px;
+      flex: none;
+      border: 1px solid var(--line);
+      border-radius: 7px;
+      background: rgba(255, 255, 255, .56);
+      color: var(--ink-2);
+      transition: color .12s ease, border-color .12s ease, background-color .12s ease;
+    }
+    .cmd-icon .icon { width: 16px; height: 16px; }
+    .cmd.is-active .cmd-icon { border-color: #bfd2ca; background: var(--surface); color: var(--teal); }
+    .cmd-label { flex: 1; min-width: 0; color: var(--ink); font-size: 13.5px; font-weight: 500; line-height: 1.5; }
+    .cmd.is-active .cmd-label { color: var(--teal-deep); }
+    .cmd-meta { flex: none; margin-left: 4px; color: var(--muted); font-size: 11px; line-height: 1.4; white-space: nowrap; }
+    .cmd-enter {
+      flex: none;
+      margin-left: -2px;
+      color: var(--teal);
+      font-size: 12px;
+      font-weight: 600;
+      opacity: 0;
+      transition: opacity .12s ease;
+    }
+    .cmd.is-active .cmd-enter { opacity: 1; }
+    .palette-empty { padding: 38px 18px 44px; text-align: center; }
+    .palette-empty strong { display: block; margin-bottom: 4px; color: var(--ink); font-size: 13.5px; font-weight: 600; }
+    .palette-empty span { color: var(--muted); font-size: 12px; line-height: 1.6; }
+    .palette-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 9px 16px;
+      border-top: 1px solid var(--line);
+      background: #f5f1e8;
+      color: var(--muted);
+      font-size: 10.5px;
+      line-height: 1.5;
+    }
+    .palette-hints { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 12px; }
+    .palette-hints span { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
+    .palette-hints kbd { padding: 1px 4px; background: rgba(255, 255, 255, .46); border-color: var(--line); font-size: 9px; }
+    .palette-note { white-space: nowrap; color: var(--faint); }
+
+    /* ── Toast ───────────────────────────────────────────────── */
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: 28px;
+      z-index: 60;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      max-width: calc(100vw - 24px);
+      padding: 10px 11px 10px 15px;
+      border: 1px solid rgba(255, 255, 255, .14);
+      border-radius: 10px;
+      background: #17362f;
+      color: #f8f4ea;
+      font-size: 12.5px;
+      line-height: 1.5;
+      box-shadow: 0 20px 44px -18px rgba(9, 30, 25, .62);
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+      transform: translate(-50%, 10px);
+      transition: opacity .18s ease, transform .22s var(--ease-out), visibility 0s linear .22s;
+    }
+    .toast.is-visible {
+      opacity: 1;
+      visibility: visible;
+      pointer-events: auto;
+      transform: translate(-50%, 0);
+      transition: opacity .18s ease, transform .22s var(--ease-out);
+    }
+    .toast-text { min-width: 0; }
+    .toast-undo {
+      flex: none;
+      height: 30px;
+      padding: 0 10px;
+      border: 1px solid rgba(243, 223, 184, .36);
+      border-radius: 6px;
+      background: transparent;
+      color: #f2ddb5;
+      font-size: 12px;
+      font-weight: 600;
+      line-height: 1;
+      transition: background-color .15s ease, border-color .15s ease, color .15s ease;
+    }
+    .toast-undo:hover { border-color: rgba(243, 223, 184, .64); background: rgba(255, 255, 255, .1); color: #fff6e5; }
+
+    /* ── Responsive ──────────────────────────────────────────── */
+    @media (max-width: 1200px) {
+      .layout { grid-template-columns: minmax(0, 1fr); gap: 0; }
+      .rail {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        gap: 0 36px;
+        margin-top: 26px;
+        padding-left: 0;
+        border-top: 1px solid var(--line);
+        border-left: 0;
+      }
+      .rail-section, .rail-section:first-child { padding: 24px 0 26px; border-bottom: 0; }
+      .rail-section + .rail-section { padding-left: 36px; border-left: 1px solid var(--line); }
+    }
+    @media (max-width: 1040px) {
+      .app { grid-template-columns: minmax(0, 1fr); }
+      .sidebar { display: none; }
+      .mobile-brand { display: flex; }
+      .topbar {
+        position: sticky;
+        top: 0;
+        z-index: 30;
+        height: 62px;
+        padding: 0 28px;
+        background: var(--paper);
+        border-bottom: 1px solid var(--line);
+      }
+      .crumbs { display: none; }
+      .main { padding: 6px 28px 48px; }
+    }
+    @media (max-width: 760px) {
+      .rail { display: block; }
+      .rail-section, .rail-section:first-child { padding: 22px 0 24px; }
+      .rail-section + .rail-section { padding-top: 22px; padding-left: 0; border-top: 1px solid var(--line); border-left: 0; }
+    }
+    @media (max-width: 640px) {
+      .topbar { height: 56px; gap: 10px; padding: 0 16px; }
+      .main { padding: 4px 16px 40px; }
+      .mobile-brand { gap: 8px; }
+      .mobile-brand .brand-logo { width: 29px; height: 29px; }
+      .mobile-brand span { font-size: 13.5px; }
+      .top-actions { gap: 2px; }
+      .palette-trigger {
+        justify-content: center;
+        width: 36px;
+        height: 36px;
+        padding: 0;
+        border-color: transparent;
+        background: transparent;
+      }
+      .palette-trigger:hover { background: rgba(255, 255, 255, .6); box-shadow: none; }
+      .palette-trigger .trigger-text, .palette-trigger kbd { display: none; }
+      .icon-btn { width: 36px; height: 36px; }
+      .user { margin-left: 0; padding-left: 4px; border-left: 0; }
+      .user-copy { display: none; }
+      .avatar { width: 32px; height: 32px; font-size: 11.5px; }
+      .masthead { display: block; padding: 20px 0 22px; }
+      .date-line { margin-bottom: 11px; font-size: 11.5px; letter-spacing: .035em; }
+      .masthead h1 { font-size: 34px; }
+      .lede { margin-top: 9px; font-size: 13px; line-height: 1.65; }
+      .masthead-actions { margin-top: 17px; padding-bottom: 0; }
+      .btn-lg { height: 40px; padding: 0 16px; }
+
+      .ledger { grid-template-columns: repeat(2, minmax(0, 1fr)); border-bottom: 0; }
+      .stat { padding: 15px 12px 17px; }
+      .stat:first-child, .stat:nth-child(3) { padding-left: 0; }
+      .stat:nth-child(2), .stat:nth-child(4) { padding-right: 0; }
+      .stat:nth-child(3), .stat:nth-child(4) { border-top: 1px solid var(--line); }
+      .stat + .stat::before { top: 14px; bottom: 14px; }
+      .stat:nth-child(2)::before, .stat:nth-child(4)::before { display: block; }
+      .stat:nth-child(3)::before { display: none; }
+      .stat-top { margin-bottom: 8px; }
+      .stat-value, .stat-value number-flow { font-size: 30px; }
+
+      .layout { margin-top: 26px; }
+      .section-head { margin-bottom: 13px; }
+      .section-head h2, .rail-head h2 { font-size: 17px; }
+      .section-head .text-link { font-size: 12px; }
+      .decision-inner {
+        grid-template-columns: 34px minmax(0, 1fr);
+        gap: 2px 12px;
+        padding: 18px 2px 18px 12px;
+      }
+      .doc-glyph { width: 34px; height: 38px; margin-top: 2px; grid-row: 1 / span 2; }
+      .decision-copy { grid-column: 2; }
+      .decision-actions { grid-column: 2; justify-content: flex-start; gap: 7px; margin-top: 10px; padding-top: 0; }
+      .decision h3 { font-size: 17px; }
+      .decision-meta { font-size: 11.5px; margin-bottom: 4px; }
+      .doc-id { font-size: 11px; }
+      .decision-note { margin-top: 5px; font-size: 12.5px; }
+      .decision-actions .btn-sm { height: 36px; padding: 0 13px; font-size: 12.5px; }
+      .decision-actions .view-btn { padding: 0 8px 0 4px; }
+      .decision-empty { padding: 36px 12px 38px; }
+      .demo-caption { margin-top: 11px; font-size: 10.5px; }
+
+      .recent { margin-top: 30px; }
+      .hide-sm { display: none; }
+      .recent table { min-width: 0; table-layout: auto; }
+      .recent th, .recent td { padding: 11px 9px; font-size: 12.5px; }
+      .recent th { font-size: 10.5px; letter-spacing: .04em; }
+      .recent td.item { font-size: 13px; }
+      .recent td.time { font-size: 11.5px; }
+      .recent th:first-child, .recent td:first-child { padding-left: 0; }
+      .recent th:last-child, .recent td:last-child { padding-right: 0; }
+
+      .rail { margin-top: 24px; }
+      .summary-value, .summary-value number-flow { font-size: 32px; }
+      .mini-value, .mini-value number-flow { font-size: 20px; }
+      .bar-col::after { bottom: calc(100% + 4px); }
+
+      dialog.palette { width: calc(100vw - 20px); max-height: 82vh; margin-top: 7vh; border-radius: 12px; }
+      .palette-search { padding: 13px 14px; gap: 9px; }
+      #paletteInput { font-size: 14px; }
+      .palette-results { max-height: 60vh; padding: 6px 6px 8px; }
+      .cmd { padding: 8px; gap: 9px; }
+      .cmd-label { font-size: 13px; }
+      .cmd-meta { font-size: 10.5px; }
+      .cmd-enter { display: none; }
+      .palette-foot { padding: 9px 12px; }
+      .palette-note { display: none; }
+      .toast { bottom: 16px; max-width: calc(100vw - 20px); gap: 8px; padding: 10px 10px 10px 14px; font-size: 12px; }
+    }
+    @media (max-width: 380px) {
+      .masthead h1 { font-size: 31px; }
+      .stat-value, .stat-value number-flow { font-size: 28px; }
+      .recent th, .recent td { padding: 10px 6px; }
+      .decision-actions { flex-wrap: wrap; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *, *::before, *::after {
+        animation-duration: .01ms !important;
+        animation-delay: 0s !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: .01ms !important;
+        transition-delay: 0s !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main">跳到主要内容</a>
+
+  <svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" style="position:absolute;width:0;height:0;overflow:hidden">
+    <symbol id="i-logo" viewBox="0 0 36 36">
+      <rect width="36" height="36" rx="9" fill="#0d5b50"/>
+      <path d="M9 10.5h7.2c1.2 0 2 .8 2 2v13c-.6-.7-1.4-1-2.3-1H9zM27 10.5h-7.2c-1.2 0-2 .8-2 2v13c.6-.7 1.4-1 2.3-1H27z" fill="none" stroke="#f6f0e2" stroke-width="1.6" stroke-linejoin="round"/>
+      <path d="M11.5 14.5h3.5M11.5 18h3.5M21 14.5h3.5M21 18h3.5" fill="none" stroke="#f6f0e2" stroke-width="1.3" stroke-linecap="round" opacity=".65"/>
+    </symbol>
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M3.5 10.5 12 3.5l8.5 7v9a1 1 0 0 1-1 1h-4.8v-6H9.3v6H4.5a1 1 0 0 1-1-1z"/></symbol>
+    <symbol id="i-inbox" viewBox="0 0 24 24"><path d="M4 5h16v14H4z"/><path d="M4 13h4.5l1.7 2h3.6l1.7-2H20"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M7 3.5h7l4 4v13H7z"/><path d="M14 3.5v4h4M10 12h6M10 15.5h4"/></symbol>
+    <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="4" y="5.5" width="16" height="14" rx="2"/><path d="M8 3.5v4M16 3.5v4M4 10h16M8 14h3"/></symbol>
+    <symbol id="i-wallet" viewBox="0 0 24 24"><path d="M4 7.5h15a1 1 0 0 1 1 1V18a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z"/><path d="M4 8V6.5A1.5 1.5 0 0 1 5.5 5H16v2.5M15.5 13h4.5"/><circle cx="16" cy="13" r=".6" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-spark" viewBox="0 0 24 24"><path d="M11 3.5c.8 4.4 2.6 6.2 7 7-4.4.8-6.2 2.6-7 7-.8-4.4-2.6-6.2-7-7 4.4-.8 6.2-2.6 7-7z"/><path d="M18.5 15.5c.25 1.4.85 2 2.25 2.25-1.4.25-2 .85-2.25 2.25-.25-1.4-.85-2-2.25-2.25 1.4-.25 2-.85 2.25-2.25z"/></symbol>
+    <symbol id="i-building" viewBox="0 0 24 24"><path d="M4 20.5h16M6 20.5V9l6-4 6 4v11.5M9.5 20.5v-4h5v4M9 11.5h1.5M13.5 11.5H15"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 4.5 4.5"/></symbol>
+    <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 9.5a6 6 0 0 1 12 0c0 4.5 1.7 5.8 1.7 5.8H4.3S6 14 6 9.5z"/><path d="M9.5 18.5a2.7 2.7 0 0 0 5 0"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M7 17 17 7M9 7h8v8"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m4.5 12.5 4.5 4.5L19.5 6.5"/></symbol>
+    <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 15V4M8 8l4-4 4 4"/><path d="M5 14.5v4a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-4"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M19.5 8.5A8 8 0 0 0 5 7L3.5 9M4.5 15.5A8 8 0 0 0 19 17l1.5-2"/><path d="M3.5 4v5h5M20.5 20v-5h-5"/></symbol>
+    <symbol id="i-activity" viewBox="0 0 24 24"><path d="M3.5 17.5 8 11l3.5 3 4-7.5 5 4.5"/></symbol>
+  </svg>
+
+  <div class="app">
+    <aside class="sidebar" aria-label="主导航">
+      <a class="brand" href="#main" aria-label="知行校园 · 校务工作台首页">
+        <svg class="brand-logo" aria-hidden="true"><use href="#i-logo"></use></svg>
+        <span class="brand-text">
+          <strong>知行校园</strong>
+          <small>校务工作台</small>
+        </span>
+      </a>
+
+      <nav class="nav" aria-label="工作台导航">
+        <div class="nav-label">工作</div>
+        <a class="nav-item is-active" href="#main" aria-current="page">
+          <svg class="icon" aria-hidden="true"><use href="#i-home"></use></svg>
+          工作台
+        </a>
+        <a class="nav-item" href="#decisions">
+          <svg class="icon" aria-hidden="true"><use href="#i-inbox"></use></svg>
+          待我处理
+          <span class="nav-badge" id="navPending">4</span>
+        </a>
+        <button class="nav-item" type="button" data-demo="演示：将打开「我的事项」">
+          <svg class="icon" aria-hidden="true"><use href="#i-file"></use></svg>
+          我的事项
+        </button>
+        <button class="nav-item" type="button" data-demo="演示：将打开「会议与日程」">
+          <svg class="icon" aria-hidden="true"><use href="#i-calendar"></use></svg>
+          会议与日程
+        </button>
+
+        <div class="nav-label">管理</div>
+        <button class="nav-item" type="button" data-demo="演示：将打开「经费与报账」">
+          <svg class="icon" aria-hidden="true"><use href="#i-wallet"></use></svg>
+          经费与报账
+        </button>
+        <button class="nav-item" type="button" data-demo="演示：将打开「AI 用量」">
+          <svg class="icon" aria-hidden="true"><use href="#i-spark"></use></svg>
+          AI 用量
+        </button>
+        <button class="nav-item" type="button" data-demo="演示：将打开「学校档案」">
+          <svg class="icon" aria-hidden="true"><use href="#i-building"></use></svg>
+          学校档案
+        </button>
+        <button class="nav-item" type="button" data-demo="演示：将打开「系统设置」">
+          <svg class="icon" aria-hidden="true"><use href="#i-settings"></use></svg>
+          系统设置
+        </button>
+      </nav>
+
+      <div class="sidebar-foot">
+        <div class="service-line"><span class="service-dot" aria-hidden="true"></span>本地服务在线</div>
+        <p>数据留在校内，访问可审计</p>
+        <span class="demo-mark">CONCEPT DEMO · 2027</span>
+      </div>
+    </aside>
+
+    <div class="workbench">
+      <header class="topbar">
+        <a class="mobile-brand" href="#main" aria-label="知行校园 · 校务工作台首页">
+          <svg class="brand-logo" aria-hidden="true"><use href="#i-logo"></use></svg>
+          <span>知行校园</span>
+        </a>
+        <div class="crumbs" aria-label="当前位置">
+          <span>工作台</span>
+          <span class="slash" aria-hidden="true">/</span>
+          <span class="current">校务总览</span>
+        </div>
+        <div class="top-actions">
+          <button class="palette-trigger" id="openPalette" type="button" aria-haspopup="dialog" aria-controls="commandPalette" aria-label="打开命令面板">
+            <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
+            <span class="trigger-text">搜索或执行操作</span>
+            <kbd id="paletteKbd">Ctrl K</kbd>
+          </button>
+          <button class="icon-btn" id="bellBtn" type="button" aria-label="通知，3 条未读" data-demo="演示：3 条通知（2 条审批提醒，1 条系统消息）">
+            <svg class="icon" aria-hidden="true"><use href="#i-bell"></use></svg>
+            <span class="notif-dot" aria-hidden="true"></span>
+          </button>
+          <div class="user" aria-label="当前用户：陈晓宁，校务管理员">
+            <span class="avatar" aria-hidden="true">陈</span>
+            <span class="user-copy"><strong>陈晓宁</strong><span>校务管理员</span></span>
+          </div>
+        </div>
+      </header>
+
+      <main class="main" id="main">
+        <section class="masthead" aria-labelledby="pageTitle">
+          <div class="masthead-copy">
+            <p class="date-line">
+              <span>2027 年 1 月 1 日 · 星期五</span>
+              <span class="dot-sep" aria-hidden="true"></span>
+              <span>第 18 教学周</span>
+            </p>
+            <h1 id="pageTitle">早上好，陈晓宁</h1>
+            <p class="lede">有 <span id="pendingInline">4</span> 项校务需要你决定，其余流程正在正常流转。</p>
+          </div>
+          <div class="masthead-actions">
+            <button class="btn btn-primary btn-lg" type="button" data-demo="演示：将打开「发起事项」菜单">
+              <svg class="icon" aria-hidden="true"><use href="#i-plus"></use></svg>
+              发起事项
+            </button>
+          </div>
+        </section>
+
+        <section class="ledger" aria-label="今日校务摘要">
+          <a class="stat" href="#decisions" aria-label="待我处理，查看需要你决定的事项">
+            <span class="stat-top">
+              <span class="stat-label">待我处理</span>
+              <svg class="icon stat-arrow" aria-hidden="true"><use href="#i-arrow"></use></svg>
+            </span>
+            <span class="stat-value">
+              <number-flow id="flowPending" data-value="4" data-format='{"useGrouping":true,"maximumFractionDigits":0}'>4</number-flow>
+              <span class="unit">项</span>
+            </span>
+          </a>
+          <a class="stat" href="#recent" aria-label="流转中，查看最近流转">
+            <span class="stat-top">
+              <span class="stat-label">流转中</span>
+              <svg class="icon stat-arrow" aria-hidden="true"><use href="#i-arrow"></use></svg>
+            </span>
+            <span class="stat-value">
+              <number-flow id="flowInProgress" data-value="12" data-format='{"useGrouping":true,"maximumFractionDigits":0}'>12</number-flow>
+              <span class="unit">项</span>
+            </span>
+          </a>
+          <a class="stat" href="#summary" aria-label="本月预算执行，查看运行摘要">
+            <span class="stat-top">
+              <span class="stat-label">本月预算执行</span>
+              <svg class="icon stat-arrow" aria-hidden="true"><use href="#i-arrow"></use></svg>
+            </span>
+            <span class="stat-value">
+              <number-flow id="flowBudget" data-value="68.4" data-format='{"minimumFractionDigits":1,"maximumFractionDigits":1}'>68.4</number-flow>
+              <span class="unit">%</span>
+            </span>
+          </a>
+          <a class="stat" href="#aiUsage" aria-label="AI 可用额度，查看 AI 用量">
+            <span class="stat-top">
+              <span class="stat-label">AI 可用额度</span>
+              <svg class="icon stat-arrow" aria-hidden="true"><use href="#i-arrow"></use></svg>
+            </span>
+            <span class="stat-value">
+              <number-flow id="flowCredits" data-value="28600" data-format='{"useGrouping":true,"maximumFractionDigits":0}'>28,600</number-flow>
+              <span class="unit">点</span>
+            </span>
+          </a>
+        </section>
+
+        <div class="layout">
+          <div class="primary-col">
+            <section class="decisions" id="decisions" aria-labelledby="decisionsTitle">
+              <header class="section-head">
+                <div>
+                  <h2 id="decisionsTitle">需要你决定</h2>
+                  <span class="section-count" id="decisionCount">4 项</span>
+                </div>
+                <button class="text-link" type="button" data-demo="演示：将打开全部事项列表">
+                  全部事项
+                  <svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg>
+                </button>
+              </header>
+
+              <div class="decision-list" id="decisionList">
+                <article class="decision is-priority" id="decision-1" data-title="实验耗材采购报账" data-state="pending">
+                  <div class="decision-clip">
+                    <div class="decision-inner">
+                      <span class="doc-glyph" aria-hidden="true"><svg class="icon"><use href="#i-file"></use></svg></span>
+                      <div class="decision-copy">
+                        <div class="decision-meta">
+                          <span class="doc-id">BX-2027-0108</span>
+                          <span class="meta-sep" aria-hidden="true"></span>
+                          <span>教学部 · 陈晓宁</span>
+                          <span class="tag tag-clay">今日截止</span>
+                        </div>
+                        <h3>实验耗材采购报账</h3>
+                        <p class="decision-note">
+                          <span>¥12,680.00 · 发票、合同、验收单齐全</span>
+                          <span class="note-warning">合同尾差 ¥120.00 待核</span>
+                        </p>
+                      </div>
+                      <div class="decision-actions">
+                        <button class="btn btn-sm btn-quiet view-btn" type="button" data-view="BX-2027-0108">查看</button>
+                        <button class="btn btn-sm btn-outline approve-btn" type="button" aria-label="批准：实验耗材采购报账">
+                          <svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>批准
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </article>
+
+                <article class="decision" id="decision-2" data-title="校服采购补充合同条款" data-state="pending">
+                  <div class="decision-clip">
+                    <div class="decision-inner">
+                      <span class="doc-glyph" aria-hidden="true"><svg class="icon"><use href="#i-file"></use></svg></span>
+                      <div class="decision-copy">
+                        <div class="decision-meta">
+                          <span class="doc-id">HT-2027-0016</span>
+                          <span class="meta-sep" aria-hidden="true"></span>
+                          <span>总务处 · 周明远</span>
+                          <span class="tag tag-ochre">法务复核</span>
+                        </div>
+                        <h3>校服采购补充合同条款</h3>
+                        <p class="decision-note">
+                          <span>供应商主体变更 · 1 条条款待确认</span>
+                          <span class="note-warning">验收责任建议复核</span>
+                        </p>
+                      </div>
+                      <div class="decision-actions">
+                        <button class="btn btn-sm btn-quiet view-btn" type="button" data-view="HT-2027-0016">查看</button>
+                        <button class="btn btn-sm btn-outline approve-btn" type="button" aria-label="批准：校服采购补充合同条款">
+                          <svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>批准
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </article>
+
+                <article class="decision" id="decision-3" data-title="东教学楼修缮工程预付款" data-state="pending">
+                  <div class="decision-clip">
+                    <div class="decision-inner">
+                      <span class="doc-glyph" aria-hidden="true"><svg class="icon"><use href="#i-file"></use></svg></span>
+                      <div class="decision-copy">
+                        <div class="decision-meta">
+                          <span class="doc-id">GC-2027-0021</span>
+                          <span class="meta-sep" aria-hidden="true"></span>
+                          <span>后勤保障部 · 林知夏</span>
+                          <span class="tag tag-neutral">资金节点</span>
+                        </div>
+                        <h3>东教学楼修缮工程预付款</h3>
+                        <p class="decision-note">
+                          <span>¥86,000.00 · 进度核验已上传</span>
+                          <span class="note-muted">已等待 5 小时</span>
+                        </p>
+                      </div>
+                      <div class="decision-actions">
+                        <button class="btn btn-sm btn-quiet view-btn" type="button" data-view="GC-2027-0021">查看</button>
+                        <button class="btn btn-sm btn-outline approve-btn" type="button" aria-label="批准：东教学楼修缮工程预付款">
+                          <svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>批准
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </article>
+
+                <article class="decision" id="decision-4" data-title="第四季度差旅费汇总" data-state="pending">
+                  <div class="decision-clip">
+                    <div class="decision-inner">
+                      <span class="doc-glyph" aria-hidden="true"><svg class="icon"><use href="#i-file"></use></svg></span>
+                      <div class="decision-copy">
+                        <div class="decision-meta">
+                          <span class="doc-id">CW-2027-0103</span>
+                          <span class="meta-sep" aria-hidden="true"></span>
+                          <span>财务处 · 吴敏</span>
+                          <span class="tag tag-ghost">常规</span>
+                        </div>
+                        <h3>第四季度差旅费汇总</h3>
+                        <p class="decision-note">
+                          <span>¥23,480.50 · 32 笔明细</span>
+                          <span class="note-muted">无异常</span>
+                        </p>
+                      </div>
+                      <div class="decision-actions">
+                        <button class="btn btn-sm btn-quiet view-btn" type="button" data-view="CW-2027-0103">查看</button>
+                        <button class="btn btn-sm btn-outline approve-btn" type="button" aria-label="批准：第四季度差旅费汇总">
+                          <svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg>批准
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </article>
+              </div>
+
+              <div class="decision-empty" id="decisionEmpty" hidden tabindex="-1">
+                <span class="empty-mark" aria-hidden="true"><svg class="icon"><use href="#i-check"></use></svg></span>
+                <strong>当前没有待你决定的事项</strong>
+                <p>所有事项都已处理完毕，可以继续查看流转记录。</p>
+                <button class="text-link" id="restoreDemo" type="button">恢复演示数据</button>
+              </div>
+
+              <p class="demo-caption">概念演示：以上为合成业务数据。批准与撤销仅演示交互，不会写入任何系统。</p>
+            </section>
+
+            <section class="recent" id="recent" aria-labelledby="recentTitle">
+              <header class="section-head">
+                <div>
+                  <h2 id="recentTitle">最近流转</h2>
+                  <span class="section-sub">全校事项</span>
+                </div>
+                <button class="text-link" type="button" data-demo="演示：将打开流转台账">
+                  流转台账
+                  <svg class="icon" aria-hidden="true"><use href="#i-chevron"></use></svg>
+                </button>
+              </header>
+              <div class="table-wrap">
+                <table>
+                  <caption class="sr-only">最近流转事项（演示数据）</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">事项</th>
+                      <th scope="col" class="hide-sm">申请人</th>
+                      <th scope="col">当前节点</th>
+                      <th scope="col">更新时间</th>
+                      <th scope="col" class="hide-sm">状态</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td class="item">办公用品季度结算</td>
+                      <td class="hide-sm">总务处 · 周明远</td>
+                      <td>财务复核</td>
+                      <td class="time">今天 10:24</td>
+                      <td class="hide-sm"><span class="status">进行中</span></td>
+                    </tr>
+                    <tr>
+                      <td class="item">教学设备维修申请</td>
+                      <td class="hide-sm">信息中心 · 赵岚</td>
+                      <td>待验收</td>
+                      <td class="time">昨天 16:40</td>
+                      <td class="hide-sm"><span class="status wait">待处理</span></td>
+                    </tr>
+                    <tr>
+                      <td class="item">教师外出培训差旅</td>
+                      <td class="hide-sm">教务处 · 徐宁</td>
+                      <td>已归档</td>
+                      <td class="time">昨天 11:05</td>
+                      <td class="hide-sm"><span class="status done">已完成</span></td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </div>
+
+          <aside class="rail" aria-label="运行数据">
+            <section class="rail-section summary" id="summary" aria-labelledby="summaryTitle">
+              <header class="rail-head">
+                <h2 id="summaryTitle" tabindex="-1">运行摘要</h2>
+                <div class="segmented" id="periodSwitch" role="group" aria-label="统计周期">
+                  <span class="seg-thumb" aria-hidden="true"></span>
+                  <button class="seg-btn is-active" type="button" data-period="week" aria-pressed="true">本周</button>
+                  <button class="seg-btn" type="button" data-period="month" aria-pressed="false">本月</button>
+                </div>
+              </header>
+              <div class="summary-main">
+                <div>
+                  <span class="rail-label">办结事项</span>
+                  <div class="summary-value">
+                    <number-flow id="flowDone" data-value="26" data-format='{"useGrouping":true,"maximumFractionDigits":0}'>26</number-flow>
+                    <span class="unit">件</span>
+                  </div>
+                </div>
+                <span class="trend" id="summaryTrend">较上周 +12%</span>
+              </div>
+              <div class="summary-pair">
+                <div>
+                  <span>平均流转</span>
+                  <div class="mini-value">
+                    <number-flow id="flowAvg" data-value="1.8" data-format='{"minimumFractionDigits":1,"maximumFractionDigits":1}'>1.8</number-flow>
+                    <small>天</small>
+                  </div>
+                </div>
+                <div>
+                  <span>AI 辅助</span>
+                  <div class="mini-value">
+                    <number-flow id="flowAiHelp" data-value="18" data-format='{"useGrouping":true,"maximumFractionDigits":0}'>18</number-flow>
+                    <small>次</small>
+                  </div>
+                </div>
+              </div>
+              <div class="chart">
+                <div class="bars" id="chartBars" role="list" aria-label="本周每日办结量"></div>
+                <div class="bar-labels" id="chartLabels" aria-hidden="true"></div>
+                <p class="chart-caption" id="chartCaption">本周办结 26 件 · 峰值周五 6 件</p>
+              </div>
+            </section>
+
+            <section class="rail-section ai-usage" id="aiUsage" aria-labelledby="aiTitle">
+              <header class="rail-head">
+                <h2 id="aiTitle" tabindex="-1">AI 用量</h2>
+                <span class="status-inline"><i aria-hidden="true"></i>预算内</span>
+              </header>
+              <div class="ai-cost">
+                <span class="rail-label">本月预估费用</span>
+                <div class="summary-value">
+                  <span class="currency" aria-hidden="true">¥</span><number-flow id="flowAiCost" data-value="42.6" data-format='{"minimumFractionDigits":2,"maximumFractionDigits":2}'>42.60</number-flow>
+                </div>
+              </div>
+              <div class="summary-pair ai-pair">
+                <div>
+                  <span>调用次数</span>
+                  <div class="mini-value">
+                    <number-flow id="flowAiCalls" data-value="148" data-format='{"useGrouping":true,"maximumFractionDigits":0}'>148</number-flow>
+                    <small>次</small>
+                  </div>
+                </div>
+                <div>
+                  <span>Token 合计</span>
+                  <div class="mini-value">
+                    <number-flow id="flowAiTokens" data-value="84.6" data-format='{"minimumFractionDigits":1,"maximumFractionDigits":1}'>84.6</number-flow>
+                    <small>万</small>
+                  </div>
+                </div>
+              </div>
+              <div class="meter" role="img" aria-label="AI 预算已使用 62%，当前上限 68 元">
+                <div class="meter-head">
+                  <span>预算使用</span>
+                  <span><strong>62%</strong> · 上限 ¥68.00</span>
+                </div>
+                <div class="meter-track" aria-hidden="true"><span style="width:62%"></span></div>
+              </div>
+              <p class="rail-note">仅统计学校模式下四个模型建议入口的 Token 估算，不含个人智能体积分。</p>
+            </section>
+          </aside>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" aria-atomic="true">
+    <span class="toast-text" id="toastText"></span>
+    <button class="toast-undo" id="toastUndo" type="button" hidden>撤销</button>
+  </div>
+
+  <dialog class="palette" id="commandPalette" aria-labelledby="paletteTitle">
+    <h2 id="paletteTitle" class="sr-only">命令面板</h2>
+    <div class="palette-search">
+      <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
+      <input id="paletteInput" type="text" role="combobox" aria-expanded="true" aria-controls="paletteResults" aria-autocomplete="list" aria-haspopup="listbox" autocomplete="off" spellcheck="false" placeholder="搜索页面、操作或单号…">
+      <kbd>Esc</kbd>
+    </div>
+    <div class="palette-results" id="paletteResults" role="listbox" aria-label="可跳转页面与操作"></div>
+    <div class="palette-foot">
+      <div class="palette-hints">
+        <span><kbd>↑</kbd><kbd>↓</kbd> 选择</span>
+        <span><kbd>↵</kbd> 打开</span>
+        <span><kbd>esc</kbd> 关闭</span>
+      </div>
+      <span class="palette-note">知行校园 · 概念演示</span>
+    </div>
+  </dialog>
+
+  <script>
+    (() => {
+      'use strict';
+
+      const $ = (selector, root = document) => root.querySelector(selector);
+      const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
+      const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+      const reducedMotion = () => motionQuery.matches;
+      const scrollBehavior = () => (reducedMotion() ? 'auto' : 'smooth');
+
+      /* ── NumberFlow：渐进增强，CDN 不可用时保留静态数字与全部交互 ── */
+      const flowValues = new Map();
+      let flowsReady = false;
+
+      const parseFormat = (el) => {
+        try { return JSON.parse(el.dataset.format || '{}'); } catch (_) { return {}; }
+      };
+      const formatFallback = (el, value) => new Intl.NumberFormat('zh-CN', parseFormat(el)).format(value);
+
+      $$('number-flow').forEach((el) => flowValues.set(el.id, Number(el.dataset.value)));
+
+      function setFlow(id, value) {
+        const el = document.getElementById(id);
+        if (!el) return;
+        const next = Number(value);
+        flowValues.set(id, next);
+        if (flowsReady && typeof el.update === 'function') {
+          el.update(next);
+        } else {
+          el.textContent = formatFallback(el, next);
+        }
+      }
+
+      async function initNumberFlow() {
+        const els = $$('number-flow');
+        try {
+          await import('https://esm.sh/number-flow@0.6.2');
+          if (customElements.get('number-flow')) await customElements.whenDefined('number-flow');
+          els.forEach((el) => {
+            el.locales = 'zh-CN';
+            el.format = parseFormat(el);
+            el.update(flowValues.get(el.id) ?? Number(el.dataset.value));
+          });
+          flowsReady = true;
+          document.documentElement.dataset.flow = 'ready';
+        } catch (error) {
+          flowsReady = false;
+          els.forEach((el) => { el.textContent = formatFallback(el, flowValues.get(el.id) ?? Number(el.dataset.value)); });
+          document.documentElement.dataset.flow = 'fallback';
+          console.warn('[demo] NumberFlow 未加载，数字已回退为静态文本。', error);
+        } finally {
+          window.__DEMO_READY__ = true;
+        }
+      }
+
+      /* ── Toast ───────────────────────────────────────────── */
+      const toast = $('#toast');
+      const toastText = $('#toastText');
+      const toastUndo = $('#toastUndo');
+      let toastTimer = null;
+      let undoArticle = null;
+
+      function hideToast() {
+        toast.classList.remove('is-visible');
+        toastTimer = window.setTimeout(() => {
+          if (!toast.classList.contains('is-visible')) {
+            toastUndo.hidden = true;
+            undoArticle = null;
+          }
+        }, 230);
+      }
+
+      function showToast(message, { undo = false, article = null, duration } = {}) {
+        window.clearTimeout(toastTimer);
+        undoArticle = undo ? article : null;
+        toastText.textContent = message;
+        toastUndo.hidden = !undoArticle;
+        toast.classList.add('is-visible');
+        toastTimer = window.setTimeout(hideToast, duration ?? (undo ? 8000 : 3400));
+      }
+
+      /* ── 运行摘要：周期切换与原生条形图 ──────────────────── */
+      const periodData = {
+        week: {
+          done: 26,
+          avg: 1.8,
+          ai: 18,
+          trend: '较上周 +12%',
+          bars: [3, 4, 2, 5, 6, 3, 3],
+          labels: ['一', '二', '三', '四', '五', '六', '日'],
+          ariaLabel: '本周每日办结量',
+          caption: '本周办结 26 件 · 峰值周五 6 件'
+        },
+        month: {
+          done: 118,
+          avg: 2.1,
+          ai: 74,
+          trend: '较上月 +8%',
+          bars: [24, 31, 34, 29],
+          labels: ['第1周', '第2周', '第3周', '第4周'],
+          ariaLabel: '本月每周办结量',
+          caption: '本月办结 118 件 · 峰值第 3 周 34 件'
+        }
+      };
+      let activePeriod = 'week';
+      const periodSwitch = $('#periodSwitch');
+      const barsEl = $('#chartBars');
+      const labelsEl = $('#chartLabels');
+      const captionEl = $('#chartCaption');
+
+      function renderBars(data) {
+        const max = Math.max(...data.bars);
+        barsEl.setAttribute('aria-label', data.ariaLabel);
+        barsEl.innerHTML = data.bars.map((value, index) => {
+          const label = data.labels[index];
+          const ratio = Math.max(0.04, value / max).toFixed(3);
+          return `<div class="bar-col${value === max ? ' is-peak' : ''}" role="listitem" aria-label="${label} ${value} 件" data-value="${label} · ${value} 件"><span class="bar" style="--h:${ratio}"></span></div>`;
+        }).join('');
+        labelsEl.innerHTML = data.labels.map((label) => `<span>${label}</span>`).join('');
+        captionEl.textContent = data.caption;
+      }
+
+      function setPeriod(period, { announce = true } = {}) {
+        const data = periodData[period];
+        if (!data) return;
+        activePeriod = period;
+        $$('.seg-btn', periodSwitch).forEach((button) => {
+          const selected = button.dataset.period === period;
+          button.classList.toggle('is-active', selected);
+          button.setAttribute('aria-pressed', selected ? 'true' : 'false');
+        });
+        periodSwitch.classList.toggle('is-month', period === 'month');
+        setFlow('flowDone', data.done);
+        setFlow('flowAvg', data.avg);
+        setFlow('flowAiHelp', data.ai);
+        $('#summaryTrend').textContent = data.trend;
+        renderBars(data);
+        if (announce) showToast(`统计周期已切换为「${period === 'week' ? '本周' : '本月'}」`);
+      }
+
+      /* ── 待决定事项：批准、撤销、空状态 ──────────────────── */
+      const decisions = $$('.decision');
+      const PENDING_TOTAL = decisions.length;
+      const decisionEmpty = $('#decisionEmpty');
+      const navPending = $('#navPending');
+      let pending = PENDING_TOTAL;
+
+      function updatePendingUI() {
+        setFlow('flowPending', pending);
+        $('#pendingInline').textContent = String(pending);
+        $('#decisionCount').textContent = `${pending} 项`;
+        navPending.textContent = String(pending);
+        navPending.hidden = pending === 0;
+        decisionEmpty.hidden = pending !== 0;
+      }
+
+      function markPriority() {
+        decisions.forEach((article) => article.classList.remove('is-priority'));
+        const first = decisions.find((article) => !article.hidden && article.dataset.state === 'pending');
+        if (first) first.classList.add('is-priority');
+      }
+
+      function finishApprove(article) {
+        const title = article.dataset.title || '事项';
+        article.hidden = true;
+        article.dataset.state = 'approved';
+        pending = Math.max(0, pending - 1);
+        updatePendingUI();
+        markPriority();
+
+        let next = null;
+        for (const candidate of decisions) {
+          if (!candidate.hidden) { next = candidate.querySelector('.approve-btn'); break; }
+        }
+        if (next) next.focus({ preventScroll: true });
+        else decisionEmpty.focus({ preventScroll: true });
+
+        showToast(`已通过「${title}」`, { undo: true, article });
+      }
+
+      function approveArticle(article) {
+        if (!article || article.dataset.state !== 'pending') return;
+        article.dataset.state = 'leaving';
+        const button = article.querySelector('.approve-btn');
+        if (button) button.disabled = true;
+        article.classList.add('is-leaving');
+        window.setTimeout(() => {
+          if (article.dataset.state === 'leaving') finishApprove(article);
+        }, reducedMotion() ? 0 : 290);
+      }
+
+      function undoLast() {
+        if (!undoArticle) return;
+        const article = undoArticle;
+        article.hidden = false;
+        article.classList.add('is-leaving');
+        article.dataset.state = 'pending';
+        const button = article.querySelector('.approve-btn');
+        if (button) button.disabled = false;
+        void article.offsetWidth;
+        window.requestAnimationFrame(() => article.classList.remove('is-leaving'));
+        pending = Math.min(PENDING_TOTAL, pending + 1);
+        updatePendingUI();
+        markPriority();
+        if (button) button.focus({ preventScroll: true });
+        showToast('已撤销，事项已回到待决定列表');
+      }
+
+      function restoreDemo() {
+        decisions.forEach((article) => {
+          article.hidden = false;
+          article.classList.remove('is-leaving', 'is-spotted');
+          article.dataset.state = 'pending';
+          const button = article.querySelector('.approve-btn');
+          if (button) button.disabled = false;
+        });
+        pending = PENDING_TOTAL;
+        updatePendingUI();
+        markPriority();
+        showToast('演示数据已恢复');
+        const first = decisions[0] && decisions[0].querySelector('.approve-btn');
+        if (first) first.focus({ preventScroll: true });
+      }
+
+      toastUndo.addEventListener('click', undoLast);
+      $('#restoreDemo').addEventListener('click', restoreDemo);
+
+      document.addEventListener('click', (event) => {
+        const viewBtn = event.target.closest('.view-btn');
+        if (viewBtn) {
+          showToast(`演示：打开单据 ${viewBtn.dataset.view} 的详情`);
+          return;
+        }
+        const approveBtn = event.target.closest('.approve-btn');
+        if (approveBtn) {
+          approveArticle(approveBtn.closest('.decision'));
+          return;
+        }
+        const demo = event.target.closest('[data-demo]');
+        if (demo) {
+          event.preventDefault();
+          showToast(demo.dataset.demo);
+        }
+      });
+
+      periodSwitch.addEventListener('click', (event) => {
+        const button = event.target.closest('.seg-btn');
+        if (button) setPeriod(button.dataset.period);
+      });
+
+      /* ── 命令面板：原生 dialog + 键盘优先 ────────────────── */
+      const palette = $('#commandPalette');
+      const paletteInput = $('#paletteInput');
+      const paletteResults = $('#paletteResults');
+      const openPaletteBtn = $('#openPalette');
+      let lastFocusBeforePalette = null;
+      let skipPaletteFocusRestore = false;
+      let filteredCommands = [];
+      let activeIndex = 0;
+
+      const commands = [
+        { group: '跳转', label: '待我审批', meta: '待决定', icon: 'i-inbox', keywords: '待办 审批 需要我决定 列表', action: 'goto-decisions' },
+        { group: '跳转', label: '运行摘要', meta: '本周 / 本月', icon: 'i-activity', keywords: '统计 办结 平均流转 AI 辅助 图表', action: 'goto-summary' },
+        { group: '跳转', label: 'AI 用量', meta: '预算内', icon: 'i-spark', keywords: 'token 费用 预算 模型 调用', action: 'goto-ai' },
+        { group: '跳转', label: '经费与报账', meta: '模块', icon: 'i-wallet', keywords: '财务 报销 预算 报账', action: 'demo', toast: '演示：将打开「经费与报账」' },
+        { group: '跳转', label: '学校档案与设置', meta: '模块', icon: 'i-building', keywords: '基础数据 组织 权限 设置', action: 'demo', toast: '演示：将打开「学校档案与设置」' },
+        { group: '操作', label: '切换统计周期（本周 / 本月）', meta: '运行摘要', icon: 'i-refresh', keywords: '切换 周 月 统计周期 时间', action: 'toggle-period' },
+        { group: '操作', label: '发起事项', meta: '新建', icon: 'i-plus', keywords: '新建 报账 申请 采购 请假', action: 'demo', toast: '演示：将打开「发起事项」菜单' },
+        { group: '操作', label: '导出校务简报', meta: '本周', icon: 'i-export', keywords: '导出 下载 报告 周报 简报', action: 'demo', toast: '演示：将导出「本周校务简报」' },
+        { group: '最近查看', label: 'BX-2027-0108 · 实验耗材采购报账', meta: '待审批', icon: 'i-file', keywords: '报账 教学 陈晓宁 耗材 bx-2027-0108', action: 'locate', target: 'decision-1' },
+        { group: '最近查看', label: 'HT-2027-0016 · 校服采购补充合同', meta: '待审批', icon: 'i-file', keywords: '合同 法务 校服 总务 ht-2027-0016', action: 'locate', target: 'decision-2' }
+      ];
+
+      function renderCommands(query = '') {
+        const q = query.trim().toLowerCase();
+        filteredCommands = commands.filter((command) => {
+          if (!q) return true;
+          return [command.label, command.meta || '', command.keywords || ''].join(' ').toLowerCase().includes(q);
+        });
+        activeIndex = 0;
+
+        if (filteredCommands.length === 0) {
+          paletteResults.innerHTML = '<div class="palette-empty"><strong>没有找到相关页面或操作</strong><span>换个关键词试试，例如「报账」「AI」或「统计」。</span></div>';
+          paletteInput.setAttribute('aria-activedescendant', '');
+          return;
+        }
+
+        let html = '';
+        let lastGroup = '';
+        filteredCommands.forEach((command, index) => {
+          if (command.group !== lastGroup) {
+            html += `<div class="palette-group" role="presentation">${command.group}</div>`;
+            lastGroup = command.group;
+          }
+          html += `<button type="button" class="cmd" role="option" id="cmd-${index}" data-index="${index}" tabindex="-1" aria-selected="false"><span class="cmd-icon" aria-hidden="true"><svg class="icon"><use href="#${command.icon}"></use></svg></span><span class="cmd-label">${command.label}</span>${command.meta ? `<span class="cmd-meta">${command.meta}</span>` : ''}<span class="cmd-enter" aria-hidden="true">↵</span></button>`;
+        });
+        paletteResults.innerHTML = html;
+        updateActiveOption();
+      }
+
+      function updateActiveOption() {
+        const options = $$('.cmd', paletteResults);
+        options.forEach((option, index) => {
+          const selected = index === activeIndex;
+          option.classList.toggle('is-active', selected);
+          option.setAttribute('aria-selected', selected ? 'true' : 'false');
+        });
+        const active = options[activeIndex];
+        if (active) {
+          paletteInput.setAttribute('aria-activedescendant', active.id);
+          active.scrollIntoView({ block: 'nearest' });
+        } else {
+          paletteInput.setAttribute('aria-activedescendant', '');
+        }
+      }
+
+      function openPalette() {
+        if (palette.open) { paletteInput.focus(); return; }
+        lastFocusBeforePalette = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        paletteInput.value = '';
+        palette.showModal();
+        renderCommands('');
+        window.requestAnimationFrame(() => {
+          paletteInput.focus();
+          paletteInput.select();
+        });
+      }
+
+      function closePalette() {
+        if (palette.open) palette.close();
+      }
+
+      function executeCommand(command) {
+        if (!command) return;
+        skipPaletteFocusRestore = ['goto-decisions', 'goto-summary', 'goto-ai'].includes(command.action);
+        closePalette();
+        const focusSoon = (element, delay = 60) => {
+          if (!element) return;
+          window.setTimeout(() => element.focus({ preventScroll: true }), delay);
+        };
+
+        switch (command.action) {
+          case 'goto-decisions': {
+            $('#decisions').scrollIntoView({ behavior: scrollBehavior(), block: 'start' });
+            const firstVisible = decisions.find((article) => !article.hidden);
+            focusSoon(firstVisible ? firstVisible.querySelector('.approve-btn') : decisionEmpty);
+            break;
+          }
+          case 'goto-summary': {
+            const target = $('#summary');
+            target.scrollIntoView({ behavior: scrollBehavior(), block: 'center' });
+            focusSoon(target.querySelector('h2'));
+            break;
+          }
+          case 'goto-ai': {
+            const target = $('#aiUsage');
+            target.scrollIntoView({ behavior: scrollBehavior(), block: 'center' });
+            focusSoon(target.querySelector('h2'));
+            break;
+          }
+          case 'toggle-period': {
+            setPeriod(activePeriod === 'week' ? 'month' : 'week');
+            break;
+          }
+          case 'locate': {
+            const target = document.getElementById(command.target);
+            if (!target) break;
+            if (target.hidden || target.dataset.state !== 'pending') {
+              showToast('这张单据已通过审批，可在全部事项中查看。');
+              break;
+            }
+            target.scrollIntoView({ behavior: scrollBehavior(), block: 'center' });
+            target.classList.add('is-spotted');
+            window.setTimeout(() => target.classList.remove('is-spotted'), 1600);
+            break;
+          }
+          default:
+            if (command.toast) showToast(command.toast);
+        }
+      }
+
+      openPaletteBtn.addEventListener('click', openPalette);
+      palette.addEventListener('click', (event) => { if (event.target === palette) closePalette(); });
+      palette.addEventListener('close', () => {
+        const previous = lastFocusBeforePalette;
+        lastFocusBeforePalette = null;
+        if (skipPaletteFocusRestore) {
+          skipPaletteFocusRestore = false;
+          return;
+        }
+        const target = previous && previous !== document.body && document.contains(previous) && typeof previous.focus === 'function'
+          ? previous
+          : openPaletteBtn;
+        if (target) target.focus({ preventScroll: true });
+      });
+
+      paletteInput.addEventListener('input', () => renderCommands(paletteInput.value));
+      paletteInput.addEventListener('keydown', (event) => {
+        if (event.isComposing) return;
+        if (event.key === 'ArrowDown') {
+          event.preventDefault();
+          if (filteredCommands.length) {
+            activeIndex = (activeIndex + 1) % filteredCommands.length;
+            updateActiveOption();
+          }
+        } else if (event.key === 'ArrowUp') {
+          event.preventDefault();
+          if (filteredCommands.length) {
+            activeIndex = (activeIndex - 1 + filteredCommands.length) % filteredCommands.length;
+            updateActiveOption();
+          }
+        } else if (event.key === 'Enter') {
+          event.preventDefault();
+          executeCommand(filteredCommands[activeIndex]);
+        } else if (event.key === 'Escape') {
+          event.preventDefault();
+          closePalette();
+        }
+      });
+
+      paletteResults.addEventListener('mousemove', (event) => {
+        const option = event.target.closest('.cmd');
+        if (!option) return;
+        const index = Number(option.dataset.index);
+        if (Number.isInteger(index) && index !== activeIndex) {
+          activeIndex = index;
+          updateActiveOption();
+        }
+      });
+      paletteResults.addEventListener('click', (event) => {
+        const option = event.target.closest('.cmd');
+        if (!option) return;
+        const command = filteredCommands[Number(option.dataset.index)];
+        if (command) executeCommand(command);
+      });
+
+      document.addEventListener('keydown', (event) => {
+        if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+          event.preventDefault();
+          if (!palette.open) openPalette();
+          else paletteInput.focus();
+        }
+      });
+
+      /* ── 初始化 ──────────────────────────────────────────── */
+      if (!/Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent || '')) {
+        $('#paletteKbd').textContent = 'Ctrl K';
+      }
+      renderBars(periodData[activePeriod]);
+      updatePendingUI();
+      markPriority();
+      initNumberFlow();
+    })();
+  </script>
+</body>
+</html>
