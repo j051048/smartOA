@@ -65,7 +65,9 @@ def evaluate(manifest):
                 if key in actual and label[key] == actual[key] and type(label[key]) is type(actual[key]):
                     hits[field] += 1
     fields = {name: {"matched": hits[name], "checked": totals[name]} for name in sorted(totals)}
-    return {**stats, "fields": fields}, hits == totals and not any(stats[k] for k in ("shortBy", "extraBy", "failed"))
+    checked, matched = sum(totals.values()), sum(hits.values())
+    return {**stats, "checked": checked, "matched": matched,
+            "accuracyPercent": round(100 * matched / checked, 2) if checked else None, "fields": fields}, hits == totals and not any(stats[k] for k in ("shortBy", "extraBy", "failed"))
 
 
 if __name__ == "__main__":

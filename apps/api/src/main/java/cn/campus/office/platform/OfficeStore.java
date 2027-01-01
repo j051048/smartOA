@@ -111,10 +111,11 @@ class OfficeStore {
             FROM campus_audit WHERE school_id=1 AND object_id=? AND event_code IN ('change_password','reset_password')
             """,user)==1;
     }
-    Account actor(String token) {
+    Account actor(String token) { return currentSession(sessionHash(token)); }
+    private Account currentSession(byte[] digest) {
         List<Long> ids=db.queryForList("""
             SELECT user_id FROM campus_session WHERE school_id=1 AND token_hash=? AND expires_at>UTC_TIMESTAMP(3)
-            """,Long.class,sessionHash(token));
+            """,Long.class,digest);
         if(ids.isEmpty()) throw expired();
         Account user=user(ids.getFirst());
         if(!user.enabled() || user.roles().isEmpty()) throw expired();
@@ -122,8 +123,12 @@ class OfficeStore {
     }
     // Serialize directory mutations with route creation. Independent claims can proceed concurrently.
     Account writing(String token,boolean directory) {
+        return writingSession(sessionHash(token),directory);
+    }
+    // The export queue only retains the server-side lookup digest, never the user's credential.
+    Account writingSession(byte[] digest,boolean directory) {
         db.queryForObject("SELECT id FROM campus_school WHERE id=1 "+(directory ? "FOR UPDATE" : "FOR SHARE"),Long.class);
-        return actor(token);
+        return currentSession(digest);
     }
     void grant(long user,long unit,List<String> roles) {
         for(String role:roles) db.update("INSERT INTO campus_role_grant(school_id,user_id,unit_id,role_code) VALUES(1,?,?,?)",user,unit,role);

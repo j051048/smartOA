@@ -32,7 +32,7 @@ const canOpen = computed(() => !!report.value && !summaryOnly.value)
 const completed = computed(() => report.value?.scope === 'full' && report.value.complete)
 const editing = computed(() => editable.value && !review.value && doc.value?.state !== 'not_run')
 const submitting = computed(() => operation.value === 'submit')
-const drafts = new Map<string, ReviewDraft>()
+const drafts = reactive(new Map<string, ReviewDraft>())
 const draft = ref(newDraft())
 const untouched = computed(() => draft.value.decisions.filter(entry => {
   const risk = analysis.value?.findings.find(f => f.code === entry.code)
@@ -82,7 +82,11 @@ async function complete() {
   if (review.value || failure.value) heading.value?.scrollIntoView({ block: 'start' })
 }
 
-defineExpose({ completed, canOpen, submitting, report, jump: () => heading.value?.scrollIntoView({ block: 'start' }) })
+const dirty = computed(() => report.value?.documents.some(d=>{
+  const entry=drafts.get([d.id,d.taskId,d.attempt].join('/'))
+  return !d.review && entry && (entry.manual||entry.summary.trim()||entry.decisions.some(x=>x.decision||x.note.trim()))
+}))
+defineExpose({ completed, canOpen, submitting, dirty, report, jump: () => heading.value?.scrollIntoView({ block: 'start' }) })
 onMounted(() => void load())
 </script>
 

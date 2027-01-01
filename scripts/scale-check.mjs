@@ -16,7 +16,8 @@ assert.equal(cfg.port,13416)
 assert.equal(cfg.database,'campus_office')
 assert.equal(cfg.username,'campus_app')
 const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>!/^(CAMPUS_|MYSQL|SPRING_|JAVA_TOOL_OPTIONS|JDK_JAVA_OPTIONS|LOADER_)/i.test(k)))
-const jar=resolve('.local/verification/release/',base?'bundles/rc3-8256330/api.jar':'target/campus-api.jar')
+const longRun=process.argv.includes('--sustained-only')
+const jar=longRun?resolve(dir,'sustained-api.jar'):resolve('.local/verification/release/',base?'bundles/rc3-8256330/api.jar':'target/campus-api.jar')
 const report={artifact:createHash('sha256').update(readFileSync(jar)).digest('hex'),started:new Date().toISOString(),metrics:{}}
 if(base)assert.equal(report.artifact,'cc45616e786d68ac9cf7601caef8e8c86f419672324fe63cb6db15db74d4e075','Unexpected RC3 reference artifact')
 function sql(input){
@@ -85,6 +86,40 @@ function seed(){
   assert.equal(counts,'10000\t100000\t400000')
   console.log('PASS 100 departments, 10000 teachers, 100000 legacy archives, 400000 decisions')
 }
+// Additional year with disjoint ids. Existing traffic and the 2024 comparison corpus remain intact.
+function extendedHistory() {
+  const count=()=>Number(sql("SELECT COUNT(*) FROM campus_archive WHERE claim_no LIKE 'BX-L%'"))
+  const done=count()
+  assert.ok(Number.isInteger(done) && done>=0 && done%10000===0 && done<=400000)
+  const [prep,batch]=readFileSync('scripts/scale-data.sql','utf8').replaceAll('\r','').split('-- BATCH')
+  for(let i=done;i<400000;i+=10000) {
+    const base=1000000+i
+    assert.equal(sql('SELECT COUNT(*) FROM campus_claim_revision WHERE id BETWEEN '+base+' AND '+(base+9999)),'0')
+    sql(prep.split('START TRANSACTION;')[0]+"\nSET @series='BX-L', @origin='2023-01-01', @first=1000000, @offset="+i+';\n'+batch)
+    if(i%50000===40000)console.log('Historical archives added',i+10000)
+  }
+  assert.equal(count(),400000)
+  assert.equal(sql('SELECT COUNT(*) FROM campus_approval_record WHERE revision_id BETWEEN 1000000 AND 1399999'),'1600000')
+  report.synthetic={archives:500000,signatures:2000000,teachers:10000}
+  console.log('PASS 500000 historical archives from two years, 2000000 historical approvals')
+}
+async function soakOnly(api,log){
+  const minutes=Number(process.argv.find(s=>s.startsWith('--minutes='))?.split('=')[1])
+  assert.ok(Number.isInteger(minutes)&&minutes>=1&&minutes<=60)
+  const page='claims/archive/page?'
+  const tasks=[
+    async()=>assert.ok((await api('teacher','workbench?view=home')).claimTotals),
+    async()=>assert.equal((await api('finance',page+'keyword=DA-S00000000001')).total,1),
+    async()=>assert.ok((await api('finance','claims?scope=pending&page=1&size=12')).page),
+    async()=>assert.deepEqual((await api('other','workbench?view=home')).pending,[]),
+    async()=>assert.ok((await api('teacher','budgets/options')).version)]
+  const read=i=>tasks[i%tasks.length]()
+  for(const clients of [50,100,200]) await measure('mixed'+clients,clients*2,clients,read,false)
+  const {sustained}=await import('./scale-stability.mjs')
+  await sustained({minutes,measure,read,report,health,log})
+  report.reads=slowStatements()
+  writeFileSync(dir+'/sustained.json',JSON.stringify(report,null,2)+'\n')
+}
 function summary(samples,elapsed) {
   samples.sort((a,b)=>a-b)
   const quantile=q=>Math.round(samples[Math.ceil(samples.length*q)-1])
@@ -137,9 +172,11 @@ async function run(){
     if(soak)console.log("Load counters ready",health())
     seed()
     const passwords=new Map(readFileSync(accounts,'utf8').trim().split(/\r?\n/).map(l=>l.split('\t')))
-    for(const username of ['root','teacher','other','head','finance','leader','principal']){
+    for(const username of ['root','admin','teacher','other','head','finance','leader','principal']){
       tokens[username]=(await api(null,'auth/login',{username,password:passwords.get(username)})).token
     }
+    if(longRun || process.argv.includes('--large'))extendedHistory()
+    if(longRun)return await soakOnly(api,dir+'/scale-gc.log')
     if(process.argv.includes('--people')){
       // Unique synthetic accounts, established via the same local admin/login API as any other user.
       // Never reuse actual staff credentials. Disable every successfully created account in finally.
@@ -207,6 +244,14 @@ async function run(){
       await api('teacher',pref,{view:'all',revision:before.revision,keys:[]},409)
       await api('teacher',pref+'?view=finance',null,403)
       assert.deepEqual((await api('other',pref)).keys,[])
+      const order=pref+'?view=todo_order',sort=await api('teacher',order)
+      const changed=await api('teacher',pref,{view:'todo_order',revision:sort.revision,keys:['time']})
+      assert.deepEqual((await api('teacher',order)).keys,['time'])
+      await api('teacher',pref,{view:'todo_order',revision:sort.revision,keys:['smart']},409)
+      await api('teacher',pref,{view:'todo_order',revision:changed.revision,keys:['claim']},400)
+      assert.deepEqual((await api('other',order)).keys,[])
+      assert.deepEqual(await api('teacher',pref),next)
+      await api('teacher',pref,{view:'todo_order',revision:changed.revision,keys:sort.keys.length?sort.keys:['smart']})
       await api('teacher',pref,{view:'all',revision:next.revision,keys:before.keys})
       console.log('PASS cross-device preferences, conflict and identity isolation')
       await measure('teacherHome',24,4,async()=>assert.ok((await api('teacher','workbench?view=home')).claimTotals))

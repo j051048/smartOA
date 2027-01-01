@@ -23,7 +23,7 @@ import SentenceFill from './SentenceFill.vue'
 import type { SentenceFields } from '../../miniapp/src/sentence-fill'
 import helperImage from '../../miniapp/src/static/desk-he.png'
 import type { ScanPatch } from '../../shared/scan-fill'
-import { claimSteps as steps, confirmationAnchor, type ConfirmationEdit } from '../../shared/teacher-entry'
+import { recentChoice, simulatedPath, claimSteps as steps, confirmationAnchor, type ConfirmationEdit } from '../../shared/teacher-entry'
 import { suggestedTitle } from '../../shared/correction-replies'
 import { draftResolution, type ConflictRow } from '../../shared/draft-resume'
 import { materialUpload, type UploadRow } from '../../shared/material-upload'
@@ -102,6 +102,19 @@ const changedBudget = computed(() => {
     (!currentProject.value || ((prior.budgetYear !== options.year || prior.budgetVersion !== options.version)
       && confirmedProject.value !== JSON.stringify(currentProject.value))))
 })
+const suggestion = computed(() => {
+  const f=form.value, policy=result.value, plan=budget.value?.data
+  if (!f || !policy || f.previousId || repair.value || f.repairId || conflict.value || checking.value ||
+      locked.value || budget.value?.busy || changedBudget.value || !cents.value ||
+      policy.category!==f.category || policy.amountCents!==cents.value) return
+  return recentChoice(policy.simulation, f.category, project.value, plan?.required ? plan.projects : [], cents.value, categories)
+})
+function useSuggestion() {
+  const pick=suggestion.value
+  if (!pick || !form.value) return
+  if (pick.project && !project.value) project.value=pick.project
+  form.value.category=pick.category
+}
 function confirmProject() { confirmedProject.value = JSON.stringify(currentProject.value) || '' }
 const userInput = computed(() => JSON.stringify([form.value?.title, form.value?.category, form.value?.description,
   amount.value, project.value, confirmedProject.value, form.value?.attachments, form.value?.resubmissionNote]))
@@ -411,12 +424,12 @@ async function transfer(retry?: number) {
     const next = await batch.run({
       retry, active, files: () => form.value!.attachments, limit: 8, message: problem,
       status: rows => { transfers.value = rows },
-      send: original => {
+      send: (original, progress) => {
         const reason = checkUpload([original], 0)
         if (reason) throw new Error(reason)
         const body = new FormData()
         body.append('file', original)
-        return request<Material>('attachments', body)
+        return request<Material>('attachments', body, 'POST', undefined, progress)
       },
     })
     if (!active() || !form.value) return
@@ -651,6 +664,9 @@ async function save(submit = false) {
       const alerts = previews.value?.alertCount ?? 0
       let edit: ConfirmationEdit | undefined
       const summary = ({ cancel }: { cancel: () => void }) => h(DraftConfirmation, { draft, project: budget.value?.project?.name,
+        route: simulatedPath(result.value?.simulation),
+        policy: result.value ? result.value.policyName+' · V'+result.value.ruleVersion+' · 已核对必需材料' : '',
+        after: budget.value?.project ? budget.value.project.balance.availableCents-draft.amountCents : undefined,
         labels: draft.attachments.map(f => showMaterial(f.code)),
         reviewing: !!previews.value?.running || (!!draft.attachments.length && !previews.value?.report), alerts,
         onEdit: (target: ConfirmationEdit) => {
@@ -825,6 +841,10 @@ onBeforeUnmount(() => {
             <textarea id="draft-resubmission-note" v-model="form.resubmissionNote" rows="2" maxlength="1000" placeholder="请逐项回应退回意见，说明补充了哪些材料、哪些内容有改动。"></textarea>
           </label>
         </div>
+        <div v-if="suggestion" class="row-actions" id="draft-habit">
+          <span class="hint">{{ suggestion.reason }}</span>
+          <button type="button" class="text-link" @click="useSuggestion">{{ suggestion.label }}</button>
+        </div>
         <BudgetTrial ref="budget" v-model="project" editing :amount="cents" :disabled="locked" />
         <p v-if="changedBudget" class="hint warn">
           经费计划已更新，请重新选择或确认本次经费。
@@ -883,7 +903,7 @@ onBeforeUnmount(() => {
           </div>
           <div v-if="transfers.length" class="rule" role="status">
             <div v-for="row in transfers" :key="row.index" class="bar upload-row">
-              <span>{{ row.name }} · {{ row.state }} {{ row.error }}</span>
+              <span>{{ row.name }} · {{ row.state }}<template v-if="row.percent != null"> {{ row.percent }}%{{ row.percent === 100 ? ' · 等待确认' : '' }}</template> {{ row.error }}</span>
               <template v-if="row.error">
                 <button v-if="!conflict" class="text-link" :disabled="locked" @click="transfer(row.index)">重试上传</button>
                 <button class="text-link" :disabled="locked" @click="skipUpload(row.index)">取消此份</button>

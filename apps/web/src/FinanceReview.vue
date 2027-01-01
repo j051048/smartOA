@@ -80,7 +80,15 @@ async function report() {
   catch (err) { ElMessage.error(errorText(err)) }
   finally { exporting.value = false }
 }
-defineExpose({ submitting, editing, canLeave, result })
+function original() {
+  if (!details.value || !selected.value) return false
+  details.value.open=true
+  const doc=details.value.querySelector('[data-attachment-id="'+selected.value+'"]')
+  const target=doc?.querySelector('.review-pair') ?? doc
+  target?.scrollIntoView({block:'start'})
+  return !!target
+}
+defineExpose({ submitting, editing, canLeave, result, original })
 onMounted(() => void load())
 </script>
 

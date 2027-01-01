@@ -20,7 +20,7 @@ export type Job={id:string;grantId:number;ticket:number;dispatchId:string;mode:D
 export type RemoteBoard={
   schoolCode:string;version:number;keyHint:string;keyActive:boolean;lastSeen:string;allowUpgrade:boolean;status:SiteState;now:string
   serviceEnrolled:boolean;serviceActive:boolean
-  health:null|(Record<keyof typeof readings,keyof typeof signal>&{diskFreePercent:number|null;release:string;revision:string;schema:number})
+  health:null|(Record<keyof typeof readings,keyof typeof signal>&{performance?:{requests:number;serverErrors:number;meanMs:number|null;cpuPercent:number|null;memoryPercent:number|null};diskFreePercent:number|null;release:string;revision:string;schema:number})
   fleet:Array<{schoolCode:string;name:string;status:SiteState;lastSeen:string;openAlerts:number}>
   alerts:Incident[];grants:Permission[];jobs:Job[]
   audit:Array<{id:number;actor:string;action:string;detail:string;createdAt:string}>

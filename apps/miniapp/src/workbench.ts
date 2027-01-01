@@ -8,6 +8,7 @@ import { taskStatus, type MeetingTask } from '../../shared/meeting-tasks.ts'
 import { bookingStates, type BookingRow } from './venues.ts'
 import { foodStates, type FoodRow } from '../../shared/food.ts'
 import { mealPostNames, shiftStates, type MealShift } from '../../shared/meals.ts'
+import type { TodoOrder } from '../../shared/desk-sync.ts'
 import { prioritize } from '../../shared/desk-priority.ts'
 export type { Priority } from '../../shared/desk-priority.ts'
 import { purchaseStates, type PurchaseRow } from '../../shared/purchases.ts'
@@ -86,8 +87,8 @@ export function tasks(desk?: Workbench): Entry[] {
     ...personal.filter(row => row.item.date > desk.today),
   ]
 }
-export function priorityTasks(desk?: Workbench) {
-  return prioritize(tasks(desk), desk?.today ?? '')
+export function priorityTasks(desk?: Workbench,order?:TodoOrder) {
+  return prioritize(tasks(desk), desk?.today ?? '',order)
 }
 
 // A dated appointment in the future must not masquerade as an action needed today.

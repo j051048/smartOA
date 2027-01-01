@@ -9,7 +9,7 @@ import {isDeepStrictEqual} from 'node:util'
 import {school as validateSchool,privateDirectory,save,read as readSmall,checkHealth} from './school-backup-plan.mjs'
 import {endpoint,fetchVersions} from './version-check.mjs'
 import {read,external,inside,release,trust,guard} from './school-release.mjs'
-import {checkDeployment,checkTarget,digest,parseDispatch} from './delivery-format.mjs'
+import {checkDeployment,checkTarget,digest,parseDispatch,validPerformance} from './delivery-format.mjs'
 import {deliver} from './school-delivery.mjs'
 
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/
@@ -111,9 +111,14 @@ export async function collectHealth(o,{clock=()=>new Date(),fetchImpl=fetch}={})
     Object.assign(result,{api:mismatch?'warn':'ok',release:versions.version,revision:versions.revision})
   }catch{result.api='down'}
   if(o.runtime)try{
-    const {at,alerts}=readSmall(local(o.runtime),'runtime-health.json')
+    const {at,alerts,performance}=readSmall(local(o.runtime),'runtime-health.json')
     guard(Number.isSafeInteger(at)&&now-at<180000&&at<=now+60000&&Array.isArray(alerts)&&
       alerts.every(code=>valid(/^(?:database|risk|ocr|(?:preview|finance|joint|contract)_(?:slow|failures))$/,code)),'心跳不可用')
+    // Only the school's explicit boolean opt-in permits this extension.
+    if(o.performance===true && validPerformance(performance)){
+      const {requests,serverErrors,meanMs,cpuPercent,memoryPercent}=performance
+      result.performance={requests,serverErrors,meanMs,cpuPercent,memoryPercent}
+    }
     result.database=alerts.includes('database')?'down':'ok'
     result.ai=alerts.some(a=>a==='risk'||a==='ocr')?'down':alerts.some(a=>a!=='database')?'warn':'ok'
   }catch{result.database=result.ai='warn'}

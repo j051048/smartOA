@@ -1,4 +1,4 @@
-// Synthetic records only. Render the compiled assets and limit writes to the audit endpoint.
+// Synthetic records only. Allow audited print and one in-memory ZIP export for this claim.
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict')
 const runtime=path.join(process.env.USERPROFILE,'.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/playwright')
 const {chromium}=require(fs.existsSync(runtime)?runtime:'playwright')
@@ -7,7 +7,8 @@ async function run() {
   const {port,id,token,archiveNo,claimNo,sha256}=JSON.parse(fs.readFileSync(0,'utf8'))
   assert.ok(Number.isInteger(port) && port>1024 && port<=65535 && ![8080,5173,5174].includes(port))
   assert.ok(Number.isSafeInteger(id) && id>0 && /^DA-[A-Z0-9-]+$/.test(archiveNo))
-  const home='http://127.0.0.1:'+port,dist=path.resolve('apps/web/dist'),out='.local/verification/previews/'
+  const home='http://127.0.0.1:'+port,out='.local/verification/previews/'
+  const dist=path.resolve(process.env.CAMPUS_QA_BUILD==='archive'?'.local/verification/rc-export-web':'apps/web/dist')
   browser=await chromium.launch({channel:'msedge',headless:true})
   const p=await browser.newPage({viewport:{width:1490,height:1210},serviceWorkers:'block'})
   p.setDefaultTimeout(16000)
@@ -21,7 +22,8 @@ async function run() {
     const r=route.request(),u=new URL(r.url())
     if(u.origin!==home||u.username||u.password)return route.abort()
     if(u.pathname.startsWith('/api/v1/')){
-      if(r.method()!=='GET' && !(r.method()==='POST' && u.pathname==='/api/v1/claims/'+id+'/archive-document'))return route.abort()
+      if(r.method()!=='GET' && !(r.method()==='POST' && ['/archive-document','/archive-evidence/exports']
+        .some(suffix=>u.pathname==='/api/v1/claims/'+id+suffix)))return route.abort()
       // Use the actual same-origin test API. No second request context can outlive the page.
       return route.continue()
     }
@@ -102,6 +104,29 @@ async function run() {
   await viewer.screenshot({path:out+'archive-offline.png'})
   await viewer.close()
   console.log('PASS sealed OCR, annotations, finance review panel, download and independent ZIP verification')
+  phase='queue ZIP, leave the archive and receive a single validated download'
+  const [started]=await Promise.all([
+    p.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/claims/'+id+'/archive-evidence/exports'),
+    p.click('#archive-queue')
+  ])
+  const task=await started.json()
+  assert.equal(task.archiveNo,archiveNo)
+  await p.keyboard.press('Escape')
+  await p.waitForSelector('#archive-queue',{state:'hidden'})
+  await p.click('#nav-home')
+  await p.click('#archive-jobs')
+  await p.locator('#archive-job-list .receive').waitFor({timeout:60000})
+  assert.ok((await p.locator('#archive-job-list').innerText()).includes(archiveNo))
+  await p.screenshot({path:out+'archive-jobs.png',animations:'disabled'})
+  const [queued]=await Promise.all([p.waitForEvent('download'),p.click('#archive-job-list .receive')])
+  await queued.saveAs(out+'archive-queued.zip')
+  execFileSync('python',['-B','scripts/verify-archive.py',out+'archive-queued.zip','--sha256',sha256],
+    {windowsHide:true,stdio:'inherit'})
+  const again=await fetch(home+'/api/v1/claims/'+id+'/archive-evidence/exports/'+task.job+'/file',
+    {headers:{Authorization:'Bearer '+token},redirect:'error'})
+  assert.equal(again.status,404)
+  await p.waitForSelector('#archive-jobs',{state:'hidden'})
+  console.log('PASS background ZIP across navigation, integrity verification, consumed link refused')
   phase='authenticated link'
   await p.goto(home+'/?verify=1#archive/'+id+'/'+archiveNo)
   await p.waitForSelector('#archive-print')

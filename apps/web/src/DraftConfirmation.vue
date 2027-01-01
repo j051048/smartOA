@@ -2,7 +2,7 @@
 import type { DraftFields } from './claim-drafts'
 import type { ConfirmationEdit } from '../../shared/teacher-entry'
 import { categories, formatAmount } from './reimbursement'
-defineProps<{ draft: DraftFields; project?: string; labels: string[]; reviewing: boolean; alerts: number }>()
+defineProps<{ draft: DraftFields; project?: string; labels: string[]; reviewing: boolean; alerts: number; policy?: string; route?: string; after?: number }>()
 const emit = defineEmits<{ edit: [target: ConfirmationEdit] }>()
 </script>
 
@@ -35,7 +35,9 @@ const emit = defineEmits<{ edit: [target: ConfirmationEdit] }>()
     </ul>
     <p v-if="reviewing" class="warn">部分材料还没有预审结果，提交后由财务复核。</p>
     <p v-if="alerts" class="warn">有 {{ alerts }} 项风险提示，请确认已核对。</p>
-    <p class="path">{{ draft.previousId ? '保留原单，补件后重新开始审批。' : '提交时按部门、类别和金额匹配审批流程。' }}</p>
+    <p v-if="policy" class="path">{{ policy }}<span v-if="after != null"> · 预计余额 ¥{{ formatAmount(after) }}</span></p>
+    <p v-if="draft.previousId" class="path">保留原单，补件后重新开始审批。</p>
+    <p class="path" id="draft-route">{{ route || '提交时按部门、类别和金额匹配审批流程。' }}</p>
   </section>
 </template>
 

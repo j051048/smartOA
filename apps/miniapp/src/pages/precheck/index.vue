@@ -11,7 +11,7 @@ import MaterialPreviews from '@/components/MaterialPreviews.vue'
 import CorrectionChecklist from '@/components/CorrectionChecklist.vue'
 import type { CorrectionItem } from '@/correction-items'
 import { suggestedTitle } from '@/correction-replies'
-import { claimSteps as stepNames, materialIssue as nextMaterialAction, confirmationAnchor, type ConfirmationEdit } from '../../../../shared/teacher-entry'
+import { recentChoice, simulatedPath, claimSteps as stepNames, materialIssue as nextMaterialAction, confirmationAnchor, type ConfirmationEdit } from '../../../../shared/teacher-entry'
 import { draftResolution, type ConflictRow } from '../../../../shared/draft-resume'
 import BudgetPanel from '@/components/BudgetPanel.vue'
 import { currentUser, errorText, getBudgetOptions, getClaim, getRepairDraft, precheck, requireUser, submitClaim } from '@/api'
@@ -20,7 +20,7 @@ import RepairSourceCard from '@/components/RepairSource.vue'
 import { verifyRepairSource, type RepairSource } from '@/repairs'
 import { estimateBudget, selectedProject, type BudgetOptions, type BudgetSelection } from '@/budget'
 import { discardDraft, readDraft, saveDraft, type CloudDraft, type SaveDraft, type SavedDraft } from '@/draft'
-import { bands, categories, formatCents, parseCents, type Category, type PrecheckResult } from '@/domain'
+import { bands, categories, categoryLabels, formatCents, parseCents, type Category, type PrecheckResult } from '@/domain'
 import { localTime, matchMaterials, materialIssue, materialProgress, requestId, validateApplication, type Application, type Attachment, type Claim } from '@/office'
 import { confirmAction, openDetail, openClaims } from '@/routing'
 import { autoInvoicePatch, undoInvoicePatch, type ScanForm, type ScanPatch } from '../../../../shared/scan-fill'
@@ -177,6 +177,20 @@ const budgetIssue = computed(() => {
   return ''
 })
 
+const routeHint = computed(() => simulatedPath(result.value?.simulation))
+const suggestion = computed(() => {
+  const data=result.value, plan=budget.value
+  if (!data || previousId.value || repair.value || locked.value || conflict.value || checking.value ||
+      budgetLoading.value || staleBudget.value || data.amountCents!==values.value.amountCents || data.category!==category.value) return
+  return recentChoice(data.simulation, category.value, selection.value?.projectCode || '',
+    plan?.required ? plan.projects : [], values.value.amountCents, categoryLabels)
+})
+function useSuggestion() {
+  const pick=suggestion.value
+  if (!pick) return
+  if (pick.project && !selection.value?.projectCode) chooseProject(pick.project)
+  category.value=pick.category
+}
 function chooseProject(code: string) {
   const plan = budget.value
   if (locked.value || budgetLoading.value || !plan?.required || !plan.projects.some(p => p.code === code)) return
@@ -424,7 +438,17 @@ function undoScan() {
   automatic.value = {}
 }
 
+const previewNote = ref('')
+watch(() => JSON.stringify([previewInput(files.value, values.value.amountCents),previewEpoch.value]), () => {
+  previewNote.value=files.value.length?'部分材料待复核，提交后由财务核对。':''
+}, {flush:'sync'})
 function autoFill(report: PreviewReport) {
+  if (matchingReport(report, previewInput(files.value, values.value.amountCents))) {
+    const alerts=(report.issues || []).filter(i=>i.level==='warning').length+
+      report.items.reduce((sum,i)=>sum+(i.contract?.findings?.filter(f=>['medium','high'].includes(f.level)).length||0),0)
+    previewNote.value=report.items.some(i=>i.state==='running'||i.state==='failed')
+      ? '部分材料待复核，提交后由财务核对。' : alerts?'有 '+alerts+' 项风险提示，请核对材料后提交。':''
+  }
   if (locked.value || checking.value || !visible.value || step.value === 3 || conflict.value ||
     previousId.value || repair.value || !sameOwner() || !matchingReport(report, previewInput(files.value, values.value.amountCents))
     || report.items.some(i => i.state === 'running')) return
@@ -1035,6 +1059,10 @@ async function submit() {
               {{ item.label }}
             </button>
           </view>
+          <view v-if="suggestion" id="claim-habit" class="notice between">
+            <text class="hint wrap">{{ suggestion.reason }}</text>
+            <button class="link" @tap="useSuggestion">{{ suggestion.label }}</button>
+          </view>
           <view class="notice between">
             <text class="wrap" aria-live="polite">{{ busyLabel || (guide ? guide.detail || guide.label : '可进入确认页，请再核对金额和材料。') }}</text>
             <button v-if="guide && !busyLabel" class="link guide-action" hover-class="pressed" @tap="advance">{{ guide.detail ? guide.label : '去处理' }} ›</button>
@@ -1148,7 +1176,10 @@ async function submit() {
               :aria-label="'核对材料 ' + file.name" @tap="editFromConfirmation(file.id)">核对</button>
           </view>
         </view>
-        <view v-if="result && result.approvalSteps.length" class="divider">
+        <view v-if="result" class="hint tip">{{ result.policyName }} · V{{ result.ruleVersion }} · 已核对必需材料</view>
+        <view v-if="previewNote" class="notice warning">{{ previewNote }}</view>
+        <view v-if="routeHint" id="claim-route" class="divider tip wrap">{{ routeHint }}</view>
+        <view v-else-if="result && result.approvalSteps.length" class="divider">
           <view class="hint">默认审批顺序</view>
           <view class="link wrap tip">{{ result.approvalSteps.join(' → ') }}</view>
           <view class="hint tip">提交时按部门、类别和金额匹配流程，实际进度见报账详情。</view>

@@ -66,6 +66,7 @@ export interface Precheck extends Expense {
   canSubmit: boolean
   notices: string[]
   approvalSteps: string[]
+  simulation?: import('../../shared/teacher-entry').Simulation
 }
 
 export interface Draft extends Expense {

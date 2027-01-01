@@ -5,7 +5,7 @@ import { computed, ref, shallowRef } from 'vue'
 import { onHide, onPullDownRefresh, onShow } from '@dcloudio/uni-app'
 import { categories, categoryLabels } from '@/domain'
 import { greeting as deskGreeting, recentDraft } from '../../../../shared/teacher-entry'
-import { loadServices } from '../../../../shared/desk-sync'
+import { loadServices, todoOrderSync, type TodoOrder } from '../../../../shared/desk-sync'
 import { request, baseURL, currentUser, errorText, getMe, requireUser, unreadCount } from '@/api'
 import { canReview, repairRole, roleNames } from '@/office'
 import { agentAccess, foodAccess, deskCatalog, deskRoles, withFavorites } from '@/desk-services'
@@ -56,7 +56,9 @@ function resumeDraft() {
   uni.navigateTo({ url: '/pages/precheck/index?cloudId=' + recent.value.id })
 }
 const day = computed(() => desk.value?.today || chinaDay())
-const todo = computed(() => priorityTasks(desk.value))
+const order=ref<TodoOrder>('smart')
+const orderSync=todoOrderSync(request,true,()=>currentUser()?.id,order)
+const todo = computed(() => priorityTasks(desk.value,order.value))
 const highlights = computed(() => dailyFocus(todo.value))
 const todoCount = computed(() => withMissing(todo.value.length,desk.value?.claimTotals))
 const progress = computed(() => withMissing(mine(desk.value).filter(row => isInProgress(row.kind, row.item)).length,desk.value?.claimTotals,true))
@@ -168,6 +170,7 @@ async function refresh() {
     view.value = prefs.view()
     favorites.value = prefs.favorites(view.value)
     void loadShortcuts()
+    void orderSync.refresh()
     ready.value = true
     if (!hasApplications.value) tab.value = 'todo'
     saved.value=!!teacher.value && !!readDraft()

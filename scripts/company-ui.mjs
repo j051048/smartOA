@@ -519,7 +519,8 @@ async function run(){
   }
   step='remote monitoring credentials'
   const old=await act('#remote-issue'),remoteSecret=await act('#remote-rotate')
-  const health={api:'ok',database:'ok',backup:'warn',ai:'ok',diskFreePercent:46,release:'1.0.0-rc.3',revision:sha(schoolCode).slice(0,40),schema:47}
+  const health={api:'ok',database:'ok',backup:'warn',ai:'ok',diskFreePercent:46,
+    performance:{requests:20,serverErrors:1,meanMs:185,cpuPercent:38,memoryPercent:60},release:'1.0.0-rc.3',revision:sha(schoolCode).slice(0,40),schema:47}
   let sequence=0
   function heartbeat(result,token=remoteSecret){
     return app.remoteSync(token,{schoolCode,sequence:++sequence,observedAt:new Date().toISOString(),health,allowUpgrade:true,
@@ -530,6 +531,13 @@ async function run(){
   const reloadRemote=()=>remoteReload(()=>click('[aria-label="刷新数据"]'))
   assert.equal((await reloadRemote()).status,'warning')
   await p.waitForSelector('#remote-health')
+  assert.match(await p.innerText('#remote-performance'),/5\.00%/)
+  assert.match(await p.innerText('#remote-performance'),/185 ms/)
+  await click('#remote-capacity summary')
+  await p.locator('#remote-capacity input').first().fill('5200')
+  assert.match(await p.innerText('#remote-capacity [role=status]'),/16 核/)
+  await photo('remote-capacity')
+  await click('#remote-capacity summary')
   await act('[data-op=ack]',{note:'校方已确认昨夜备份超时，请售后核对。'})
   const linkedAlert=await act('[data-op=ticket]',{owner:'方达',note:'请核对备份并安排离线升级演练。'})
   const alertTicket=linkedAlert.alerts[0].ticket
@@ -541,7 +549,7 @@ async function run(){
   await p.setViewportSize(viewport)
   await remoteLogin('support')
   step='limited support visibility and authorization request'
-  assert.equal(await p.locator('#remote-health,#remote-rotate,#remote-disable').count(),0)
+  assert.equal(await p.locator('#remote-performance,#remote-capacity,#remote-health,#remote-rotate,#remote-disable').count(),0)
   await p.waitForSelector('#remote-restricted')
   const ask=scope=>act('#remote-request',{scope,ticket:alertTicket,minutes:15,note:'核验校内备份并配合校方完成版本演练。'})
   await ask('inspect')

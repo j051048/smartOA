@@ -13,6 +13,7 @@ import { getModules } from '@/school-modules'
 import { deskCatalog, foodAccess, quickServices, type DeskCatalog } from '@/desk-services'
 import { chinaDay, matches, mine, priorityTasks, type Entry, type Workbench } from '@/workbench'
 import { isInProgress } from '../../../../shared/desk-progress'
+import { todoOrderSync, timeGuide, type TodoOrder } from '../../../../shared/desk-sync'
 import { priorityChoices, priorityGuide, type Priority } from '../../../../shared/desk-priority'
 import DeskEntry from '@/components/DeskEntry.vue'
 import DeskServices from '@/components/DeskServices.vue'
@@ -46,7 +47,19 @@ function resetPage() {
   lastViewed.value=recordCount.value=snapshot=0
 }
 let debounce:ReturnType<typeof setTimeout>|undefined
-const entries = ref<(Entry & { priority?: Priority })[]>([])
+const order=ref<TodoOrder>('smart')
+const switchingOrder=ref(false)
+const orderSync=todoOrderSync(api.request,true,()=>currentUser()?.id,order)
+async function changeOrder(){
+  if(switchingOrder.value || currentUser()?.id!==owner)return
+  switchingOrder.value=true
+  try{
+    const message=await orderSync.change()
+    if(message && currentUser()?.id===owner)uni.showToast({title:message,icon:'none'})
+  }finally{switchingOrder.value=false}
+}
+const entries = computed<(Entry & { priority?: Priority })[]>(()=>!preview.value || scope.value==='search'
+  ? [] : scope.value==='mine' ? mine(preview.value) : priorityTasks(preview.value,order.value))
 const priority = ref<Priority>('')
 const explain = ref(false)
 const catalog = shallowRef<DeskCatalog>()
@@ -136,7 +149,7 @@ function clearRows() {
   abortArchive?.()
   abortArchive=undefined
   lookup.schedule()
-  rows.value = []; entries.value = []
+  rows.value = []
   catalog.value = undefined
   jobs = []; preview.value=undefined
 }
@@ -268,7 +281,8 @@ async function refresh(restore=0) {
             '/'+archivePath(page,size,{keyword:text},snapshot,terms,processed),undefined,true,undefined,cancel=>{abortArchive=cancel})
         })
       } else {
-        entries.value = scope.value === 'mine' ? mine(desk) : priorityTasks(desk)
+        preview.value=desk
+        if(scope.value==='todo')void orderSync.refresh()
         if (priority.value && !priorities.value.some(p => p.value === priority.value)) priority.value = ''
       }
       updateBadge(desk)
@@ -352,7 +366,7 @@ onPullDownRefresh(async () => {
       </view>
       <view class="between caption">
         <button v-if="scope === 'todo' && !busy && !error && entries.length" class="link"
-          :aria-expanded="explain" @tap="explain = !explain">优先排序 {{ explain ? '⌃' : '⌄' }}</button>
+          :aria-expanded="explain" @tap="explain = !explain">{{order==='smart'?'优先排序':'时间排序'}} {{ explain ? '⌃' : '⌄' }}</button>
         <text class="hint">{{ busy ? '正在更新…' : error ? '读取失败' : scope === 'search' && !search.trim() && !category ? '按业务或关键词查找' : (scope==='search' && archive.more?'已加载 ':'共 ') + visible + ' 项' }}</text>
         <view v-if="paged && !busy && !error && lastPage>2" class="row jump-page">
           <input id="ledger-page" v-model="jumpValue" type="number" maxlength="10" placeholder="页码"
@@ -362,7 +376,10 @@ onPullDownRefresh(async () => {
         </view>
         <button class="link" :disabled="busy" hover-class="pressed" @tap="refresh()">刷新</button>
       </view>
-      <view v-if="scope === 'todo' && explain && entries.length" class="hint guide">{{ priorityGuide }}</view>
+      <view v-if="scope === 'todo' && explain && entries.length" class="hint guide">
+        {{order==='smart'?priorityGuide:timeGuide}}
+        <button class="link" id="desk-switch-order" :disabled="switchingOrder" @tap="changeOrder">切换为{{order==='smart'?'时间':'智能'}}排序 · 按账号同步</button>
+      </view>
       <view v-if="error" class="card error">{{ error }}</view>
       <view v-else-if="scope === 'search'" id="search-results" class="card todo-list">
         <view v-if="!shown.length && !archive.more" class="empty hint">{{ busy || status === 'loading' ? '正在搜索…' : !search.trim() && !category ? '输入关键词，可用空格组合搜索' : '当前范围没有匹配的记录' }}</view>

@@ -1,6 +1,7 @@
 type FileRef = { id: number; name: string; size: number; code?: string; label?: string }
+export type UploadProgress = (sent: number, total: number) => void
 export type UploadRow = {
-  index: number; name: string; state: '排队中' | '上传中' | '已上传' | '失败'; error?: string
+  index: number; name: string; state: '排队中' | '上传中' | '已上传' | '失败'; error?: string; percent?: number
 }
 
 // Keep File objects and temporary paths only in memory. Never serialize them to
@@ -18,7 +19,7 @@ export function materialUpload<P extends { name?: string }, T extends FileRef>(
       return snapshot().filter(row => row.state !== '失败' || row.error)
     },
     async run(options: {
-      active: () => boolean; files: () => T[]; send: (pick: P) => Promise<T>
+      active: () => boolean; files: () => T[]; send: (pick: P, progress: UploadProgress) => Promise<T>
       status: (rows: UploadRow[]) => void; message: (error: unknown) => string
       limit: number; retry?: number
     }) {
@@ -39,9 +40,19 @@ export function materialUpload<P extends { name?: string }, T extends FileRef>(
           const row = pending.shift()!
           row.state = '上传中'
           row.error = undefined
+          delete row.percent
           update()
+          // A retry gets its own callback. Ignore late events from an earlier attempt.
+          let listening = true
           try {
-            const file = await options.send(picks[row.index])
+            const file = await options.send(picks[row.index], (sent, total) => {
+              if (!listening || !active() || !Number.isSafeInteger(sent) || !Number.isSafeInteger(total)
+                || total <= 0 || sent < 0 || sent > total) return
+              const percent = Math.floor(sent * 100 / total)
+              if (percent <= (row.percent ?? -1)) return
+              row.percent = percent
+              update()
+            })
             if (!active()) return
             if (!Number.isSafeInteger(file?.id) || file.id <= 0 || !file.name || !file.size)
               throw new Error('无法确认上传结果，请重试。')
@@ -52,6 +63,9 @@ export function materialUpload<P extends { name?: string }, T extends FileRef>(
           } catch (error) {
             row.state = '失败'
             row.error = options.message(error) || '请重试上传。'
+          } finally {
+            listening = false
+            delete row.percent
           }
           update()
         }

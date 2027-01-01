@@ -11,7 +11,9 @@ const site={
   isolation:'客户范围与跨校隔离',recovery:'异机灾备与恢复时间',service:'HTTPS、续期及告警签收',
   guide:'真机报账引导及账单',contract:'真机合同风险及账单',voucher:'真机票据异常及账单',
   supplement:'真机材料补正及账单',ocr:'校方授权票据的 OCR 复核',onboarding:'签约、授权与安装回执',
-  archive:'首笔业务、归档与四方对账',support:'工单、限时授权与评价',rollback:'升级失败回退与原件校验'
+  archive:'首笔业务、归档与四方对账',support:'工单、限时授权与评价',rollback:'升级失败回退与原件校验',
+  ios:'iOS 体验版与权限切换',android:'Android 体验版与权限切换',weakNetwork:'真机断网续填与重复提交保护',
+  capacity:'校方主机峰值负载与容量复核',continuity:'旧草稿、缓存与历史档案现场复验'
 }
 const groups={
   identity:['access','mfa','isolation'],

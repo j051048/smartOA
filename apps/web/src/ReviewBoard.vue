@@ -1,13 +1,17 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onScopeDispose, ref, watch } from 'vue'
 import { ArrowRight, ChartNoAxesCombined, ClipboardCheck, RotateCcw } from '@lucide/vue'
 import { archiveAmount } from '../../shared/archive-query'
 import { mayReview, permissions, type User } from './office'
+import { decisionRows } from './review-tools'
+import { formatAmount } from './reimbursement'
+import type { Claim } from './office'
+import type { Brief } from '../../shared/approval-brief'
 import { boardLabels, pendingFocus, type BoardFilter, type BoardSelection, type PendingBoard } from './review-board'
 
 const props = defineProps<{
   user: User; board?: PendingBoard; busy: boolean; loading: boolean
-  total: number; totalCents: string
+  total: number; totalCents: string; claims: Claim[]; briefs: Record<number,Brief>
 }>()
 const emit = defineEmits<{ filter: [selection: BoardSelection]; open: [id: number]; retry: [] }>()
 const department = ref('')
@@ -15,6 +19,17 @@ const filter = ref<BoardFilter>('all')
 const reviewer = computed(() => props.user.enabled && permissions(props.user).reviewer)
 const finance = computed(() => mayReview(props.user))
 const leader = computed(() => props.user.roles.some(role => role === 'school_leader' || role === 'supervising_leader'))
+const now=ref(Date.now())
+const hours=ref(48)
+const largeAmount=ref(10000)
+const visibleHours=computed(()=>Number.isInteger(hours.value) && hours.value>0 && hours.value<=8760)
+const visibleAmount=computed(()=>Number.isSafeInteger(largeAmount.value) && largeAmount.value>0 && largeAmount.value<=1000000000)
+const decisions=computed(()=>decisionRows(props.user,props.claims,props.briefs,
+  visibleAmount.value ? largeAmount.value*100 : 0,visibleHours.value ? hours.value : 0,now.value))
+if(leader.value){
+  const tick=setInterval(()=>{now.value=Date.now()},60000)
+  onScopeDispose(()=>clearInterval(tick))
+}
 const title = computed(() => finance.value ? leader.value ? '财务与领导审批看板' : '财务集中审核'
   : leader.value ? '领导审批看板' : '部门审批看板')
 const units = computed(() => props.board?.units ?? [])
@@ -86,6 +101,27 @@ watch([department,filter], ([department,tag]) => emit('filter',{department,tag})
         {{ choice.label }} <b>{{ choice.count }}</b>
       </button>
     </div>
+    <details v-if="leader && decisions.length" id="decision-lens">
+      <summary>本页决策提示 · {{ decisions.length }} 笔
+        <b v-if="visibleHours">提交满 {{ hours }} 小时 {{ decisions.filter(row=>row.delayed).length }} 笔</b>
+        <b v-if="visibleAmount">大额 {{ decisions.filter(row=>row.large).length }} 笔</b>
+        <b>票据达预警线 {{ decisions.filter(row=>row.alert).length }} 笔</b>
+      </summary>
+      <div class="thresholds">
+        <label>大额起点（元）<input type="number" v-model.number="largeAmount" min="1" max="1000000000" /></label>
+        <label>提交满（小时）<input type="number" v-model.number="hours" min="1" max="8760" /></label>
+        <span>只作本页提醒。时长从本版提交起算，包含前序审批。</span>
+      </div>
+      <p v-if="!visibleAmount || !visibleHours" role="status">仅启用有效提醒。请填写正整数，金额最多 10 亿元，时长最多 8760 小时。</p>
+      <button v-for="row in decisions" :key="row.claim.id" :disabled="busy" class="decide-row" :data-decide-id="row.claim.id" @click="emit('open',row.claim.id)">
+        <strong>{{ row.claim.title }}<small>{{ row.claim.claimNo }}</small></strong>
+        <span :class="{danger:row.large||row.alert}">¥{{ formatAmount(row.claim.amountCents) }}<small>{{row.alert?'票据达预警线':row.large?'大额提醒':''}}</small></span>
+        <span>{{ row.percent ? '占可用额 '+row.percent : '暂无占比' }}<small :class="{danger:row.delayed}">{{ row.waited==null ? '提交时间待核' : row.waited ? '已提交 '+row.waited+' 小时' : '提交不足 1 小时' }}</small></span>
+        <span :class="{danger:row.rank<2}">{{row.reason}}</span>
+        <ArrowRight :size="15"/>
+      </button>
+      <p>占比按本笔占用金额除以占用前项目可用额度计算。已释放或暂无占用时不显示占比。</p>
+    </details>
     <div class="board-queue">
       <button v-if="focus" id="board-focus" class="board-link focus" :disabled="busy"
         :title="focus.claim.title + ' · ' + focus.claim.claimNo" @click="emit('open', focus.claim.id)">
@@ -93,7 +129,7 @@ watch([department,filter], ([department,tag]) => emit('filter',{department,tag})
         <span class="reason" :class="{ danger: focus.tags.includes('risk') }">{{ focus.reason }}</span>
         <ArrowRight :size="15" />
       </button>
-      <span v-else>{{ loading ? '正在更新待审事项…' : '当前范围暂无待审单据' }}</span>
+      <span v-else>{{ loading ? '正在更新待审事项…' : total ? '请选择待审单据' : '当前范围暂无待审单据' }}</span>
       <span class="board-status" aria-live="polite">
         <template v-if="loading">正在更新摘要…</template>
         <template v-else-if="failedCount">
@@ -107,6 +143,17 @@ watch([department,filter], ([department,tag]) => emit('filter',{department,tag})
 </template>
 
 <style scoped>
+#decision-lens { margin:0 0 10px; color:#344d4b; font-size:13px }
+#decision-lens summary { padding:9px 10px; background:#edf7f4; color:#03665b; border-radius:7px; cursor:pointer }
+#decision-lens summary b { margin-left:16px; line-height:1.7; display:inline-block; font-weight:500 }
+#decision-lens p { margin:6px 0; font-size:12px; color:#546765 }
+.thresholds { margin:10px 0 6px; display:flex; flex-wrap:wrap; gap:8px 16px; align-items:center }
+.thresholds input { width:100px; margin-left:4px; font:inherit; border:1px solid var(--line); border-radius:6px; padding:5px 7px }
+.decide-row { display:grid; grid-template-columns: minmax(120px,1.3fr) 1fr 1fr 1fr 18px; width:100%; align-items:center; text-align:left; border-bottom:1px solid var(--line); padding:8px; gap:8px; color:inherit; line-height:1.5; overflow-wrap:anywhere }
+.decide-row:hover { background:#e9f5f1 }
+.decide-row small { display:block; font-size:12px }
+.decide-row .danger { color:#a73f21 }
+@media(max-width:700px){.decide-row{grid-template-columns:1fr 1fr}.decide-row svg{display:none}}
 .review-board { margin-bottom: 16px; padding: 17px 22px 12px; background: linear-gradient(102deg,#f0faf6,#fff 48%); min-width: 0; }
 .board-head, .board-tools, .board-total, .board-link, .board-filters, .board-filters button, .board-queue, .board-status {
   display: flex; align-items: center; gap: 8px;

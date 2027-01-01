@@ -45,10 +45,10 @@ onBeforeUnmount(() => controller.abort())
       <p><b>补正说明</b>{{ row.note || '本次未填写' }}</p>
       <div v-if="row.before" class="diff">
         <div><strong>对照项</strong><strong>退回前</strong><strong>重提后</strong></div>
-        <div v-for="[label,left,right] in compare(row.before, row.after)" :key="label">
+        <div v-for="[label,left,right] in compare(row.before, row.after)" :key="label" class="delta">
           <strong>{{ label }}</strong><span>{{ left }}</span><span>{{ right }}</span>
         </div>
-        <div v-for="(file,j) in row.files" :key="j">
+        <div v-for="(file,j) in row.files" :key="j" :class="{delta:file.change!=='kept'}">
           <strong :class="{ same: file.change === 'kept' }">{{ labels[file.change] }}</strong>
           <span>{{ file.before || '—' }}</span><span>{{ file.after || '—' }}</span>
         </div>
@@ -71,5 +71,7 @@ small, .same { color: var(--muted); }
 .diff div { display: grid; grid-template-columns: 65px repeat(2,minmax(0,1fr)); gap: 12px; padding: 10px; font-size: 13px; }
 .diff div:first-child { color: #13584d; background: #e2f2ee; }
 .diff div + div { border-top: 1px solid #e1edeb; }
+.diff .delta { background:#fffbf3; border-left:3px solid #d1842e }
+.diff .delta span:last-child { color:#075b51; font-weight:600 }
 .diff span:first-of-type { color: #536968; }
 </style>

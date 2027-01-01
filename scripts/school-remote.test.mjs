@@ -89,7 +89,17 @@ test('监控仅回传校码和健康枚举，缺少授权时拒绝运维指令�
   assert.ok(Number.isInteger(snapshot.health.diskFreePercent))
   assert.ok(!JSON.stringify(sent).includes('example'))
   assert.ok(!JSON.stringify(sent).includes(secret))
-  put(heartbeat,{at:initial-200000,alerts:[]})
+  const performance={requests:10,serverErrors:1,meanMs:18,cpuPercent:null,memoryPercent:64}
+  put(heartbeat,{at:initial,alerts:[],performance,forms:{attempts:8}})
+  for(const flag of [false,undefined,1,'true']) assert.equal((await collectHealth({...opts,performance:flag},{clock,fetchImpl})).performance,undefined)
+  opts.performance=true
+  const telemetry=await collectHealth(opts,{clock,fetchImpl})
+  assert.deepEqual(telemetry.performance,performance)
+  assert.ok(!Object.hasOwn(telemetry,'forms'))
+  put(heartbeat,{at:initial,alerts:[],performance:{...performance,name:'private'}})
+  assert.equal((await collectHealth(opts,{clock,fetchImpl})).performance,undefined)
+  put(heartbeat,{at:initial-200000,alerts:[],performance})
+  assert.equal((await collectHealth(opts,{clock,fetchImpl})).performance,undefined)
   assert.equal((await collectHealth(opts,{clock,fetchImpl})).database,'warn')
   await assert.rejects(execute(()=>dispatch(job),{fetchImpl}),/响应异常/)
   assert.deepEqual(calls,[])

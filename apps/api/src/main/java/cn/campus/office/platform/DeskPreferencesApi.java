@@ -17,13 +17,17 @@ class DeskPreferencesApi {
     private final OfficeStore store;
     DeskPreferencesApi(JdbcTemplate db,OfficeStore store) { this.db=db; this.store=store; }
     record Preference(long revision,List<String> keys) {}
+    // An isolated, account-wide preference. Never used as a role or service grant.
+    private static final String TODO_ORDER = "todo_order";
     private static void checkView(OfficeStore.Account actor,String view) {
-        if (!"all".equals(view) && !actor.has(view)) throw forbidden();
+        if (!"all".equals(view) && !TODO_ORDER.equals(view) && !actor.has(view)) throw forbidden();
     }
     static Preference parse(Map<String,Object> body) {
         var f=new Fields(body).only("view","keys","revision");
         long version=Integer.valueOf(0).equals(body.get("revision")) ? 0 : f.id("revision");
         if (!(body.get("keys") instanceof List<?> keys) || keys.size()>8) throw invalid("最多设置 8 项常用服务");
+        if (TODO_ORDER.equals(f.code("view")) && !keys.equals(List.of("smart")) && !keys.equals(List.of("time")))
+            throw invalid("请选择智能排序或时间排序");
         var result=new LinkedHashSet<String>();
         for (Object key:keys) {
             if (!(key instanceof String s) || !s.matches("[a-zA-Z][a-zA-Z0-9_-]{0,31}") || !result.add(s))
@@ -48,7 +52,7 @@ class DeskPreferencesApi {
         var actor=store.writing(ticket.token(),false);
         checkView(actor,view);
         String keys=String.join(",",preference.keys());
-        String changed="其他设备已修改常用服务，请重新打开后再保存。";
+        String changed=TODO_ORDER.equals(view)?"其他设备已修改待办排序，请刷新后再试。":"其他设备已修改常用服务，请重新打开后再保存。";
         if (preference.revision()==0) {
             try {
                 db.update("INSERT INTO campus_desk_preference(school_id,user_id,view_key,service_keys,revision) VALUES(1,?,?,?,1)",

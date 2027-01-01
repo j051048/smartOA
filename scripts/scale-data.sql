@@ -20,26 +20,27 @@ INSERT INTO campus_role_grant(school_id,user_id,unit_id,role_code)
  FROM campus_user WHERE school_id=1 AND id BETWEEN 10000 AND 20199;
 COMMIT;
 
+SET @series='BX-S', @origin='2024-01-01', @first=100000;
 -- Per-batch writes are atomic. Restarting resumes at the first missing batch.
 -- BATCH
 START TRANSACTION;
 INSERT INTO campus_claim_revision(id,school_id,claim_no,revision_no,submitter_id,unit_id,rule_version_id,category,amount_cents,state,current_stage,created_at)
- SELECT 100000+@offset+n,1,CONCAT('BX-S',LPAD(@offset+n,11,'0')),1,10000+n,100+MOD(n,100),@policy,
+ SELECT @first+@offset+n,1,CONCAT(@series,LPAD(@offset+n,11,'0')),1,10000+n,100+MOD(n,100),@policy,
  ELT(1+MOD(n,5),'procurement','repair','rental','service','travel'),100+MOD(@offset+n,99900),'approved',4,
- TIMESTAMPADD(MINUTE,n+@offset,'2024-01-01') FROM seq;
+ TIMESTAMPADD(MINUTE,n+@offset,@origin) FROM seq;
 INSERT INTO campus_submission(school_id,revision_id,owner_id,request_id,request_hash,submitter_name,unit_name,title,description)
  SELECT 1,c.id,c.submitter_id,c.claim_no,UNHEX(SHA2(c.claim_no,256)),u.display_name,o.name,
  CONCAT('历史材料采购 ',CONVERT(c.claim_no USING utf8mb4)),'批量生成的隔离档案索引，不含真实票据'
  FROM campus_claim_revision c JOIN campus_user u ON u.id=c.submitter_id JOIN campus_org_unit o ON o.id=c.unit_id
- WHERE c.id BETWEEN 100000+@offset AND 109999+@offset;
+ WHERE c.id BETWEEN @first+@offset AND @first+9999+@offset;
 INSERT INTO campus_assignment(school_id,revision_id,stage,user_id,actor_name)
  SELECT 1,c.id,d.d,u.id,u.display_name FROM campus_claim_revision c
  CROSS JOIN digits d JOIN campus_user u ON u.id=ELT(d.d,c.unit_id+19900,@finance,c.unit_id+20000,@principal)
- WHERE d.d BETWEEN 1 AND 4 AND c.id BETWEEN 100000+@offset AND 109999+@offset;
+ WHERE d.d BETWEEN 1 AND 4 AND c.id BETWEEN @first+@offset AND @first+9999+@offset;
 INSERT INTO campus_approval_record(school_id,revision_id,stage,actor_id,decision,opinion,decided_at)
- SELECT 1,revision_id,stage,user_id,'approved','隔离历史审批',TIMESTAMPADD(MINUTE,revision_id-100000+stage,'2024-01-01')
- FROM campus_assignment WHERE school_id=1 AND revision_id BETWEEN 100000+@offset AND 109999+@offset;
+ SELECT 1,revision_id,stage,user_id,'approved','隔离历史审批',TIMESTAMPADD(MINUTE,revision_id-@first+stage,@origin)
+ FROM campus_assignment WHERE school_id=1 AND revision_id BETWEEN @first+@offset AND @first+9999+@offset;
 INSERT INTO campus_archive(school_id,revision_id,claim_no,archive_no,archived_at)
  SELECT 1,id,claim_no,CONCAT('DA-',SUBSTRING(claim_no,4)),TIMESTAMPADD(MINUTE,5,created_at)
- FROM campus_claim_revision WHERE id BETWEEN 100000+@offset AND 109999+@offset;
+ FROM campus_claim_revision WHERE id BETWEEN @first+@offset AND @first+9999+@offset;
 COMMIT;

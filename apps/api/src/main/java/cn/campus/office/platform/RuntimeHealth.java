@@ -24,7 +24,11 @@ class RuntimeHealth {
     private static final Logger LOG=LoggerFactory.getLogger(RuntimeHealth.class);
     record Queue(String code,long queued,long running,long failed,long oldestSeconds) {}
     record Report(String checkedAt,String status,boolean database,boolean risk,boolean ocr,
-                  List<String> alerts,List<Queue> queues) {}
+                  List<String> alerts,List<Queue> queues,RuntimeMetrics.Performance performance,
+                  RuntimeMetrics.Forms forms,Experience experience) {}
+    record Experience(long archived,Long meanSeconds,long decided,long returned,long vouchers,long corrected) {}
+    private RuntimeMetrics metrics;
+    private JdbcTemplate office;
     private final Supplier<List<Queue>> queues;
     private final BooleanSupplier risk,ocr;
     private final int ageSeconds,failures;
@@ -33,10 +37,11 @@ class RuntimeHealth {
     private Path heartbeat;
 
     @Autowired
-    RuntimeHealth(OfficeStore store,ReceiptPreview risk,
+    RuntimeHealth(OfficeStore store,ReceiptPreview risk,RuntimeMetrics metrics,
                   @Value("${CAMPUS_ALERT_QUEUE_AGE_SECONDS:600}") int ageSeconds,
                   @Value("${CAMPUS_ALERT_FAILURES:3}") int failures) {
         this(()->loadQueues(store.db),risk::healthy,LocalDocumentProcess::healthy,ageSeconds,failures);
+        this.metrics=metrics; this.office=store.db;
         LOG.info("event=document_worker_config max_concurrency={}",LocalDocumentProcess.MAX_CONCURRENCY);
     }
 
@@ -49,7 +54,17 @@ class RuntimeHealth {
     @GetMapping("/api/v1/admin/runtime-health")
     public Report report(@AuthenticationPrincipal OfficeSecurity.Ticket ticket) {
         if(ticket==null || !ticket.user().enabled() || !ticket.user().has("super_admin")) throw OfficeError.forbidden();
-        return sample(Instant.now());
+        var now=Instant.now();
+        var r=sample(now);
+        if(metrics==null)return r;
+        Experience experience=null;
+        if(r.database())try {
+            experience=experience(office);
+        } catch(RuntimeException unavailable) {
+            LOG.warn("event=runtime_experience_unavailable");
+        }
+        return new Report(r.checkedAt(),r.status(),r.database(),r.risk(),r.ocr(),r.alerts(),r.queues(),
+                r.performance(),metrics.forms(now.toEpochMilli()),experience);
     }
 
     @Value("${CAMPUS_HEALTH_DIRECTORY:}")
@@ -67,7 +82,7 @@ class RuntimeHealth {
         if(heartbeat==null) return;
         // A local monitor must not need administrator credentials or access to business records.
         try {
-            var json=new StringJoiner(",", "{\"at\":"+Instant.parse(report.checkedAt()).toEpochMilli()+",\"alerts\":[","]}");
+            var json=new StringJoiner(",", "{\"at\":"+Instant.parse(report.checkedAt()).toEpochMilli()+heartbeatMetrics(report.performance())+",\"alerts\":[","]}");
             for(var code:report.alerts()) {
                 if(!code.matches("database|risk|ocr|(preview|finance|contract|joint)_(slow|failures)"))
                     throw new IOException();
@@ -115,8 +130,41 @@ class RuntimeHealth {
             }
         }
         latest=new Report(now.toString(),alerts.isEmpty()?"ok":"degraded",database,riskOk,ocrOk,
-            List.copyOf(alerts),List.copyOf(rows));
+            List.copyOf(alerts),List.copyOf(rows),metrics==null?null:metrics.performance(now.toEpochMilli()),null,null);
         return latest;
+    }
+
+    // Do not project business metrics to the external heartbeat, even when a school opts in.
+    static String heartbeatMetrics(RuntimeMetrics.Performance p){
+        if(p==null)return "";
+        return ",\"performance\":{\"requests\":"+p.requests()+",\"serverErrors\":"+p.serverErrors()
+                +",\"meanMs\":"+p.meanMs()+",\"cpuPercent\":"+p.cpuPercent()+",\"memoryPercent\":"+p.memoryPercent()+"}";
+    }
+
+    // These reads are bounded and only run for the school's super administrator.
+    private static Experience experience(JdbcTemplate db) {
+        return db.query("""
+            WITH revisions AS (
+              SELECT id,state,created_at FROM campus_claim_revision WHERE school_id=1 ORDER BY id DESC LIMIT 500
+            ), claims AS (
+              SELECT COUNT(a.revision_id) archived,
+                ROUND(AVG(TIMESTAMPDIFF(SECOND,c.created_at,a.archived_at))) mean_seconds,
+                COUNT(IF(c.state IN ('approved','rejected'),1,NULL)) decided,
+                COUNT(IF(c.state='rejected',1,NULL)) rejected_count
+              FROM revisions c LEFT JOIN campus_archive a ON a.school_id=1 AND a.revision_id=c.id
+                AND a.archived_at>=c.created_at
+            ), recent AS (
+              SELECT id FROM campus_material_preview WHERE school_id=1 AND state='ready' ORDER BY id DESC LIMIT 500
+            ), vouchers AS (
+              SELECT COUNT(*) documents,COUNT(IF(p.effective_json IS NOT NULL,1,NULL)) corrected
+              FROM recent r JOIN campus_material_preview p ON p.school_id=1 AND p.id=r.id
+              WHERE JSON_UNQUOTE(JSON_EXTRACT(p.result_json,'$.voucher.kind')) IN ('invoice','receipt')
+            )
+            SELECT c.archived,c.mean_seconds,c.decided,c.rejected_count,v.documents,v.corrected
+            FROM claims c CROSS JOIN vouchers v
+            """,statement->statement.setQueryTimeout(3),(r,n)->
+                new Experience(r.getLong(1),r.getObject(2)==null?null:r.getLong(2),r.getLong(3),
+                        r.getLong(4),r.getLong(5),r.getLong(6))).getFirst();
     }
 
     private static boolean probe(BooleanSupplier source) {

@@ -67,3 +67,33 @@ export function materialIssue(rules: Requirement[], files: Material[]) {
   return { kind: 'upload', code: missing.code, label: '补充' + missing.label,
     hint: hint + '可上传或修改已有材料的类型。' } as const
 }
+
+export type Simulation = {
+  steps: string[]
+  preference: {category: LatestDraft['category']; projectCode: string | null; count: number; sampled: number} | null
+}
+
+export function simulatedPath(sim?: Simulation) {
+  if (!sim || !Array.isArray(sim.steps)) return ''
+  if (sim.steps.length === 0) return '暂未匹配到可用审批人，请联系管理员核对流程。'
+  if (sim.steps.length > 4 || !sim.steps.every(s => typeof s === 'string' &&
+    /^(部门负责人|财务人员|分管领导|校领导)(（另有 [1-9]\d* 人会签）)?$/.test(s))) return ''
+  return '预计审批 · ' + sim.steps.join(' → ') + '。以正式提交时的配置为准。'
+}
+
+type ProjectChoice = {code: string; name: string; balance: {availableCents: number}}
+export function recentChoice(sim: Simulation | undefined, current: LatestDraft['category'], selected: string,
+  projects: ProjectChoice[], amount: number, labels: Record<string,string>) {
+  const pick=sim?.preference
+  if (!pick || !Object.prototype.hasOwnProperty.call(labels,pick.category) ||
+      !Number.isSafeInteger(pick.count) || !Number.isSafeInteger(pick.sampled) ||
+      pick.count<2 || pick.count>pick.sampled || pick.sampled>20 || pick.count*2<=pick.sampled ||
+      !Number.isSafeInteger(amount) || amount<=0) return
+  const fund = !selected && pick.projectCode ? projects.find(p=>p.code===pick.projectCode &&
+    p.balance.availableCents>=amount) : undefined
+  if (pick.category === current && !fund) return
+  return { category: pick.category, project: fund?.code,
+    reason: '本人最近 '+pick.sampled+' 笔归档中有 '+pick.count+' 笔为'+labels[pick.category],
+    label: '使用'+(pick.category === current?'':labels[pick.category])+
+      (fund ? (pick.category===current?'':' · ')+fund.name : '') }
+}

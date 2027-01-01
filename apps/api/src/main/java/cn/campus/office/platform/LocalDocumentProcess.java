@@ -55,7 +55,7 @@ final class LocalDocumentProcess {
     }
     // Admission precedes DB claims. Never block a scheduler thread waiting for a long OCR job.
     // Keep a queue's place across polls so short, frequently polled jobs cannot starve other work.
-    enum Queue { VOUCHER, PREVIEW_CONTRACT, FINANCE, CONTRACT, JOINT }
+    enum Queue { VOUCHER, IMAGE, PREVIEW_CONTRACT, FINANCE, CONTRACT, JOINT }
     static final class Slots {
         private final Map<Queue,Long> waiting=new LinkedHashMap<>();
         private int available;

@@ -18,7 +18,7 @@ function client() {
     showToast() {},
     reLaunch({ url }) { transport.redirect = url },
     request(options) { return transport.handle(options) },
-    uploadFile(options) { transport.handle(options) },
+    uploadFile(options) { return transport.handle(options) },
     downloadFile(options) { transport.handle(options) },
   }
   const modules = { './domain': domain, './budget': budget }
@@ -316,6 +316,33 @@ test('账号间隔离草稿，退出后无权限读取，登录凭据不入本�
   assert.ok(drafts.discardDraft())
   await login(1)
   assert.equal(drafts.readDraft().title, '示例')
+})
+
+test('微信上传转发单文件实际字节数，宿主无回调也可完成，换号后旧任务不再上报', async () => {
+  const { login, api, transport } = client()
+  await login(1)
+  const bytes=[]
+  let update,request
+  transport.handle=opts=>{
+    request=opts
+    assert.equal(opts.timeout,45000)
+    assert.equal(opts.header.Authorization,'Bearer test-1')
+    return {onProgressUpdate(fn){update=fn}}
+  }
+  const send=()=>api.uploadAttachment('test.pdf',undefined,(...progress)=>bytes.push(progress))
+  const pending=send()
+  update({progress:51,totalBytesSent:39,totalBytesExpectedToSend:100})
+  assert.deepEqual(bytes,[[39,100]])
+  await login(2)
+  update({progress:100,totalBytesSent:100,totalBytesExpectedToSend:100})
+  const success={statusCode:200,data:JSON.stringify({id:7,name:'test.pdf',size:100})}
+  request.success(success)
+  await assert.rejects(pending,/账号已切换/)
+  for(const task of [undefined,{onProgressUpdate(){throw new Error('unsupported')}}]){
+    transport.handle=opts=>{queueMicrotask(()=>opts.success(success));return task}
+    assert.equal((await send()).id,7)
+  }
+  assert.deepEqual(bytes,[[39,100]])
 })
 
 test('上传与下载携带会话凭证，401 清理并回到登录页', async () => {

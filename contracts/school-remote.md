@@ -51,10 +51,15 @@ node scripts/school-remote.mjs --config /etc/smartoa-school-remote/client.json
 | `site` | `https://oa.example.edu` | 比较学校 API 的 `/api/v1/status` 和 Web 的 `/version.json`，必须处于学校模式且版本一致。仅回环入口可用 HTTP。不可用或响应无效标异常 |
 | `root` | `/srv/smartoa/releases` | 现有学校交付工具的部署根目录，读取当前发布指针和清单摘要。未完成的切换或与运行版本不匹配会提示核查。磁盘余量取此目录所在分区，省略时取状态目录 |
 | `runtime` | `/srv/smartoa/health` | 读取学校 API 生成的 `runtime-health.json`。数据库、风控与 OCR 异常按故障处理，审核队列堆积或失败按预警处理。文件不可用或距今达到三分钟提示核查 |
+| `performance` | `false` | 可选，默认关闭。仅在校方同意并配置 `runtime` 后，设置 JSON 布尔值 `true` 才上报有效的性能汇总。字符串 `"true"` 无效 |
 | `ai` | `https://gateway.example.edu/gateway/v1/health` | 可选的公司 AI 网关健康探测，不调用付费模型，不携带任何密钥。网关正常时仍保留本地风控和 OCR 的异常 |
 | `backup` | `/srv/smartoa/backup` | 校码的上级备份目录。复用定时备份记录的摘要格式、文件大小、时间和保留状态检查。失败报故障，超过 27 小时、缺件或清理异常报预警。此检查不能替代解密恢复演练 |
 
 按照校方权限仅授予必要的目录遍历、健康文件与备份状态读取权限。无需授予备份解密凭据、票据原件读取或数据库登录权限。若本机隔离策略不允许探测，请保留未知状态。
+
+如需性能监控，先升级公司接收端，再更新学校 API 和运维工具。学校为 API 设置 `CAMPUS_HEALTH_DIRECTORY`，容器部署时挂载专用目录并允许运行用户 UID 10001 写入。将 `client.json` 的 `runtime` 指向同一目录在客户端可见的绝对路径，启用 `performance` 后核对下一轮心跳。停用时删除该开关或改为 `false`，下一次成功同步后，当前健康详情不再显示这些数值。旧版公司接收端拒绝附加字段，降级前先关闭开关。
+
+可选的 `performance` 只包含本实例最近 5 个自然分钟（含当前分钟）的请求数 `requests`、HTTP 5xx 次数 `serverErrors`、平均响应毫秒 `meanMs` 和最近采样的 `cpuPercent`、`memoryPercent`。无请求时均值为 `null`，资源无法采样时相应值为 `null`。不上传接口路径、请求内容、教师、票据、报账体验统计或诊断文件。
 
 公司接收四项状态、分区可用百分比、版本号、构建摘要和数据库版本号。每次同步另有校码、递增序号、采集时间和本地升级许可状态，处理任务时附结构化回执。公司端对超过三分钟无心跳、磁盘可用空间不足 15% 和各项故障或预警建立告警。未知值无法证明已有故障已经恢复。升级期间客户端可能暂时无法发送心跳，请结合变更窗口排查。
 

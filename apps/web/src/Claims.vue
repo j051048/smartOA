@@ -1,5 +1,6 @@
 <script setup lang="ts">
 const animateRows=()=>!window.matchMedia('(prefers-reduced-motion: reduce)').matches
+import { reviewShortcut } from './review-tools'
 import { revealSection } from './interaction'
 import { computed, nextTick, onMounted, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElButton, ElDrawer, ElMessage, ElMessageBox } from 'element-plus'
@@ -51,6 +52,93 @@ const jumpValue = ref('')
 const initial = { keyword: '', category: '', state: '', start: '', end: '' }
 const filters = reactive({ ...initial })
 const pending = props.scope === 'pending' && permissions(props.user).reviewer
+const workspace = pending && !props.quick && mayReview(props.user)
+const professional = ref(false)
+const compact = ref(false)
+const tableScroll = ref<HTMLDivElement>()
+const listAnchor = ref<{top:number;left:number}>()
+const detailPane = ref<HTMLElement>()
+const switching = ref(false)
+const activeRisk=ref<Light>()
+const targets = computed(()=>lights.value.filter(light=>light.tone==='amber'||light.tone==='red'))
+const availableOriginal = computed(()=>finance.value?.result?.documents.some(d=>d.state==='ready'))
+const queued = computed(()=>workspace && open.value && detail.value && mayDecide(detail.value))
+const indexInPage = computed(()=>currentRows.value.findIndex(c=>c.id===detail.value?.id))
+const navigating = computed(()=>!!busy.value||loading.value||switching.value||confirming.value||!queued.value)
+
+function rememberList() {
+  const scroller=tableScroll.value
+  if (scroller && !open.value) listAnchor.value={top:window.scrollY,left:scroller.scrollLeft}
+}
+function restoreList() {
+  const anchor=listAnchor.value
+  if(!anchor||open.value||destroyed||loading.value) return
+  if (tableScroll.value) tableScroll.value.scrollLeft=anchor.left
+  window.scrollTo({top:anchor.top,behavior:'instant'})
+  listAnchor.value=undefined
+}
+function drawerClosed() {
+  emit('closed')
+  if(workspace) restoreList()
+}
+function canMove(step:1|-1) {
+  if(indexInPage.value<0) return currentRows.value.length>0
+  return step===1 ? indexInPage.value<currentRows.value.length-1||page.value<lastPage.value
+    : indexInPage.value>0||page.value>1
+}
+async function moveTo(c?:Claim,step?:1|-1) {
+  const from=detail.value
+  if(!from||navigating.value||c?.id===from.id) return
+  switching.value=true
+  try {
+    if(!await canLeave()||!open.value||detail.value!==from||!mayDecide(from))return
+    if(step && indexInPage.value>=0 && !currentRows.value[indexInPage.value+step]){
+      if(!canMove(step)||!await readPending(page.value+step))return
+      c=step===1?currentRows.value[0]:currentRows.value.at(-1)
+    }else if(step){
+      c=indexInPage.value<0 ? (step===1?currentRows.value[0]:currentRows.value.at(-1))
+        : currentRows.value[indexInPage.value+step]
+    }
+    if(!c||!currentRows.value.includes(c)||!mayDecide(c)||!open.value||detail.value!==from||c.id===from.id)return
+    await show(c)
+  }finally{switching.value=false}
+}
+async function original() {
+  if (!queued.value) return
+  const current=detail.value
+  const voucher=availableOriginal.value
+  const key=voucher?'voucher':hasContracts.value?'contract':'voucher'
+  expanded[key]=true
+  await nextTick()
+  if (detail.value!==current || !open.value) return
+  if (key==='voucher' && finance.value?.original()) return
+  revealSection(stack.value?.querySelector('[data-panel="'+key+'"]'))
+}
+function cycleRisk(delta:1|-1) {
+  const risks=targets.value
+  if (!risks.length) return
+  const i=risks.findIndex(row=>row.key===activeRisk.value?.key&&row.title===activeRisk.value?.title)
+  const risk=risks[(i<0?(delta===1?0:risks.length-1):i+delta+risks.length)%risks.length]
+  activeRisk.value=risk
+  void jump(risk.key)
+}
+function onShortcut(e:KeyboardEvent) {
+  if(!queued.value||navigating.value||e.keyCode===229||!(e.target instanceof Element)||
+     !e.target.closest('.review-workspace')||
+     e.target.closest('input,textarea,select,[contenteditable],[role=textbox],[role=combobox]')||
+     Array.from(document.querySelectorAll('.el-message-box')).some(box=>box.getClientRects().length)) return
+  const action=reviewShortcut(e)
+  if(!action)return
+  e.preventDefault()
+  if(action==='original') void original()
+  else if(action==='nextRisk'||action==='previousRisk') cycleRisk(action==='nextRisk'?1:-1)
+  else if(canMove(action==='next'?1:-1)) void moveTo(undefined,action==='next'?1:-1)
+}
+if(workspace){
+  onMounted(()=>window.addEventListener('keydown',onShortcut))
+  onBeforeUnmount(()=>window.removeEventListener('keydown',onShortcut))
+}
+
 const board = ref<InstanceType<typeof ReviewBoard>>()
 const boardFilter = ref<BoardSelection>({department:'',tag:'all'})
 const queue = ref<PendingPage>()
@@ -149,6 +237,8 @@ function updateLights(next: Light[], quick: boolean, late?:boolean) {
     const prior = panel(row.key)
     if (prior && prior.tone !== 'green' && row.tone === 'green') expanded[row.key] = true
   }
+  const current=activeRisk.value
+  if(current) activeRisk.value=next.find(row=>row.key===current.key && row.title===current.title && (row.tone==='amber'||row.tone==='red'))
   allowNext.value = quick
   lights.value = next
   if (next.some(l => l.key === 'joint' && l.tone === 'red')) joint.value?.expand()
@@ -160,7 +250,11 @@ async function jump(key:Light['key']) {
   if (key === 'clearance') clearance.value?.jump()
   revealSection(stack.value?.querySelector('[data-panel="' + key + '"]'))
 }
+watch([professional,availableOriginal],([active,ready])=>{
+  if(active && ready && queued.value && !finance.value?.editing) void original()
+},{flush:'post'})
 watch(() => detail.value?.id, () => {
+  activeRisk.value=undefined
   returnState.value={text:'',active:false,editing:false}
   adding.value = false
   lights.value = []
@@ -183,8 +277,8 @@ const needsReview = computed(() => hasContracts.value && financialStage.value &&
 const busy = computed(() => batching.value || saving.value || contracts.value?.submitting || finance.value?.submitting || joint.value?.submitting || clearance.value?.submitting)
 async function canLeave(deciding = false) {
   if (batching.value || (!deciding && (saving.value || confirming.value))) return false
-  if (!deciding && open.value && detail.value && (returnState.value.editing || returnState.value.active || (props.quick && opinion.value.trim())) &&
-    !await ElMessageBox.confirm('尚未提交的审批意见或补正要求会丢失。','确认离开？',{confirmButtonText:'放弃并离开',cancelButtonText:'继续填写',autofocus:false}).catch(()=>false)) return false
+  if (!deciding && open.value && detail.value && (returnState.value.editing || returnState.value.active || ((props.quick||workspace) && opinion.value.trim()) || (workspace && (contracts.value?.dirty || adding.value))) &&
+    !await ElMessageBox.confirm('尚未提交的意见、补正或审核内容会丢失。','确认离开？',{confirmButtonText:'放弃并离开',cancelButtonText:'继续填写',autofocus:false}).catch(()=>false)) return false
   return !busy.value && (await finance.value?.canLeave(deciding) ?? true) && (await joint.value?.canLeave(deciding) ?? true) && (await clearance.value?.canLeave() ?? true)
 }
 async function closeDetails(done: () => void) { if (await canLeave()) done() }
@@ -279,7 +373,12 @@ async function readPending(target:number,keepSelection=false) {
     return data
   } catch(err) {
     if(!query.signal.aborted){queue.value=undefined;failure.value=errorText(err)}
-  } finally { if(!query.signal.aborted)loading.value=false }
+  } finally {
+    if(!query.signal.aborted){
+      loading.value=false
+      if(workspace&&!open.value)await nextTick(restoreList)
+    }
+  }
 }
 function turnPage(direction:number) {
   if(pending)return void readPending(page.value+direction)
@@ -315,6 +414,7 @@ function stateLabel(item: Claim|ArchiveRow) {
   return item.state === 'in_review' ? '待' + approvalPath[item.stage - 1] + '审批' : statuses[item.state]
 }
 async function show(item: Pick<Claim,'id'|'revision'|'claimNo'> & Partial<Pick<Claim,'stage'|'flow'>>) {
+  if(workspace) rememberList()
   const current = ++detailRequest
   detail.value = undefined
   detailError.value = opinionError.value = opinion.value = ''
@@ -328,7 +428,18 @@ async function show(item: Pick<Claim,'id'|'revision'|'claimNo'> & Partial<Pick<C
         if (props.quick) emit('stale')
         else void readPending(page.value)
       } else if (value.id !== item.id || value.claimNo!==item.claimNo || value.revision !== item.revision) detailError.value = '报账版本已变化，请刷新列表。'
-      else detail.value = value
+      else {
+        detail.value = value
+        if(workspace) {
+          await nextTick()
+          if(current!==detailRequest)return
+          const pane=detailPane.value
+          const body=pane?.closest('.el-drawer__body')
+          body?.scrollTo({top:0,behavior:'instant'})
+          pane?.querySelector('.queue-nav [aria-current="true"]')?.scrollIntoView({block:'nearest',inline:'nearest'})
+          pane?.focus({preventScroll:true})
+        }
+      }
     }
   } catch (err) {
     if (current === detailRequest) {
@@ -397,7 +508,7 @@ async function decide(decision: Decision, next = false) {
   const current = detail.value
   const agree = decision === 'approved'
   if (!current || confirming.value) return
-  const canSubmit = () => current === detail.value && open.value && mayDecide(current) && !busy.value && !adding.value
+  const canSubmit = () => current === detail.value && open.value && mayDecide(current) && !busy.value && !adding.value && !switching.value
     && !returnState.value.editing && (!agree || !approvalBlocked.value) && (!next || canNext.value)
   if (!canSubmit()) return
   const body = decisionBody(current.stage, decision, returnState.value.active ? returnState.value.text : opinion.value)
@@ -449,6 +560,7 @@ async function decide(decision: Decision, next = false) {
 <template>
   <template v-if="!quick">
   <ReviewBoard v-if="pending" ref="board" :user="user" :board="queue?.board" :total="count"
+    :claims="currentRows" :briefs="summaries"
     :total-cents="queue?.totalCents ?? '0'" :busy="batching || loading" :loading="loading"
     @filter="filterBoard" @open="inspect" @retry="refresh" />
   <div v-if="pending && receipt" class="last-result" :class="{returned:receipt.result.warn}" id="decision-result" role="status">
@@ -462,6 +574,8 @@ async function decide(decision: Decision, next = false) {
     <div class="panel-title">
       <h2>{{ headings[scope] }}<small>{{ count }} 笔</small></h2>
       <div class="row-actions">
+        <button v-if="pending" type="button" id="review-density" class="mode" :aria-pressed="compact" @click="compact=!compact">{{compact?'紧凑列表':'标准列表'}}</button>
+        <button v-if="workspace" type="button" id="review-pro" class="mode" :aria-pressed="professional" @click="professional=!professional">专业审核</button>
         <span v-if="pending && rows.length" class="hint batch-hint">勾选本页单据可批量办理 · 会签、加签逐笔处理</span>
         <button class="text-link" :disabled="loading || batching" @click="refresh"><RefreshCw :size="15" :class="{ spin: loading }" />刷新</button>
         <label v-if="showExport && volumes>1" class="volume">第
@@ -507,8 +621,8 @@ async function decide(decision: Decision, next = false) {
       <p v-if="scope === 'mine' && !items.length">从报账草稿或微信小程序提交后，可在这里查看进度。</p>
     </div>
     <template v-else>
-      <div class="grid-scroll">
-        <table class="office-table">
+      <div ref="tableScroll" class="grid-scroll">
+        <table class="office-table" :class="{dense:compact}">
           <thead><tr><th><label v-if="pending" class="choose"><input type="checkbox" id="batch-page" aria-label="选择本页可批量办理的单人主审"
             :disabled="batching || !candidates.length" :checked="canSelectAll" :indeterminate="!!selected.length && !canSelectAll"
             @change="votes=canSelectAll?[]:candidates.map(c=>c.id)" /></label>报账单</th><th>经办人</th><th>类型</th><th class="money">金额（元）</th>
@@ -551,17 +665,43 @@ async function decide(decision: Decision, next = false) {
   </section>
 
   </template>
-  <ElDrawer v-model="open" :size="hasContracts || mayReview(user) ? 'min(1140px, 100%)' : 'min(650px, 100%)'" title="报账详情" :close-on-click-modal="false"
+  <ElDrawer v-model="open" :class="{'review-workspace':workspace}" :size="professional ? '100%' : hasContracts || mayReview(user) ? 'min(1140px, 100%)' : 'min(650px, 100%)'" title="报账详情" :close-on-click-modal="false"
     :before-close="closeDetails"
-    :close-on-press-escape="!busy && !confirming" :show-close="!busy" destroy-on-close @closed="emit('closed')">
+    :close-on-press-escape="!busy && !confirming" :show-close="!busy" destroy-on-close @closed="drawerClosed">
     <template v-if="quick" #header="{ titleId, titleClass }">
       <span :id="titleId" :class="titleClass">报账审批</span>
       <button v-if="detail && mayDecide(detail)" id="quick-opinion" class="action-link"
         :disabled="busy || confirming" @click="focusOpinion">填写审批意见</button>
     </template>
+    <template v-else-if="workspace" #header="{ titleId, titleClass }">
+      <div class="review-head">
+        <span :id="titleId" :class="titleClass">财务审核</span>
+        <button class="mode" id="review-layout" :aria-pressed="professional" @click="professional=!professional">专业模式</button>
+        <template v-if="queued">
+          <button class="mode" id="prev-claim" title="Alt + ↑" :disabled="navigating||!canMove(-1)" @click="moveTo(undefined,-1)">上一笔</button>
+          <small v-if="indexInPage>=0">{{ (page-1)*pageSize+indexInPage+1 }} / {{count}}</small>
+          <button class="mode" id="next-claim" title="Alt + ↓" :disabled="navigating||!canMove(1)" @click="moveTo(undefined,1)">下一笔</button>
+          <button class="mode" title="Alt + [" :disabled="navigating||!targets.length" @click="cycleRisk(-1)">上个风险</button>
+          <button class="mode" title="Alt + ]" id="next-risk" :disabled="navigating||!targets.length" @click="cycleRisk(1)">下个风险 · {{targets.length}}</button>
+          <button class="mode" id="review-source" title="Alt + O" :disabled="navigating" @click="original">查看原文</button>
+          <small aria-live="polite" class="risk-info" v-if="activeRisk">{{activeRisk.title}} · {{activeRisk.text}}</small>
+        </template>
+      </div>
+    </template>
     <p v-if="detailError" :id="quick ? 'quick-error' : undefined" class="error" role="alert">{{ detailError }}</p>
     <p v-else-if="!detail" role="status">正在读取详情…</p>
-    <div v-else class="claim-detail">
+    <div v-else ref="detailPane" :class="{'pro-layout':professional}" class="claim-detail" :inert="switching && loading" :tabindex="workspace?-1:undefined">
+      <div v-if="professional" role="navigation" class="queue-nav" aria-label="本页待审单据">
+        <b>本页待审 · {{currentRows.length}}</b>
+        <p>Alt + ↑ ↓ 切单 · Alt + [ ] 风险<br />Alt + O 查看原文</p>
+        <button v-for="c in currentRows" :key="c.id" type="button" :data-queue="c.id"
+          :aria-current="c.id===detail.id" :disabled="navigating" @click="moveTo(c)">
+          <strong>{{c.submitterName}} · ¥{{formatAmount(c.amountCents)}}</strong>
+          <span>{{c.title}}</span>
+          <small>{{c.claimNo}} · {{flags.get(c.id)?.text}}</small>
+        </button>
+      </div>
+      <div class="review-dossier">
       <div class="claim-summary">
         <span class="tag" :class="detail.state">{{ stateLabel(detail) }}</span>
         <h2>{{ detail.title }}</h2>
@@ -666,7 +806,19 @@ async function decide(decision: Decision, next = false) {
           <p class="multiline">{{ record.opinion || '未填写意见' }}</p>
         </li>
       </ol>
+      </div>
       <div v-if="mayDecide(detail)" class="decision">
+        <template v-if="professional">
+          <h3>审核结论</h3>
+          <strong>{{detail.submitterName}} · ¥{{formatAmount(detail.amountCents)}}</strong>
+          <p>{{detail.title}} · {{detail.claimNo}}</p>
+          <button v-if="detail.revision>1" id="review-corrections" class="action-link"
+            @click="revealSection(detailPane?.querySelector('.revisions'))">第 {{detail.revision}} 版 · 查看补正前后</button>
+          <p v-if="detail.budget">{{detail.budget.projectName}} · {{detail.budget.warning?'预算预警':'未触发预算预警'}}</p>
+          <button class="signal" v-for="light in lights" :key="light.key+light.title" :class="light.tone" @click="jump(light.key)">
+            <b>{{light.title}}</b> {{light.text}}
+          </button>
+        </template>
         <label for="opinion">审批意见</label>
         <div class="approval-phrases"><button v-for="text in phrases" :key="text" :disabled="busy" @click="usePhrase(text)">{{ text }}</button></div>
         <textarea id="opinion" ref="opinionBox" v-model="opinion" rows="3" maxlength="500" :disabled="saving"
@@ -700,6 +852,53 @@ async function decide(decision: Decision, next = false) {
 </template>
 
 <style scoped>
+.claim-detail[tabindex="-1"]:focus {outline:none}
+.mode { padding:7px 11px; line-height:1.35; background:white; color:#33554f; border:1px solid #d6e5df; border-radius:7px; font-size:13px; white-space:nowrap }
+.mode:disabled { color:#70837f; cursor:not-allowed }
+.mode:hover:not(:disabled) { color:var(--teal); border-color:var(--teal) }
+.mode[aria-pressed=true] { color:#006659; background:#e5f6f0; border-color:#9dcec4 }
+.office-table.dense :is(th,td) {padding-block:7px}
+.office-table.dense td strong {font-size:13px}
+.office-table.dense small {margin-top:2px}
+.review-head { display:flex; align-items:center; gap:6px; flex-wrap:wrap; min-width:0; flex:1; padding-right:8px }
+.review-head span { flex:none }
+.review-head small { color:#506e66; font-size:13px }
+.risk-info { overflow-wrap:anywhere }
+.queue-nav { font-size:13px }
+.queue-nav p { font-size:12px; color:var(--muted); margin:6px 0 12px }
+.queue-nav button { background:transparent; display:grid; width:100%; gap:4px; border-bottom:1px solid var(--line); padding:11px; text-align:left; line-height:1.5; color:inherit; overflow-wrap:anywhere }
+.queue-nav small { color:#526c65; font-size:12px }
+.queue-nav button[aria-current=true],.queue-nav button:hover { background:#ebf8f5; color:#005f54; border-radius:8px }
+.queue-nav button[aria-current=true] { box-shadow:inset 3px 0 var(--teal) }
+.pro-layout .decision h3 { margin:0 0 12px }
+.pro-layout .decision p { margin:6px 0; line-height:1.55; color:#516864; font-size:13px }
+.pro-layout .decision .error,.pro-layout .decision .warn { color:#a73f21 }
+.pro-layout .decision label { margin-top:14px }
+.pro-layout .decision .actions {display:flex;flex-wrap:wrap;gap:6px}
+.pro-layout .actions :deep(.el-button) { margin:0 }
+.signal { background:#f1f4f4; display:block; width:100%; text-align:left; font-size:13px; color:inherit; padding:8px; line-height:1.5; margin:4px 0; border-radius:6px }
+.signal b {margin-right:6px}
+.signal.green { background:#edf8f3; color:#126856 }
+.signal.red,.signal.amber {background:#fff1e6;color:#9b4518}
+.signal:hover {text-decoration:underline}
+@media(min-width:1160px) {
+  .pro-layout {display:grid;grid-template-columns:clamp(186px,15vw,256px) minmax(0,1fr) clamp(245px,20vw,330px);gap:16px;height:100%;min-height:0}
+  .pro-layout > :is(.queue-nav,.review-dossier,.decision) {overflow:auto;min-width:0;min-height:0;overscroll-behavior:contain;scrollbar-gutter:stable}
+  .pro-layout .decision {margin:0;border-top:none;padding:0 0 0 14px;border-left:1px solid var(--line)}
+  .pro-layout .review-dossier {padding-right:8px}
+}
+@media(max-width:1159px) {
+  .queue-nav { display:flex; overflow:auto; gap:6px; padding-bottom:6px; margin-bottom:10px }
+  .queue-nav > b,.queue-nav > p {display:none}
+  .queue-nav button { flex:0 0 180px; padding:8px }
+}
+@media(max-width:820px) {
+  .review-head {display:grid;grid-template-columns:repeat(3,auto);gap:4px}
+  .review-head span,.review-head .risk-info { grid-column:1/-1 }
+  .review-head button {padding:6px}
+  .review-head small:not(.risk-info) {display:none}
+}
+
 .journey { margin:14px 0 0; color:var(--teal); font-size:14px; overflow-wrap:anywhere }
 .journey summary { cursor:pointer; font-weight:600; padding:8px 0 }
 .journey .event { display:flex; gap:5px 12px; flex-wrap:wrap; justify-content:space-between; padding:8px 12px; margin-left:6px; border-left:2px solid #99d8c6 }

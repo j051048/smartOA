@@ -3,7 +3,7 @@ import { computed, onUnmounted, ref, watch } from 'vue'
 import { currentUser, downloadAttachment, errorText, uploadAttachment } from '@/api'
 import { requestId, sizeText, type Attachment } from '@/office'
 import type { Requirement } from '@/domain'
-import { materialUpload, type UploadRow } from '../../../shared/material-upload'
+import { materialUpload, type UploadProgress, type UploadRow } from '../../../shared/material-upload'
 
 declare const wx: { env: { USER_DATA_PATH: string }; chooseMedia?: typeof uni.chooseMedia }
 
@@ -99,7 +99,7 @@ const transfers = ref<UploadRow[]>([])
 const failed = computed(() => transfers.value.filter(row => row.error).length)
 let batch: ReturnType<typeof materialUpload<Picked, Attachment>> | undefined
 let uploadOwner: number | undefined
-async function send({ path, size, name = '', browserFile }: Picked, active: () => boolean) {
+async function send({ path, size, name = '', browserFile }: Picked, active: () => boolean, progress: UploadProgress) {
   if (!Number.isSafeInteger(size) || size < 1 || size > 5 * 1024 * 1024) {
     throw new Error('文件不能为空，每份最多 5 MB。')
   }
@@ -134,7 +134,7 @@ async function send({ path, size, name = '', browserFile }: Picked, active: () =
     }
     // #endif
     if (!active()) throw new Error('页面或账号已切换。')
-    const file = await uploadAttachment(staged || path, browserFile)
+    const file = await uploadAttachment(staged || path, browserFile, progress)
     if (props.photosOnly) pendingPhotos.set(file.id, browserFile || path)
     return file
   } finally {
@@ -183,15 +183,15 @@ async function transfer(retry?: number) {
     const next = await batch.run({
       files: () => props.files, active, retry, limit: limit.value,
       message: errorText, status: rows => { transfers.value = rows },
-      send: async pick => {
+      send: async (pick, progress) => {
         // #ifdef H5
         if (retry !== undefined && pick.browserFile) {
           const path = URL.createObjectURL(pick.browserFile)
-          try { return await send({ ...pick, path }, active) }
+          try { return await send({ ...pick, path }, active, progress) }
           finally { URL.revokeObjectURL(path) }
         }
         // #endif
-        return send(pick, active)
+        return send(pick, active, progress)
       },
     })
     if (!active()) return
@@ -378,7 +378,7 @@ function remove(id: number) {
     </view>
     <view v-if="transfers.length" class="hint tip" role="status">
       <view v-for="row in transfers" :key="row.index" class="transfer">
-        <view class="wrap">{{ row.name }} · {{ row.state }} {{ row.error || '' }}</view>
+        <view class="wrap">{{ row.name }} · {{ row.state }}<text v-if="row.percent != null"> {{ row.percent }}%{{ row.percent === 100 ? ' · 等待确认' : '' }}</text> {{ row.error || '' }}</view>
         <view v-if="row.error" class="row">
           <button class="link replace" :disabled="disabled || uploading" @tap="transfer(row.index)">重试上传</button>
           <button class="remove" :disabled="disabled || uploading" @tap="discard(row.index)">取消此份</button>

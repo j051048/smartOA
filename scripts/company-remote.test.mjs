@@ -251,3 +251,17 @@ test('已开始不能重复执行，超时后的迟到结果留原记录且不�
   assert.equal(view().audit.filter(a=>a.action==='迟到回执待复核').length,1)
   assert.equal(app.view('support').tickets[0].history.length,3)
 })
+
+test('可选资源快照限制字段和取值，受授权约束，关闭上报清除上次样本',t=>{
+  const {pulse,view}=setup(t)
+  const performance={requests:10,serverErrors:1,meanMs:18,cpuPercent:null,memoryPercent:64}
+  for (const patch of [{requests:-1},{serverErrors:11},{cpuPercent:110},{memoryPercent:'9'},{meanMs:null},{detail:'private'}]) {
+    assert.throws(()=>pulse({health:{...health,performance:{...performance,...patch}}}))
+  }
+  pulse({health:{...health,performance}})
+  assert.deepEqual(view().health.performance,performance)
+  assert.equal(view('support').health,null)
+  assert.ok(!JSON.stringify(view('support')).includes('cpuPercent'))
+  pulse()
+  assert.equal(view().health.performance,undefined)
+})

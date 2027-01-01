@@ -10,6 +10,40 @@ import static cn.campus.office.platform.LocalDocumentProcess.Queue.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class RuntimeHealthTest {
+    @Test void minuteWindowsAndHeartbeatsDoNotContainFormMetrics() {
+        var meter=new RuntimeMetrics();
+        long now=60000L*100;
+        meter.observe(now-60*60000L,1234,400,true);
+        meter.observe(now-5*60000L,200,400,true);
+        meter.observe(now-4*60000L,110,200,true);
+        meter.observe(now,60,500,true);
+        meter.observe(now,70,409,true);
+        var p=meter.performance(now);
+        assertEquals(3,p.requests());
+        assertEquals(1,p.serverErrors());
+        assertEquals(80L,p.meanMs());
+        assertEquals(new RuntimeMetrics.Forms(2,1),meter.forms(now));
+        assertEquals(new RuntimeMetrics.Forms(0,0),meter.forms(now+60*60000L));
+        assertNull(meter.performance(now+5*60000L).meanMs());
+        assertEquals(",\"performance\":{\"requests\":3,\"serverErrors\":1,\"meanMs\":80,\"cpuPercent\":null,\"memoryPercent\":47}",
+            RuntimeHealth.heartbeatMetrics(new RuntimeMetrics.Performance(3,1,80L,null,47)));
+    }
+
+    @Test void aggregateOnlyActualSubmissionsAndNeverRetainPayloads() throws Exception {
+        var metrics=new RuntimeMetrics();
+        for(var path:List.of("claims","claim-drafts/42/submit","claim-drafts/42","claims/42/decisions","status","admin/runtime-health")){
+            var request=new org.springframework.mock.web.MockHttpServletRequest("POST","/api/v1/"+path);
+            request.addHeader("Authorization","TEST_PRIVATE_VALUE");
+            request.setContent("TEST_PRIVATE_VALUE".getBytes());
+            var res=new org.springframework.mock.web.MockHttpServletResponse();
+            metrics.doFilter(request,res,(q,r)->res.setStatus(400));
+        }
+        long now=System.currentTimeMillis();
+        assertEquals(new RuntimeMetrics.Forms(2,2),metrics.forms(now));
+        assertEquals(4,metrics.performance(now).requests());
+        assertFalse(RuntimeHealth.heartbeatMetrics(metrics.performance(now)).contains("TEST_PRIVATE_VALUE"));
+    }
+
     @Test void publishesOnlyTimeAndAlertCodes(@org.junit.jupiter.api.io.TempDir Path root) throws Exception {
         var health=new RuntimeHealth(()->List.of(new RuntimeHealth.Queue("joint",10,1,3,608)),
             ()->true,()->false,600,3);

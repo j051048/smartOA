@@ -1,4 +1,5 @@
 import { mealPeriods, type Meal } from './meals.ts'
+import type { TodoOrder } from './desk-sync.ts'
 
 // Restrict ordering to the timing information shared by both clients. Authorization and membership stay upstream.
 type Entry = { kind: 'task' | 'schedule'; item: { date: string; start: string } }
@@ -60,7 +61,7 @@ export function priorityChoices(rows: readonly { priority?: Priority }[]) {
   }
   return choices
 }
-export function prioritize<T extends Entry>(rows: T[], today: string): (T & { priority: Priority })[] {
+export function prioritize<T extends Entry>(rows: T[], today: string, mode:TodoOrder='smart'): (T & { priority: Priority })[] {
   return rows.map((row, index) => {
     const deadline = campusTime(due(row))
     const label = priority(row, today, deadline)
@@ -68,6 +69,10 @@ export function prioritize<T extends Entry>(rows: T[], today: string): (T & { pr
     const rank = !label && upcoming ? order.length : order.indexOf(label)
     // A claim creation time is a tie-breaker, never a due date or an overdue marker.
     const submitted = row.kind === 'pending' || row.kind === 'approval' ? campusTime(row.item.createdAt) : ''
+    if(mode==='time'){
+      const filed = row.kind==='rejected'||row.kind==='return' ? campusTime(row.item.createdAt) : submitted
+      return { row:{...row,priority:label}, rank:0, deadline:deadline||filed||'~', index }
+    }
     return { row: { ...row, priority: label }, rank, deadline: deadline || '~' + (submitted || '~'), index }
   }).sort((a,b) => a.rank - b.rank || (a.deadline === b.deadline ? a.index - b.index : a.deadline < b.deadline ? -1 : 1))
     .map(entry => entry.row)

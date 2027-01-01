@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { draftResolution } from '../../shared/draft-resume.ts'
 import { materialUpload } from '../../shared/material-upload.ts'
+import { request, setToken } from '../src/api.ts'
 
 const file = id => ({ id, name:id + '.pdf', code:'invoice', size:10 })
 const base = {
@@ -94,4 +95,89 @@ test('切换身份后不接纳回包，不再发送队列里的其余附件',asy
   const opts=transfers([],async p=>{calls++; await Promise.resolve();owner=false;return p})
   assert.equal(await batch.run({...opts,active:()=>owner}),undefined)
   assert.equal(calls,2)
+})
+
+test('单文件进度按真实字节递增，未知总长仅显示状态，网络重试不接受上次的进度',async()=>{
+  const batch=materialUpload([file(1),file(2)])
+  let old,rows
+  const options=transfers([],async (pick,progress)=>{
+    if(pick.id===2){
+      progress(500,0)
+      assert.equal(rows[1].percent,undefined)
+      assert.equal(rows[0].percent,37)
+      return pick
+    }
+    old=progress
+    progress(3,8)
+    progress(2,8)
+    progress(99,8)
+    progress(NaN,8)
+    await Promise.resolve()
+    throw new Error('上传中断')
+  })
+  options.status=value=>{rows=value}
+  const partial=await batch.run(options)
+  assert.deepEqual(rows.map(row=>row.state),['失败','已上传'])
+  assert.equal(rows[0].percent,undefined)
+  const done=await batch.run({...options,retry:0,files:()=>partial,send:async (pick,progress)=>{
+    old(8,8)
+    assert.equal(rows[0].percent,undefined)
+    progress(0,20)
+    assert.equal(rows[0].percent,0)
+    progress(20,20)
+    assert.equal(rows[0].percent,100)
+    assert.equal(rows[0].state,'上传中')
+    return pick
+  }})
+  assert.deepEqual(done.map(f=>f.id),[1,2])
+  assert.equal(rows[0].state,'已上传')
+})
+
+test('Web 附件进度保留认证、会话切换保护和中断，不支持上传事件时只发一次 fetch',async t=>{
+  const originals={fetch:globalThis.fetch,location:globalThis.location,XMLHttpRequest:globalThis.XMLHttpRequest}
+  t.after(()=>{Object.assign(globalThis,originals);setToken()})
+  setToken('one')
+  const body=new FormData(),bytes=[]
+  let xhr,fetches=0
+  globalThis.location={origin:'https://campus.invalid'}
+  globalThis.fetch=async(path,settings)=>{
+    fetches++
+    assert.equal(path,'/api/v1/attachments')
+    assert.equal(settings.redirect,'error')
+    assert.equal(settings.body,body)
+    return Response.json(file(3))
+  }
+  globalThis.XMLHttpRequest=class {
+    upload={onprogress:null}
+    open(method,url){assert.equal(method,'POST');this.responseURL=url}
+    setRequestHeader(key,value){this[key]=value}
+    send(value){assert.equal(value,body);xhr=this}
+    abort(){this.onabort();this.onloadend()}
+    reply(status,data){this.status=status;this.responseText=JSON.stringify(data);this.onload();this.onloadend()}
+  }
+  const send=signal=>request('attachments',body,'POST',signal,(...event)=>bytes.push(event))
+  const first=send()
+  assert.equal(xhr.responseURL,'https://campus.invalid/api/v1/attachments')
+  assert.equal(xhr.authorization,'Bearer one')
+  xhr.upload.onprogress({lengthComputable:false,loaded:4,total:0})
+  xhr.upload.onprogress({lengthComputable:true,loaded:4,total:12})
+  xhr.reply(200,file(1))
+  assert.equal((await first).id,1)
+  const stale=send()
+  setToken('two')
+  xhr.upload.onprogress({lengthComputable:true,loaded:12,total:12})
+  xhr.reply(200,file(2))
+  await assert.rejects(stale,/登录状态/)
+  assert.deepEqual(bytes,[[4,12]])
+  const denied=send()
+  xhr.reply(403,{message:'不可上传'})
+  await assert.rejects(denied,error=>error.status===403 && error.message==='不可上传')
+  const controller=new AbortController()
+  const stopped=send(controller.signal)
+  controller.abort()
+  await assert.rejects(stopped,error=>error.disconnected)
+  assert.equal(fetches,0)
+  globalThis.XMLHttpRequest=class {}
+  assert.equal((await send()).id,3)
+  assert.equal(fetches,1)
 })

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import SiteCapacity from './SiteCapacity.vue'
 import {computed,onMounted,onUnmounted,ref,watch} from 'vue'
 import {ArrowLeft,ChevronRight,Clock,Headset,History,KeyRound,LockKeyhole,PackageCheck,Plus,ShieldCheck} from '@lucide/vue'
 import {modes,progressLabels,stamp,type Draft,type School,type Tab,type View} from './company'
@@ -101,6 +102,18 @@ onUnmounted(()=>window.clearInterval(timer))
       {{!ready?'请联系商务运营确认学校接入情况。':board.serviceEnrolled?'校方许可及公司复核通过后，可在维护时段内查看详细健康指标。':pending.length?'关联工单并申请授权后，可查看详细健康指标。':'请先新建或重新打开本校工单，再申请限时授权。'}}
     </p>
     <p v-else class="notice">{{board.keyActive?'请确认学校已配置运维客户端，等待首次上报。':'请先签发独立的运维接入密钥，在学校端完成配置。'}}</p>
+    <template v-if="health?.performance">
+      <small>校方授权上报 · 近 5 分钟 API 汇总与最近一次资源采样，取 API 运行环境可见值</small>
+      <dl id="remote-performance">
+        <div><dt>请求数</dt><dd>{{health.performance.requests}}</dd></div>
+        <div><dt>平均响应</dt><dd>{{health.performance.meanMs==null?'暂无样本':health.performance.meanMs+' ms'}}</dd></div>
+        <div><dt>服务错误率（5xx）</dt><dd>{{health.performance.requests?(health.performance.serverErrors*100/health.performance.requests).toFixed(2)+'%':'暂无样本'}}</dd></div>
+        <div><dt>CPU 使用率</dt><dd>{{health.performance.cpuPercent==null?'未检测':health.performance.cpuPercent+'%'}}</dd></div>
+        <div><dt>内存使用率</dt><dd>{{health.performance.memoryPercent==null?'未检测':health.performance.memoryPercent+'%'}}</dd></div>
+      </dl>
+    </template>
+    <small v-else-if="health">校方尚未上报有效性能样本。</small>
+    <SiteCapacity v-if="ops" :key="code"/>
     <div v-if="board.serviceEnrolled" class="notice wrap" :class="{amber:!board.serviceActive||!available.length}">
       {{!board.serviceActive?'客服密钥已停用，恢复接入后可申请授权。':!available.length?'请联系校方提交工单，或在待确认工单中要求继续处理。':'授权仅限校方待处理、处理中的工单。升级需绑定一张交付单。'}}
       <button class="link" @click="emit('go','service',code)">校方服务<ChevronRight/></button>

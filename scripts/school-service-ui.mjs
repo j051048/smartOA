@@ -1,6 +1,6 @@
 // Run after the production web build. Synthetic school API, no listener, DNS or external traffic.
 import assert from 'node:assert/strict'
-import {existsSync,mkdirSync} from 'node:fs'
+import {existsSync,mkdirSync,readFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {createRequire} from 'node:module'
 import {fileURLToPath} from 'node:url'
@@ -31,7 +31,12 @@ const school={
   'auth/modules':{},'workbench':{today:now.slice(0,10),todayCount:0,tasks:[],pending:[],mine:[]},
   'admin/material-policies/reminders':[],
   'admin/console':{school:'知行实验学校',checkedAt:now,staff:320,teachers:260,units:20,teachingUnits:8,readyUnits:8,affected:0,standard:true,formal:true,bands:4,confirmed:4},
-  'admin/runtime-health':{status:'ok',database:true,ocr:true,risk:true,alerts:[]},
+  'admin/runtime-health':{status:'ok',checkedAt:now,database:true,ocr:true,risk:true,alerts:[],queues:[],
+    performance:{requests:20,serverErrors:1,meanMs:120,cpuPercent:20,memoryPercent:61},
+    forms:{attempts:25,invalid:2},experience:{archived:15,meanSeconds:300,decided:20,returned:5,vouchers:20,corrected:2},
+    extra:'NEVER_EXPORT'},
+  'admin/maintenance':{retentionDays:30,purgeEnabled:false,bookings:0,uploads:0,bytes:0,previews:0,sessions:0,last:null},
+  'admin/delivery':{expectedSchema:50,migration:'verified',state:'live',checkedAt:Date.now(),alerts:[]},
   'admin/commercial':{month,currentMonth:month,managed:true,licensed:true,enabled:true,base:10000,extra:0,totals:{available:'852.3',settled:'9147.7',reserved:'0'}},
 }
 let connected=true,configured=true
@@ -112,6 +117,20 @@ const send=async text=>{
 }
 try{
   await page.goto(origin)
+  await page.click('#nav-maintenance')
+  await page.click('#runtime-experience summary')
+  await see('25.0% · 5/20')
+  await see('8.0% · 2/25')
+  await see('10.0% · 2/20')
+  const [file]=await Promise.all([page.waitForEvent('download'),page.click('#runtime-diagnostic')])
+  const text=readFileSync(await file.path(),'utf8')
+  const report=JSON.parse(text)
+  assert.equal(report.performance.meanMs,120)
+  assert.equal(report.suggestions.length,1)
+  assert.ok(!/NEVER_EXPORT|schooladmin|forms|experience/.test(text))
+  await page.locator('#runtime-health').scrollIntoViewIfNeeded()
+  await capture('runtime-health')
+  console.log('PASS school runtime rates, diagnostic download and privacy projection')
   await page.click('#nav-service')
   await see('余额不足')
   await see('还剩 5 天')

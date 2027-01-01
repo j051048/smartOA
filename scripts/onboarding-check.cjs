@@ -22,6 +22,10 @@ async function check(){
   }
   const health=await request('root','admin/runtime-health')
   assert.ok(health.database && health.ocr && health.risk)
+  assert.ok(health.performance && health.forms && health.experience,'运行监测需能读取本校报账统计')
+  assert.ok(health.performance.requests >= health.performance.serverErrors && health.forms.attempts >= health.forms.invalid)
+  const {archived,meanSeconds,decided,returned,vouchers,corrected}=health.experience
+  assert.ok(decided >= returned && vouchers >= corrected && (archived ? meanSeconds != null && meanSeconds >= 0 : meanSeconds == null))
   assert.deepEqual(health.queues.map(q=>q.code).sort(),['contract','finance','joint','preview'])
   assert.ok(!/password|username|jdbc:|[a-z]:\\\\|127\.0\.0\.1/i.test(JSON.stringify(health)))
   const report=await request('root',inspect),status=await request('root',maintenance),tasks=await request('root',transfer)
@@ -145,7 +149,7 @@ for name,data in json.load(sys.stdin.buffer):
     }
   }
   if(mode!=='check') await p.getByText('最近一次手动试算',{exact:true}).waitFor()
-  await p.locator('#runtime-health details').evaluate(node=>{node.open=true})
+  await p.locator('#runtime-health details:has(.tasks)').evaluate(node=>{node.open=true})
   await p.locator('#runtime-health tbody tr').first().waitFor()
   if(mode==='run') await p.locator('.el-message').first().waitFor({state:'hidden'})
   await photo('maintenance')

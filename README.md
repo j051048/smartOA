@@ -15,7 +15,7 @@
 
 [P3 票据识别与 P4 商业验收](output/P3-P4智能审核与商业验收/验收记录.md) · [首校上线验收单](contracts/company-launch.md) · [P2 终审与高频操作验收](output/P2终审与高频操作验收/验收记录.md) · [工作台性能与教师报账体验验收](output/P0-P1性能与教师体验验收/验收记录.md) · [本机复跑](contracts/performance.md) · [050 数据库升级与授权](contracts/schema-migrations.md)
 
-**当前基线**　应用 `1.0.0-rc.3`，OpenAPI `0.48.0`，206 条路径。学校数据库 050 含 149 张业务表、8 个视图、1394 个业务列，另有迁移历史表。公司运营库 V7 独立维护。V9 表示交付工具批次。新校采用 Linux + Docker Compose，已有 Coolify 运维团队可走[面板分资源部署](deploy/coolify.md)。Windows 开发预览和公司内存演示均不用于正式校务。
+**当前基线**　应用 `1.0.0-rc.4`，OpenAPI `0.49.0`，210 条路径。学校数据库 050 含 149 张业务表、8 个视图、1394 个业务列，另有迁移历史表。公司运营库 V7 独立维护。V9 表示交付工具批次。新校采用 Linux + Docker Compose，已有 Coolify 运维团队可走[面板分资源部署](deploy/coolify.md)。Windows 开发预览和公司内存演示均不用于正式校务。
 
 [V11 发布实验室记录](output/商业交付V11/验收记录.md)覆盖双 WSL 源码构建、结构升级和隔离恢复。[SSH 包本机验收](output/公司网关Coolify/验收记录.md)覆盖本机容器、合成材料和模拟模型计费。私人服务器、正式私网、微信手机及 DeepSeek 真实账单均需现场验收。暂不具备独立测试校时，保持学校现网不动。
 
@@ -50,7 +50,7 @@
 
 [Admin 管理控制台与学校积分试算](contracts/admin-console.md) · [上线前性能验收](contracts/performance.md) · [实测结果与限制](output/上线前性能验收/验收记录.md) · [教师双端操作](contracts/teacher-delivery.md) · [档案存储与下载](contracts/archive-storage.md)
 
-[RC3 候选交付与验收](contracts/rc3-delivery.md) · [报账流程规则](contracts/approval-center.md) · [RC1 交付与回退](contracts/rc1-delivery.md) · [版本基线](version-baseline.json) · [学校账号安全](contracts/account-security.md) · [存量库权限检查](contracts/schema-migrations.md) · [运行告警](contracts/runtime-health.md)
+[RC4 逐项核对与实机验收](contracts/rc4-delivery.md) · [RC3 候选交付与验收](contracts/rc3-delivery.md) · [报账流程规则](contracts/approval-center.md) · [RC1 交付与回退](contracts/rc1-delivery.md) · [版本基线](version-baseline.json) · [学校账号安全](contracts/account-security.md) · [存量库权限检查](contracts/schema-migrations.md) · [运行告警](contracts/runtime-health.md)
 
 学校安装请先核对发布版本、050 迁移和账号权限，统一更新 API、Web 和小程序。首次使用与重置后必须改密。跨机数据库连接必须校验证书和主机名。以下本机预览账号和样例仅适用于开发演示。
 

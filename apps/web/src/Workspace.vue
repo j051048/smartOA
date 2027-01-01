@@ -2,7 +2,8 @@
 import { lazyPanel } from './lazy-panel'
 import type { QuickResult } from './desk'
 import { canOpenSearch, modalVisible } from './interaction'
-import { computed, defineAsyncComponent, nextTick, onMounted, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onMounted, onBeforeUnmount, provide, ref, shallowRef, watch } from 'vue'
+import { archiveSignal, rememberExports } from './archive-exports'
 import { ElButton, ElDrawer, ElMessage, ElMessageBox } from 'element-plus'
 import {
   BadgeHelp, Luggage, Cpu, Landmark, Banknote, ChevronRight, FilePenLine, Files, FolderOpen, MessagesSquare, Soup, Sparkles, ShoppingBasket,
@@ -15,6 +16,7 @@ const ExpenseForm = lazyPanel(() => import('./ExpenseForm.vue'))
 const ReceiptPreview = lazyPanel(() => import('./ReceiptPreview.vue'))
 const RiskCenter = lazyPanel(() => import('./RiskCenter.vue'))
 const Claims = lazyPanel(() => import('./Claims.vue'))
+const ArchiveExportTasks = defineAsyncComponent(() => import('./ArchiveExportTasks.vue'))
 import Notifications from './Notifications.vue'
 const PoliciesView = lazyPanel(() => import('./PoliciesView.vue'))
 import type { BillingTab } from './school-billing'
@@ -93,6 +95,13 @@ const startDraft = ref<StartDraft>()
 const wechat = ref<'settings' | 'messages'>()
 
 const props = defineProps<{ user: User }>()
+const archivePulse = shallowRef(mayReview(props.user) && rememberExports() ? {open:false} : undefined)
+provide(archiveSignal, open => {
+  if (mayReview(props.user)) {
+    rememberExports(true)
+    archivePulse.value = {open}
+  }
+})
 const emit = defineEmits<{ logout: []; password: []; unbound: [] }>()
 const access = permissions(props.user)
 const hasFood = foodAccess(props.user)
@@ -719,6 +728,7 @@ onBeforeUnmount(() => {
         <button v-if="!simple || connection === 'offline'" class="status" :class="connection" title="重新检查校园服务" :disabled="connection === 'loading'" @click="refresh(); syncDesk()">
           <i></i>{{ statusText }}<RefreshCw :size="14" :class="{ spin: connection === 'loading' }" />
         </button>
+        <ArchiveExportTasks v-if="archivePulse && mayReview(user)" :pulse="archivePulse" />
         <Notifications v-if="access.business" ref="notifications" :user="user" :pending="desk?.announcements"
           @open="openNotice" @inbox="openAnnouncement" @refresh="readDesk" @messages="wechat = 'messages'" />
         <button v-else id="wechat-inbox" class="help" aria-label="业务消息" @click="wechat = 'messages'">

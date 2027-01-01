@@ -5,6 +5,7 @@ import type { LoginResponse } from '../../shared/login'
 import type { SignRequest, Signer } from '../../shared/claim-flow'
 import type { Attachment, Claim, Decision, Notice, Scope, SubmitInput, User } from './office'
 import type { CloudDraft, SaveDraft } from './draft'
+import type { UploadProgress } from '../../shared/material-upload'
 import type { ContractReport } from './contracts'
 import type { PreviewInput, PreviewReport, PreviewCorrection } from './material-previews'
 import type { Provider, Repair, RepairCreate, RepairDraft, RepairInput, RepairRow } from './repairs'
@@ -384,11 +385,11 @@ export async function getBudgetOptions() {
   return data
 }
 
-export function uploadAttachment(filePath: string, file?: File) {
+export function uploadAttachment(filePath: string, file?: File, progress?: UploadProgress) {
   const token = session?.token
   return new Promise<Attachment>((resolve, reject) => {
     if (!token) return reject(new Error('请先登录校园账号。'))
-    uni.uploadFile({
+    const task = uni.uploadFile({
       url: root + '/attachments', filePath, name: 'file', timeout: 45000,
       // #ifdef H5
       file,
@@ -404,6 +405,14 @@ export function uploadAttachment(filePath: string, file?: File) {
       },
       fail: () => reject(new Error('上传失败，请检查网络后重试。')),
     })
+    if (progress && task?.onProgressUpdate) {
+      // Older hosts can expose a stub even though the upload has already started.
+      try {
+        task.onProgressUpdate(event => {
+          if (token === session?.token) progress(event.totalBytesSent, event.totalBytesExpectedToSend)
+        })
+      } catch { /* Keep the original request and text-only transfer state. */ }
+    }
   })
 }
 

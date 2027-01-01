@@ -6,6 +6,17 @@ import {verifyLicense} from './school-license.mjs'
 export const digest=bytes=>createHash('sha256').update(bytes).digest('hex')
 export const encode=object=>Buffer.from(JSON.stringify(object)+'\n')
 export const beijingMonth=now=>new Date(now.getTime()+28800000).toISOString().slice(0,7)
+// Optional aggregates shared by the opt-in school heartbeat and the company receiver.
+export function validPerformance(p){
+  const keys=['requests','serverErrors','meanMs','cpuPercent','memoryPercent']
+  const bounded=(v,max)=>Number.isInteger(v)&&v>=0&&v<=max
+  if(!p||typeof p!=='object'||Array.isArray(p)||Object.keys(p).length!==keys.length||
+    !keys.every(k=>Object.hasOwn(p,k)))return false
+  return bounded(p.requests,1000000000)&&bounded(p.serverErrors,p.requests)&&
+    (p.requests===0?p.meanMs===null:bounded(p.meanMs,86400000))&&
+    [p.cpuPercent,p.memoryPercent].every(v=>v===null||bounded(v,100))
+}
+
 const hex=/^[0-9a-f]{64}$/
 const valid=(test,message)=>{if(!test)throw Error(message)}
 function shape(obj,keys){

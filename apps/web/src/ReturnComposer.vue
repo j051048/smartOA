@@ -1,14 +1,17 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { ListPlus } from '@lucide/vue'
+import { returnHints, type ReturnHint } from './review-tools'
+import type { Result } from './finance-review'
+import type { ContractDoc } from './contract-review'
 import type { Claim } from './office'
 import {
-  positions, returnOpinion, type ContractPoints, type Position, type VoucherPoints,
+  positions, returnOpinion, type Position,
 } from '../../shared/correction-items'
 
 type Row = { file: number; position?: Position; text: string }
 const props = defineProps<{
-  claim: Claim; disabled: boolean; opinion: string; finance?: VoucherPoints; contracts?: ContractPoints
+  claim: Claim; disabled: boolean; opinion: string; finance?: Result; contracts?: { documents: ContractDoc[] }
 }>()
 const emit = defineEmits<{ change: [value: { text: string; active: boolean; editing: boolean }] }>()
 const items = ref<Row[]>([])
@@ -40,6 +43,19 @@ function edit(i: number) {
   point.value = row?.position
   editing.value = i
 }
+const hints = computed(()=>returnHints(props.claim.attachments,props.finance,props.contracts))
+function applyHint(hint: ReturnHint) {
+  if(props.disabled || editing.value!==undefined) return
+  edit(items.value.length)
+  selected.value=hint.file
+  point.value=hint.position
+  content.value=hint.text
+}
+function chooseHint(event:Event){
+  const target=event.target as HTMLSelectElement
+  const hint=target.value && hints.value[Number(target.value)]
+  if(hint) applyHint(hint)
+}
 function choose(event: Event) {
   point.value = points.value[Number((event.target as HTMLSelectElement).value)]
 }
@@ -63,6 +79,13 @@ function save() {
         <button type="button" class="action-link" :disabled="disabled" @click="edit(i)">修改</button>
         <button type="button" class="action-link" :disabled="disabled" @click="items.splice(i, 1)">移除</button>
       </div>
+    </div>
+    <div v-if="editing === undefined && hints.length" class="suggestions">
+      <span>按问题补正</span>
+      <select aria-label="选择补正模板" :disabled="disabled" @change="chooseHint">
+        <option value="">选择问题并关联原文</option>
+        <option v-for="(row,i) in hints" :key="i" :value="i">{{ row.title }}{{ row.file?' · 材料 '+row.file:'' }}{{ row.position?' · '+row.position.label:'' }}</option>
+      </select>
     </div>
     <button v-if="editing === undefined" id="return-item-add" type="button" class="action-link"
       :disabled="disabled" @click="edit(items.length)"><ListPlus :size="17" /> 添加补正要求</button>
@@ -106,6 +129,8 @@ function save() {
 .return-edit { min-width:0; border:1px solid #d3e4e1; border-radius:10px; padding:12px; background:#f6fbfa; }
 .pair { display:flex; flex-wrap:wrap; gap:10px; }
 .pair label { display:grid; gap:3px; flex:1 1 220px; min-width:0; }
+.suggestions { margin:8px 0; display:flex; gap:8px; align-items:center; flex-wrap:wrap }
+.suggestions select { max-width:100%; color:var(--teal); padding:6px; border:1px solid var(--line); border-radius:6px }
 .return-edit select,.return-edit textarea { min-width:0; width:100%; font:inherit; font-weight:400; background:white; color:inherit; padding:8px; border:1px solid var(--line); border-radius:6px; }
 #return-item-text { margin:8px 0; height:68px; resize:vertical; }
 #return-item-save { padding:7px 12px; background:var(--teal); color:white; border-radius:7px; }

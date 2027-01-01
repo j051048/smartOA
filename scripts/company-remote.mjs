@@ -3,7 +3,7 @@ import {createHash,randomBytes,randomUUID} from 'node:crypto'
 import {isDeepStrictEqual} from 'node:util'
 import {consentView,containsServiceSecret} from './company-service.mjs'
 import {canSee} from './company-staff.mjs'
-import {beijingMonth,checkDeployment,parseDispatch} from './delivery-format.mjs'
+import {beijingMonth,checkDeployment,parseDispatch,validPerformance} from './delivery-format.mjs'
 const hash=s=>createHash('sha256').update(s).digest('hex')
 const exact=(o,keys)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).length===keys.length&&keys.every(k=>Object.hasOwn(o,k))
 const validId=id=>Number.isSafeInteger(id)&&id>0
@@ -79,7 +79,9 @@ export function initRemote(db){
   `)
 }
 function checkedHealth(h){
-  return exact(h,[...components,'diskFreePercent','release','revision','schema'])&&
+  const extended=h!=null&&Object.hasOwn(h,'performance')
+  return exact(h,[...components,'diskFreePercent','release','revision','schema',...(extended?['performance']:[])])&&
+    (!extended||validPerformance(h.performance))&&
     components.every(c=>['ok','warn','down','unknown'].includes(h[c]))&&
     (h.diskFreePercent===null||Number.isInteger(h.diskFreePercent)&&h.diskFreePercent>=0&&h.diskFreePercent<=100)&&
     typeof h.release==='string'&&(!h.release||/^\d{1,6}\.\d{1,6}\.\d{1,6}(-rc\.\d{1,6})?$/.test(h.release))&&

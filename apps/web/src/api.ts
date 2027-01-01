@@ -1,3 +1,5 @@
+import type { UploadProgress } from '../../shared/material-upload'
+
 export class ApiError extends Error {
   readonly disconnected: boolean
   readonly status: number
@@ -24,7 +26,33 @@ export function setToken(value = '') {
   } catch { /* 浏览器禁用存储时只保留当前页面的会话。 */ }
 }
 
-async function send(path: string, body?: object, method = body ? 'POST' : 'GET', signal?: AbortSignal) {
+// Fetch has no request-byte events. Only the fixed same-origin attachment
+// endpoint uses XHR. Never try a second transport after sending the body.
+function uploadWithProgress(body: FormData, headers: Headers, signal: AbortSignal, progress: UploadProgress) {
+  if (typeof XMLHttpRequest !== 'function' || typeof location === 'undefined') return
+  const xhr = new XMLHttpRequest()
+  if (!xhr.upload || !('onprogress' in xhr.upload)) return
+  const url = new URL('/api/v1/attachments', location.origin).href
+  return new Promise<Response>((resolve, reject) => {
+    if (signal.aborted) return reject(signal.reason)
+    const abort = () => xhr.abort()
+    xhr.open('POST', url)
+    headers.forEach((value, key) => xhr.setRequestHeader(key, value))
+    xhr.upload.onprogress = event => {
+      if (event.lengthComputable) progress(event.loaded, event.total)
+    }
+    xhr.onerror = xhr.onabort = xhr.ontimeout = () => reject(new Error('上传失败'))
+    xhr.onload = () => {
+      if (xhr.responseURL !== url || !xhr.status) return reject(new Error('上传响应无效'))
+      resolve(new Response(xhr.responseText || null, { status: xhr.status }))
+    }
+    xhr.onloadend = () => signal.removeEventListener('abort', abort)
+    signal.addEventListener('abort', abort, { once: true })
+    xhr.send(body)
+  })
+}
+
+async function send(path: string, body?: object, method = body ? 'POST' : 'GET', signal?: AbortSignal, progress?: UploadProgress) {
   const credential = path === 'auth/login' ? '' : token
   const headers = new Headers()
   const multipart = body instanceof FormData
@@ -35,10 +63,15 @@ async function send(path: string, body?: object, method = body ? 'POST' : 'GET',
     // 批量导入计算密码哈希，电子档案逐份校验、打包，两者均可能耗时。
     const slow = path === 'admin/staff-import/confirm' || path === 'claims/archive/export' || path.startsWith('admin/commercial/statement') || /^claims\/\d+\/archive-(?:document|evidence)(?:\/|$)/.test(path)
     const timeout = AbortSignal.timeout(slow ? 120_000 : 15_000)
-    response = await fetch('/api/v1/' + path, {
+    const deadline = signal ? AbortSignal.any([signal, timeout]) : timeout
+    const upload = path === 'attachments' && method === 'POST' && multipart && progress
+      ? uploadWithProgress(body, headers, deadline, (sent, total) => {
+        if (credential === token) progress(sent, total)
+      }) : undefined
+    response = await (upload ?? fetch('/api/v1/' + path, {
       method, headers, body: multipart ? body : body ? JSON.stringify(body) : undefined,
-      signal: signal ? AbortSignal.any([signal, timeout]) : timeout, cache: 'no-store', redirect: 'error',
-    })
+      signal: deadline, cache: 'no-store', redirect: 'error',
+    }))
   } catch {
     throw new ApiError('无法连接本地服务，请启动后端后重试。', true)
   }
@@ -54,9 +87,9 @@ async function send(path: string, body?: object, method = body ? 'POST' : 'GET',
   return response
 }
 
-export async function request<T>(path: string, body?: object, method?: 'PUT' | 'POST', signal?: AbortSignal): Promise<T> {
+export async function request<T>(path: string, body?: object, method?: 'PUT' | 'POST' | 'DELETE', signal?: AbortSignal, progress?: UploadProgress): Promise<T> {
   const session = token
-  const response = await send(path, body, method, signal)
+  const response = await send(path, body, method, signal, progress)
   const data = await response.json().catch(() => null)
   // The response body can finish streaming after logout or an account switch.
   if (path !== 'auth/logout' && session !== token) throw new ApiError('登录状态已改变，请重新加载。')
@@ -139,6 +172,16 @@ function archivePath(id: number, part?: number) {
 
 export function downloadPackage(id: number, archiveNo: string, signal: AbortSignal) {
   return download(archivePath(id), archiveNo + '-电子档案.zip', undefined, 'application/zip', signal)
+}
+
+export function exportPath(id: number, job: string) {
+  if (!Number.isSafeInteger(id) || id <= 0 || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(job))
+    throw new ApiError('档案导出任务无效，请刷新。')
+  return 'claims/' + id + '/archive-evidence/exports/' + job
+}
+
+export async function receiveArchive(id: number, job: string, archiveNo: string, signal: AbortSignal) {
+  return download(exportPath(id, job) + '/file', archiveNo + '-电子档案.zip', undefined, 'application/zip', signal)
 }
 
 export function downloadFrozenOriginal(id: number, part: number, name: string, signal: AbortSignal) {

@@ -47,7 +47,7 @@ type WxOverview = {enabled:boolean,bound:number,counts:Record<Delivery,number>,m
 
 当前适配两个不同的 `thingN` 字段，默认 `thing1` 和 `thing2`，时间字段默认不传，需要时填 `timeN`（如 `time3`），时间按北京时间显示。应按照校方选定模板的用途、关键字和字段编号配置。缺少某类模板时该类只写站内。字段类型不匹配或还有其他必填项时需先扩展 [WxGateway](../apps/api/src/main/java/cn/campus/office/platform/WxGateway.java) 再联调。配置状态只反映本地配置，微信接口实际校验密钥、模板和用户授权。
 
-在 `apps/miniapp/.env.local` 设置公开的 `VITE_CAMPUS_WECHAT_APP_ID` 和 `VITE_CAMPUS_API_BASE_URL`（HTTPS 服务根地址，不含 `/api/v1`）。在该目录执行 `npm.cmd run build:mp-weixin` 后导入 `dist/build/mp-weixin`。学校需配置可从真机访问的测试域名、证书和小程序 request、uploadFile、downloadFile 合法域名，服务端需能访问 `api.weixin.qq.com`。不要公开本地演示库或将演示账号用于正式环境。
+试点真机在 `apps/miniapp/.env.device.local` 设置公开的 `VITE_CAMPUS_WECHAT_APP_ID` 和 `VITE_CAMPUS_API_BASE_URL`（HTTPS 服务根地址，不含 `/api/v1`）。在该目录执行 `npm.cmd run build:device` 和 `npm.cmd run check:device` 后导入 `dist/device/mp-weixin`。学校需配置可从真机访问的测试域名、证书和小程序 request、uploadFile、downloadFile 合法域名，服务端需能访问 `api.weixin.qq.com`。不要公开本地演示库或将演示账号用于正式环境。
 
 ## 触发点与权限
 

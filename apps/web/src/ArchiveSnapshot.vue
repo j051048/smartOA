@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
-import { ElButton } from 'element-plus'
+import { computed, inject, ref, watch } from 'vue'
+import { ElButton, ElMessage } from 'element-plus'
 import { Download, FileArchive } from '@lucide/vue'
 import { approvedRecords, frozenPages, readFrozenPage, type ArchiveEvidence, type Part } from './archive-evidence'
 import { approvalPath, formatAmount, basisLabel } from './reimbursement'
@@ -9,9 +9,25 @@ import ArchiveSettlement from './ArchiveSettlement.vue'
 import { signLabel } from '../../shared/claim-flow'
 import ArchivedReviews from './ArchivedReviews.vue'
 import AnnotatedPage from './AnnotatedPage.vue'
-import { ApiError } from './api'
+import { ApiError, errorText, sessionGeneration } from './api'
+import { archiveSignal, enqueueArchive } from './archive-exports'
 
 const props = defineProps<{ data: ArchiveEvidence; busy: boolean }>()
+const notify = inject(archiveSignal, undefined)
+const submitting = ref(false)
+async function enqueue() {
+  if (props.data.state !== 'sealed' || submitting.value || !notify) return
+  const session = sessionGeneration()
+  submitting.value = true
+  try {
+    const task = await enqueueArchive(props.data.claim.id, props.data.archiveNo)
+    if (session !== sessionGeneration()) return
+    notify(false)
+    if (task.state !== 'ready') ElMessage.info('已加入导出任务，可关闭详情继续办理。')
+  } catch (error) {
+    if (session === sessionGeneration()) ElMessage.error(errorText(error))
+  } finally { submitting.value = false }
+}
 defineEmits<{ pack: []; original: [part: Part] }>()
 const open = ref(false)
 const reviews = computed(()=>props.data.reviews)
@@ -46,6 +62,8 @@ function toggle(event:Event) { open.value=(event.target as HTMLDetailsElement).o
           <ElButton id="archive-package" :disabled="busy" @click="$emit('pack')">
             <FileArchive :size="16"/>下载整单档案 ZIP
           </ElButton>
+          <ElButton v-if="notify" id="archive-queue" :loading="submitting" :disabled="busy" @click="enqueue">后台打包</ElButton>
+          <button v-if="notify" type="button" class="action-link" id="archive-queue-open" @click="notify(true)">导出任务</button>
         </div>
         <div class="digest">SHA-256　<code id="archive-fingerprint">{{ data.sha256 }}</code></div>
         校验范围为归档快照。审核意见、待处理风险及后续付款请分别核对。

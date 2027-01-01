@@ -1,7 +1,10 @@
 // Stress the actual HTTP handlers, then reconcile using independent SQL and spreadsheet readers.
 import assert from 'node:assert/strict'
 import {randomUUID,randomBytes} from 'node:crypto'
-import {execFileSync} from 'node:child_process'
+import {execFileSync,spawn} from 'node:child_process'
+import {once} from 'node:events'
+import {readFileSync} from 'node:fs'
+import {resolve} from 'node:path'
 import {samplePdf} from '../apps/miniapp/scripts/sample-pdf.mjs'
 
 const roles=['head','finance','leader','principal']
@@ -123,6 +126,13 @@ async function approvals({api,measure,sql,report,health,log}) {
   const at=sql('SELECT MIN(available_after_cents),MAX(available_after_cents) FROM campus_budget_entry WHERE school_id=1 AND phase=2 AND revision_id IN ('+ids.join(',')+')')
   assert.deepEqual(at.split(/\s+/).map(Number),[after.availableCents,after.availableCents])
   console.log('PASS each archived revision preserved the exact reserved project balance')
+  const trial={category:'service',amountCents}
+  const {simulation}=await api('teacher','reimbursements/precheck',trial)
+  assert.deepEqual(simulation.steps,['部门负责人','财务人员','分管领导','校领导'])
+  assert.deepEqual(simulation.preference,{category:'procurement',projectCode:project.code,count:20,sampled:20})
+  assert.equal((await api('other','reimbursements/precheck',trial)).simulation.preference,null)
+  assert.deepEqual(await balance(),after)
+  console.log('PASS private recent project hints and read-only workflow trial')
   const notices=(await api('teacher','notifications')).items
   assert.equal(notices.filter(t=>t.claimNo===docs[0].claimNo&&t.kind==='archived').length,1)
   const record=business+docs[0].id+'/archive-evidence'
@@ -205,12 +215,52 @@ assert ledger[0][0]==sys.argv[1] and ledger[-1][0]==sys.argv[2]
 assert sum(1 for row in book.worksheets[1].values)==8001`
   execFileSync('python',['-B','-c',code,first,last],{windowsHide:true,input:file,stdio:['pipe','inherit','inherit']})
 }
+// Launch the actual local image recognizer, using only the synthetic voucher fixture.
+// Check that it was active during the export and that the independently parsed total agrees.
+async function whileRecognizing(action,report){
+  const started=performance.now()
+  const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>
+    /^(SYSTEMROOT|WINDIR|PATH|PATHEXT|TEMP|TMP|USERPROFILE|LOCALAPPDATA|APPDATA|PROGRAMDATA|HOMEDRIVE|HOMEPATH)$/i.test(key)))
+  const child=spawn(resolve('.local/ocr-venv/Scripts/python.exe'),['-B','-m','services.risk.finance_worker','invoice'],
+    {env,windowsHide:true,stdio:['pipe','pipe','ignore'],timeout:120000})
+  const closed=once(child,'close')
+  let data=[]
+  child.stdout.on('data',part=>data.push(part))
+  try{
+    await once(child,'spawn')
+    child.stdin.end(readFileSync('output/智能财务复核联调/invoice.png'))
+    const before=performance.now()
+    await action()
+    const elapsed=performance.now()-before
+    assert.equal(child.exitCode,null,'OCR worker did not overlap both exports')
+    const [code]=await closed
+    assert.equal(code,0)
+    const invoice=JSON.parse(Buffer.concat(data).toString('utf8'))
+    assert.equal(invoice.kind,'invoice')
+    assert.equal(invoice.totalCents,200000)
+    report.overlap={exportMs:Math.round(elapsed),ocrMs:Math.round(performance.now()-started),rows:4000}
+    console.log('PASS image recognition during XLSX export',JSON.stringify(report.overlap))
+  }finally{
+    if(child.exitCode===null)child.kill()
+    await closed.catch(()=>{})
+  }
+}
+
 async function ledger({api,measure,sql,report}) {
   // Fixed cutoff excludes all approval traffic. There are no user-entered passwords or real documents here.
   const filter={start:'2024-01-01',end:'2024-12-31'}
   const query=new URLSearchParams(filter).toString()
   const fetchPage=(p)=>api('finance',page+query+'&size=50&page='+p)
   const all=await fetchPage(1)
+  if(process.argv.includes('--large')) {
+    const big=await api('finance',page+'start=2023-01-01&end=2024-12-31&size=50')
+    assert.equal(big.total,500000)
+    assert.equal(big.items.length,50)
+    await measure('extendedLookup',100,20,async()=>{
+      const doc=await api('finance',page+'keyword=DA-L00000000001')
+      assert.deepEqual(doc.items.map(item=>item.id),[1000001])
+    })
+  }
   assert.equal(all.total,100000)
   assert.equal(all.totalCents,sql('SELECT SUM(amount_cents) FROM campus_claim_revision WHERE id BETWEEN 100000 AND 199999'))
   assert.equal(all.items[0].id,199999)
@@ -264,9 +314,11 @@ async function ledger({api,measure,sql,report}) {
   const before=Number(sql('SELECT COALESCE(MAX(id),0) FROM campus_audit'))
   assert.ok(Number.isSafeInteger(before) && before>=0)
   const exports=[]
-  await measure('excel2000',2,1,async i=>{
+  const download=()=>measure('excel2000',2,1,async i=>{
     exports[i]=await api('finance',exportPath,{filter:{...filter,batch:i?50:1,snapshot:all.snapshot,total:all.total}})
   },false)
+  if(process.argv.includes('--large'))await whileRecognizing(download,report)
+  else await download()
   const code=n=>'DA-S'+String(n).padStart(11,'0')
   checkSheet(exports[0],code(99999),code(98000))
   checkSheet(exports[1],code(1999),code(0))

@@ -11,6 +11,8 @@ import { foodAccess } from './food'
 import partners from '../../miniapp/src/static/desk-partners.png'
 import { greeting, recentDraft } from '../../shared/teacher-entry'
 import { categories, formatAmount } from './reimbursement'
+import { request } from './api'
+import { todoOrderSync, timeGuide, type TodoOrder } from '../../shared/desk-sync'
 import { priorityChoices, priorityGuide, type Priority } from '../../shared/desk-priority'
 import ReviewerOverview from './ReviewerOverview.vue'
 import DeskNumber from './DeskNumber.vue'
@@ -62,7 +64,20 @@ const kinds = progress.value ? [
   { key: 'task', name: '个人日程' },
 ]
 const icon = { task: CalendarCheck, return: Undo2, approval: ClipboardCheck, application: FilePenLine, repair: Wrench, leave: CalendarClock, announcement: Megaphone, meeting: ScanLine, followup: CheckCheck, booking: Landmark, food: Soup, meal: Utensils, travel: Luggage, purchase: ShoppingBasket }
-const lists = computed(() => priorityQueues(props.data))
+const order=ref<TodoOrder>('smart')
+const switchingOrder=ref(false)
+const orderMessage=ref('')
+const orderSync=todoOrderSync(request,false,()=>props.user.id,order)
+watch([()=>props.user.id,()=>props.data],()=>{
+  if(!progress.value && props.data) void orderSync.refresh()
+},{immediate:true})
+async function changeOrder(){
+  if(switchingOrder.value)return
+  switchingOrder.value=true
+  try {orderMessage.value=await orderSync.change()}
+  finally {switchingOrder.value=false}
+}
+const lists = computed(() => priorityQueues(props.data,order.value))
 function inspect(id:number) {
   const row=lists.value.todo.find(item=>item.kind==='approval' && item.id===id)
   if(row && !props.loading && !props.reviewing) emit('open',row)
@@ -104,7 +119,7 @@ const pages = computed(() => Math.max(1, Math.ceil(filtered.value.length / limit
 const rows = computed(() => !full.value ? personal.value && expanded.value ? filtered.value
   : view.value === 'mine' ? preview(filtered.value) : filtered.value.slice(0,4)
   : filtered.value.slice((page.value - 1) * limit.value, page.value * limit.value))
-watch([kind, query, view, focus], () => { page.value = 1 })
+watch([kind, query, view, focus, order], () => { page.value = 1 })
 watch(pages, value => { page.value = Math.min(page.value, value) })
 const day = computed(() => {
   const today = props.data?.today
@@ -212,8 +227,12 @@ defineExpose({ canLeave: () => calendar.value?.canLeave() ?? true, refreshCalend
             :class="{ urgent:option.value === '已逾期' }" :aria-pressed="focus === option.value"
             @click="focus = focus === option.value ? '' : option.value">{{ option.value }} <b>{{ option.count }}</b></button>
           <button v-if="focus" id="desk-clear-priority" @click="focus = ''">显示全部</button>
-          <button v-else id="desk-order" :aria-expanded="guide" @click="guide = !guide"><ArrowDownWideNarrow :size="14" />智能排序</button>
-          <p v-if="guide && !focus">{{ priorityGuide }} 报账待审批按申请时间先后排列。</p>
+          <button v-else id="desk-order" :aria-expanded="guide" @click="guide = !guide"><ArrowDownWideNarrow :size="14" />{{order==='smart'?'智能排序':'时间排序'}}</button>
+          <p v-if="guide && !focus">
+            {{order==='smart'?priorityGuide+' 报账待审批按申请时间先后排列。':timeGuide}}
+            <button id="desk-switch-order" :disabled="switchingOrder" @click="changeOrder">切换为{{order==='smart'?'时间':'智能'}}排序</button>
+            <small role="status">{{orderMessage||'按账号同步'}}</small>
+          </p>
         </div>
         <div v-if="failure && !loading" class="blank" role="alert"><p>{{ failure }}</p><button class="text-link" @click="refresh">重新加载</button></div>
         <template v-else-if="!data">

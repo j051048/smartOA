@@ -31,7 +31,7 @@ final class ArchiveQuery {
     // and literal punctuation continue to use substring matching.
     static String exactNumber(String text) {
         String normalized=text.toUpperCase(Locale.ROOT);
-        return normalized.matches("(BX|DA)-(?:[0-9A-F]{12}|S[0-9]{11})")?normalized:"";
+        return normalized.matches("(BX|DA)-(?:[0-9A-F]{12}|[SL][0-9]{11})")?normalized:"";
     }
 
     record Row(long id,String claimNo,int revision,long submitterId,String submitterName,String unitName,

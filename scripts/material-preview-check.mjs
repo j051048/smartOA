@@ -13,6 +13,7 @@ import { reviewFixture } from './review-fixture.mjs'
 process.chdir(fileURLToPath(new URL('../',import.meta.url)))
 const apiBuild=process.env.CAMPUS_QA_BUILD==='pending'&&process.argv.includes('--web-review')?'.local/verification/pending-queue-java'
   :process.env.CAMPUS_QA_BUILD==='desk'&&process.argv.includes('--desk-query')?'.local/desk-target'
+  :process.env.CAMPUS_QA_BUILD==='archive'&&process.argv.includes('--archive-jobs')?'.local/verification/rc-export-target'
   :process.env.CAMPUS_QA_BUILD==='release'?'.local/verification/release/target'
   :process.env.CAMPUS_QA_BUILD==='school'&&process.argv.includes('--advice')?'.local/verification/school/target':'apps/api/target'
 const reservation=createServer()
@@ -171,7 +172,11 @@ async function verify(){
   await raw('finance',review,input,403)
   await raw('root',review,input,403)
   await raw('teacher',review,{...input,attachmentIds:[receiptId,receiptId,contractId]},400)
-  const valid=(await api.precheck('procurement',input.amountCents)).ruleVersion
+  const trial=await api.precheck('procurement',input.amountCents)
+  const valid=trial.ruleVersion
+  assert.deepEqual(trial.simulation.steps,trial.approvalSteps)
+  assert.ok(!trial.simulation.preference || trial.simulation.preference.sampled<=20)
+  console.log('PASS authenticated precheck projects approval stages and private history')
   const body={...input,title:'教学展示台采购 · 预审 '+key().slice(0,6),category:'procurement',description:'跨端预审核验',
     ruleVersion:valid,requestId:key(),...await sampleBudget(api,input.amountCents)}
   const draft=await api.createClaimDraft(scan?{...body,title:'',description:'',amountCents:0}:body)
@@ -230,6 +235,10 @@ async function verify(){
   assert.ok(!corrected.issues.some(i=>i.code==='receipt_amount_mismatch'))
   assert.equal(corrected.items[2].history[0].reason,note.reason)
   schemaCases.push(['MaterialPreviewReport',initial],['MaterialPreviewReport',report],['MaterialPreviewReport',corrected])
+  const health=await raw('root','admin/runtime-health')
+  assert.ok(health.experience?.vouchers>0 && health.forms && health.performance)
+  await raw('teacher','admin/runtime-health',null,403)
+  console.log('PASS runtime aggregate and teacher access isolation')
   console.log('PASS compiled WeChat uploads, queued OCR and agent, highlights, privacy, version conflict and recalculation')
   let claimId,nextId
   if(process.argv.includes('--ui')){
@@ -339,6 +348,25 @@ async function verify(){
   const source=await raw('finance',archive+'/parts/'+first.no)
   assert.equal((await import('node:crypto')).createHash('sha256').update(source).digest('hex'),first.sha256)
   schemaCases.push(['ArchiveInfo',evidence])
+  if (process.argv.includes('--archive-jobs')) {
+    const list='claims/archive/exports',queue=archive+'/exports'
+    await raw('teacher',queue,{},403)
+    await raw('other',list,undefined,403)
+    const task=await raw('finance',queue,{})
+    schemaCases.push(['ArchiveExportTask',task])
+    assert.equal(task.claimId,claimId)
+    assert.equal(task.archiveNo,done.archiveNo)
+    assert.equal((await raw('finance',queue,{})).job,task.job)
+    assert.equal((await raw('finance',list)).items.filter(t=>t.job===task.job).length,1)
+    const path=queue+'/'+task.job
+    await raw('teacher',path+'/file',undefined,403)
+    await raw('teacher',path,undefined,403,'DELETE')
+    await raw('finance','claims/'+(claimId+1)+'/archive-evidence/exports/'+task.job+'/file',undefined,404)
+    assert.equal((await raw('finance',path,undefined,200,'DELETE')).ok,true)
+    await raw('finance',path+'/file',undefined,404)
+    assert.ok(!(await raw('finance',list)).items.some(t=>t.job===task.job))
+    console.log('PASS owner-scoped archive export, deduplication, wrong claim and cancellation')
+  }
   if(process.argv.includes('--phone')){
     const prior=await currentRisk()
     const next=await publishRisk(prior,prior.thresholdCents+1)
@@ -354,7 +382,7 @@ async function verify(){
   await raw('teacher',claim+'/archive-document',{kind:'annotated'},403)
   await raw('other',claim+'/archive-document',{kind:'print'},403)
   await raw('finance',claim+'/archive-document',{kind:'invalid'},400)
-  if(process.argv.includes('--phone')){
+  if(process.argv.includes('--phone') || process.argv.includes('--archive-jobs')){
     execFileSync(process.execPath,['scripts/archived-evidence-ui.cjs'],{input:JSON.stringify({port,id:claimId,
       token:tokens.finance,archiveNo:done.archiveNo,claimNo:done.claimNo,sha256:sheet.sha256}),stdio:['pipe','inherit','inherit'],windowsHide:true})
   }

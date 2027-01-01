@@ -1,6 +1,10 @@
 package cn.campus.office.api;
 
 import cn.campus.office.platform.MaterialCatalog;
+import cn.campus.office.platform.SubmissionHints;
+import com.fasterxml.jackson.annotation.JsonUnwrapped;
+import com.fasterxml.jackson.annotation.JsonInclude;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import cn.campus.office.platform.RiskPolicies;
 import cn.campus.office.risk.ReceiptPreview;
 import java.util.Map;
@@ -23,13 +27,17 @@ class LocalApi {
     private final ReceiptPreview preview;
     private final RiskPolicies risk;
     private final MaterialCatalog materials;
+    private final SubmissionHints hints;
+    record Precheck(@JsonUnwrapped MaterialCatalog.Preview policy,
+                    @JsonInclude(JsonInclude.Include.NON_NULL) SubmissionHints.Simulation simulation) {}
     private final ApplicationAvailability availability;
     private final BuildInfo build;
 
-    LocalApi(ReceiptPreview preview, MaterialCatalog materials, ApplicationAvailability availability,RiskPolicies risk,
+    LocalApi(SubmissionHints hints, ReceiptPreview preview, MaterialCatalog materials, ApplicationAvailability availability,RiskPolicies risk,
              org.springframework.core.env.Environment env) {
         this.demo = env.matchesProfiles("demo");
         this.mode = env.matchesProfiles("school") ? "school" : "local";
+        this.hints = hints;
         this.risk = risk;
         this.preview = preview;
         this.materials = materials;
@@ -54,12 +62,14 @@ class LocalApi {
     }
 
     @PostMapping(path="/reimbursements/precheck", consumes=MediaType.APPLICATION_JSON_VALUE)
-    MaterialCatalog.Preview precheck(@RequestBody Map<String, Object> input) {
+    Precheck precheck(@AuthenticationPrincipal Object identity,@RequestBody Map<String, Object> input) {
         if (!input.keySet().equals(Set.of("category", "amountCents"))
             || !(input.get("category") instanceof String category)) {
             throw new IllegalArgumentException();
         }
-        return materials.preview(category, cents(input.get("amountCents")));
+        long amount=cents(input.get("amountCents"));
+        var policy=materials.preview(category,amount);
+        return new Precheck(policy,hints.read(identity,category,amount));
     }
 
     /** Only one synthetic amount, no original files, user identity or decision data. */

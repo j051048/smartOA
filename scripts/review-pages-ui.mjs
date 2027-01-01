@@ -10,10 +10,10 @@ const browser = await chromium.launch({ ...(process.platform === 'win32' && {cha
 const origin='http://127.0.0.1:35173'
 const out='.local/verification/p2-ledger'
 mkdirSync(out,{recursive:true})
-const user={id:42, name:'张老师', username:'test', unitId:1, unitName:'教学部', roles:['school_leader'],enabled:true}
+const leader={id:42, name:'张老师', username:'test', unitId:1, unitName:'教学部', roles:['school_leader'],enabled:true}
 const now='2026-12-15T01:00:00Z'
 
-const issues=[], urls=[]
+const issues=[], urls=[], decisions=[]
 function row(id,archived=false){
   return {id,claimNo:'BX-'+id,revision:1,submitterId:6,submitterName:'李老师',unitName:'教学部',category:'service',
     amountCents:12000,title:'实验室服务 '+id,state:archived?'archived':'rejected',stage:4,createdAt:now,
@@ -26,13 +26,34 @@ function brief(id){
     receipts:0,pendingReceipts:0,incompleteReceipts:0,overLimit:0,thresholdCents:100000,
     thresholdBasis:'unit_price',receiptPages:[]}
 }
-async function pageFor(mobile){
+async function pageFor(mobile,role){
+  const user=role ? {...leader,roles:[role]} : leader
   const page=await browser.newPage({viewport:mobile?{width:375,height:812}:{width:1366,height:768},
     serviceWorkers:'block', hasTouch:mobile,isMobile:mobile,reducedMotion:'reduce',locale:'zh-CN'})
   page.setDefaultTimeout(8000)
   page.on('pageerror',e=>issues.push(e.message))
   if(!mobile)await page.addInitScript(()=>sessionStorage.setItem('campus-office.v1.session','offline-ledger'))
   const root=path.resolve(mobile?'apps/miniapp/dist/build/h5':'apps/web/dist')
+  const original=role==='finance' && Buffer.from(await page.evaluate(()=>{
+    const c=document.createElement('canvas')
+    c.width=720
+    c.height=440
+    const g=c.getContext('2d')
+    g.fillStyle='white'
+    g.fillRect(0,0,c.width,c.height)
+    g.fillStyle='#234542'
+    g.font='24px sans-serif'
+    g.fillText('离线验收模拟发票',250,58)
+    g.fillText('场地服务      1      120.00      120.00',95,205)
+    return c.toDataURL('image/jpeg').split(',')[1]
+  }),'base64')
+  const file={id:8,label:'发票',name:'演示票据.pdf',size:12600,code:'invoice'}
+  const pending=id=>({...row(id),revision:id,state:'in_review',canDecide:true,stage:role==='finance'?2:4,
+    policyName:'教学服务',ruleVersion:3,attachments:[file],
+    budget:{state:'held',year:2026,version:3,projectName:'教学经费',projectCode:'JX',heldAt:now,
+      warning:false,amountCents:12000,availableAfterCents:36000}})
+  const summary=id=>id===2 ? {...brief(id),revision:id,formal:true}
+    : {...brief(id),overLimit:1,thresholdCents:12000,discrepancies:1}
   await page.route('**/*',async route=>{
     const req=route.request(), url=new URL(req.url())
     const endpoint=url.pathname.split('/api/v1/')[1]
@@ -48,6 +69,42 @@ async function pageFor(mobile){
         schedules:[],
       }
       if(Object.hasOwn(replies,endpoint))return respond(replies[endpoint])
+      if(role==='finance' && endpoint==='claims/2/decisions' && req.method()==='POST'){
+        decisions.push(req.postDataJSON())
+        return respond({...pending(2),stage:3,canDecide:false})
+      }
+      if(role && req.method()==='GET'){
+        const id=+endpoint.split('/')[1]
+        if(endpoint==='claims' && url.searchParams.get('scope')==='pending'){
+          const items=(role==='finance' && decisions.length?[1]:[1,2]).map(pending)
+          const count=items.length,cents=String(12000*count)
+          return respond({page:1,total:count,totalCents:cents,items,briefs:{1:summary(1),2:summary(2)},
+            board:{units:[{name:'教学部',count,cents}],counts:{all:count,risk:1},focus:null}})
+        }
+        if(endpoint==='claims/'+id)return respond(pending(id))
+        if(endpoint==='claims/'+id+'/brief')return respond(summary(id))
+        if(endpoint==='claims/2/resubmissions')return respond({items:[{revision:2,reason:'请补齐票据',
+          note:'已更新',before:{...pending(2),amountCents:14000},after:pending(2),
+          files:[{change:'replaced',before:'原票.pdf',after:file.name}]}]})
+        if(endpoint==='claims/'+id+'/material-previews')return respond({items:[]})
+        if(endpoint==='claims/'+id+'/clearance')return respond({...summary(id),items:[],history:[],outstanding:0})
+        if(endpoint==='claims/'+id+'/joint-review')return respond({status:'not_run',claimAmountCents:12000,
+          policyName:'教学服务',ruleVersion:3,editVersion:0,token:'a'.repeat(64),confirmed:false,canConfirm:false,
+          history:[],requirements:[],findings:[],documents:[{...file,state:'not_run',kind:'invoice',pages:0,
+            amountCents:null,buyer:null,seller:null,date:null,duplicateOf:null,corrected:[],notices:[],
+            contractReviewed:false,limit:false,evidence:[]}]})
+        if(endpoint==='claims/'+id+'/review')return respond({claimAmountCents:12000,status:'warning',
+          requiresManualReview:true,thresholdCents:summary(id).thresholdCents,thresholdBasis:'unit_price',editVersion:0,history:[],
+          invoiceTotalCents:12000,receiptTotalCents:null,sourceToken:'b'.repeat(64),canEdit:false,
+          issues:id===2?[]:[{level:'warning',code:'unit_price_at_or_above_limit',page:1,attachmentId:file.id,
+            message:'第 1 项「场地服务」单价 120 元，达到或超过 120 元。'}],
+          documents:[{id:file.id,kind:'invoice',pages:1,state:'ready',totalCents:12000,evidence:[],
+            number:null,date:null,buyer:null,seller:null,invoiceCode:null,netCents:null,taxCents:null,
+            lines:[{name:'场地服务',quantity:'1',unitPrice:'120',unitPriceCents:12000,amountCents:12000,
+              taxRate:null,taxCents:null,page:1,line:8,confidence:0.98,box:[.11,.38,.8,.5],evidence:'场地服务 1 120.00'}]}]})
+        if(endpoint==='claims/'+id+'/review/8/pages/1' && original)
+          return route.fulfill({contentType:'image/jpeg',body:original})
+      }
       if(endpoint==='claims/archive/page'){
         const page=+url.searchParams.get('page'),size=+url.searchParams.get('size')
         const archived=url.searchParams.get('scope')!=='processed'
@@ -74,7 +131,91 @@ async function pageFor(mobile){
 
   return page
 }
-for (const mobile of [false,true]){
+for (const role of ['finance','school_leader']){
+  const p=await pageFor(false,role)
+  try{
+    await p.click('#nav-pending')
+    await p.click('#review-density')
+    assert.equal(await p.getAttribute('#review-density','aria-pressed'),'true')
+    if(role==='school_leader'){
+      assert.equal(await p.locator('#review-pro').count(),0)
+      await p.click('#decision-lens summary')
+      await p.locator('#decision-lens input').first().fill('120')
+      assert.match(await p.innerText('#decision-lens summary'),/大额 2 笔/)
+      assert.match(await p.innerText('[data-decide-id="1"]'),/25\.0%/)
+      await p.screenshot({path:out+'/leader-decisions.png'})
+      await p.click('[data-decide-id="1"]')
+      await p.locator('.claim-summary').waitFor()
+    }else{
+      assert.equal(await p.locator('#decision-lens').count(),0)
+      await p.click('#review-pro')
+      const filtered=p.waitForResponse(r=>new URL(r.url()).searchParams.get('keyword')==='实验室')
+      await p.fill('#claim-search','实验室')
+      await filtered
+      await p.click('[data-claim-id="1"] .claim-open')
+      const pane=p.locator('.pro-layout')
+      await pane.locator('.review-pair img').first().waitFor()
+      await pane.focus()
+      await p.keyboard.press('Alt+]')
+      await p.locator('.risk-info').waitFor()
+      await p.keyboard.press('Alt+o')
+      await p.waitForFunction(()=>{
+        const box=document.querySelector('.review-pair img')?.getBoundingClientRect()
+        return box && box.bottom>0 && box.top<innerHeight
+      })
+      for(const part of ['.queue-nav','.review-dossier','.decision'])
+        assert.ok(await pane.locator(part).evaluate(el=>el.scrollWidth<=el.clientWidth+1),part+' overflows')
+      assert.ok(await pane.locator('.queue-nav button').evaluateAll(items=>items.every(el=>el.scrollHeight<=el.clientHeight+1)))
+      await p.screenshot({path:out+'/finance-pro.png'})
+      for(const width of [1160,860,390,1366]){
+        await p.setViewportSize({width,height:768})
+        await p.waitForFunction(()=>document.querySelector('.review-workspace').clientWidth===innerWidth)
+        for(const part of ['.el-drawer__header','.el-drawer__body'])
+          assert.ok(await p.locator('.review-workspace '+part).evaluate(el=>el.scrollWidth<=el.clientWidth+1),part+' overflows at '+width)
+      }
+      await pane.focus()
+      await p.keyboard.press('Alt+ArrowDown')
+      await p.locator('[data-queue="2"][aria-current=true]').waitFor()
+      await p.locator('.revisions .delta').first().waitFor()
+      await p.click('#review-corrections')
+      assert.equal(await p.locator('.revisions .delta').count(),2)
+      await pane.focus()
+      await p.keyboard.press('Alt+ArrowUp')
+      await p.locator('[data-queue="1"][aria-current=true]').waitFor()
+      await p.locator('#opinion').press('Alt+ArrowDown')
+      assert.match(await p.innerText('.decision'),/BX-1/)
+      await p.selectOption('select[aria-label="选择补正模板"]','0')
+      assert.equal(await p.inputValue('#return-file'),'1')
+      assert.match(await p.innerText('#return-point option:checked'),/第 1 页第 8 行/)
+      await p.click('#return-item-save')
+      await p.click('#reject')
+      await p.locator('.el-message-box').getByText('取消',{exact:true}).click()
+      await p.click('#next-claim')
+      await p.locator('.el-message-box').getByText('继续填写',{exact:true}).click()
+      assert.match(await p.innerText('.decision'),/BX-1/)
+      await p.click('#review-layout')
+      await p.locator('.pro-layout').waitFor({state:'detached'})
+      await p.click('#review-layout')
+      await p.locator('#return-items').getByText('移除',{exact:true}).click()
+      await p.click('#next-claim')
+      await p.click('#approve-next')
+      const confirm=p.locator('.el-message-box').getByText('确认同意',{exact:true})
+      await confirm.waitFor()
+      assert.deepEqual(decisions,[])
+      await confirm.click()
+      await p.locator('[data-queue="1"][aria-current=true]').waitFor()
+      assert.equal(decisions.length,1)
+      assert.equal(decisions[0].decision,'approved')
+      assert.equal(await p.inputValue('#claim-search'),'实验室')
+    }
+    console.log('PASS Web',role,'review workspace')
+  }catch(e){
+    console.log(e.message,issues,(await p.innerText('body')).slice(-520))
+    await p.screenshot({path:out+'/'+role+'-failed.png'})
+    process.exitCode=1
+  } finally {await p.close()}
+}
+for (const mobile of process.argv.includes('--workspace-only')?[]:[false,true]){
   urls.length=0
   const p=await pageFor(mobile)
   try{

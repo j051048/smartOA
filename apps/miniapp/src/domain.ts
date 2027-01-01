@@ -50,6 +50,7 @@ export interface PrecheckResult extends Draft {
   canSubmit: boolean
   notices: string[]
   approvalSteps: string[]
+  simulation?: import('../../shared/teacher-entry').Simulation
 }
 
 export interface ServiceStatus {

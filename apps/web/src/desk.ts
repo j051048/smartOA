@@ -5,6 +5,7 @@ import type { InboxRow, SentRow } from './announcements'
 import { statuses as attendance, type MeetingRow, type HostedRow } from './meetings.ts'
 import { taskStates, type MeetingTask } from '../../shared/meeting-tasks.ts'
 import { taskKeywords } from './meeting-tasks.ts'
+import type { TodoOrder } from '../../shared/desk-sync.ts'
 import { prioritize, type Priority } from '../../shared/desk-priority.ts'
 import { repairLabel, type RepairRow } from './repairs.ts'
 import { workLabel, interval, keywords, label, title, type LeaveRow } from './leaves.ts'
@@ -187,9 +188,9 @@ export function queues(data?: Workbench) {
   }
 }
 
-export function priorityQueues(data?: Workbench) {
+export function priorityQueues(data?: Workbench,order?:TodoOrder) {
   const { todo, mine } = queues(data)
-  return { todo: prioritize(todo, data?.today ?? ''), mine }
+  return { todo: prioritize(todo, data?.today ?? '',order), mine }
 }
 
 // A status badge or the time line may already communicate the reason for priority.
