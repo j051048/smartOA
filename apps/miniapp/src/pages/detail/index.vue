@@ -8,6 +8,7 @@ import Resubmissions from '@/components/Resubmissions.vue'
 import { lateNotice } from '../../../../shared/approval-brief'
 import ApprovalBrief from '@/components/ApprovalBrief.vue'
 import ClaimFlow from '@/components/ClaimFlow.vue'
+import { claimJourney } from '../../../../shared/claim-journey'
 import ClaimPayment from '@/components/ClaimPayment.vue'
 import { canViewClaimPayment } from '../../../../shared/claim-payment'
 import { onAgreement, signLabel, type Signer, type SignRequest } from '../../../../shared/claim-flow'
@@ -25,6 +26,9 @@ import { claimReceipt, type ClaimAction } from '@/processing-result'
 import { returnOpinion, type Position } from '@/correction-items'
 
 const claim = ref<Claim>()
+const expandedJourney=ref(false)
+const ownJourney=computed(()=>claim.value && claim.value.submitterId===currentUser()?.id && currentUser()?.roles.includes('teacher')
+  ?claimJourney(claim.value,stages,localTime):undefined)
 const ownArchived = computed(() => claim.value && canViewClaimPayment(claim.value, currentUser()))
 const opinion = ref('')
 const corrections = ref<{ text:string; file:number; position?:Position }[]>([])
@@ -397,6 +401,14 @@ onPullDownRefresh(async () => {
         <view class="heading subject wrap">{{ claim.title }}</view>
         <view class="amount">¥{{ formatCents(claim.amountCents) }}</view>
         <view class="address">{{ claim.claimNo }} · 第 {{ claim.revision }} 版</view>
+        <view v-if="!suspended && ownJourney" class="journey">
+          <button class="link" @tap="expandedJourney=!expandedJourney">申请进度 · {{ ownJourney[ownJourney.length-1].title }} {{expandedJourney?'收起':'展开'}}</button>
+          <view v-if="expandedJourney">
+            <view v-for="(item,i) in ownJourney" :key="i" class="event" :class="{returned:item.warn}">
+              <text>{{item.title}}</text><view class="hint">{{item.text}}</view>
+            </view>
+          </view>
+        </view>
         <ClaimPayment v-if="!suspended && ownArchived" :claim-id="claim.id" :revision-key="revisionKey" />
         <view v-if="claim.archiveNo" class="notice">
           <view class="link">归档号 · {{ claim.archiveNo }}</view>
@@ -486,6 +498,12 @@ onPullDownRefresh(async () => {
 </template>
 
 <style scoped>
+.journey { margin:14px 0 0; color:var(--teal); font-size:14px; overflow-wrap:anywhere }
+.journey summary { cursor:pointer; font-weight:600; padding:8px 0 }
+.journey .event { display:flex; gap:5px 12px; flex-wrap:wrap; justify-content:space-between; padding:8px 12px; margin-left:6px; border-left:2px solid #99d8c6 }
+.journey .event.returned { border-color:#c94f2a; color:#a34224 }
+.journey .event span { color:var(--muted); font-size:13px }
+
 .subject { margin-top: 28rpx; }
 .amount { margin: 6rpx 0 14rpx; font-size: 50rpx; font-weight: 650; }
 .data { margin: 28rpx 0 20rpx; padding-top: 22rpx; border-top: 1px solid var(--line); color: var(--muted); line-height: 1.9; overflow-wrap: anywhere; }

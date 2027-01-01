@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FieldGuide from '@/components/FieldGuide.vue'
 import { computed, ref, shallowRef } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
 import { errorText, createPurchase, getBudgetOptions, getPurchases, requireUser } from '@/api'
@@ -103,6 +104,7 @@ async function submit() {
           <image src="/static/desk-he.png" mode="aspectFit" />
           <view>众小合提醒，食堂采购需逐批验收后再凭发票对账。</view>
         </view>
+        <FieldGuide :fields="[['purchase-title','标题',title], ['purchase-supplier','供应商',supplier], ['purchase-amount','总额',amount], ['purchase-note','事由',reason]]" />
         <label id="purchase-title" class="field">采购标题<input v-model="title" :disabled="busy" maxlength="100" placeholder="填写采购品名或项目名称" /></label>
         <label id="purchase-supplier" class="field">供应商<input v-model="supplier" :disabled="busy" maxlength="120" placeholder="填写签约单位全称" /></label>
         <label id="purchase-amount" class="field">采购总额（元）<input v-model="amount" :disabled="busy" type="digit" maxlength="12" placeholder="0.00" /></label>

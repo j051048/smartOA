@@ -77,7 +77,8 @@ function edit(item?: Schedule) {
   if (item?.leaveId) return emit('leave', item.leaveId)
   current.value = item
   draft.value = item ? scheduleFields(item) : blank()
-  original.value = JSON.stringify(draft.value)
+  // Blank and saved entries must use the same field order and whitespace normalization.
+  original.value = JSON.stringify(scheduleFields(draft.value))
   requestId = item ? '' : crypto.randomUUID()
   problem.value = ''
   editor.value = true
@@ -86,7 +87,7 @@ async function canLeave() {
   if (saving.value) return false
   if (!dirty.value) return true
   return !!await ElMessageBox.confirm('关闭后，尚未保存的日程修改会丢失。', '放弃修改？', {
-    confirmButtonText: '放弃修改', cancelButtonText: '继续编辑', type: 'warning',
+    confirmButtonText: '放弃修改', cancelButtonText: '继续编辑', type: 'warning', autofocus: false,
   }).catch(() => false)
 }
 async function close() {

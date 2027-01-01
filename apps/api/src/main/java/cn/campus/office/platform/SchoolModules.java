@@ -19,7 +19,7 @@ class SchoolModules {
         static Settings parse(Map<String,Object> body) {
             var f=new Fields(body).only("version","food","meals","purchases","budgets");
             var s=new Settings(f.id("version"),f.flag("food"),f.flag("meals"),f.flag("purchases"),f.flag("budgets"));
-            if(s.meals && !s.food) throw invalid("开通陪餐管理需同时开通食堂安全");
+            if(s.meals && !s.food) throw invalid("开通陪餐管理需同时开通校园食安");
             if(s.purchases && !s.budgets) throw invalid("开通事前采购需同时开通预算管理");
             return s;
         }
@@ -62,7 +62,7 @@ class SchoolModules {
             SELECT COUNT(*) FROM campus_pay_item WHERE school_id=1 AND state IN ('pending','ready','paid','reversing')
             """)>0) throw conflict("请先办结待审批、付款、入账或冲正中的付款单");
         if(change.food && !before.food && store.count("SELECT COUNT(*) FROM campus_food_hall WHERE school_id=1")==0)
-            throw conflict("请先在学校食堂名册中登记至少一间食堂，再开通食堂安全");
+            throw conflict("请先在学校食堂名册中登记至少一间食堂，再开通校园食安");
         store.db.update("""
             INSERT INTO campus_school_modules(school_id,version_no,food,meals,purchases,budgets,actor_id)
             VALUES(1,?,?,?,?,?,?)

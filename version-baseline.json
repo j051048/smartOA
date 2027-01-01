@@ -2,15 +2,15 @@
   "release": "1.0.0-rc.3",
   "miniVersionCode": "101",
   "api": {
-    "version": "0.44.0",
-    "paths": 201,
-    "sha256": "17b8e4fc4933efcc14943e17a1562f87a80233c911a05c639f3dd927e4161766"
+    "version": "0.47.0",
+    "paths": 206,
+    "sha256": "55c7c005ee58093a0b096b994b507758c2181daa7487ed9dc9cc4174428745ae"
   },
   "database": {
-    "version": 48,
-    "tables": 146,
+    "version": 50,
+    "tables": 149,
     "views": 8,
-    "columns": 1364,
+    "columns": 1394,
     "historyTable": "campus_schema_history",
     "migrations": {
       "001_campus_core.sql": "b15b653183839e14075d5b099ef685d27ad9bbbb5abdc765629693e926fbe3e7",
@@ -60,7 +60,9 @@
       "045_travel.sql": "82f877e8703545c54a096810cbc300598ee5e33af9d8f4f916f14f36c84d9359",
       "046_school_points.sql": "2975bb4983c6af375e6ea5cd6e74646865a63fdbae4d24069128681aec3e0ced",
       "047_commercial.sql": "66b77e64d6bf0330f8622b16883b3945ed0ddc93234b775f8f2e03c15afbe405",
-      "048_payment_policy.sql": "b979ea4b69b8f798a7f1db3adabc8b000f918967bfd6c825236259584c467c82"
+      "048_payment_policy.sql": "b979ea4b69b8f798a7f1db3adabc8b000f918967bfd6c825236259584c467c82",
+      "049_meal_roster.sql": "139a62ba846c168f84d2f98d93f481e0a787bbe3f07381107b3f71459a5693cb",
+      "050_desk_performance.sql": "2d1f48ed36ff386a2478e368cfb439e1cb34fe144a6e305058684704dc38029b"
     }
   },
   "inputs": {

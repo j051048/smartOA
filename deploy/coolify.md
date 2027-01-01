@@ -206,7 +206,7 @@ node scripts/school-ops.mjs grants activate --image "$MIGRATE_IMAGE" --env-file 
 node scripts/school-ops.mjs init --image "$API_IMAGE" --env-file /secure/init.env --network "$NET" --ca-file "$CA" --confirm "$CODE"
 ```
 
-旧校升级时在 `migrate plan` 或 `migrate apply` 增加已核实的 `--baseline=<032..048>`。只在环境文件带 `CAMPUS_SCHOOL_DB_CA` 时需 `--ca-file`，正式学校必须带 CA。可按以下步骤备份与恢复。
+旧校升级时在 `migrate plan` 或 `migrate apply` 增加已核实的 `--baseline=<032..050>`。只在环境文件带 `CAMPUS_SCHOOL_DB_CA` 时需 `--ca-file`，正式学校必须带 CA。可按以下步骤备份与恢复。
 
 存量学校完成本次迁移后，如应用账号缺少新增表的写权限，直接运行 `node scripts/school-grants.mjs regrant --confirm=campus_<校码>`；用包装器时为 `node scripts/school-ops.mjs grants regrant --image "$MIGRATE_IMAGE" --env-file /secure/grants.env --network "$NET" --ca-file "$CA" --confirm "$CODE"`（包装器自动追加库确认），Compose 则为 `grants regrant --confirm=campus_<校码>`。它先核对迁移已完成，只补充缺失的受控表级写权限，不执行迁移、不创建账号、不修改密码、不撤销已有超额权限；授予前会在任务日志逐条打印 `School grants diff: + <GRANT 语句>`，便于核对本次差异。应用账号若缺库级 `SELECT, SHOW VIEW` 读授权会拒绝并需 DBA 人工处理；其他异常授权形态也须由 DBA 核定。需要收窄权限时继续使用 `harden`。命令可重复执行，已存在权限不会再次授予。
 

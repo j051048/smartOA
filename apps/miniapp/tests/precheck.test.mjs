@@ -12,12 +12,13 @@ import * as scan from '../../shared/scan-fill.ts'
 import * as previews from '../src/material-previews.ts'
 import * as replies from '../src/correction-replies.ts'
 import * as teacherEntry from '../../shared/teacher-entry.ts'
+import * as resume from '../../shared/draft-resume.ts'
 
 // 运行页面的实际表单逻辑，手动触发防抖定时器，控制响应返回顺序。
 function form(api, draft) {
   const script = readFileSync(new URL('../src/pages/precheck/index.vue', import.meta.url), 'utf8')
     .split('<script setup lang="ts">')[1].split('</script>')[0]
-  const { outputText } = ts.transpileModule(script + '\nexport { amount, category, result, checking, files, updateFiles, submit, error, chooseProject, estimate, budgetIssue, refreshBudget, project, storeDraft, repair, loadError, title, description, syncDraft, reload, conflict, cloud, rejection, resubmissionNote, applyScan, scanMessage, scanForm, fileRules, step, showFiles, continueForm, review, dirty, autoBusy, saveError, recognize, previewEpoch, autoFill, automatic, undoScan, advance, guide, attachments, primaryLabel, previews, locateCorrection, replaceCorrection, fillTitle, applySentence, amountChanged }', {
+  const { outputText } = ts.transpileModule(script + '\nexport { amount, category, result, checking, files, updateFiles, submit, error, chooseProject, estimate, budgetIssue, refreshBudget, project, storeDraft, repair, loadError, title, description, syncDraft, reload, conflict, cloud, rejection, resubmissionNote, applyScan, scanMessage, scanForm, fileRules, step, showFiles, continueForm, review, dirty, autoBusy, saveError, recognize, previewEpoch, autoFill, automatic, undoScan, advance, guide, attachments, primaryLabel, previews, locateCorrection, replaceCorrection, fillTitle, applySentence, amountChanged, differences, compareCloud, applyMerge, failedTransfers, reconnect }', {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
   })
   const page = { user: { id: 1, roles: ['teacher'] } }
@@ -31,6 +32,7 @@ function form(api, draft) {
     '@/material-previews': previews,
     '@/correction-replies': replies,
     '../../../../shared/teacher-entry': teacherEntry,
+    '../../../../shared/draft-resume': resume,
     '../../../../shared/scan-fill': scan,
     '@/api': { listClaimDrafts: () => [], getBudgetOptions: () => ({ required: false }), ...api, errorText: err => err.message, requireUser: () => page.user, currentUser: () => page.user },
     '@/draft': { readDraft: () => draft, discardDraft() { page.discarded = true }, saveDraft(d) { page.saved = d } },
@@ -508,6 +510,77 @@ test('余额竞争、版本冲突后刷新并保留表单，无自动重试，�
 })
 
 const cloud = { ...draft, id: 23, version: 3, createdAt: '2026-12-01T08:00:00Z', updatedAt: '2026-12-01T08:00:00Z' }
+
+test('另一端更改标题，本端填写事由，核对后保留两边并使用最新版本保存', async () => {
+  const writes=[]
+  let current=cloud
+  const page=form({
+    getClaimDraft:()=>current, precheck:()=>policy,
+    updateClaimDraft(id,data) {
+      writes.push(data)
+      if(data.version!==current.version)throw Object.assign(new Error('版本过期'),{status:409})
+      return {...current,...data,version:current.version+1}
+    },
+  })
+  await page.load({cloudId:23})
+  await page.timer()
+  current={...cloud,version:4,title:'Web 更新标题'}
+  page.description.value='小程序填写用途'
+  await page.syncDraft()
+  await page.advance()
+  assert.equal(page.title.value,current.title)
+  assert.equal(page.description.value,'小程序填写用途')
+  assert.equal(page.conflict.value,'')
+  assert.equal(page.result.value.ruleVersion,1)
+  await page.saveTimer()
+  assert.deepEqual(writes.map(w=>w.version),[3,4])
+  assert.equal(page.dirty.value,false)
+})
+
+test('跨端冲突按字段选择，未选完不能覆盖，金额和经费重新预检',async()=>{
+  let current=cloud
+  const page=form({getClaimDraft:()=>current,precheck:()=>policy,
+    updateClaimDraft(){throw Object.assign(new Error('版本过期'),{status:409})}})
+  await page.load({cloudId:23})
+  await page.timer()
+  current={...cloud,version:5,title:'Web 标题',amountCents:900}
+  page.title.value='本端标题'
+  page.amount.value='8.80'
+  await page.timer()
+  await page.syncDraft()
+  await page.compareCloud()
+  assert.equal(page.differences.value.length,2)
+  page.differences.value.find(r=>r.key==='title').choice='local'
+  await page.applyMerge()
+  assert.ok(page.conflict.value)
+  page.differences.value.find(r=>r.key==='amountCents').choice='cloud'
+  await page.applyMerge()
+  assert.equal(page.title.value,'本端标题')
+  assert.equal(page.amount.value,'9.00')
+  assert.equal(page.cloud.value.version,5)
+  assert.equal(page.result.value.ruleVersion,1)
+})
+
+test('上传失败检测优先于确认提交，网络恢复沿用未决请求号',async()=>{
+  const attempts=[]
+  const page=form({precheck:()=>policy,
+    createClaimDraft(data){
+      attempts.push(data.requestId)
+      if(attempts.length===1) throw new Error('断网')
+      return cloud
+    }})
+  await page.load({})
+  page.title.value='新单'
+  page.failedTransfers.value=1
+  await page.advance()
+  assert.equal(page.anchor,'#claim-files')
+  page.failedTransfers.value=0
+  await page.syncDraft()
+  page.reconnect({isConnected:true})
+  await page.saveTimer()
+  assert.equal(attempts.length,2)
+  assert.equal(attempts[0],attempts[1])
+})
 
 test('先分类扫描后按金额预检，手选预算保留，未选内容不覆盖，云草稿可续填并提交', async () => {
   const saves=[],checks=[],submits=[]

@@ -28,26 +28,34 @@ class MealService {
     }
     record Shift(long id,int version,long hallId,String hall,String date,String meal,String state,long userId,String person,
                  boolean mine,boolean todo,boolean overdue,int reminders,boolean canSubmit,boolean canRemind,boolean canCancel,
-                 String submittedAt,Long caseId,String caseNo,String caseState) {}
+                 String submittedAt,Long caseId,String caseNo,String caseState,
+                 String post,int changes,boolean lateSubmitted,boolean conflict) {}
     record Board(String today,List<Hall> halls,List<MealDuties.Person> people,List<Shift> shifts) {}
     record Detail(@JsonUnwrapped Shift shift,String note,List<RepairOrders.Proof> files) {}
     private record Entry(long id,int version,long hall,long user,String person,MealRules rule,String submitted,
-                         Long linked,String no,String stage,int reminders,boolean manual) {
+                         Long linked,String no,String stage,int reminders,boolean manual,String post,int changes,boolean blocked) {
         Shift row(Account actor,Hall h,LocalDateTime now) {
             var day=now.toLocalDate();
             boolean mine=user==actor.id();
             if(!mine && !h.canPlan() && !h.canSupervise()) throw forbidden();
-            boolean submit=mine && rule.today(day), identity=mine || h.canPlan();
+            boolean todo=mine && rule.today(day), identity=mine || h.canPlan();
             boolean incident=linked!=null && (mine || h.canSupervise());
+            boolean late=!submitted.isEmpty() && !Instant.parse(submitted).atZone(AnnouncementRules.ZONE)
+                .toLocalDateTime().isBefore(rule.day().atTime(MealRules.ends(rule.meal())));
             return new Shift(id,version,hall,h.name(),rule.day().toString(),rule.meal(),rule.status(day),
-                identity?user:0,identity?person:"",mine,submit,rule.late(now),reminders,submit,
-                !mine && h.canSupervise() && !manual && rule.today(day),h.canPlan() && rule.planned(day),submitted,
-                incident?linked:null,incident?no:"",incident?stage:"");
+                identity?user:0,identity?person:"",mine,todo,rule.late(now),reminders,todo && !blocked,
+                !mine && h.canSupervise() && !manual && !blocked && rule.today(day),h.canPlan() && rule.planned(day),submitted,
+                incident?linked:null,incident?no:"",incident?stage:"",post,changes,late,blocked);
         }
     }
     private static final String SELECT="""
         SELECT s.id,s.version_no,s.hall_id,s.user_id,u.display_name,s.service_day,s.meal,s.state,s.submitted_at,
-            s.case_id,c.case_no,c.state case_state,
+            s.case_id,c.case_no,c.state case_state,s.duty_post,
+            (s.state='scheduled' AND
+        """+MealAvailability.ABSENT+"""
+            ) AS blocked,
+            (SELECT COUNT(*) FROM campus_meal_event e WHERE e.school_id=s.school_id AND e.shift_id=s.id
+              AND e.action_code='change') AS changes,
             (SELECT COUNT(*) FROM campus_meal_event e WHERE e.school_id=s.school_id AND e.shift_id=s.id
               AND e.version_no=s.version_no-IF(s.state='scheduled',0,1)
               AND e.action_code IN ('remind','auto')) AS reminders,
@@ -62,13 +70,14 @@ class MealService {
         return new Entry(r.getLong("id"),r.getInt("version_no"),r.getLong("hall_id"),r.getLong("user_id"),
             r.getString("display_name"),new MealRules(r.getObject("service_day",LocalDate.class),r.getString("meal"),r.getString("state")),
             at==null?"":at.toInstant().toString(),r.getObject("case_id")==null?null:r.getLong("case_id"),
-            r.getString("case_no"),r.getString("case_state"),r.getInt("reminders"),r.getBoolean("manual"));
+            r.getString("case_no"),r.getString("case_state"),r.getInt("reminders"),r.getBoolean("manual"),
+            r.getString("duty_post"),r.getInt("changes"),r.getBoolean("blocked"));
     }
     private Entry get(long id,boolean lock) {
         if(lock) db.queryForList("SELECT id FROM campus_meal_shift WHERE school_id=1 AND id=? FOR UPDATE",Long.class,id);
         return db.query(SELECT+" AND s.id=?",MealService::read,id).stream().findFirst().orElseThrow(OfficeError::missing);
     }
-    private Hall hall(Account actor,long id) {
+    Hall hall(Account actor,long id) {
         return duties.halls(actor).stream().filter(h->h.id()==id).findFirst().orElseThrow(OfficeError::forbidden);
     }
     private List<Shift> list(Account actor,List<Hall> halls,LocalDateTime now,boolean desk) {
@@ -82,13 +91,31 @@ class MealService {
             desk?new Object[]{actor.id(),now.toLocalDate()}:new Object[]{actor.id(),actor.has("super_admin"),actor.id()})
             .stream().map(i->i.row(actor,index.get(i.hall),now)).toList();
     }
+    List<Shift> period(Account actor,Hall selected,LocalDate from,LocalDate through,LocalDateTime now) {
+        var index=new HashMap<Long,Hall>();
+        if(selected==null) for(var h:duties.halls(actor)) index.put(h.id(),h);
+        else {
+            if(!selected.canPlan() && !selected.canSupervise()) throw forbidden();
+            index.put(selected.id(),selected);
+        }
+        String scope=selected==null?"s.user_id=?":"s.hall_id=?";
+        return db.query(SELECT+" AND "+scope+" AND s.service_day BETWEEN ? AND ? ORDER BY s.service_day,s.meal,s.id",
+                MealService::read,selected==null?actor.id():selected.id(),from,through)
+            .stream().map(i->i.row(actor,index.get(i.hall),now)).toList();
+    }
     List<Shift> desk(Account actor) {
         if(!FoodFlow.member(actor)) return List.of();
         return list(actor,duties.halls(actor),MealRules.now(),true);
     }
-    Board board(Account actor) {
+    List<Shift> history(Account actor) {
+        if(!FoodFlow.member(actor)) return List.of();
+        return list(actor,duties.halls(actor),MealRules.now(),false);
+    }
+    Board board(Account actor,boolean personal) {
         var halls=duties.halls(actor);
         var now=MealRules.now();
+        if(personal) return new Board(now.toLocalDate().toString(),halls,List.of(),
+            period(actor,null,LocalDate.of(2000,1,1),LocalDate.of(2099,12,31),now));
         return new Board(now.toLocalDate().toString(),halls,halls.stream().anyMatch(Hall::canPlan)?duties.people():List.of(),
             list(actor,halls,now,false));
     }
@@ -116,11 +143,13 @@ class MealService {
             """,i.id,i.version,action,actor==null?null:actor.id(),i.user,reason);
         if(actor!=null) store.audit(actor.id(),"meal_"+action,i.id);
     }
-    private void assignable(long user,LocalDate day,String meal) {
-        MealDuties.member(store.user(user));
+    private String assignable(long user,LocalDate day,String meal,String requested) {
+        String post=MealRotation.post(store.user(user),requested);
         if(store.count("""
             SELECT COUNT(*) FROM campus_meal_shift WHERE school_id=1 AND service_day=? AND meal=? AND active_user=?
             """,day,meal,user)>0) throw conflict("该人员在同一天的这一餐次已有排班");
+        if(MealAvailability.absent(db,user,day,meal)) throw conflict("该人员有已批准的请假或出差，请另选陪餐人");
+        return post;
     }
     private void send(Entry i,String action,boolean todo,String summary) {
         inbox.add(i.user,"meal",i.id,"meal-"+i.version+"-"+action,todo?"todo":"progress",
@@ -134,23 +163,37 @@ class MealService {
         var input=MealRules.Plan.parse(body,AnnouncementRules.today());
         if(!hall(actor,input.hall()).canPlan()) throw forbidden();
         var existing=db.query("""
-            SELECT id,hall_id,original_user,service_day,meal FROM campus_meal_shift
+            SELECT id,hall_id,original_user,service_day,meal,duty_post FROM campus_meal_shift
             WHERE school_id=1 AND planner_id=? AND request_id=?
             """,(r,n)->{
                 if(r.getLong(2)!=input.hall() || r.getLong(3)!=input.user() || !r.getObject(4,LocalDate.class).equals(input.day())
-                    || !r.getString(5).equals(input.meal())) throw conflict("排班请求号已用于其他安排");
+                    || !r.getString(5).equals(input.meal()) || !input.post().isEmpty() && !input.post().equals(r.getString(6)))
+                    throw conflict("排班请求号已用于其他安排");
                 return r.getLong(1);
             },actor.id(),input.request());
         if(!existing.isEmpty()) return detail(actor,existing.getFirst());
-        assignable(input.user(),input.day(),input.meal());
+        var post=assignable(input.user(),input.day(),input.meal(),input.post());
+        long id=insert(actor,input.hall(),input.day(),input.meal(),input.user(),input.request(),post);
+        changed(input.hall(),input.day(),input.meal());
+        return detail(actor,id);
+    }
+
+    // Rotation and single assignment share the exact same transactional history and outbox.
+    long insert(Account actor,long hall,LocalDate day,String meal,long user,String request,String post) {
         db.update("""
-            INSERT INTO campus_meal_shift(school_id,hall_id,service_day,meal,user_id,planner_id,request_id,original_user)
-            VALUES(1,?,?,?,?,?,?,?)
-            """,input.hall(),input.day(),input.meal(),input.user(),actor.id(),input.request(),input.user());
+            INSERT INTO campus_meal_shift(school_id,hall_id,service_day,meal,user_id,planner_id,request_id,original_user,duty_post)
+            VALUES(1,?,?,?,?,?,?,?,?)
+            """,hall,day,meal,user,actor.id(),request,user,post);
         var i=get(store.insertedId(),false);
         event(i,"plan",actor,"安排陪餐");
         assigned(i);
-        return detail(actor,i.id);
+        return i.id;
+    }
+    private void changed(long hall,LocalDate day,String meal) {
+        db.update("""
+            UPDATE campus_meal_requirement SET version_no=version_no+1,notified_at=NULL,notified_by=NULL
+            WHERE school_id=1 AND hall_id=? AND service_day=? AND meal=? AND active_slot=1
+            """,hall,day,meal);
     }
 
     Detail act(Account actor,long id,String action,Map<String,Object> body) {
@@ -163,6 +206,7 @@ class MealService {
         switch(action) {
             case "submit" -> {
                 if(!row.mine) throw forbidden();
+                if(i.blocked) throw conflict("本班与已批准的请假或出差冲突，请联系排班员换班");
                 if(!row.canSubmit) throw conflict("仅可在排班当天填写本人的未完成记录");
                 var report=MealRules.Report.parse(f);
                 Long incident=null;
@@ -188,13 +232,14 @@ class MealService {
                 if(change) {
                     f.only("version","reason","userId");
                     var target=f.id("userId");
-                    assignable(target,i.rule.day(),i.rule.meal());
+                    assignable(target,i.rule.day(),i.rule.meal(),i.post);
                     db.update("UPDATE campus_meal_shift SET user_id=?,version_no=version_no+1 WHERE school_id=1 AND id=?",target,id);
                 } else {
                     f.only("version","reason");
                     db.update("UPDATE campus_meal_shift SET state='cancelled',version_no=version_no+1 WHERE school_id=1 AND id=?",id);
                 }
                 var updated=get(id,false);
+                changed(i.hall,i.rule.day(),i.rule.meal());
                 event(updated,action,actor,reason);
                 send(i,"removed",false,"本次陪餐安排已取消");
                 if(change) assigned(updated);
@@ -213,13 +258,18 @@ class MealService {
 
     static boolean messageVisible(OfficeStore store,Account actor,long id,String key,boolean todo) {
         if(!FoodFlow.member(actor) || key.endsWith("-removed")) return false;
+        if(key.startsWith("gap-")) return MealRoster.gap(store,actor,id,key)!=null;
         return store.db.query("""
-            SELECT s.user_id,s.version_no,s.service_day,s.state,COALESCE(d.duty,'')
+            SELECT s.user_id,s.version_no,s.service_day,s.state,COALESCE(d.duty,''),
+            """+MealAvailability.ABSENT+"""
             FROM campus_meal_shift s LEFT JOIN campus_food_effective d ON d.school_id=s.school_id
             AND d.hall_id=s.hall_id AND d.user_id=? WHERE s.school_id=1 AND s.id=?
             """,(r,n)->{
                 if(!key.startsWith("meal-"+r.getInt(2)+"-") || !r.getString(4).equals("scheduled")) return false;
-                if(key.endsWith("-supervise")) return r.getString(5).equals("lead");
+                if(key.endsWith("-replan")) return r.getString(5).equals("inspect") && r.getBoolean(6) &&
+                    !r.getObject(3,LocalDate.class).isBefore(AnnouncementRules.today());
+                if(key.endsWith("-supervise")) return r.getString(5).equals("lead") && !r.getBoolean(6);
+                if(todo && r.getBoolean(6)) return false;
                 return r.getLong(1)==actor.id() && (!todo || r.getObject(3,LocalDate.class).equals(AnnouncementRules.today()));
             },actor.id(),id).stream().anyMatch(Boolean::booleanValue);
     }
@@ -228,6 +278,24 @@ class MealService {
     @Scheduled(initialDelay=5000,fixedDelayString="${campus.meal.scan-ms:60000}")
     void due() {
         var today=AnnouncementRules.today();
+        // An absence approved after scheduling needs a substitute, not repeated prompts to write a record.
+        var conflicts=db.queryForList("""
+            SELECT s.id FROM campus_meal_shift s WHERE s.school_id=1 AND s.state='scheduled'
+              AND s.service_day BETWEEN ? AND ? AND EXISTS (
+                SELECT 1 FROM campus_food_effective d WHERE d.school_id=1 AND d.hall_id=s.hall_id AND d.duty='inspect'
+                  AND NOT EXISTS (SELECT 1 FROM campus_wx_message w WHERE w.school_id=1 AND w.module='meal'
+                    AND w.recipient_id=d.user_id AND w.object_id=s.id AND w.event_key=CONCAT('meal-',s.version_no,'-replan')))
+              AND
+            """+MealAvailability.ABSENT,Long.class,today,today.plusDays(31));
+        for(long id:conflicts) tx.executeWithoutResult(status->{
+            db.queryForObject("SELECT id FROM campus_school WHERE id=1 FOR SHARE",Long.class);
+            var i=get(id,true);
+            if(!i.blocked || !i.rule.planned(AnnouncementRules.today())) return;
+            var planners=db.queryForList("""
+                SELECT user_id FROM campus_food_effective WHERE school_id=1 AND hall_id=? AND duty='inspect'
+                """,Long.class,i.hall);
+            inbox.addAll(planners,"meal",id,"meal-"+i.version+"-replan","todo","陪餐需换班","排班有冲突，请及时安排替班");
+        });
         var ids=db.queryForList("""
             SELECT s.id FROM campus_meal_shift s WHERE s.school_id=1 AND s.state='scheduled' AND s.service_day=?
               AND NOT EXISTS(SELECT 1 FROM campus_meal_event e WHERE e.school_id=s.school_id AND e.shift_id=s.id
@@ -241,7 +309,7 @@ class MealService {
             db.queryForObject("SELECT id FROM campus_school WHERE id=1 FOR SHARE",Long.class);
             var i=get(id,true);
             var t=MealRules.now();
-            if(!i.rule.today(t.toLocalDate()) || store.count("""
+            if(!i.rule.today(t.toLocalDate()) || i.blocked || store.count("""
                 SELECT COUNT(*) FROM campus_meal_event WHERE school_id=1 AND shift_id=? AND version_no=? AND action_code='auto'
                 """,id,i.version)>0) return;
             if(!i.rule.late(t)) {

@@ -7,6 +7,41 @@ export const boardLabels = {
   contract: '合同待复核', receipt: '签收待核实', budget: '预算预警', final: '本次签后归档', unknown: '待取摘要',
 }
 export type BoardFilter = keyof typeof boardLabels
+export type BoardSelection = { department:string; tag:BoardFilter }
+type PendingFocus = Pick<Claim,'id'|'revision'|'claimNo'|'title'> & { tags:BoardFilter[]; brief?: Brief|null }
+export type PendingBoard = {
+  units: { name:string; count:number; cents:string }[]
+  counts: Partial<Record<BoardFilter,number>>
+  focus: PendingFocus|null
+}
+export type PendingPage = {
+  page:number; total:number; totalCents:string; items:Claim[]
+  briefs:Record<number,Brief>; board:PendingBoard
+}
+export function pendingPath(page:number,size:number,filter: {keyword:string; category:string; start:string; end:string},board:BoardSelection) {
+  const query=new URLSearchParams({scope:'pending',page:String(page),size:String(size)})
+  for (const key of ['keyword','category','start','end'] as const) {
+    const value=filter[key].trim()
+    if(value) query.set(key,value)
+  }
+  if(board.department) query.set('department',board.department)
+  if(board.tag!=='all') query.set('tag',board.tag)
+  return 'claims?'+query
+}
+
+export function pendingFocus(focus?:PendingFocus|null) {
+  if(!focus)return undefined
+  const b=focus.brief?.id===focus.id && focus.brief.revision===focus.revision?focus.brief:undefined
+  return { claim:focus, tags:focus.tags, ...priority(focus.tags,b,b ? signals(b)[0] : undefined) }
+}
+
+// Do not retain payloads outside this page or accept evidence for a different revision.
+export function pageSummaries(data:PendingPage,user:User) {
+  const briefs:Record<number,Brief>={}
+  for(const row of boardRows(user,data.items,data.briefs))
+    if(!row.tags.includes('unknown')) briefs[row.claim.id]=data.briefs[row.claim.id]
+  return briefs
+}
 export type BoardRow = {
   claim: Claim
   tags: BoardFilter[]

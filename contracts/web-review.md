@@ -18,6 +18,9 @@
 
 ## 实现与兼容
 
-- 沿用 `GET /api/v1/claims?scope=pending`，并发摘要请求最多 3 个。`GET /api/v1/claims/{id}/brief?compact=true` 只返回指标，签收页明细为空。原有详情读取方式保留。刷新或离开后旧响应失效。
+- Web 列表调用 `GET /api/v1/claims?scope=pending&page=1&size=12`。一次请求返回当前页 `items`、按单据 ID 索引的 `briefs`、实际页码 `page`、筛选笔数 `total`、以分为单位的整数字符串 `totalCents`，以及部门金额分布、标签计数和优先项 `board`。页容量上限 50，末页清空后自动回到可用页。刷新、切换筛选或离开后旧响应失效。
+- 日期 `start`、`end` 按北京时间含首尾，支持报账类型 `category` 和关键词 `keyword`。在这些条件和当前审批权限内按部门汇总。选中 `department` 后各标签显示该部门的全量笔数，再按 `tag` 筛选列表、总额和优先项。优先项可以来自其他页，打开时会重新查详情并核对版本。
+- 服务器每次重新核定当前审批范围并检查跨单查重。按材料状态、核对版本、财务跟进及查重结果缓存无原文的摘要，最多 4096 笔。数据变化时仅重新组装受影响的摘要。缺失摘要进入「待取摘要」，不能批量同意。签署仍在独立事务内读取当前证据、权限及流程，缓存不参与放行。
+- 兼容旧客户端的 `GET /api/v1/claims?scope=pending` 仍返回数组。`GET /api/v1/claims/{id}/brief?compact=true` 只返回指标，签收页明细为空。原有详情读取方式保留。
 - 沿用 `POST /api/v1/claims/{id}/decisions`。批量渠道逐笔传入 `batch=true`、当前环节、流程版本、决定和非空意见。登录身份、行锁、授权、版本、岗位、风控和审批条件均在服务端校验。成功保留原审批记录并另记 `batch_approved` 或 `batch_rejected` 审计事件。单笔调用兼容旧客户端。
 - 集中审核从接口契约 0.33.0、数据库 041 起提供。当前安装版本见[版本基线](../version-baseline.json)。先更新 API，再更新 Web。上线沿用现有发布与回退流程。

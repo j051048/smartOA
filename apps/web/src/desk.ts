@@ -19,7 +19,10 @@ import { purchaseStates, type PurchaseRow } from '../../shared/purchases.ts'
 
 export type DeskClaim = Pick<Claim, 'id' | 'claimNo' | 'revision' | 'submitterName' | 'unitName' |
   'category' | 'amountCents' | 'title' | 'state' | 'stage' | 'createdAt' | 'canDecide' | 'canResubmit'> & { archiveNo?: string | null }
+export type QuickResult = {id:number; no:string; result:import('../../shared/claim-receipt').Receipt}
 export interface Workbench {
+  claimTotals?: import('../../shared/desk-query').ClaimTotals | null
+  reviewDays?: import('../../shared/activity').ReviewDay[]
   latestDraft?: import('../../shared/teacher-entry').LatestDraft | null
   today: string
   todayCount: number
@@ -111,7 +114,7 @@ function announcementRow(item: InboxRow | SentRow): DeskRow {
 function foodRow(item: FoodRow): DeskRow {
   const label = (item.overdue ? '超时 · ' : '') + foodStates[item.state]
   return { id: item.id, key: 'food-' + item.id, kind: 'food', item, title: item.title,
-    subtitle: ['食堂安全', item.hall, item.no].join(' · '), label, keywords: foodKeywords(item) }
+    subtitle: ['校园食安', item.hall, item.no].join(' · '), label, keywords: foodKeywords(item) }
 }
 
 function mealRow(item: MealShift): DeskRow {
@@ -119,7 +122,7 @@ function mealRow(item: MealShift): DeskRow {
   const subtitle = item.date + ' · ' + mealPeriods[item.meal] + (item.reminders ? ' · 已提醒 ' + item.reminders + ' 次' : '')
   const label = item.overdue && item.state === 'scheduled' ? '待补记' : shiftStates[item.state]
   return { id: item.id, key: 'meal-' + item.id, kind: 'meal', item, title, subtitle, label,
-    keywords: ['食安', '陪餐记录', item.person, title, subtitle, label].join(' ') }
+    keywords: ['校园食安', '食堂安全', '陪餐记录', item.person, title, subtitle, label].join(' ') }
 }
 
 function travelRow(item: TravelRow): DeskRow {
@@ -187,6 +190,16 @@ export function queues(data?: Workbench) {
 export function priorityQueues(data?: Workbench) {
   const { todo, mine } = queues(data)
   return { todo: prioritize(todo, data?.today ?? ''), mine }
+}
+
+// A status badge or the time line may already communicate the reason for priority.
+export function priorityNote(row: DeskRow) {
+  const value = row.priority
+  if (!value || row.label.includes(value) || (value === '已逾期' && /逾期|超时/.test(row.label))) return ''
+  if (value === '今日' && row.kind === 'task') return ''
+  if (value === '今日' && (row.kind === 'announcement' || row.kind === 'followup')) return '今日截止'
+  if (value === '可签到' && row.label === '签到中') return ''
+  return value
 }
 
 export function findRows(rows: DeskRow[], text: string, kind = '') {

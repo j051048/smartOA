@@ -92,7 +92,7 @@ onPullDownRefresh(async () => {
       <view v-if="modules.food && !busy" class="row shortcuts">
         <navigator id="food-feedback" class="launch" :url="'/pages/food-create/index?kind=feedback&hall=' + selected" hover-class="pressed">提交反馈</navigator>
         <navigator v-if="canInspect" id="food-inspection" class="launch check" :url="'/pages/food-create/index?kind=inspection&hall=' + selected" hover-class="pressed">食堂自查</navigator>
-        <navigator v-if="modules.meals" id="food-meals" class="launch check" :url="'/pages/meals/index?hall=' + selected" hover-class="pressed">陪餐管理</navigator>
+        <navigator v-if="modules.meals" id="food-meals" class="launch check" :url="'/pages/meals/index?hall=' + selected" hover-class="pressed">我的陪餐</navigator>
       </view>
       <view v-else-if="!busy" class="hint shortcuts">{{ modules.version ? '学校已暂停新增食安事项。' : '未能读取学校设置，暂时无法新增事项，请下拉刷新。' }}</view>
       <view class="card" id="food-stats">

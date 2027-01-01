@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FieldGuide from './FieldGuide.vue'
 import { computed, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { ElButton, ElDrawer, ElMessage, ElMessageBox } from 'element-plus'
 import { CalendarClock, Landmark, RefreshCw, Users } from '@lucide/vue'
@@ -153,6 +154,8 @@ defineExpose({ show,canLeave })
     <div class="contents">
       <p v-if="loading">正在读取预约信息…</p>
       <form v-else-if="editing && catalog" id="booking-form" class="editor" @submit.prevent="submit()">
+          <FieldGuide :fields="[['booking-venue','场馆',draft.venueId], ['booking-start','开始时间',draft.start], ['booking-end','结束时间',draft.end], ['booking-people','使用人数',draft.people]]"
+            hint="核对开放时间和容纳人数，查询空闲后再确认。" />
         <p v-if="!choices.length" class="hint">暂无开放场馆，请联系行政人员维护。</p>
         <template v-else>
           <SentenceFill v-if="!admin" mode="booking" :current="draft" :venues="catalog.venues"

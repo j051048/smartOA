@@ -13,12 +13,18 @@ export function shortcutOrder(user: User, _hasAgents = true) {
   return ['todo','calendar','create','messages']
 }
 
-export function shortcutsFor<T extends {key: string}>(user: User, apps: T[]) {
-  const granted = new Map(apps.map(app => [app.key, app]))
-  return shortcutOrder(user,granted.has('agents')).flatMap(key => {
-    const entry = granted.get(key)
-    return entry ? [entry] : []
-  }).slice(0, 8)
+export const favoriteLimit = 8
+
+// As in the miniapp, only keys are stored. Rebind them to the live catalog on each permission/module change.
+export function selectShortcuts<T extends {key: string}>(apps: T[], keys: unknown): T[] {
+  if (!Array.isArray(keys)) return []
+  const granted = new Map(apps.filter(app => app.key !== 'home').map(app => [app.key, app]))
+  return [...new Set(keys)].map(key => granted.get(key)).filter((app): app is T => !!app).slice(0, favoriteLimit)
+}
+
+export function shortcutsFor<T extends {key: string}>(user: User, apps: T[], keys?: unknown) {
+  const selected = selectShortcuts(apps, keys)
+  return selected.length ? selected : selectShortcuts(apps, shortcutOrder(user))
 }
 
 const aliases: Record<string,string> = {
@@ -31,8 +37,8 @@ const aliases: Record<string,string> = {
   scan: '发票识别 扫票 扫描填单 OCR',
   agents: 'AI 智能体中心 积分 额度 计费 用量统计 调用记录 退还 智能填单 合同扫描',
   models: 'AI 大模型 模型配置 供应商 路由 费用预算 用量统计 调用日志 准确率 反馈',
-  food: '食安 食品安全 餐厅 食堂自查 问题反馈 整改派单 验收 复核 超时催办 统计公示 众小合',
-  meals: '食堂安全 陪餐 排班 调班 陪餐记录 食安 督办 众小合',
+  food: '食堂安全 食安 食品安全 餐厅 食堂自查 问题反馈 整改派单 验收 复核 超时催办 统计公示 众小合 陪餐 排班 轮值 换班 调班 陪餐记录 督办 缺岗 月度履职台账',
+  meals: '校园食安 食堂安全 陪餐 排班 调班 陪餐记录 食安 督办 众小合',
   travels: '出差 差旅申请 差旅报销 差旅报账 标准配置 行程核验 预借款 借款支付 抵扣 冲销 补付 还款 余款归还 凭证',
   purchases: '采购 事前申请 预算预占 合同审核 食堂采购 批次对账 到货验收 发票核销 转报账 合票 拆票 分次开票 红字发票 红冲 物资库存台账 入库 领用出库 盘点',
   payments: '财务支付 待付款 批量付款 付款审批 出纳 银行回单 付款登记 会计凭证 冲正 四方对账',
@@ -42,10 +48,22 @@ const aliases: Record<string,string> = {
   attendance: '请假 销假 年假 额度 统计 节假日 调休 校历',
 }
 export function appGroups<T extends {key: string; label: string; group: string}>(apps: T[], query: string) {
-  const term = query.trim().toLowerCase()
+  const term = query.trim().toLowerCase().replace(/\s+/g, ' ')
+  const terms = term.split(' ')
+  const matches = term ? apps.filter(app => {
+    const text = [app.label,app.group,aliases[app.key]].join(' ').toLowerCase()
+    return terms.every(word => text.includes(word))
+  }) : apps
+  // Sort before grouping so the group containing the exact match also comes first.
+  if (term) {
+    const rank = (app: T) => {
+      const label = app.label.toLowerCase()
+      return label === term ? 0 : terms.includes(label) ? 1 : terms.every(word => label.includes(word)) ? 2 : 3
+    }
+    matches.sort((a,b) => rank(a) - rank(b))
+  }
   const groups = new Map<string, T[]>()
-  for (const app of apps) {
-    if (term && ![app.label,app.group,aliases[app.key]].join(' ').toLowerCase().includes(term)) continue
+  for (const app of matches) {
     if (!groups.has(app.group)) groups.set(app.group, [])
     groups.get(app.group)!.push(app)
   }

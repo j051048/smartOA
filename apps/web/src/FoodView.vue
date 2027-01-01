@@ -1,18 +1,19 @@
 <script setup lang="ts">
+import ActivityTrend from './ActivityTrend.vue'
+import { foodPoints } from '../../shared/activity'
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { ElButton } from 'element-plus'
-import { ArrowLeft, ArrowRight, ChevronRight, ClipboardCheck, MessageSquarePlus, RefreshCw, Search, Soup, Utensils } from '@lucide/vue'
+import { ArrowLeft, ArrowRight, ChevronRight, ClipboardCheck, RefreshCw, Search, Soup, Utensils } from '@lucide/vue'
 import { errorText, request } from './api'
 import { localTime } from './office'
 import { createReadGuard } from './scoped-read'
 import { foodKeywords, foodRoles } from './food'
 import { foodKinds, foodStates, type FoodBoard, type FoodRow } from '../../shared/food'
 import FoodDrawer from './FoodDrawer.vue'
-import xiaohe from '../../miniapp/src/static/desk-he.png'
 
 import type { Modules } from '../../shared/school-modules'
-const props = defineProps<{ modules: Modules; mine: boolean; focusId?: number }>()
-const emit = defineEmits<{ opened: []; changed: []; meals: [] }>()
+const props = defineProps<{ modules: Modules; mine: boolean; focusId?: number; notices?: boolean }>()
+const emit = defineEmits<{ opened: []; changed: [] }>()
 const editor = ref<InstanceType<typeof FoodDrawer>>()
 const board = shallowRef<FoodBoard>()
 const guard = createReadGuard()
@@ -39,6 +40,7 @@ const visible = computed(() => {
   return tabs.value.find(t => t.key === filter.value)!.rows.filter(r =>
     (!state.value || r.state === state.value) && foodKeywords(r).toLowerCase().includes(term))
 })
+const trend=computed(()=>foodPoints(visible.value))
 const pages = computed(() => Math.max(1, Math.ceil(visible.value.length / 10)))
 const rows = computed(() => visible.value.slice((page.value - 1) * 10, page.value * 10))
 const stats = { inspections: '自查', issues: '问题', pending: '办理中', closed: '已办结', overdue: '已超时' }
@@ -73,31 +75,17 @@ function changed(reset = false) {
 watch(() => props.focusId, focus)
 onMounted(() => void read())
 onBeforeUnmount(() => guard.cancel())
-defineExpose({ canLeave: () => editor.value?.canLeave() ?? true, sync: () => { if (!editor.value?.busy()) void read(true) } })
+defineExpose({
+  canLeave: () => editor.value?.canLeave() ?? true,
+  sync: () => { if (!editor.value?.busy()) void read(true) },
+  create: (kind:'feedback'|'inspection') => editor.value?.create(kind,hall.value),
+  halls,canInspect,pending:computed(() => board.value?.rows.filter(r=>r.todo).length ?? 0),
+})
 </script>
 
 <template>
-  <section v-if="!mine" class="hero food-hero">
-    <img :src="xiaohe" alt="众小合" />
-    <div>
-      <h1>食堂安全</h1>
-      <p>众小合陪你关注用餐环境，跟进每次整改。</p>
-    </div>
-    <div class="tools">
-      <ElButton v-if="modules.food" id="food-feedback" :disabled="!halls.length" type="primary" @click="editor?.create('feedback', hall)">
-        <MessageSquarePlus :size="17" />提交反馈
-      </ElButton>
-      <ElButton v-if="modules.food && canInspect" id="food-inspection" @click="editor?.create('inspection', hall)">
-        <ClipboardCheck :size="17" />食堂自查
-      </ElButton>
-      <ElButton v-if="modules.meals" id="food-meals" @click="emit('meals')">
-        <Utensils :size="17" />{{ canInspect ? '陪餐排班' : '陪餐管理' }}
-      </ElButton>
-    </div>
-  </section>
-
   <div v-if="board" id="food-board">
-    <template v-if="!mine">
+    <template v-if="notices && !mine">
       <div class="board-heading"><h2>今日公示</h2><span>{{ board.today }} · 下方统计为各食堂累计数据</span></div>
       <div class="halls">
         <section class="panel hall" v-for="entry in halls" :key="entry.id" :data-food-hall="entry.id">
@@ -117,7 +105,7 @@ defineExpose({ canLeave: () => editor.value?.canLeave() ?? true, sync: () => { i
         </section>
       </div>
     </template>
-    <section class="panel data-panel">
+    <section v-else class="panel data-panel">
       <div class="panel-title">
         <div class="case-tabs">
           <button v-for="t in tabs" :key="t.key" :aria-pressed="filter === t.key" :data-food-filter="t.key"
@@ -138,6 +126,11 @@ defineExpose({ canLeave: () => editor.value?.canLeave() ?? true, sync: () => { i
           <option value="">全部状态</option><option v-for="(name, k) in foodStates" :key="k" :value="k">{{ name }}</option>
         </select>
       </div>
+      <details v-if="trend.length" class="food-trend">
+        <summary>查看整改趋势</summary>
+        <ActivityTrend title="校园食安 · 整改进度" :labels="['问题数','已办结','当前超时']" :points="trend"
+          note="按当前筛选范围内的问题创建月分组，显示当前处理状态。正常自查不计入。" />
+      </details>
       <div v-if="!rows.length" class="empty">
         <span class="tool"><Utensils :size="23" /></span>
         <h3>{{ keyword || state || hall ? '没有匹配的事项' : filter === 'all' ? '暂无食安事项' : '暂无' + tabs.find(t => t.key === filter)?.name + '事项' }}</h3>
@@ -181,6 +174,7 @@ defineExpose({ canLeave: () => editor.value?.canLeave() ?? true, sync: () => { i
 
 <style scoped src="./case-list.css"></style>
 <style scoped>
+.food-trend{margin:0 20px 14px}.food-trend summary{cursor:pointer;color:var(--teal);font-size:14px;padding:8px 0}
 .food-hero,.tools,.top,.top h3,.board-heading { display:flex; align-items:center; gap:12px; }
 .food-hero { background:linear-gradient(112deg,#def4e8,#e6f6d9); gap:18px; padding:16px 24px; }
 .food-hero::before { opacity:.2; }

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FieldGuide from './FieldGuide.vue'
 import { computed, nextTick, onBeforeUnmount, reactive, ref, shallowRef } from 'vue'
 import { ElButton, ElDrawer, ElMessage, ElMessageBox } from 'element-plus'
 import { CalendarClock, Download, MapPin, RefreshCw, ScanLine } from '@lucide/vue'
@@ -310,6 +311,8 @@ defineExpose({ show, canLeave })
         </template>
       </template>
       <form v-else-if="audience" class="editor" id="meeting-form" @submit.prevent="review(true)">
+          <FieldGuide :fields="[['meeting-title','主题',draft.title], ['meeting-start','开始时间',draft.start], ['meeting-end','结束时间',draft.end]]"
+            hint="核对场地、签到时段和参会人员，发布前可预览。" />
         <SentenceFill mode="meeting" :meeting-mode="mode" :venues="catalog?.venues" :disabled="busy || reading"
           :current="{ ...form, venueId: mode === 'venue' ? roomId : undefined }" @apply="applySentence" />
         <label>会议主题<input id="meeting-title" v-model="draft.title" maxlength="100" placeholder="请输入会议主题" required /></label>

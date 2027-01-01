@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
 import test from 'node:test'
 import { canReview, repairRole, roleNames } from '../src/office.ts'
-import { serviceCatalog, searchServices } from '../src/desk-services.ts'
+import { serviceCatalog, searchServices, quickServices } from '../src/desk-services.ts'
+import { preset } from '../../shared/school-modules.ts'
 import { isInProgress } from '../../shared/desk-progress.ts'
 import { mine, tasks } from '../src/workbench.ts'
 import { consumeFilter, openClaims, openCalendar, selectedDay } from '../src/routing.ts'
@@ -14,11 +15,24 @@ function catalog(...roles) {
 const keys = rows => rows.map(item => item.key)
 const results = (sections, query = '') => keys(searchServices(sections, query).flatMap(g => g.entries))
 
+test('跨业务搜索支持服务关键词组合、直达筛选，结果不超过四项并遵守角色与学校模块',()=>{
+  assert.deepEqual(keys(quickServices(catalog('teacher'),'扫描  oCr ')),['scan'])
+  assert.deepEqual(keys(quickServices(catalog('teacher'),'经费 补正')),['returns'])
+  assert.equal(quickServices(catalog('teacher'),'申请进行中')[0].target.filter,'progress')
+  assert.equal(quickServices(catalog('finance'),'待我审批')[0].target.filter,'pending')
+  assert.deepEqual(quickServices(catalog('teacher'),'待我审批'),[])
+  assert.deepEqual(quickServices(catalog('vendor'),'发票'),[])
+  assert.deepEqual(quickServices(catalog('teacher'),'  '),[])
+  assert.equal(quickServices(catalog('teacher'),'校园服务').length,4)
+  const core=serviceCatalog({roles:['teacher']},false,'reporter',preset(1,false))
+  for(const text of ['校园食安','库存','采购申请','陪餐']) assert.deepEqual(quickServices(core,text),[])
+})
+
 test('教师快捷服务两行八项，扫描直达发票，兼岗仍能从全部应用找到审批', () => {
   const { favorites, sections } = catalog('teacher')
   assert.deepEqual(keys(favorites), ['submit', 'leaves', 'repairs', 'venues', 'announcements', 'meetings', 'food', 'applications'])
   assert.deepEqual(results(sections, '草稿箱'), ['drafts'])
-  assert.deepEqual(results(sections, '食安'), ['food'])
+  for (const name of ['校园食安', '食堂安全', '食安']) assert.deepEqual(results(sections, name), ['food'])
   assert.equal(sections.flatMap(g=>g.entries).find(e=>e.key==='scan').target.url, '/pages/precheck/index?scan=invoice')
   assert.deepEqual(results(sections, ' oCr '), ['scan'])
   assert.deepEqual(results(sections, '补正'), ['returns'])
@@ -49,7 +63,7 @@ test('全部应用按真实岗位授权，维修名册及行政账号不能借�
 
 test('各岗位快捷方式均来自完整目录，页面路由和图标存在', () => {
   const pages = JSON.parse(readFileSync(new URL('../src/pages.json', import.meta.url)))
-  const paths = pages.pages.map(item => '/' + item.path)
+  const paths = pages.pages.map(item => '/' + item.path).concat(pages.subPackages.flatMap(p=>p.pages.map(item=>'/'+p.root+'/'+item.path)))
   assert.ok(paths.includes('/pages/apps/index'))
   for (const role of Object.keys(roleNames)) {
     const { favorites, sections } = catalog(role)

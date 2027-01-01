@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FieldGuide from './FieldGuide.vue'
 import { computed, nextTick, onScopeDispose, reactive, ref, shallowRef, watch } from 'vue'
 import { ElButton, ElDrawer, ElMessage, ElMessageBox } from 'element-plus'
 import { RefreshCw, ArrowRight, X } from '@lucide/vue'
@@ -272,6 +273,8 @@ async function save() {
       <form id="purchase-form" v-if="mode" @submit.prevent="save">
         <fieldset class="editor" :disabled="saving||stale">
           <template v-if="mode==='apply'">
+          <FieldGuide :fields="[['purchase-title','事项',f.title], ['purchase-supplier','供应商',f.supplier], ['purchase-amount','金额',f.amount], ['purchase-reason','用途',f.reason]]"
+            hint="按合同填写供应商全称，提交前核对预算和经费项目。" />
             <label>采购事项<input id="purchase-title" maxlength="100" v-model="f.title" placeholder="如 第一食堂蔬菜配送" /></label>
             <label>供应商名称<input id="purchase-supplier" maxlength="120" v-model="f.supplier" placeholder="填写合同和发票上的单位全称" /></label>
             <div class="pair">

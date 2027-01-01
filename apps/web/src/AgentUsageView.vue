@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import ActivityTrend from './ActivityTrend.vue'
+import { usagePoints } from '../../shared/activity'
+import { revealSection } from './interaction'
 import { computed, nextTick, onScopeDispose, ref, shallowRef } from 'vue'
 import { ArrowLeft, ArrowRight, ChevronRight, Download, Search } from '@lucide/vue'
 import { ElButton } from 'element-plus'
@@ -40,7 +43,7 @@ async function read(page=1, scroll=false) {
     data.value=response
     if (scroll) {
       await nextTick()
-      if (guard.accepts(ticket)) details.value?.scrollIntoView({block:'start',behavior:'smooth'})
+      if (guard.accepts(ticket)) revealSection(details.value)
     }
   } catch(e) {
     if (guard.accepts(ticket)) { data.value=undefined; failure.value=errorText(e) }
@@ -100,6 +103,8 @@ onScopeDispose(guard.cancel)
         <section class="panel">扣减积分<b id="agent-charged">{{ data.totals.charged }}</b>已退还 <span id="agent-refunded">{{ data.totals.refunded }}</span> 分</section>
         <section class="panel net">净消耗积分<b id="agent-net">{{ data.totals.net }}</b>已扣除退还积分</section>
       </div>
+      <ActivityTrend v-if="data.daily?.length" :title="(selected||'当前范围')+' · 智能体用量'" :labels="['调用次数','净积分']"
+        :points="usagePoints(data.from,data.to,data.daily)" note="按调用日汇总，超过 42 天按月显示。净积分已扣除退还。" />
       <section class="panel data-panel">
         <div class="panel-title">
           <h2>按{{ dimensions[group] }}统计</h2>

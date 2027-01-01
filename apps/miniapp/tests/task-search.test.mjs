@@ -1,13 +1,72 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { priorityTasks, tasks, matches, mine } from '../src/workbench.ts'
-import { loadHistory, mergeResults, sources } from '../src/pages/tasks/search.ts'
+import { dailyFocus, deskOwner, priorityTasks, tasks, matches, mine } from '../src/workbench.ts'
+import { batchHistory, loadHistory, mergeResults, sources } from '../src/pages/tasks/search.ts'
 import { preset } from '../../shared/school-modules.ts'
+import { prioritize, priorityChoices } from '../../shared/desk-priority.ts'
 
 const today='2026-12-30'
 const base={ today, mine:[], pending:[], tasks:[] }
 const actor=(...roles)=>({id:17,unitId:1,roles,enabled:true})
 const own={ id:1,title:'实验仪器',claimNo:'BX-88',state:'archived',revision:1,createdAt:'2026-12-01' }
+
+test('今日要事优先三项，未来日程不入选，账号岗位变化不复用旧快照',()=>{
+  const rows=priorityTasks({...base,tasks:[1,2,3,4,5].map(id=>({id,date:id===1?'2026-12-31':today,
+    start:'09:00',state:'open',inTodo:true}))})
+  assert.deepEqual(dailyFocus(rows).map(r=>r.item.id),[2,3,4])
+  assert.equal(dailyFocus(rows.filter(r=>r.item.id===1)).length,0)
+  assert.equal(deskOwner(actor('teacher','finance')),deskOwner(actor('finance','teacher')))
+  assert.notEqual(deskOwner(actor('teacher')),deskOwner(actor('finance')))
+  assert.notEqual(deskOwner(actor('teacher')),deskOwner({...actor('teacher'),unitId:2}))
+})
+
+test('批量搜索压缩请求并限定范围，旧请求结果不得污染新查询',async()=>{
+  const jobs=sources(actor('vendor'),preset(1,true),today,{})
+  const paths=[]
+  let live=true
+  const get=async path=>{paths.push(path);return {groups:{task:[{id:1}],repair:[{id:3}],claim:[own]}}}
+  const results=await batchHistory(jobs,'会议','',get,()=>live)
+  assert.equal(paths.length,1)
+  assert.deepEqual(results.entries.map(r=>r.kind),['schedule','repair'])
+  assert.equal(paths[0],'/workbench?view=search&types=task,repair&q='+encodeURIComponent('会议'))
+  const delayed=await batchHistory(jobs,'','repair',async path=>{live=false;return get(path)},()=>live)
+  assert.equal(delayed,undefined)
+  assert.match(paths[1],/types=repair&/)
+})
+
+test('本地时间与带时区的期限统一按北京时间排序，同日定时项早于仅标截止日的事项', () => {
+  const rows = [
+    {kind:'announcement', item:{id:1,due:today}},
+    {kind:'schedule', item:{id:2,date:today,start:'09:30'}},
+    {kind:'food', item:{id:3,dueAt:'2026-12-29T18:00:00Z'}},
+    {kind:'repair', item:{id:4,followup:{dueAt:today+'T09:30:00+08:00'}}},
+    {kind:'booking', item:{id:5,start:today+'T08:15'}},
+    {kind:'food', item:{id:6,dueAt:today+'T15:00:00'}},
+    {kind:'meeting', item:{id:7,phase:'open',closes:today+'T01:50:00Z'}},
+    {kind:'meeting', item:{id:8,phase:'open',closes:today+'T09:45'}},
+    {kind:'announcement',item:{id:9,due:'2026-02-31',remindCount:1}},
+    {kind:'repair', item:{id:10,followup:{count:1}}},
+    {kind:'food', item:{id:11,dueAt:'invalid',overdue:true,reminders:2}},
+    {kind:'task', item:{id:12,date:today,start:'25:00'}},
+  ]
+  const sorted=prioritize(rows,today)
+  assert.deepEqual(sorted.map(row=>row.item.id),[11,8,7,3,5,2,4,6,1,9,10,12])
+  assert.deepEqual(priorityChoices(sorted),[
+    {value:'已逾期',count:1},{value:'可签到',count:2},{value:'今日',count:6},{value:'已催办',count:2}
+  ])
+  assert.equal(sorted.at(-1).priority,'')
+  assert.deepEqual(priorityChoices([{priority:''},{}]),[])
+})
+
+test('待审报账仅用于同级先来先办，原有退回、权限与无有效时限记录保持可用',()=>{
+  const created=[today+'T10:00','',today+'T01:00:00Z',today+'T09:00:00','2026-02-31','2000-01-01']
+  const pending=created.map((createdAt,id)=>({id,createdAt,canDecide:id!==5}))
+  const sorted=priorityTasks({...base, pending, mine:[{id:10,canResubmit:true}]})
+  assert.deepEqual(sorted.map(r=>r.item.id),[10,2,3,0,1,4])
+  assert.deepEqual(priorityChoices(sorted),[{value:'待补正',count:1}])
+  assert.equal(prioritize([{kind:'approval',item:pending[0]}],today)[0].priority,'')
+  assert.equal(prioritize([{kind:'task',item:{date:today,start:'10:00'}}],'')[0].priority,'')
+})
 
 test('待办按超时、进行中的签到、退回、今日时限排序，保留全部待办和原始数据',()=>{
   const desk={ ...base,
@@ -62,7 +121,7 @@ test('以用户当前角色与学校配置决定历史来源，结果摘要不�
   assert.deepEqual(entries.map(r=>r.item.id),[2,1])
   for(const key of ['description','records','attachments'])assert.ok(!(key in entries[1].item))
   assert.ok(failures.includes('会议'))
-  for(const label of ['陪餐','食安','采购','已办报账'])assert.ok(!jobs.some(j=>j.label===label))
+  for(const label of ['陪餐','校园食安','采购','已办报账'])assert.ok(!jobs.some(j=>j.label===label))
   assert.deepEqual(sources(actor('vendor'),preset(1,true),today,{}).map(j=>j.label),['日程','报修'])
   assert.ok(sources(actor('finance','teacher'),preset(1,true),today,{}).some(j=>j.label==='已办报账'))
 })

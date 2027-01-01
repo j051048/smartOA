@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FieldGuide from './FieldGuide.vue'
 import { computed, nextTick, onScopeDispose, reactive, ref, shallowRef } from 'vue'
 import { ElButton, ElDrawer, ElMessage, ElMessageBox } from 'element-plus'
 import { travelDays, type TravelAction, type TravelApply, type TravelBoard, type TravelDetail, type TravelPolicy } from '../../shared/travel'
@@ -213,6 +214,8 @@ async function save(){
             <p class="hint" v-if="policy.version">上次说明 · {{policy.note}}</p>
           </template>
           <template v-else-if="mode==='apply'">
+          <FieldGuide :fields="[['travel-origin','出发地',a.origin], ['travel-destination','目的地',a.destination], ['travel-start','出发日期',a.start], ['travel-end','返程日期',a.end], ['travel-reason','事由',a.reason], ['travel-total','预计总额',a.total]]"
+            hint="先填行程，再核对预计总额和预借金额。" />
             <div class="pair">
               <label>出发地<input id="travel-origin" v-model="a.origin" maxlength="80" placeholder="如 厦门"/></label>
               <label>目的地<input id="travel-destination" v-model="a.destination" maxlength="80" placeholder="如 福州"/></label>
@@ -241,6 +244,8 @@ async function save(){
             </template>
             <TravelExpenseEditor ref="editor" v-if="mode==='claim'" :item="item"/>
             <template v-if="money">
+          <FieldGuide :fields="[['travel-money-date','交易日期',f.date], ['travel-money-amount','实付金额',f.sum]]"
+            hint="请与银行回单逐笔核对，不会自动转账。" />
               <div class="notice">{{mode==='returnMoney'?'应归还':'待支付'}} {{yuan(money)}} · 请先完成线下交易，系统仅登记实付结果。</div>
               <div class="pair">
                 <label>实际交易日期<input v-model="f.date" id="travel-money-date" type="date" :max="today"/></label>

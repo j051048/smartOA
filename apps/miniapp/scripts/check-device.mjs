@@ -6,7 +6,7 @@ import { dirname, join, relative, resolve, sep } from 'node:path'
 import { runInNewContext } from 'node:vm'
 import { loadEnv } from 'vite'
 import { checkPublicSettings, wechatTarget } from './device-config.ts'
-import { compiledClaimPhoto } from './compiled-client.mjs'
+import { compiledClaimPhoto, compiledMaterialUpload } from './compiled-client.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const device = process.argv.includes('--device')
@@ -47,8 +47,12 @@ function checkRef(owner, ref, suffixes) {
   for (const ext of suffixes) assert.ok(files.has(name + ext), owner + ' 引用缺失或大小写不符 ' + name + ext)
 }
 assert.equal(app.pages[0], 'pages/login/index')
-assert.equal(new Set(app.pages).size, app.pages.length)
-for (const page of app.pages) checkRef('app.json', page, parts)
+const packages = app.subPackages || app.subpackages || []
+const routes = packages.flatMap(p => p.pages.map(page => p.root + '/' + page))
+assert.deepEqual(routes.slice().sort(),manifest.subPackages.flatMap(p => p.pages.map(page => p.root + '/' + page.path)).sort())
+const allRoutes = [...app.pages, ...routes]
+assert.equal(new Set(allRoutes).size, allRoutes.length)
+for (const page of allRoutes) checkRef('app.json', page, parts)
 for (const tab of app.tabBar.list) {
   assert.ok(app.pages.includes(tab.pagePath))
   for (const path of [tab.iconPath, tab.selectedIconPath]) checkRef('app.json', path, [''])
@@ -67,9 +71,12 @@ for (const file of files) {
     if (target.device) assert.ok(!/https?:\/\/(?:127\.0\.0\.1|localhost)\b/.test(code), '真机包残留本机接口')
   }
 }
-// Conservative project budget for this single-package build, including developer config.
+// Conservative project budget for the combined build, including developer config.
 assert.ok(bytes <= 2 * 1024 * 1024, '本项目微信包超过 2 MiB 试点预警线')
-console.log('PASS WeChat bundle', app.pages.length, 'pages,', app.tabBar.list.length, 'tabs,', bytes, 'bytes,',
+const mainBytes = [...files].filter(f => !packages.some(p => f.startsWith(p.root+'/'))).reduce((sum, f) => sum + statSync(join(build,f)).size,0)
+assert.ok(mainBytes < 1450000, '主包体积超出项目性能预算')
+console.log('PASS miniapp main package', mainBytes, 'bytes,', packages.length, 'subpackages')
+console.log('PASS WeChat bundle', allRoutes.length, 'pages,', app.tabBar.list.length, 'tabs,', bytes, 'bytes,',
   target.device ? 'HTTPS + URL validation' : 'tourist local only')
 
 // Execute only our generated modules. All uni/wx functions below are in-memory test doubles.
@@ -91,6 +98,7 @@ const api = module('./api.js')
 assert.ok(api.baseURL === origin, '编译后的 API 根地址与配置不符')
 function take(path, authenticated = true) {
   const call = calls.shift()
+  assert.ok(call, '未发出预期的请求 ' + path)
   assert.ok(call.url === origin + '/api/v1' + path, '接口路径错误')
   assert.equal(call.header.Authorization, authenticated ? 'Bearer sample-token' : undefined)
   return call
@@ -133,6 +141,7 @@ const storage = {
   unlink(opts) { assert.ok(staged.delete(opts.filePath)) },
 }
 const vendor = {
+  materialUpload: compiledMaterialUpload(read('common/vendor.js')),
   defineComponent: v => v, _export_sfc: v => v, watch() {}, onUnmounted() {},
   ref: value => ({ value }), computed: fn => ({ get value() { return fn() } }),
   e: (...items) => Object.assign({}, ...items), f: (rows, fn) => rows.map(fn), unref: v => v, o: handler => handler, t: String,
@@ -152,7 +161,11 @@ const wx = {
 vendor.wx$1 = wx
 runInNewContext(read('components/Attachments.js'), { wx, require: key => imports[key] })
 const props = { editable: true, files: [], rules: [] }
-const render = component.setup(props, { expose(actions) { exposed = actions }, emit(name, value) { if (name === 'change') changed = value } })
+let failures
+const render = component.setup(props, { expose(actions) { exposed = actions }, emit(name, value) {
+  if (name === 'change') changed = value
+  if (name === 'failures') failures = value
+} })
 function click(kind) {
   changed = selection = undefined
   const tag = template.match(new RegExp('<button[^>]*id="attachment-' + kind + '"[^>]*>'))?.[0]
@@ -198,6 +211,52 @@ for (const kind of ['pdf','image']) {
   await tick()
   assert.deepEqual(Array.from(changed,file=>file.id),[10,12])
 }
+// Finish #2 before #1, fail #3, then trigger the actual retry control in the
+// compiled markup. Neither a premature change event nor a whole-batch retry is OK.
+props.resumable = true
+const paths = [1,2,3,4].map(n => 'wxfile://tmp/file-' + n + '.pdf')
+click('pdf').success({ tempFiles: paths.map(path => ({path, name:path.split('/').pop(), size:120})) })
+await tick()
+assert.equal(calls.length,2)
+const first = take('/attachments')
+const second = take('/attachments')
+function finish(upload, index) {
+  assert.equal(upload.filePath,paths[index])
+  upload.success({statusCode:200,data:JSON.stringify({...sample,id:20+index})})
+}
+finish(second,1)
+await tick()
+assert.equal(changed,undefined)
+assert.equal(calls.length,1)
+const third = take('/attachments')
+assert.equal(third.filePath,paths[2])
+third.fail({errMsg:'uploadFile:fail timeout'})
+await tick()
+finish(take('/attachments'),3)
+await tick()
+assert.equal(changed,undefined)
+finish(first,0)
+await tick()
+assert.deepEqual(Array.from(changed,file=>file.id),[20,21,23])
+assert.equal(failures,1)
+props.files = changed
+changed = undefined
+const listKey = template.match(/wx:for="\{\{(\w+)}}" wx:for-item="row"/)?.[1]
+const retryKey = template.match(/bindtap="\{\{row\.(\w+)}}">重试上传<\/button>/)?.[1]
+assert.ok(listKey && retryKey, '找不到单份重试按钮')
+const progress = render(props,[])[listKey]
+assert.equal(progress.length,4)
+assert.equal(progress.filter(row=>row[retryKey]).length,1)
+progress[2][retryKey]()
+await tick()
+assert.equal(calls.length,1)
+finish(take('/attachments'),2)
+await tick()
+assert.deepEqual(Array.from(changed,file=>file.id),[20,21,22,23])
+assert.equal(failures,0)
+assert.equal(calls.length,0)
+Object.assign(props,{resumable:false,files:[]})
+console.log('PASS compiled bounded parallel uploads, out-of-order completion, single retry and original order')
 selection = changed = undefined
 exposed.completeMaterial('receipt')
 selection.success({ tempFiles: [{ path: 'wxfile://tmp/receipt.pdf', name: '签收单.pdf', size: 120 }] })

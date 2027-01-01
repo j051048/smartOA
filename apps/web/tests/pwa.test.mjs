@@ -130,6 +130,7 @@ function makeWorker(version, precache, network) {
       if (!stores.has(name)) stores.set(name, new Map())
       const store = stores.get(name)
       return {
+        async match(request, options) { return caches.match(request, options) },
         async put(request, response) { store.set(keyOf(request), response) },
         async addAll(requests) {
           for (const request of requests) store.set(keyOf(request), fakeResponse(`precache:${keyOf(request)}`))

@@ -43,14 +43,18 @@ class FinanceFollowups {
             LEFT JOIN campus_contract_report c ON c.school_id=a.school_id AND c.attachment_id=a.id
             LEFT JOIN campus_risk_task t ON t.school_id=c.school_id AND t.id=c.task_id
             WHERE a.school_id=1 AND a.revision_id=? ORDER BY a.id
-            """+(lock?" FOR UPDATE":""),(r,n)->{
-                var s=new StringBuilder().append(r.getLong(1));
-                for(int col=2;col<=6;col+=2) {
-                    String state=Objects.toString(r.getString(col),"-");
-                    s.append('/').append(state.equals("queued") || state.equals("running") ? "*" : state+r.getInt(col+1));
-                }
-                return s.toString();
-            },id);
+            """+(lock?" FOR UPDATE":""),(r,n)->source(r),id);
+        return status(rows);
+    }
+    static String source(java.sql.ResultSet r) throws java.sql.SQLException {
+        var s=new StringBuilder().append(r.getLong(1));
+        for(int col=2;col<=6;col+=2) {
+            String state=Objects.toString(r.getString(col),"-");
+            s.append('/').append(state.equals("queued") || state.equals("running") ? "*" : state+r.getInt(col+1));
+        }
+        return s.toString();
+    }
+    static Status status(List<String> rows) {
         String raw=String.join("|",rows);
         return new Status(HexFormat.of().formatHex(OfficeStore.digest(raw.getBytes(StandardCharsets.UTF_8))),raw.contains("*"));
     }

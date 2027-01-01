@@ -122,7 +122,7 @@ onPullDownRefresh(async () => {
     <view v-if="error" class="card">
       <view class="error">{{ error }}</view>
       <button class="link actions" @tap="refresh">重新读取</button>
-      <navigator class="link actions" url="/pages/food/index" open-type="redirect">查看食堂安全</navigator>
+      <navigator class="link actions" url="/pages/food/index" open-type="redirect">查看校园食安</navigator>
     </view>
     <view v-else-if="!item" class="hint empty">正在读取食安记录…</view>
     <template v-else>

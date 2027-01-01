@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FieldGuide from '@/components/FieldGuide.vue'
 import { computed, onMounted, ref, watch } from 'vue'
 import { bookingAction, checkAvailability, createBooking, currentUser, errorText, getBooking, getAvailability, listVenues } from '@/api'
 import { rangeLabel, validStamp } from '@/leaves'
@@ -151,7 +152,8 @@ onMounted(load)
         <view v-if="calendar.free.length" class="address">点选时段可自动填入，再按需调整。</view>
       </template>
       <view v-else class="hint">{{ day ? '正在查询空闲时段…' : '请设置开始日期。' }}</view>
-      <label id="booking-count" class="field">使用人数
+      <FieldGuide :fields="[['booking-count','人数',people], ['booking-purpose','用途',admin||purpose]]" />
+        <label id="booking-count" class="field">使用人数
         <input type="number" v-model="people" maxlength="5" :disabled="locked" placeholder="请输入人数" />
       </label>
       <button id="booking-check" class="check link" :disabled="locked" hover-class="pressed" @tap="submit(false)">检查时段与人数</button>

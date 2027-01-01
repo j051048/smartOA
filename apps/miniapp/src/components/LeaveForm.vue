@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FieldGuide from '@/components/FieldGuide.vue'
 import { computed, onUnmounted, ref, watch } from 'vue'
 import { checkLeave, createLeave, errorText, leaveAction } from '@/api'
 import { addDays, chinaDay } from '@/workbench'
@@ -115,7 +116,8 @@ async function submit() {
     </view>
     <SentenceFill mode="leave" :current="form" :disabled="locked" @apply="Object.assign(form,$event)" />
     <view class="card">
-      <view class="between"><view class="heading">请假类型</view><text class="hint">北京时间</text></view>
+      <FieldGuide :fields="[['leave-reason','事由',form.reason]]" />
+        <view class="between"><view class="heading">请假类型</view><text class="hint">北京时间</text></view>
       <view class="row kinds">
         <button v-for="kind in leaveKinds" :key="kind" :id="'leave-kind-' + kind" :class="{ active: form.kind === kind }"
           :disabled="locked" hover-class="pressed" @tap="form.kind = kind">{{ kind }}</button>

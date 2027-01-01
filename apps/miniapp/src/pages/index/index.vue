@@ -1,16 +1,20 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { periodReviews } from '../../../../shared/activity'
+import { lightweight } from '@/motion'
+import { computed, ref, shallowRef } from 'vue'
 import { onHide, onPullDownRefresh, onShow } from '@dcloudio/uni-app'
 import { categories, categoryLabels } from '@/domain'
 import { greeting as deskGreeting, recentDraft } from '../../../../shared/teacher-entry'
-import { baseURL, currentUser, errorText, getMe, getWorkbench, requireUser, unreadCount } from '@/api'
+import { loadServices } from '../../../../shared/desk-sync'
+import { request, baseURL, currentUser, errorText, getMe, requireUser, unreadCount } from '@/api'
 import { canReview, repairRole, roleNames } from '@/office'
 import { agentAccess, foodAccess, deskCatalog, deskRoles, withFavorites } from '@/desk-services'
 import { deskPreferences } from '@/desk-preferences'
 import { announcementAlerts } from '@/announcements'
-import { openClaims, openCalendar } from '@/routing'
+import { openClaims, openCalendar, openDetail } from '@/routing'
 import { readDraft } from '@/draft'
-import { chinaDay, dayLabel, mine, minePreview, priorityTasks, type Workbench } from '@/workbench'
+import { chinaDay, dailyFocus, deskOwner, dayLabel, mine, minePreview, priorityTasks, type Workbench } from '@/workbench'
+import { withMissing } from '../../../../shared/desk-query'
 import { isInProgress } from '../../../../shared/desk-progress'
 import { getModules } from '@/school-modules'
 import { preset } from '../../../../shared/school-modules'
@@ -40,7 +44,12 @@ const reviewer = computed(() => user.value && canReview(user.value))
 const business = computed(() => reviewer.value || teacher.value)
 const hasApplications = computed(() => business.value || user.value && foodAccess(user.value))
 const repairs = computed(() => user.value && repairRole(user.value))
-const desk = ref<Workbench>()
+const desk = shallowRef<Workbench>()
+const syncedAt=ref('')
+let lastSnapshot=0
+const quiet=lightweight()
+const period=ref<'week'|'month'>('week')
+const stats=computed(()=>desk.value?.reviewDays?periodReviews(desk.value.today,desk.value.reviewDays,period.value):null)
 const recent = computed(() => teacherView.value && recentDraft(desk.value?.latestDraft,categoryLabels,desk.value?.today))
 function resumeDraft() {
   if (!recent.value || !ready.value || user.value?.id !== currentUser()?.id) return
@@ -48,11 +57,36 @@ function resumeDraft() {
 }
 const day = computed(() => desk.value?.today || chinaDay())
 const todo = computed(() => priorityTasks(desk.value))
-const progress = computed(() => mine(desk.value).filter(row => isInProgress(row.kind, row.item)).length)
+const highlights = computed(() => dailyFocus(todo.value))
+const todoCount = computed(() => withMissing(todo.value.length,desk.value?.claimTotals))
+const progress = computed(() => withMissing(mine(desk.value).filter(row => isInProgress(row.kind, row.item)).length,desk.value?.claimTotals,true))
 const reviewStage = computed(() => ['department_head','finance','supervising_leader','school_leader'].indexOf(view.value) + 1)
-const rolePending = computed(() => todo.value.filter(entry => entry.kind === 'pending' && entry.item.stage === reviewStage.value))
+const rolePending = computed(() => todo.value.filter(entry => entry.kind === 'pending' &&
+  (!reviewStage.value || entry.item.stage === reviewStage.value)))
+const reviewCount = computed(() => {
+  const totals=desk.value?.claimTotals
+  return (reviewStage.value ? totals?.stages[reviewStage.value-1] : totals?.pending) ?? rolePending.value.length
+})
+function reviewNext() {
+  if (!ready.value || busy.value || currentUser()?.id !== user.value?.id) return
+  const row = rolePending.value[0]
+  if (row?.kind === 'pending' && row.item.canDecide) openDetail(row.item.id)
+}
+// Compare only successful snapshots from this page and account. The displayed value
+// always comes from the current response, never an interpolated balance.
+let previous: (number | undefined)[] = []
+const movements = ref<string[]>([])
+function reflectCounts() {
+  const current = [todoCount.value, progress.value, desk.value?.todayCount, desk.value?.agentWallet?.balance]
+  movements.value = quiet ? [] : current.map((value, index) => {
+    const old = previous[index]
+    return value == null || old == null || value === old ? '' : value > old ? 'more' : 'less'
+  })
+  previous = current
+}
 const tab = ref<'mine' | 'todo'>('todo')
-const entries = computed(() => tab.value === 'mine' ? minePreview(desk.value) : todo.value.slice(0, 4))
+const entries = computed(() => tab.value === 'mine' ? minePreview(desk.value)
+  : todo.value.filter(entry=>!highlights.value.includes(entry)).slice(0, 4))
 const greeting = ref('')
 const claimUnread = ref(0)
 const unread = computed(() => claimUnread.value + announcementAlerts(desk.value?.announcements))
@@ -61,12 +95,24 @@ const busy = ref(true)
 const error = ref('')
 const schedules = ref<InstanceType<typeof SchedulePanel>>()
 let sequence = 0
+async function loadShortcuts() {
+  const me=user.value, scope=view.value, generation=sequence
+  if(!me)return
+  try {
+    const remote=await loadServices(request,scope,true)
+    if(!remote.revision || sequence!==generation || currentUser()?.id!==me.id || scope!==view.value || !catalog.value)return
+    favorites.value=remote.keys
+    if(!remote.keys.length || catalog.value.favorites.some(k=>remote.keys.includes(k.key)))
+      deskPreferences(baseURL,me).save(scope,catalog.value,remote.keys,!remote.keys.length)
+  } catch { /* use device copy when offline */ }
+}
 function chooseView(role: string) {
   if (!user.value || !ready.value || currentUser()?.id !== user.value.id) return
   const prefs = deskPreferences(baseURL, user.value)
   try {
     view.value = prefs.choose(role)
     favorites.value = prefs.favorites(view.value)
+    void loadShortcuts()
     tab.value = 'todo'
     choosing.value = false
   } catch {
@@ -80,11 +126,23 @@ function openAgents() {
   uni.navigateTo({ url: '/pages/agents/index' })
 }
 
+function forgetSnapshot() {
+  previous = []
+  movements.value=[]
+  claimUnread.value=0
+  desk.value=undefined
+  saved.value=false
+  ready.value=false
+  lastSnapshot=0
+  updateBadge()
+}
 async function refresh() {
   const id = ++sequence
   const active = requireUser()
-  if (!active) return
-  if (active.id !== user.value?.id) {
+  if (!active) { forgetSnapshot();user.value=undefined;return }
+  const changed=deskOwner(active)!==deskOwner(user.value)
+  if (changed || Date.now()-lastSnapshot>60_000) forgetSnapshot()
+  if (changed) {
     user.value = active
     tab.value = 'todo'
     view.value = 'all'
@@ -95,30 +153,37 @@ async function refresh() {
   busy.value = true
   choosing.value = false
   error.value = ''
-  claimUnread.value = 0
-  desk.value = undefined
-  saved.value = false
   try {
-    const [me,config] = await Promise.all([getMe(),getModules()])
+    // Launch reads together; only reveal the new response after identity verification. If the role
+    // changed during the request, discard the racing payload and get an authorized replacement.
+    const [me,config,first] = await Promise.all([getMe(),getModules(),request<Workbench>('/workbench?view=home')])
     if (id !== sequence || me.id !== active.id || currentUser()?.id !== active.id) return
+    const changedRole=deskOwner(me)!==deskOwner(active)
+    if (changedRole) forgetSnapshot()
+    const data=changedRole ? await request<Workbench>('/workbench?view=home') : first
+    if (id !== sequence || deskOwner(currentUser())!==deskOwner(me)) return
     modules.value=config
     user.value = me
     const prefs = deskPreferences(baseURL, me)
     view.value = prefs.view()
     favorites.value = prefs.favorites(view.value)
+    void loadShortcuts()
     ready.value = true
     if (!hasApplications.value) tab.value = 'todo'
-    if (teacher.value) saved.value = !!readDraft()
+    saved.value=!!teacher.value && !!readDraft()
     if (business.value) {
       void unreadCount().then(r => { if (id === sequence && currentUser()?.id === active.id) claimUnread.value = r.unread }).catch(() => {})
     }
-    const data = await getWorkbench()
-    if (id !== sequence || currentUser()?.id !== active.id) return
     desk.value = data
+    lastSnapshot=Date.now()
+    syncedAt.value=new Date(lastSnapshot+8*3600000).toISOString().slice(11,16)
+    reflectCounts()
     updateBadge(data)
   } catch (e) {
     if (id === sequence) {
-      updateBadge()
+      const status=(e as {status?:number})?.status
+      if (status===401 || status===403 || deskOwner(active)!==deskOwner(currentUser())) forgetSnapshot()
+      if (!desk.value) updateBadge()
       error.value = errorText(e)
     }
   } finally {
@@ -136,7 +201,7 @@ onPullDownRefresh(async () => {
 </script>
 
 <template>
-  <view v-if="user" class="desk">
+  <view v-if="user" class="desk" :class="{quiet}">
     <view class="top between" :style="{ paddingTop: topInset + 'px' }">
       <view class="row brand">
         <view class="mark"><image src="/static/desk-logo.png" /></view>校园智慧办公
@@ -174,28 +239,41 @@ onPullDownRefresh(async () => {
         </view>
         <view v-if="desk" class="stats row">
           <button id="desk-stat-todo" hover-class="pressed" @tap="openClaims('todo')">
-            <view class="number">{{ todo.length }}</view>待我处理
+            <view class="number" :class="movements[0]">{{ todoCount }}</view>待我处理
           </button>
           <button v-if="hasApplications" id="desk-stat-progress" hover-class="pressed" @tap="openClaims('progress')">
-            <view class="number">{{ progress }}</view>申请进行中
+            <view class="number" :class="movements[1]">{{ progress }}</view>申请进行中
           </button>
           <button id="desk-stat-day" hover-class="pressed" @tap="openCalendar(day)">
-            <view class="number">{{ desk.todayCount }}</view>今日日程
+            <view class="number" :class="movements[2]">{{ desk.todayCount }}</view>今日日程
           </button>
           <button v-if="teacherView && (!reviewer || view === 'teacher')" id="home-scan" hover-class="pressed" @tap="openScan">
             <image src="/static/desk-scan.png" mode="aspectFit" />发票扫描
           </button>
           <button v-else-if="agentAccess(user)" :id="tileKeys.includes('agents') ? 'desk-stat-agents' : 'desk-agents'" class="agent-balance" hover-class="pressed" @tap="openAgents">
-            <view v-if="desk.agentWallet" class="number">{{ desk.agentWallet.balance }}</view>
+            <view v-if="desk.agentWallet" class="number" :class="movements[3]">{{ desk.agentWallet.balance }}</view>
             <image v-else src="/static/desk-ke.png" mode="aspectFit" />
             {{ desk.agentWallet ? '可用积分' : '智能体中心' }}
           </button>
         </view>
-        <view v-else-if="error" class="error between">
+        <view v-else-if="error" role="alert" class="error between">
           <text class="wrap">{{ error }}</text>
           <button class="link" hover-class="pressed" @tap="refresh">重试</button>
         </view>
-        <view v-else class="stats empty hint">正在更新工作台…</view>
+        <view v-else class="stats empty hint" role="status" aria-live="polite">
+          <view class="busy-ring" aria-hidden="true" />正在更新工作台…
+        </view>
+      </view>
+      <view v-if="desk && (busy || error)" class="between snapshot hint" role="status">
+        <text>{{ busy ? '正在更新' : '更新失败' }} · 上次同步 {{ syncedAt }}</text>
+        <button v-if="error" class="link" @tap="refresh">重试</button>
+      </view>
+      <view v-if="highlights.length" id="desk-priorities" class="card entries">
+        <view class="between">
+          <view class="heading">今日要事</view>
+          <button class="link" @tap="openClaims('todo')">全部待办 ›</button>
+        </view>
+        <DeskEntry v-for="row in highlights" :key="row.kind + row.item.id" :row="row" :disabled="!ready" />
       </view>
       <view class="card shortcuts">
         <view class="between">
@@ -205,7 +283,7 @@ onPullDownRefresh(async () => {
             <navigator id="desk-apps" class="link" url="/pages/apps/index" hover-class="pressed">全部应用 ›</navigator>
           </view>
         </view>
-        <DeskServices v-if="catalog && ready" :catalog="catalog" />
+        <DeskServices v-if="catalog && (ready || busy)" :catalog="catalog" :pending="!ready" />
         <button v-if="recent" id="desk-resume" :data-id="recent.id" class="row" @tap="resumeDraft" hover-class="pressed">
           <image src="/static/desk-doc.png" mode="aspectFit" />
           <view class="resume-body"><view class="resume-title">{{ recent.title }}</view>
@@ -213,8 +291,18 @@ onPullDownRefresh(async () => {
           </view>
           <text>{{ recent.label }} ›</text>
         </button>
-        <view v-if="desk && reviewStage" class="role-note">
-          {{ viewTitle }} · 本岗有 {{ rolePending.length }} 笔报账待审
+        <view v-if="desk && reviewer && (reviewStage || view === 'all' && rolePending.length)" class="role-note between">
+          <text>{{ reviewStage ? viewTitle + ' · ' : '' }}{{ reviewCount }} 笔报账待审</text>
+          <button v-if="rolePending.length" id="desk-review-next" class="link" hover-class="pressed"
+            :disabled="busy || !ready" @tap="reviewNext">{{ reviewCount > 1 ? '审核最早一笔' : '去审核' }} ›</button>
+        </view>
+        <view v-if="reviewer && stats && (reviewStage || view==='all')" class="handling">
+          <view class="between">
+            <text>本人报账审批 · 全部岗位</text>
+            <button class="link" :aria-label="period==='week'?'切到本月':'切到本周'" @tap="period=period==='week'?'month':'week'">{{period==='week'?'本周':'本月'}} ⇄</button>
+          </view>
+          <view>已办 {{stats.count}} 次 · 退回 {{stats.rejected}} 次</view>
+          <view class="hint">提交至本人办理平均用时 {{stats.elapsed}}</view>
         </view>
         <view v-if="repairs === 'dispatcher'" class="hint note">从「通知发布」跟进回执和催办，在「会议管理」创建会议、出示签到码。名册维护和报表导出请使用电脑端。</view>
         <view v-if="repairs === 'worker'" class="hint note">仅显示派给你的工单。收费项目须先获批准再施工。<text v-if="user.roles.includes('vendor')">请在「维修工单」绑定微信服务号，接收派单和催办。</text></view>
@@ -223,21 +311,21 @@ onPullDownRefresh(async () => {
       <view class="card entries">
         <view class="between">
           <view class="row">
-            <button id="desk-todo" class="tab" :class="{ active: tab === 'todo' }" @tap="tab = 'todo'">
-              我的待办<text v-if="desk" class="num">{{ todo.length }}</text>
+            <button id="desk-todo" class="tab" :aria-pressed="tab === 'todo'" :class="{ active: tab === 'todo' }" hover-class="pressed" @tap="tab = 'todo'">
+              {{ highlights.length ? '其他待办' : '我的待办' }}<text v-if="desk" class="num">{{ todoCount-highlights.length }}</text>
             </button>
-            <button v-if="hasApplications" id="desk-mine" class="tab" :class="{ active: tab === 'mine' }" @tap="tab = 'mine'">我的申请</button>
+            <button v-if="hasApplications" id="desk-mine" class="tab" :aria-pressed="tab === 'mine'" :class="{ active: tab === 'mine' }" hover-class="pressed" @tap="tab = 'mine'">我的申请</button>
           </view>
           <button id="desk-all" class="link" @tap="openClaims(tab)">查看全部 ›</button>
         </view>
         <view v-if="!entries.length" class="empty hint">
           <template v-if="busy">正在更新…</template>
           <button v-else-if="error" class="link" @tap="refresh">重新加载</button>
-          <template v-else>{{ tab === 'mine' ? '暂无申请，提交后可在这里跟进进度' : '暂无待办事项' }}</template>
+          <template v-else>{{ tab === 'mine' ? '暂无申请，提交后可在这里跟进进度' : highlights.length ? '其余待办已处理完毕' : '暂无待办事项' }}</template>
         </view>
-        <DeskEntry v-for="row in entries" :key="row.kind + row.item.id" :row="row" />
+        <DeskEntry v-for="row in entries" :key="row.kind + row.item.id" :row="row" :disabled="!ready" />
       </view>
-      <SchedulePanel ref="schedules" :day="day" compact />
+      <SchedulePanel v-if="desk" ref="schedules" :day="day" compact />
       <view v-if="teacherView" class="card">
         <view class="between">
           <view class="heading">按类别填报</view>
@@ -292,7 +380,11 @@ onPullDownRefresh(async () => {
 .options { display:flex; flex-wrap:wrap; gap: 14rpx; margin-top: 18rpx; }
 .options button { padding: 14rpx 22rpx; font-size:26rpx; background:#f2f6fb; border-radius:16rpx; }
 .options .chosen { background: var(--brand); color:white; }
+.handling{padding:14rpx 18rpx;background:#f3f8fd;border-radius:12rpx;margin-top:12rpx;color:#284f6d;font-size:25rpx}
+.handling button{min-width:100rpx;min-height:60rpx;color:#075c9e}
+.quiet{--tap-time:0ms;--panel-time:0ms;--tap-scale:1}
 .role-note { border-radius:12rpx; padding:12rpx 18rpx; font-size:24rpx; background:var(--mist); color:#1d537e; margin-top:22rpx; }
+.role-note button { flex-shrink:0; font-weight:600; }
 .stats { height: 122rpx; }
 #desk-stat-progress .number { color: var(--ink); }
 .agent-balance .number, #desk-stat-day .number { color: #087d67; font-size: 38rpx; line-height: 53rpx; overflow-wrap: anywhere; }
@@ -301,7 +393,12 @@ onPullDownRefresh(async () => {
 .stats button { position: relative; flex: 1; text-align: center; color: var(--muted); font-size: 24rpx; }
 .stats button + button::before { content: ''; position: absolute; height: 48rpx; left: 0; top: 50%; transform: translateY(-50%); border-left: 1px solid var(--line); }
 .number { font-size: 41rpx; font-weight: 700; color: var(--brand); line-height: 1.3; }
-.stats.empty { padding: 40rpx 0; }
+.number.more { animation: count-up var(--panel-time) var(--ease-out); }
+.number.less { animation: count-down var(--panel-time) var(--ease-out); }
+@keyframes count-up { from { transform: translateY(8rpx); opacity:.55; } to { transform:translateY(0); opacity:1; } }
+@keyframes count-down { from { transform: translateY(-8rpx); opacity:.55; } to { transform:translateY(0); opacity:1; } }
+@media (prefers-reduced-motion:reduce) { .number.more, .number.less { animation:none; } }
+.stats.empty { display: flex; align-items: center; justify-content: center; padding: 0; }
 .error { margin: 0; padding: 26rpx; }
 .error .link { margin-left: 16rpx; flex-shrink: 0; }
 .shortcuts { padding-top: 18rpx; padding-bottom: 24rpx; }
@@ -309,8 +406,16 @@ onPullDownRefresh(async () => {
 .shortcuts .customize { color: var(--muted); margin-right: 26rpx; }
 .note { margin-top: 20rpx; padding-top: 18rpx; border-top: 1px solid var(--line); }
 .entries { padding-top: 6rpx; padding-bottom: 10rpx; }
-.tab { padding: 20rpx 0; margin-right: 32rpx; font-weight: 600; color: var(--muted); font-size: 28rpx; border-radius: 0; border-bottom: 4rpx solid transparent; }
-.tab.active { border-bottom-color: var(--brand); color: var(--brand); }
+#desk-priorities { padding-top:20rpx; }
+.snapshot { padding:14rpx 10rpx 0; }
+.tab { position: relative; padding: 20rpx 0 24rpx; margin-right: 32rpx; font-weight: 600; color: var(--muted); font-size: 28rpx; border-radius: 0; }
+.tab.active { color: var(--brand); }
+.tab::before {
+  content: ''; position: absolute; bottom: 0; left: 0; right: 0; height: 4rpx; background: var(--brand);
+  opacity: 0; transform: scaleX(.5);
+  transition: transform var(--panel-time) var(--ease-out), opacity var(--tap-time) var(--ease-out);
+}
+.tab.active::before { opacity: 1; transform: scaleX(1); }
 .num { background: var(--mist); color: var(--brand); padding: 3rpx 12rpx; border-radius: 25rpx; margin-left: 12rpx; font-size: 23rpx; }
 .entries .link { font-size: 25rpx; }
 .entries .empty { padding: 45rpx 0; }

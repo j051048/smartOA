@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FieldGuide from './FieldGuide.vue'
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElButton, ElDrawer, ElMessage, ElMessageBox } from 'element-plus'
 import { CalendarClock, CalendarDays, CircleAlert, CircleCheck, ChevronRight, Download, Paperclip } from '@lucide/vue'
@@ -283,6 +284,8 @@ defineExpose({ canLeave, show })
       <form v-if="selected" id="leave-form" @submit.prevent="save" @input="error = ''">
         <fieldset class="editor" :disabled="saving || stale">
           <template v-if="editing">
+          <FieldGuide :fields="[['leave-start','开始时间',fields.start], ['leave-end','结束时间',fields.end], ['leave-reason','事由',fields.reason]]"
+            hint="选择起止时间后核对假期额度、冲突和证明材料。" />
             <SentenceFill mode="leave" :current="fields" :disabled="saving || stale" @apply="Object.assign(fields,$event)" />
             <label>请假类型
               <select id="leave-kind" v-model="fields.kind">

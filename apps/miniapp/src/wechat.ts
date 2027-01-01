@@ -17,7 +17,7 @@ export interface WxStatus extends WxConfig {
 
 export const modules = {
   followup: '纪要任务',
-  food: '食堂安全',
+  food: '校园食安',
   meal: '陪餐管理',
   purchase: '采购与对账',
   travel: '差旅与借款',
@@ -40,6 +40,7 @@ export interface WxMessage {
   delivery: keyof typeof deliveries
   openable: boolean
   paymentBatchId?: number | null
+  mealGap?: { hallId: number; date: string } | null
 }
 export function paymentGuide(message?: WxMessage) {
   return message?.openable === true && message.module === 'claim' && message.paymentBatchId != null &&

@@ -15,7 +15,7 @@ import { leaveLabel, rangeLabel } from '@/leaves'
 import { repairStates } from '@/repairs'
 import type { Entry, Priority } from '@/workbench'
 
-const props = defineProps<{ row: Entry & { priority?: Priority }; searchResult?: boolean }>()
+const props = defineProps<{ row: Entry & { priority?: Priority }; searchResult?: boolean; disabled?:boolean }>()
 const content = computed(() => {
   const row = props.row
   if (row.kind === 'travel') return {
@@ -27,7 +27,7 @@ const content = computed(() => {
     caption: (row.item.hall || '采购') + ' · ¥' + formatCents(row.item.amountCents) + ' · ' + row.item.no,
   }
   if (row.kind === 'meal') return {
-    icon: 'he', label: row.item.state === 'scheduled' && row.item.overdue ? '待补录' : shiftStates[row.item.state],
+    icon: 'he', label: row.item.conflict ? '需换班' : row.item.state === 'scheduled' && row.item.overdue ? '待补录' : row.item.canSubmit ? '去填报' : shiftStates[row.item.state],
     caption: row.item.date.slice(5) + ' · ' + mealPeriods[row.item.meal],
   }
   if (row.kind === 'food') return {
@@ -66,12 +66,13 @@ const content = computed(() => {
 })
 const hint = computed(() => {
   const { kind, priority } = props.row
-  if (priority === '已逾期' && kind === 'schedule') return '已逾期'
+  if (!priority || content.value.label.includes(priority)) return ''
+  if (priority === '已逾期' && content.value.label.includes('超时')) return ''
   if (priority === '今日' && (kind === 'announcement' || kind === 'followup')) return '今日截止'
-  if (priority === '今日' && (kind === 'meeting' || kind === 'schedule' || kind === 'booking')) return '今日'
-  return ''
+  return priority
 })
 function open() {
+  if (props.disabled) return
   const row = props.row
   if (row.kind === 'schedule') openSchedule(row.item.date, row.item.id)
   else if (row.kind === 'food') openFood(row.item.id)
@@ -89,7 +90,7 @@ function open() {
 </script>
 
 <template>
-  <button class="desk-entry row" :class="[row.kind, row.kind === 'meeting' ? row.item.phase : row.kind === 'announcement' || row.kind === 'followup' ? (row.item.overdue ? 'overdue' : '') : row.item.state]"
+  <button class="desk-entry row" :disabled="disabled" :class="[row.kind, row.kind === 'meeting' ? row.item.phase : row.kind === 'announcement' || row.kind === 'followup' ? (row.item.overdue ? 'overdue' : '') : row.item.state]"
     :data-meeting-id="row.kind === 'meeting' ? row.item.id : undefined"
     :data-meeting-task-id="row.kind === 'followup' ? row.item.id : undefined"
     :data-booking-id="row.kind === 'booking' ? row.item.id : undefined"

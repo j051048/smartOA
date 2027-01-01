@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FieldGuide from './FieldGuide.vue'
 import { computed, onScopeDispose, reactive, ref, shallowRef, watch } from 'vue'
 import { Plus, RefreshCw, X } from '@lucide/vue'
 import { travelTotal, type TravelDetail } from '../../shared/travel'
@@ -93,7 +94,8 @@ defineExpose({validation,payload})
   <p v-if="opinion" class="warn">退回意见 · {{opinion}}</p>
   <p v-if="previousError" class="warn">{{previousError}}</p>
   <h3>实际行程</h3>
-  <p class="hint">按顺序填写往返行程。途中经停可拆分为多段，金额均为元。</p>
+  <FieldGuide :fields="trip.legs.map((l,i)=>['travel-mode-'+i,'第'+(i+1)+'段交通方式',l.mode])"
+    hint="按顺序填写往返行程。途中经停可拆分为多段，金额均为元。" />
   <div v-for="(l,i) in trip.legs" :key="i" class="leg">
     <div class="inline"><strong>第 {{i+1}} 段</strong>
       <button type="button" class="text-link" v-if="trip.legs.length<20" @click="split(i)"><Plus :size="14"/>增加经停</button>

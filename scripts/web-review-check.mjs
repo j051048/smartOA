@@ -51,6 +51,18 @@ export async function verifyWeb({raw,page,photo,post,autoSave,api,ready,sampleBu
   const full=await finance(first.id,'brief')
   assert.ok(full.receiptPages.length)
   assert.deepEqual(await finance(first.id,'brief?compact=true'),{...full,receiptPages:[]})
+  const queue=(role,page=1,extra='')=>raw(role,'claims?scope=pending&page='+page+'&size=1&keyword='+encodeURIComponent(tag)+extra)
+  const front=await queue('finance'),back=await queue('finance',2)
+  assert.equal(front.total,2)
+  assert.equal(front.totalCents,'22600')
+  assert.equal(front.items[0].id,second.id)
+  assert.equal(back.items[0].id,first.id)
+  assert.deepEqual(Object.keys(back.briefs),[String(first.id)])
+  assert.deepEqual(back.briefs[first.id],{...full,receiptPages:[]})
+  assert.equal(back.board.counts.receipt,2)
+  assert.equal((await queue('head')).total,0)
+  await raw('teacher','claims?scope=pending&page=1',undefined,403)
+  await raw('finance','claims?scope=pending&page=1&size=51',undefined,400)
   await raw('other','claims/'+first.id+'/brief?compact=true',undefined,403)
   const batch={stage:2,decision:'approved',opinion:'核实有效',batch:true}
   await raw('finance',decide(first),batch,400)
@@ -70,13 +82,50 @@ export async function verifyWeb({raw,page,photo,post,autoSave,api,ready,sampleBu
   }
   console.log('PASS compact scope, unfinished receipts and stale batch refusal')
   const third=await make(2,11301)
+  const changed=await queue('finance',3)
+  assert.equal(changed.total,3)
+  assert.deepEqual(changed.briefs[first.id],await finance(first.id,'brief?compact=true'))
+  assert.equal(changed.board.focus.id,third.id)
+  const redPage=await queue('finance',1,'&tag=risk')
+  assert.equal(redPage.total,1)
+  assert.equal(redPage.items[0].id,third.id)
+  console.log('PASS server paged approval, counts, permissions, evidence refresh and priority across pages')
   const pending=async role=>{
     const p=await page(false,role)
+    const requests=[]
+    p.on('request',req=>requests.push(new URL(req.url())))
     await p.click('#nav-pending')
     await p.waitForSelector('#review-board')
-    await p.fill('#claim-search',tag)
+    const result=p.waitForResponse(r=>{
+      const url=new URL(r.url())
+      return url.pathname.endsWith('/claims') && url.searchParams.get('scope')==='pending' &&
+        url.searchParams.get('keyword')===tag && r.status()===200
+    })
+    await Promise.all([result,p.fill('#claim-search',tag)])
+    await p.waitForSelector('tr[data-claim-id]')
+    assert.equal(requests.filter(url=>url.pathname.endsWith('/claims') && url.searchParams.get('keyword')===tag).length,1)
+    assert.equal(requests.filter(url=>url.pathname.endsWith('/brief')).length,0,'no per-claim summary requests')
     return p
   }
+  // Open through the workbench, keep the original list and its filters in place.
+  const inbox=async role=>{
+    const p=await page(false,role)
+    await p.click('#desk-count-todo')
+    await p.fill('#desk-filter',tag)
+    return p
+  }
+  const quick=c=>'[data-quick-claim="'+c.id+'"]'
+  const red=await inbox('finance')
+  await red.click(quick(third))
+  await red.waitForSelector('#approval-brief [data-section]')
+  assert.ok(await red.isDisabled('#approve'))
+  await red.click('#quick-opinion')
+  await red.waitForSelector('#opinion:focus')
+  await red.click('.el-drawer:visible .el-drawer__close-btn')
+  await red.waitForSelector('#opinion',{state:'hidden'})
+  assert.equal(await red.inputValue('#desk-filter'),tag)
+  await red.close()
+  console.log('PASS quick finance review preserves the red gate, opinion focus and inbox filter')
   const board=await pending('finance')
   const pick=c=>'#batch-pick-'+c.id
   const green=c=>'[data-claim-id="'+c.id+'"] .flag.green'
@@ -142,7 +191,52 @@ export async function verifyWeb({raw,page,photo,post,autoSave,api,ready,sampleBu
   await leader.fill('#batch-note','两笔均已核实')
   await leader.check('#batch-checked')
   // A separate device signs the older claim after selection. Other votes must still complete.
-  await raw('leader',decide(first),{stage:3,decision:'approved',opinion:'另一终端先签'})
+  const counts=async role=>{
+    const {today,reviewDays}=await raw(role,'workbench')
+    assert.ok(Array.isArray(reviewDays))
+    const day=reviewDays.find(item=>item.date===today)
+    return day?.approved||0
+  }
+  assert.deepEqual((await raw('teacher','workbench')).reviewDays,[])
+  const priorLeader=await counts('leader'),priorFinance=await counts('finance')
+  const otherDesk=await inbox('leader')
+  const stale=await inbox('leader')
+  await stale.waitForSelector(quick(first))
+  await otherDesk.click(quick(first))
+  await otherDesk.waitForSelector('#approve:enabled')
+  await photo(otherDesk,'desk-quick-approval')
+  await otherDesk.click('#quick-opinion')
+  await otherDesk.fill('#opinion','另一终端先签')
+  await otherDesk.click('#approve')
+  await otherDesk.click('.el-message-box .el-button:not(.el-button--primary)')
+  assert.equal(await otherDesk.inputValue('#opinion'),'另一终端先签')
+  await otherDesk.waitForSelector('.el-message-box',{state:'hidden'})
+  const decision=await post(otherDesk,/\/decisions$/,async()=>{
+    await otherDesk.click('#approve')
+    await otherDesk.click('.el-message-box .el-button--primary')
+  })
+  assert.equal(decision.id,first.id)
+  assert.equal(decision.records.at(-1).opinion,'另一终端先签')
+  await otherDesk.waitForSelector(quick(first),{state:'hidden'})
+  assert.equal(await otherDesk.inputValue('#desk-filter'),tag)
+  await otherDesk.waitForSelector(quick(second))
+  await otherDesk.waitForSelector('#desk-receipt .action-link:enabled')
+  assert.ok((await otherDesk.innerText('#desk-receipt')).includes(first.claimNo))
+  assert.equal(await counts('leader'),priorLeader+1)
+  assert.equal(await counts('finance'),priorFinance)
+  assert.ok((await otherDesk.innerText('#desk-receipt .action-link')).includes(second.title))
+  await photo(otherDesk,'desk-after-approval')
+  await otherDesk.click('#desk-receipt .action-link')
+  await otherDesk.waitForSelector('#quick-opinion')
+  assert.equal(await otherDesk.inputValue('#opinion'),'')
+  assert.equal(await counts('leader'),priorLeader+1)
+  await otherDesk.close()
+  console.log('PASS actor-scoped daily counts and an explicit next review with fresh opinion')
+  await stale.click(quick(first))
+  await stale.waitForSelector('#quick-error')
+  assert.equal(await stale.locator('#approve,#reject').count(),0)
+  await stale.close()
+  console.log('PASS cancel and confirm in place, retain the next task and reject stale workbench approvals')
   const expectedResponse=r=>r.status()===409 && r.url().endsWith('/'+decide(first))
   await Promise.all([leader.waitForResponse(expectedResponse),leader.click('#batch-confirm')])
   await leader.waitForSelector('#batch-success')
@@ -164,6 +258,24 @@ export async function verifyWeb({raw,page,photo,post,autoSave,api,ready,sampleBu
   }
   console.log('PASS leader partial conflict, principal final review, single archive and budget settlement')
   const fourth=await make(3),fifth=await make(4)
+  // Hit the cache, then edit a different claim to share the invoice number and undo it.
+  // Both the current and the untouched claim must immediately agree with the live single-claim report.
+  const warm=await queue('finance',2)
+  assert.equal(warm.items[0].id,fourth.id)
+  assert.equal(warm.briefs[fourth.id].discrepancies,0)
+  const invoice=b=>b.documents.find(d=>d.kind==='invoice')
+  const initial=await finance(fifth.id,'review')
+  const renumber=(review,value)=>finance(fifth.id,'review/corrections',{baseVersion:review.editVersion,
+    sourceToken:review.sourceToken,attachmentId:invoice(review).id,reason:'合成验收核对跨单发票号码',
+    changes:[{field:'number',value,lineIndex:null}]})
+  const duplicate=await renumber(initial,invoice(await finance(fourth.id,'review')).number)
+  const conflicted=await queue('finance',2)
+  assert.ok(conflicted.briefs[fourth.id].discrepancies>0)
+  assert.deepEqual(conflicted.briefs[fourth.id],await finance(fourth.id,'brief?compact=true'))
+  assert.equal(conflicted.board.counts.risk,2)
+  await renumber(duplicate,invoice(initial).number)
+  assert.deepEqual((await queue('finance',2)).briefs[fourth.id],warm.briefs[fourth.id])
+  console.log('PASS correcting another claim rechecks invoice matches and invalidates cached summaries')
   const ret=await pending('finance')
   await ret.check(pick(fourth))
   await ret.check(pick(fifth))

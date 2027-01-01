@@ -9,7 +9,7 @@ import type { ContractReport } from './contracts'
 import type { PreviewInput, PreviewReport, PreviewCorrection } from './material-previews'
 import type { Provider, Repair, RepairCreate, RepairDraft, RepairInput, RepairRow } from './repairs'
 import type { FoodBoard, FoodDetail, FoodInput, FoodCreate } from '../../shared/food'
-import type { MealBoard, MealDetail, MealSubmit } from '../../shared/meals'
+import type { MealBoard, MealDetail, MealSubmit, MealLedger } from '../../shared/meals'
 import type { PurchaseBoard, PurchaseDetail, PurchaseApply, PurchaseInput, StockBoard } from '../../shared/purchases'
 import type { TravelBoard, TravelDetail, TravelApply } from '../../shared/travel'
 import type { TravelInput } from './travel'
@@ -215,8 +215,14 @@ export function createFood(data: FoodCreate) {
 export function foodAction(id: number, data: FoodInput) {
   return request<FoodDetail>('/food/' + id + '/actions', data)
 }
-export function getMeals() {
-  return request<MealBoard>('/meals')
+export function getMeals(personal = false) {
+  return request<MealBoard>(personal ? '/meals?personal=true' : '/meals')
+}
+export function getMealLedger(month: string, hallId?: number) {
+  return request<MealLedger>('/meals/ledger?month=' + encodeURIComponent(month) + (hallId === undefined ? '' : '&hallId=' + hallId))
+}
+export function notifyMealGap(id: number, version: number) {
+  return request<{ ok: true }>('/meals/requirements/' + id + '/notify', { version })
 }
 export function getMeal(id: number) {
   return request<MealDetail>('/meals/' + id)

@@ -12,6 +12,8 @@ import * as api from '../src/api.ts'
 import * as guards from '../src/scoped-read.ts'
 import * as replies from '../../shared/correction-replies.ts'
 import * as teacherEntry from '../../shared/teacher-entry.ts'
+import * as resume from '../../shared/draft-resume.ts'
+import * as materials from '../../shared/material-upload.ts'
 
 const initial = { title:'采购耗材', amountCents:12800, category:'procurement', description:'教学耗材',
   ruleVersion:7, attachments:[{ id:3, name:'测试票据.jpg', size:6, code:'voucher' }] }
@@ -128,7 +130,7 @@ test('按已识别的原件匹配清单，不覆盖人工类型、修正记录�
 // Run the real setup logic, substituting only network, view components and browser events.
 const script=readFileSync(new URL('../src/DraftEditor.vue',import.meta.url),'utf8')
   .split('<script setup lang="ts">')[1].split('</script>')[0]
-const {outputText}=ts.transpileModule(script+'\nexport { form, budget, amount, result, dirty, step, save, load, saved, syncState, retrying, syncFailure, continueForm, canLeave, previews, chooseType, project, upload, fillTitle, fill, failure }',
+const {outputText}=ts.transpileModule(script+'\nexport { form, budget, amount, result, dirty, step, save, load, saved, syncState, retrying, syncFailure, continueForm, canLeave, previews, chooseType, project, upload, fillTitle, fill, failure, compareCloud, applyMerge, differences, primaryLabel, transfer, failedTransfers, reconnect }',
   {compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}})
 async function editor(request,target={category:'procurement',amountCents:0}){
   const state={},events=[],timers=new Map()
@@ -140,6 +142,7 @@ async function editor(request,target={category:'procurement',amountCents:0}){
     './api':{...api,request,sessionGeneration:()=>generation},
     './scoped-read':guards,'./claim-drafts':drafts,'./draft-sync':sync,'./invoice-fill':invoice,
     '../../shared/correction-replies':replies,'../../shared/teacher-entry':teacherEntry,
+    '../../shared/draft-resume':resume,'../../shared/material-upload':materials,
     './reimbursement':{...money,precheck:async input=>({...rule,...input})},
     './DraftConfirmation.vue':{default:{}},
   }
@@ -147,7 +150,7 @@ async function editor(request,target={category:'procurement',amountCents:0}){
   runInNewContext(outputText,{
     exports:state,defineProps:()=>props,defineEmits:()=>((...args)=>events.push(args)),defineExpose:()=>{},require:k=>modules[k],
     setTimeout:(fn,delay)=>{timers.set(fn,delay);return fn}, clearTimeout:fn=>timers.delete(fn),
-    window:{removeEventListener:()=>{}},document:{removeEventListener:()=>{}},
+    FormData,window:{removeEventListener:()=>{}},document:{removeEventListener:()=>{}},
   })
   state.events=events
   state.switchUser=()=>generation++
@@ -285,5 +288,97 @@ test('自动保存定时器到期前切换身份，不会将原账号草稿写�
   await state.advance(950)
   await state.save()
   assert.equal(writes,0)
+  state.unmount()
+})
+
+test('跨端不同字段自动合并，以云端最新版本重做制度预检并继续保存',async()=>{
+  const writes=[]
+  let current=stored
+  const state=await editor(async(path,body)=>{
+    if(!body)return current
+    writes.push(body)
+    if(body.version!==current.version)throw new api.ApiError('已更新',false,409)
+    return ack(body)
+  },{id:25})
+  state.form.value.description='本端填用途'
+  current={...stored,version:5,title:'另一端填标题'}
+  await state.save()
+  await state.compareCloud()
+  assert.equal(state.form.value.title,current.title)
+  assert.equal(state.form.value.description,'本端填用途')
+  assert.equal(state.differences.value.length,0)
+  await state.advance(950)
+  assert.deepEqual(writes.map(w=>w.version),[4,5])
+  assert.equal(writes[1].ruleVersion,7)
+  assert.equal(state.syncState.value,'saved')
+  state.unmount()
+})
+
+test('同字段冲突须选择后才能恢复自动保存，拒绝无权限或已提交的草稿',async()=>{
+  let latest=stored,denied=false
+  const state=await editor(async(path,body)=>{
+    if(body)throw new api.ApiError('版本过期',false,409)
+    if(denied)throw new api.ApiError('已提交',false,409)
+    return latest
+  },{id:25})
+  state.form.value.title='本端标题'
+  await state.save()
+  denied=true
+  await state.compareCloud()
+  assert.equal(state.syncState.value,'conflict')
+  assert.equal(state.form.value.title,'本端标题')
+  denied=false
+  latest={...stored,version:6,title:'云端标题'}
+  await state.compareCloud()
+  await state.applyMerge()
+  assert.equal(state.syncState.value,'conflict')
+  assert.equal(state.differences.value[0].before,stored.title)
+  state.differences.value[0].choice='cloud'
+  await state.applyMerge()
+  assert.equal(state.form.value.title,'云端标题')
+  assert.equal(state.syncState.value,'saved')
+  state.unmount()
+})
+
+test('上传局部失败禁止提交，重试只传失败文件并保留选择顺序',async()=>{
+  const uploads=[],writes=[]
+  const state=await editor(async(path,body)=>{
+    if(path!=='attachments'){writes.push(path);return ack(body)}
+    const name=body.get('file').name
+    uploads.push(name)
+    if(name==='2.pdf' && uploads.length<4)throw new api.ApiError('断网',true)
+    return {name,id:Number(name[0]),size:3}
+  })
+  state.continueForm()
+  await state.upload({target:{files:[1,2,3].map(n=>new File(['abc'],n+'.pdf'))}})
+  await tick()
+  assert.equal(state.failedTransfers.value,1)
+  assert.match(state.primaryLabel.value,/处理上传失败/)
+  await state.save(true)
+  assert.ok(!writes.some(p=>p.endsWith('/submit')))
+  await state.transfer(1)
+  await tick()
+  assert.equal(state.failedTransfers.value,0)
+  assert.deepEqual(uploads,['1.pdf','2.pdf','3.pdf','2.pdf'])
+  assert.deepEqual(Array.from(state.form.value.attachments,a=>a.id),[1,2,3])
+  state.unmount()
+})
+
+test('网络恢复只自动重放未确认的云草稿写入，不重放已成功请求',async()=>{
+  const keys=[]
+  const state=await editor(async(path,body)=>{
+    keys.push(body.requestId)
+    if(keys.length===1)throw new api.ApiError('断网',true)
+    return ack(body)
+  })
+  state.form.value.title='本端'
+  await state.save()
+  state.reconnect()
+  await tick()
+  state.reconnect()
+  await tick()
+  assert.equal(keys.length,2)
+  assert.equal(keys[0],keys[1])
+  assert.equal(state.syncState.value,'saved')
   state.unmount()
 })

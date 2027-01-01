@@ -1,12 +1,13 @@
 import type { DeskRow } from './desk'
 import { ApiError } from './api.ts'
+import { validDate } from './schedule.ts'
 
 export const modules = {
   followup: '会议督办',
   meal: '陪餐管理',
   travel: '差旅与借款',
   purchase: '采购与对账',
-  claim: '报账', leave: '请假', booking: '场馆预约', repair: '报修', announcement: '行政通知', meeting: '会议', food: '食堂安全',
+  claim: '报账', leave: '请假', booking: '场馆预约', repair: '报修', announcement: '行政通知', meeting: '会议', food: '校园食安',
 }
 export const kinds = { todo: '待办提醒', progress: '业务进度' }
 export const decisions = {
@@ -37,7 +38,9 @@ export interface WxMessage {
   delivery: keyof typeof deliveries
   openable: boolean
   paymentBatchId?: number | null
+  mealGap?: MealGap | null
 }
+export interface MealGap {hallId:number;date:string}
 export interface Messages { unread: number; items: WxMessage[] }
 export interface WxOverview {
   enabled: boolean
@@ -46,10 +49,13 @@ export interface WxOverview {
   modules: { module: Module; total: number; sent: number; failed: number }[]
 }
 
-export type RecordTarget = Pick<DeskRow, 'kind' | 'id'> | { kind: 'payment'; id: number }
+export type RecordTarget = Pick<DeskRow, 'kind' | 'id'> | { kind: 'payment'; id: number } | { kind:'meal-gap'; id:number; gap:MealGap }
 export function applyRead(messages: Messages, item: WxMessage, latest: WxMessage): RecordTarget | null {
   const batch = latest.paymentBatchId
+  const gap = latest.mealGap
   if (!latest.readAt || latest.id !== item.id || latest.module !== item.module || latest.objectId !== item.objectId ||
+      (gap != null && (latest.module !== 'meal' || !validDate(gap.date) || !Number.isSafeInteger(gap.hallId) || gap.hallId <= 0)) ||
+      (item.openable && latest.openable && (gap?.hallId !== item.mealGap?.hallId || gap?.date !== item.mealGap?.date)) ||
       (batch != null && (latest.module !== 'claim' || !Number.isSafeInteger(batch) || batch <= 0)) ||
       (item.openable && latest.openable && (batch ?? null) !== (item.paymentBatchId ?? null)) ||
       !Object.hasOwn(modules, latest.module) || !Number.isSafeInteger(latest.objectId) || latest.objectId <= 0) {
@@ -59,6 +65,7 @@ export function applyRead(messages: Messages, item: WxMessage, latest: WxMessage
   const open = item.openable && latest.openable
   Object.assign(item, latest)
   if (!open) return null
+  if (gap) return { kind:'meal-gap',id:latest.objectId,gap }
   if (batch != null) return { kind: 'payment', id: batch }
   // 复用工作台审批入口，读取最新报账单后再按当前权限选择待办、已办、本人申请或归档。
   return { kind: latest.module === 'claim' ? 'approval' : latest.module, id: latest.objectId }

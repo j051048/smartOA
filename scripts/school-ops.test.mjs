@@ -75,8 +75,9 @@ test('migrate 透传动作、旧校基线和只读安全参数', () => {
   assert.equal(buildPlan([...base, '--baseline=045']).dockerArgs.at(-1), '--baseline=045')
   assert.equal(buildPlan([...base, '--baseline=048']).dockerArgs.at(-1), '--baseline=048')
   assert.equal(buildPlan([...base, '--baseline=047']).dockerArgs.at(-1), '--baseline=047')
-  assert.throws(() => buildPlan([...base, '--baseline=049']), /--baseline 只接受 032\.\.048/)
-  assert.throws(() => buildPlan([...base, '--baseline=020']), /--baseline 只接受 032\.\.048/)
+  assert.equal(buildPlan([...base, '--baseline=050']).dockerArgs.at(-1), '--baseline=050')
+  assert.throws(() => buildPlan([...base, '--baseline=051']), /--baseline 只接受 032\.\.050/)
+  assert.throws(() => buildPlan([...base, '--baseline=020']), /--baseline 只接受 032\.\.050/)
   assert.throws(() => buildPlan(['migrate', 'apply', '--image', image, '--env-file', env, '--network', 'campus-net', '--ca-file', ca, '--confirm', 'demo_school', '--baseline']), /缺少值/)
 })
 

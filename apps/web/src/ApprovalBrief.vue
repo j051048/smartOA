@@ -12,6 +12,8 @@ const props = defineProps<{ claim:Claim; finance:boolean; contract:boolean }>()
 const emit = defineEmits<{ jump:[Light['key']]; update:[Light[],boolean,boolean?] }>()
 const data = shallowRef<Brief>()
 const lights = computed(() => data.value ? signals(data.value) : [])
+const attention = computed(()=>lights.value.filter(item=>item.tone==='red'||item.tone==='amber'))
+const firstCheck = computed(()=>attention.value.find(canJump))
 const issue = ref('')
 const last = computed(() => lastOpinion(props.claim))
 const picked = ref(0)
@@ -71,6 +73,10 @@ onUnmounted(() => { seq++; clearTimeout(timer) })
     <p v-if="issue" role="alert" class="error">{{ issue }}</p>
     <p v-else-if="!data">正在核对本版材料…</p>
     <template v-else>
+      <div v-if="attention.length" role="status" class="attention">
+        {{attention.length}} 项需核对 · {{attention.map(item=>item.title).join('、')}}
+        <button type="button" class="action-link" v-if="firstCheck" @click="jump(firstCheck)">定位到{{firstCheck.title}}</button>
+      </div>
       <div class="signals">
         <button v-for="l in lights" :key="l.key" :data-section="l.key" :class="l.tone" :disabled="!canJump(l)" @click="jump(l)">
           <span><i />{{ l.title }}<ChevronRight v-if="canJump(l)" :size="14" /></span>
@@ -100,6 +106,7 @@ onUnmounted(() => { seq++; clearTimeout(timer) })
 </template>
 
 <style scoped>
+.attention{font-size:13px;color:#805016;padding:8px 0;display:flex;gap:12px;flex-wrap:wrap}
 #approval-brief { container-type:inline-size; margin:14px 0; border-block:1px solid var(--line); padding:14px 0; color:#213e49; }
 header,.receipts,.signals span { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
 header span,.receipts { font-size:13px; color:#546779; }

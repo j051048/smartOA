@@ -37,10 +37,13 @@ class ScheduleService {
         r.getString("title"),r.getString("place"),r.getString("note"),r.getBoolean("in_todo"),
         r.getString("state"),r.getTimestamp("updated_at").toInstant().toString(),null);
 
+    List<Schedule> personal(Account actor,Schedule.Range range) {
+        return db.query(OWN+" AND event_date BETWEEN ? AND ? AND state<>'cancelled'"+ORDER,
+            ROW,actor.id(),range.from(),range.to());
+    }
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public List<Schedule> range(Account actor,Schedule.Range range) {
-        var rows=db.query(OWN+" AND event_date BETWEEN ? AND ? AND state<>'cancelled'"+ORDER,
-            ROW,actor.id(),range.from(),range.to());
+        var rows=personal(actor,range);
         rows.addAll(leaves.calendar(actor,range));
         rows.sort(Comparator.comparing(Schedule::date).thenComparing(Schedule::start).thenComparingLong(Schedule::id));
         return rows;

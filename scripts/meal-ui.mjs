@@ -1,6 +1,6 @@
 // Built clients only. All API calls use the same isolated 18080 service as meal-check.mjs.
 import {strict as assert} from 'node:assert'
-import {existsSync,mkdirSync} from 'node:fs'
+import {existsSync,mkdirSync,readFileSync} from 'node:fs'
 import {createRequire} from 'node:module'
 import path from 'node:path'
 const require=createRequire(import.meta.url)
@@ -9,7 +9,8 @@ const {chromium}=require(existsSync(runtime)?runtime:'playwright')
 const out='.local/verification/meals'
 const reply='餐具架防尘罩已更换并复查，谢谢您的陪餐反馈。'
 
-export async function verifyUi({origin,call,people,sessions,today,visitor,agent,workers,todo,role,blocked,img,sample:apiSample}){
+export async function verifyUi({origin,call,people,sessions,today,visitor,agent,workers,todo,role,blocked,img,sample:apiSample,
+  ledger,nextMonth,published,leaders}){
   assert.equal(origin,'http://127.0.0.1:18080/api/v1/')
   const url=new URL(origin).origin,errors=[]
   const browser=await chromium.launch({channel:'msedge',headless:true})
@@ -32,7 +33,7 @@ export async function verifyUi({origin,call,people,sessions,today,visitor,agent,
       if(req.url().startsWith(origin)){
         const endpoint=target.pathname.slice('/api/v1/'.length)
         if(mobile&&endpoint==='auth/login')return route.fulfill({json:{token,user:identity}})
-        if(req.method()!=='GET'&&!(req.method()==='POST'&&/^(?:attachments|food(?:\/roles|\/\d+\/actions)|meals(?:\/\d+\/(?:submit|remind))?|messages\/\d+\/read)$/.test(endpoint))){
+        if(req.method()!=='GET'&&!(req.method()==='POST'&&/^(?:attachments|food(?:\/roles|\/\d+\/actions)|meals(?:\/rotation|\/requirements\/\d+\/notify|\/\d+\/(?:submit|remind|change))?|messages\/\d+\/read)$/.test(endpoint))){
           errors.push('unexpected write '+endpoint)
           return route.abort()
         }
@@ -58,9 +59,15 @@ export async function verifyUi({origin,call,people,sessions,today,visitor,agent,
       if(page==='desk')return p
       await p.tap('#desk-food')
       await p.tap('#food-meals')
+    }else if(user==='root'){
+      await p.click('#nav-meals')
     }else{
-      await p.click('#nav-'+page)
-      if(page==='food')await p.waitForSelector('#food-board')
+      await p.click('#nav-food')
+      await p.waitForSelector('#meal-tab-mine')
+      if(page==='food'){
+        await p.click('#meal-tab-issues')
+        await p.waitForSelector('#food-board')
+      }else if(page==='meals')await p.click('#meal-tab-manage')
     }
     return p
   }
@@ -140,6 +147,21 @@ export async function verifyUi({origin,call,people,sessions,today,visitor,agent,
     await director.close()
     console.log('PASS Web food manager authorization, revocation and lunch plan',lunch.id)
 
+    stage='teacher first-level food entry and personal duty'
+    const teacher=await open(visitor,'mine')
+    await teacher.waitForSelector('#meal-write')
+    const hero=await teacher.locator('#meal-today').boundingBox()
+    assert.ok(hero&&hero.y<310,'the personal duty card should be visible below a single row of tabs')
+    assert.equal(await teacher.innerText('.sidebar .office-nav > #nav-food .nav-count'),'1')
+    assert.match(await teacher.innerText('#meal-today'),/午餐/)
+    assert.equal(await teacher.locator('#meal-tab-manage').count(),0)
+    assert.equal(await teacher.locator('#nav-meals').count(),0)
+    await photo(teacher,'web-teacher')
+    await teacher.click('#meal-write')
+    await teacher.waitForSelector('.meal-body .facts')
+    assert.ok((await teacher.innerText('.meal-body .facts')).includes('#'+lunch.id))
+    await teacher.close()
+
     stage='Web supervisor'
     const principal=await open('principal')
     const entry='#meal-row-'+lunch.id
@@ -171,9 +193,13 @@ export async function verifyUi({origin,call,people,sessions,today,visitor,agent,
     stage='mobile shift, photos and abnormal report'
     const m=await open(visitor,'meals',true)
     await m.waitForSelector(mealRow)
+    assert.equal(await m.locator('#meals-lead').count(),0)
     await photo(m,'mobile-list')
     await m.tap(mealRow)
     await m.waitForSelector('#meal-summary'+mealRow)
+    await m.tap('#meal-normal')
+    await m.tap('#meal-quick-0')
+    await m.waitForFunction(()=>document.querySelector('#meal-note textarea')?.value.includes('餐具清洁'))
     await m.tap('#meal-abnormal')
     const description='午餐陪餐时发现自助取餐区的餐具架防尘罩破损，请安排检查更换。'
     await m.fill('#meal-note textarea',description)
@@ -292,6 +318,117 @@ export async function verifyUi({origin,call,people,sessions,today,visitor,agent,
     assert.ok((await returned.innerText('#food-reply')).includes(reply))
     await photo(returned,'mobile-reply')
     await returned.close()
+
+    stage='redacted monthly ledger and CSV'
+    const manager=await open('principal','mine')
+    await manager.click('#meal-tab-ledger')
+    await manager.waitForSelector('#meal-scope')
+    if(await manager.inputValue('#meal-scope')!=='1')await manager.selectOption('#meal-scope','1')
+    await manager.waitForSelector('#meal-export:not([disabled])')
+    assert.equal(await manager.inputValue('#meal-month'),today.slice(0,7))
+    await photo(manager,'web-supervisor-ledger','#meal-export')
+    const [download]=await Promise.all([manager.waitForEvent('download'),manager.click('#meal-export')])
+    assert.match(download.suggestedFilename(),/\.csv$/i)
+    const csv=readFileSync(await download.path(),'utf8')
+    assert.match(csv,/午餐/)
+    assert.match(csv,/提交时间/)
+    assert.match(csv,/\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/)
+    assert.ok(csv.includes(today))
+    assert.doesNotMatch(csv,/唐若宁|餐具架|隐私标记/)
+    await manager.close()
+
+    stage='mobile leadership oversight and ledger privacy'
+    const mobileLead=await open('principal','meals',true)
+    await mobileLead.tap('#meals-lead')
+    await mobileLead.waitForSelector('#meal-ledger-today')
+    const more=mobileLead.locator('#meal-ledger .more').filter({hasText:'查看更多'})
+    for(let i=0;i<10 && !await mobileLead.locator(mealRow).count() && await more.count();i++)await more.tap()
+    await mobileLead.waitForSelector(mealRow)
+    assert.doesNotMatch(await mobileLead.innerText('body'),/唐若宁|餐具架/)
+    await photo(mobileLead,'mobile-supervisor')
+    await mobileLead.tap('#meals-mine')
+    await mobileLead.waitForSelector(mealRow,{state:'hidden'})
+    await mobileLead.close()
+
+    stage='Web publish one service with one vacancy'
+    const future=[10,11,12].map(d=>nextMonth+'-'+d).find(date=>![0,6].includes(new Date(date).getUTCDay()))
+    const match=r=>r.date===future&&r.meal==='lunch'
+    const baseline=await ledger('root',nextMonth,1)
+    assert.ok(!baseline.requirements.some(match)&&!baseline.shifts.some(r=>match(r)&&r.state!=='cancelled'))
+    const planner=await open('root')
+    await planner.click('#meal-tab-shifts')
+    await planner.click('#meal-rotation')
+    await planner.selectOption('#rotation-hall','1')
+    await planner.fill('#rotation-start',future)
+    await planner.fill('#rotation-end',future)
+    await planner.selectOption('#rotation-teacher',String(visitorId))
+    await planner.click('#add-teacher')
+    await photo(planner,'web-rotation','#rotation-save')
+    const rotation=await post(planner,'meals/rotation',async()=>{
+      await planner.click('#rotation-save')
+      await planner.getByRole('button',{name:'确认发布',exact:true}).click()
+    })
+    const req=(await ledger('root',nextMonth,1)).requirements.find(match)
+    assert.ok(req)
+    published.add(req.id)
+    assert.deepEqual(rotation,{services:1,created:1,vacancies:1})
+    assert.equal(req.missingLeaders,1)
+    await planner.close()
+
+    stage='H5 supervisor requests a replacement and planner follows the scoped inbox link'
+    const lead=await open('principal','meals',true)
+    await lead.tap('#meals-lead')
+    await lead.tap('#meals-lead-1')
+    await lead.waitForSelector('#meal-ledger-today')
+    await lead.getByText('下月 ›',{exact:true}).tap()
+    const gap='#meal-gap-'+req.id
+    await lead.waitForSelector(gap)
+    await photo(lead,'mobile-gap',gap)
+    await post(lead,'meals/requirements/'+req.id+'/notify',async()=>{
+      await lead.tap(gap)
+      await lead.tap('.uni-modal__btn_primary')
+    })
+    await lead.waitForSelector(gap,{state:'hidden'})
+    await lead.close()
+    const item=(await call('admin','messages')).items.find(m=>m.openable&&m.mealGap?.hallId===1&&m.objectId===req.id)
+    assert.ok(item)
+    const recipient=await open('admin','inbox',true)
+    await recipient.tap('#message-'+item.id)
+    await recipient.waitForSelector('#meal-ledger .focused')
+    const label=await recipient.innerText('#meal-ledger .focused')
+    assert.ok(label.includes(future.slice(5))&&label.includes('已通知'))
+    await photo(recipient,'mobile-gap-inbox','#meal-ledger .focused')
+    await recipient.close()
+    if(leaders){
+      stage='Web planner fills and replaces the leader on the published service'
+      const officer=await open('admin')
+      await officer.selectOption('#meal-scope','1')
+      await officer.fill('#meal-day',future)
+      const slot=officer.locator('[data-requirement="'+req.id+'"]')
+      await slot.getByText('补负责人',{exact:true}).click()
+      assert.equal(await officer.inputValue('#meal-post'),'leader')
+      assert.equal(await officer.inputValue('#meal-date'),future)
+      assert.equal(await officer.inputValue('#meal-kind'),'lunch')
+      await officer.selectOption('#meal-person',String(people[leaders[0]]))
+      const filled=await post(officer,'meals',()=>officer.click('#meal-save'))
+      assert.equal(filled.post,'leader')
+      await slot.getByText('已排齐',{exact:true}).waitFor()
+      await officer.fill('#meal-search',String(filled.id))
+      await officer.click('#meal-row-'+filled.id)
+      await officer.click('#meal-change')
+      await officer.selectOption('#meal-person',String(people[leaders[1]]))
+      await officer.fill('#meal-reason','临时调整负责人轮值，已确认交接。')
+      await photo(officer,'web-change','#meal-save')
+      const moved=await post(officer,'meals/'+filled.id+'/change',()=>officer.click('#meal-save'))
+      assert.equal(moved.userId,people[leaders[1]])
+      assert.equal(moved.changes,1)
+      assert.ok(!(await ledger(leaders[0],nextMonth)).shifts.some(s=>s.id===filled.id))
+      assert.ok((await ledger(leaders[1],nextMonth)).shifts.some(s=>s.id===filled.id))
+      assert.ok(!(await call('admin','messages')).items.find(m=>m.id===item.id)?.openable)
+      await officer.close()
+      console.log('PASS Web gap filling and same-post substitution, old inbox target invalidated')
+    }
+    console.log('PASS published rotating meal, H5 gap reminder, planner message deep link and anonymized monthly export')
     assert.deepEqual(errors,[])
     console.log('PASS independent acceptance, meal progress synchronized and H5 linked reply',done.no)
   }catch(error){

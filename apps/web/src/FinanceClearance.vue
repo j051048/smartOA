@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { revealSection } from './interaction'
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElButton, ElMessage, ElMessageBox } from 'element-plus'
 import { ClipboardCheck, RefreshCw } from '@lucide/vue'
@@ -56,7 +57,7 @@ async function save(item: Item) {
 }
 function jump() {
   expanded.value = true
-  section.value?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+  revealSection(section.value)
 }
 async function canLeave() {
   if (!dirty()) return true

@@ -116,6 +116,9 @@ async function run(pilot){
   }
   const ledger=async claim=>{
     const data=await call('finance','budgets/ledger?year='+budget.budgetYear+'&q='+encodeURIComponent(claim.claimNo))
+    assert.equal(data.monthly.reduce((sum,m)=>sum+m.entries,0),data.total)
+    if(data.rows.length===data.total) for(const kind of ['hold','release','spend'])
+      assert.equal(data.monthly.reduce((sum,m)=>sum+m[kind],0),data.rows.filter(e=>e.kind===kind).reduce((sum,e)=>sum+e.amountCents,0))
     assert.equal(data.rows.filter(e=>e.kind==='spend').length,1)
     return data
   }

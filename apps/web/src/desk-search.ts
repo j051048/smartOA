@@ -14,10 +14,11 @@ import { permissions, type Claim, type User } from './office.ts'
 import { foodAccess } from './food.ts'
 import { shiftDay, firstDay, lastDay, type Schedule } from './schedule.ts'
 import { deskRows, findRows, priorityQueues, type DeskRow, type Workbench } from './desk.ts'
+import { isSearchBatch, searchPath, type SearchBatch } from '../../shared/desk-query.ts'
 
 export const searchTypes = {
   claim: '报账', leave: '请假', repair: '报修', booking: '预约', announcement: '通知',
-  meeting: '会议', followup:'会议督办', task: '日程', purchase: '采购', travel: '差旅', food: '食安', meal: '陪餐',
+  meeting: '会议', followup:'会议督办', task: '日程', purchase: '采购', travel: '差旅', food: '校园食安', meal: '陪餐',
 }
 export type SearchType = keyof typeof searchTypes
 export function searchType({ kind }: DeskRow): SearchType {
@@ -88,6 +89,37 @@ export async function loadSearch(jobs: Job[], live: () => boolean) {
   }
   await Promise.all([worker(),worker(),worker()])
   return live() ? { rows: lists.flat(), failed } : undefined
+}
+
+// Normal case: one authorized history snapshot plus the separately paged archive. Compatibility
+// with the preceding server and independent partial results on a domain failure are retained.
+export async function batchSearch(jobs: Job[], user: User, today:string, text: string, type: SearchType | '',
+  get: FetchList, live: () => boolean): Promise<{ rows:DeskRow[]; failed:string[]; batch?:SearchBatch }|undefined> {
+  const selected = jobs.filter(job => !type || type === job.type)
+  if (!live() || !selected.length) return
+  const history = selected.filter(job => !job.archive)
+  let response: unknown
+  try {
+    response = await get(searchPath(text, selected.map(job => job.type)))
+  } catch (error) {
+    if (!live()) return
+    if (Number((error as {status?:number})?.status ?? 0)<500)
+      return {rows:[],failed:selected.map(job=>job.label)}
+  }
+  if (!live()) return
+  if (!isSearchBatch(response)) return loadSearch(history,live)
+  const rows: DeskRow[] = []
+  const failed: string[] = []
+  for (const job of history) {
+    const list = response.groups[job.type] ?? []
+    try {
+      const convert = job.type === 'claim' ? (row:Claim) => summarize(row,user)
+        : job.type === 'task' ? (row:Schedule) => deskRows.taskRow(row,today)
+        : deskRows[`${job.type}Row`]
+      for (const item of list) rows.push(convert(item as never))
+    } catch { failed.push(job.label) }
+  }
+  return {rows,failed,batch:response}
 }
 
 function created({ item }: DeskRow) {

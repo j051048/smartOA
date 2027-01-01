@@ -129,10 +129,14 @@ class TravelBook {
     }
     List<Row> list(Account actor,boolean desk) {
         if(!PurchaseBook.member(actor))return List.of();
+        // For other participants, only actionable states can contribute to the dashboard. Keep the
+        // final role/assignment check below, including temporary delegations and handovers.
+        String states=desk?" AND (t.owner_id=? OR t.state IN ('pending','finance','leader','advance','verifyRefund','supplement','posting'))":"";
         return store.db.query(QUERY+"""
             AND ? IN(t.owner_id,t.cashier_id,COALESCE(h.agent_id,t.head_id),COALESCE(f.agent_id,t.finance_id),
-              COALESCE(l.agent_id,t.principal_id)) ORDER BY t.id DESC
-            """,(r,n)->read(actor,r),actor.id()).stream().filter(t->t.visible(actor))
+              COALESCE(l.agent_id,t.principal_id))
+            """+states+" ORDER BY t.id DESC",(r,n)->read(actor,r),
+            desk?new Object[]{actor.id(),actor.id()}:new Object[]{actor.id()}).stream().filter(t->t.visible(actor))
             .map(Trip::row).filter(r->!desk || r.mine || r.todo).toList();
     }
     static Optional<Trip> find(OfficeStore store,Account actor,long id) {

@@ -6,10 +6,10 @@ import { errorText, request } from './api'
 import { change, extensions, preset, validModules, type Modules, type Extension } from '../../shared/school-modules'
 const emit = defineEmits<{saved:[config:Modules];handover:[]}>()
 const items = [
-  {key:'food', name:'食堂安全', icon:Soup, text:'反馈、自查、公示与整改。关闭时同时停用新增陪餐排班。'},
-  {key:'meals', name:'陪餐管理', icon:CalendarDays, text:'陪餐排班、履职记录和督办。开启后同时启用食堂安全。'},
+  {key:'food', name:'校园食安', icon:Soup, text:'反馈、自查、公示与整改。关闭时同时停用新增陪餐排班。'},
+  {key:'meals', name:'陪餐管理', icon:CalendarDays, text:'陪餐排班、履职记录和督办。开启后同时启用校园食安。'},
   {key:'budgets', name:'预算管理', icon:Wallet, text:'年度预算、部门和项目额度。关闭时同时停用新增采购。'},
-  {key:'purchases', name:'事前采购', icon:ShoppingBasket, text:'申请、预占、验收与对账。自动启用预算，食堂采购还需食堂安全。'},
+  {key:'purchases', name:'事前采购', icon:ShoppingBasket, text:'申请、预占、验收与对账。自动启用预算，食堂采购还需校园食安。'},
 ] as const
 const saved=ref<Modules>(), draft=ref<Modules>(), busy=ref(false), error=ref('')
 const count=computed(()=>extensions.filter(k=>draft.value?.[k]).length)

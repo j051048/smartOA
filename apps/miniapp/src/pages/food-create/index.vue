@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FieldGuide from '@/components/FieldGuide.vue'
 import { computed, ref } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
 import Attachments from '@/components/Attachments.vue'
@@ -107,6 +108,7 @@ async function submit() {
             <button id="food-abnormal" :class="{ chosen: abnormal === true }" :disabled="locked" @tap="abnormal = true">发现问题，转整改</button>
           </view>
         </template>
+        <FieldGuide :fields="[['food-description','现场情况',description]]" />
         <label id="food-description" class="field">
           <view class="between">{{ inspecting ? '现场记录' : '问题描述' }}<text class="hint">{{ description.length }} / 500</text></view>
           <textarea v-model="description" :disabled="locked" maxlength="500" :placeholder="inspecting ? '请记录检查时间、位置与现场情况' : '例如，午餐时一楼洗手区的洗手液分配器无法使用'" />

@@ -19,14 +19,16 @@ record MealRules(LocalDate day,String meal,String state) {
     boolean late(LocalDateTime now) { return state.equals("scheduled") && !now.isBefore(day.atTime(ends(meal))); }
     String status(LocalDate today) { return state.equals("scheduled") && day.isBefore(today)?"missed":state; }
 
-    record Plan(String request,long hall,long user,LocalDate day,String meal) {
+    record Plan(String request,long hall,long user,LocalDate day,String meal,String post) {
         static Plan parse(Map<String,Object> data,LocalDate today) {
-            var f=new Fields(data).only("requestId","hallId","userId","meal","date");
+            var f=new Fields(data).only("requestId","hallId","userId","meal","date","post");
             String meal=f.text("meal",12);
             ends(meal);
             LocalDate day=Schedule.day(f.text("date",10));
             if(day.isBefore(today) || day.isAfter(today.plusDays(365))) throw invalid("请在今日起 365 天内排班");
-            return new Plan(AnnouncementRules.requestId(f),f.id("hallId"),f.id("userId"),day,meal);
+            String post=data.containsKey("post")?f.text("post",12):"";
+            if(!Set.of("","leader","teacher","staff").contains(post)) throw invalid("请选择有效陪餐岗位");
+            return new Plan(AnnouncementRules.requestId(f),f.id("hallId"),f.id("userId"),day,meal,post);
         }
     }
     record Report(String note,boolean abnormal,List<Long> photos) {

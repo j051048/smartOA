@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ActivityTrend from './ActivityTrend.vue'
+
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ArrowLeft, ArrowRight, Search } from '@lucide/vue'
 import { ElButton } from 'element-plus'
@@ -46,6 +48,8 @@ onMounted(() => load(filters))
   <p v-if="failure" class="result-placeholder error" role="alert">{{ failure }}</p>
   <p v-else-if="busy" class="result-placeholder">正在读取流水…</p>
   <template v-else-if="data">
+    <ActivityTrend v-if="data.monthly?.length" title="预算流水趋势" :labels="['占用（元）','释放（元）','支出（元）']"
+      :points="data.monthly.map(m=>({label:m.month,values:[m.hold/100,m.release/100,m.spend/100]}))" note="按实际发生月汇总全部匹配流水，仅显示有流水的月份。" />
     <p v-if="!data.rows.length" class="result-placeholder">没有符合条件的预算流水。</p>
     <div v-else class="grid-scroll">
       <table class="office-table budget-rows" id="ledger-table">

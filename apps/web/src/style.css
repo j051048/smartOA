@@ -4,7 +4,7 @@
   background: #f4f7f6;
   font-size: 14px;
   --line: #e3ebe8;
-  --muted: #627974;
+  --muted: #59716c;
   --teal: #006d60;
   --el-color-primary: var(--teal);
   --el-color-primary-light-3: #26988b;
@@ -39,7 +39,7 @@ p, h2 small { color: var(--muted); }
 .text-link, .policy h3, .list-row, .row-actions, .offline-notice { display: flex; align-items: center; gap: 9px; }
 .brand { height: 72px; padding: 0 22px; gap: 11px; white-space: nowrap; color: #0f434b; font-size: 18px; }
 nav { flex: 1; padding: 0 14px; }
-nav h2 { font-size: 12px; letter-spacing: .06em; color: #7e939d; font-weight: 500; margin: 28px 15px 12px; }
+nav h2 { font-size: 12px; letter-spacing: .06em; color: #596f79; font-weight: 500; margin: 28px 15px 12px; }
 nav button {
   width: 100%; padding: 0 15px; gap: 13px; height: 46px; margin-bottom: 5px;
   color: #4e6874; border-radius: 9px; font-size: 15px; white-space: nowrap;

@@ -1,15 +1,15 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { ArrowRight, ChartNoAxesCombined, ClipboardCheck, RotateCcw } from '@lucide/vue'
-import { money, type Brief } from '../../shared/approval-brief'
-import { mayReview, permissions, type Claim, type User } from './office'
-import { boardLabels, boardRows, boardUnits, boardView, nextReview, type BoardFilter } from './review-board'
+import { archiveAmount } from '../../shared/archive-query'
+import { mayReview, permissions, type User } from './office'
+import { boardLabels, pendingFocus, type BoardFilter, type BoardSelection, type PendingBoard } from './review-board'
 
 const props = defineProps<{
-  user: User; items: Claim[]; briefs: Record<number, Brief>; busy: boolean; loading: boolean
-  failed: number[]; visibleIds?: number[]
+  user: User; board?: PendingBoard; busy: boolean; loading: boolean
+  total: number; totalCents: string
 }>()
-const emit = defineEmits<{ filter: [ids: number[] | null]; open: [id: number]; retry: [] }>()
+const emit = defineEmits<{ filter: [selection: BoardSelection]; open: [id: number]; retry: [] }>()
 const department = ref('')
 const filter = ref<BoardFilter>('all')
 const reviewer = computed(() => props.user.enabled && permissions(props.user).reviewer)
@@ -17,24 +17,19 @@ const finance = computed(() => mayReview(props.user))
 const leader = computed(() => props.user.roles.some(role => role === 'school_leader' || role === 'supervising_leader'))
 const title = computed(() => finance.value ? leader.value ? '财务与领导审批看板' : '财务集中审核'
   : leader.value ? '领导审批看板' : '部门审批看板')
-const rows = computed(() => boardRows(props.user, props.items, props.briefs))
-const units = computed(() => boardUnits(rows.value))
+const units = computed(() => props.board?.units ?? [])
 const largestUnits = computed(() => units.value.slice(0, 3).map(unit => ({
-  ...unit, width: Math.round(unit.cents / Math.max(units.value[0].cents, 1) * 100) + '%',
+  ...unit, width: Math.round(Number(unit.cents) / Math.max(Number(units.value[0].cents), 1) * 100) + '%',
 })))
-const view = computed(() => boardView(rows.value, department.value, filter.value))
-const focus = computed(() => nextReview(view.value.selected, props.visibleIds))
-const failedCount = computed(() => {
-  const ids = new Set(props.failed)
-  return rows.value.filter(r => ids.has(r.claim.id) && r.tags.includes('unknown')).length
-})
+const focus = computed(() => pendingFocus(props.board?.focus))
+const failedCount = computed(() => props.board?.counts.unknown ?? 0)
 const filters = computed(() => {
   const keys: BoardFilter[] = ['all', 'risk', 'review']
   if (finance.value) keys.push('contract', 'receipt')
   if (leader.value || !finance.value) keys.push('budget', 'final')
   keys.push('joint', 'wait')
-  if (filter.value === 'unknown' || view.value.counts('unknown')) keys.push('unknown')
-  return keys.map(key => ({ key, label: boardLabels[key], count: key === 'all' ? rows.value.length : view.value.counts(key) }))
+  if (filter.value === 'unknown' || failedCount.value) keys.push('unknown')
+  return keys.map(key => ({ key, label: boardLabels[key], count: props.board?.counts[key] ?? 0 }))
 })
 
 function reset() {
@@ -48,10 +43,7 @@ function select(key: BoardFilter) {
 defineExpose({ reset })
 watch(() => props.user.id, reset)
 // A refresh can briefly empty the queue. Preserve a department filter until the user explicitly clears it.
-watch(() => view.value.ids, (ids, previous) => {
-  if (ids === previous || ids && previous && ids.length === previous.length && ids.every((id, i) => id === previous[i])) return
-  emit('filter', ids)
-})
+watch([department,filter], ([department,tag]) => emit('filter',{department,tag}))
 </script>
 
 <template>
@@ -63,8 +55,8 @@ watch(() => view.value.ids, (ids, previous) => {
         {{ title }}
       </h2>
       <div class="board-total">
-        <span>{{ department || filter !== 'all' ? '看板所选' : '我的待审' }} {{ view.selected.length }} 笔</span>
-        <strong>{{ money(view.cents) }}</strong>
+        <span>{{ department || filter !== 'all' ? '看板所选' : '我的待审' }} {{ total }} 笔</span>
+        <strong>¥{{ archiveAmount(totalCents) }}</strong>
       </div>
       <div class="board-tools">
         <select id="board-department" v-model="department" aria-label="按待审部门筛选" :disabled="busy">
@@ -73,7 +65,7 @@ watch(() => view.value.ids, (ids, previous) => {
             {{ department }} · 0 笔
           </option>
           <option v-for="unit in units" :key="unit.name" :value="unit.name">
-            {{ unit.name }} · {{ unit.count }} 笔 · {{ money(unit.cents) }}
+            {{ unit.name }} · {{ unit.count }} 笔 · ¥{{ archiveAmount(unit.cents) }}
           </option>
         </select>
         <button v-if="department || filter !== 'all'" id="board-reset" class="board-link" :disabled="busy" @click="reset">
@@ -84,7 +76,7 @@ watch(() => view.value.ids, (ids, previous) => {
     <div v-if="leader && units.length > 1" class="unit-ranking" role="group" aria-label="按我的待审金额排序的前三个部门">
       <button v-for="unit in largestUnits" :key="unit.name" :disabled="busy" :title="unit.name + ' · ' + unit.count + ' 笔'"
         :aria-pressed="department === unit.name" @click="department = department === unit.name ? '' : unit.name">
-        <span>{{ unit.name }}</span><strong>{{ money(unit.cents) }}</strong>
+        <span>{{ unit.name }}</span><strong>¥{{ archiveAmount(unit.cents) }}</strong>
         <i aria-hidden="true"><i :style="{ width: unit.width }" /></i>
       </button>
     </div>
@@ -108,7 +100,7 @@ watch(() => view.value.ids, (ids, previous) => {
           {{ failedCount }} 笔摘要未加载
           <button id="board-retry" class="board-link" :disabled="busy" @click="emit('retry')">重试</button>
         </template>
-        <template v-else-if="rows.length">同一单据可有多项提示</template>
+        <template v-else-if="total">同一单据可有多项提示</template>
       </span>
     </div>
   </section>

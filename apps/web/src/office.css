@@ -54,11 +54,15 @@ input, select, textarea { font: inherit; color: inherit; }
 .office-nav h2 { margin-block: 17px 8px; }
 .office-nav button { min-height: 42px; height: 42px; margin-bottom: 3px; font-size: 14px; color: #48615d; }
 .office-nav button.active { color: var(--teal); background: #e2f4ed; }
-.office-nav .nav-count { background: #e9714b; color: white; border-radius: 14px; padding-inline: 6px; }
+/* Keep the existing orange cue, with small digits in the standard text-on-white pairing. */
+.office-nav .nav-count {
+  min-width: 21px; line-height: 21px; padding-inline: 5px; border-radius: 14px; text-align: center;
+  font-weight: 600; color: #1b3236; background: white; box-shadow: inset 0 0 0 1.5px #e9714b;
+}
 .topbar { min-width: 0; gap: 14px; }
 .crumbs strong { font-size: 16px; font-weight: 600; white-space: nowrap; }
 .desk-search, .desk-results label, .desk-results button { display: flex; gap: 9px; align-items: center; }
-.desk-search { margin-left: auto; background: #f4f7f6; font-size: 13px; border-radius: 22px; padding: 9px 14px; color: #657d78; }
+.desk-search { margin-left: auto; background: #f4f7f6; font-size: 13px; border-radius: 22px; padding: 9px 14px; color: #526e68; }
 .desk-search:hover { color: var(--teal); background: #ebf6f1; }
 .desk-search kbd { font: inherit; border: 1px solid #d9e4e1; padding: 0 6px; border-radius: 4px; margin-left: 8px; }
 .desk-search + .status { margin-left: 5px; }

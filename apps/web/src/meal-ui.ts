@@ -1,5 +1,5 @@
 import { shiftDay, validDate } from './schedule.ts'
-import { dutyNames, mealNames, shiftStates, type MealDuty, type MealRoles, type MealRoleInput,
+import { dutyNames, mealNames, shiftStates, type MealDuty, type MealRoles, type MealRoleInput, type MealPerson, type MealPost,
   type MealBoard, type MealShift, type MealPlan } from '../../shared/meals.ts'
 import { foodStates } from '../../shared/food.ts'
 
@@ -40,11 +40,16 @@ export function reasonIssue(value: string) {
   return !value.trim() || [...value.trim()].length > 200 ? '请填写原因，最多 200 字。' : ''
 }
 
+export function eligible(person:MealPerson, post?:MealPost) {
+  return post==='leader' ? person.canLead : post==='teacher' ? person.canTeach : true
+}
+
 export function planIssue(board: MealBoard, plan: MealPlan, previous?: MealShift) {
   if (!board.halls.some(h => h.id === plan.hallId && h.canPlan)) return '请选择有权排班的食堂。'
   if (!validDate(plan.date) || plan.date < board.today || plan.date > shiftDay(board.today,365)) return '请选择今天至未来 365 天内的日期。'
   if (!mealNames[plan.meal]) return '请选择餐次。'
-  if (!board.people.some(p => p.id === plan.userId) || previous?.userId === plan.userId) return '请选择可安排的陪餐人员。'
+  if (!board.people.some(p => p.id === plan.userId && eligible(p,previous?.post ?? plan.post)) || previous?.userId === plan.userId)
+    return '请选择符合本次岗位资格的陪餐人员。'
   if (board.shifts.some(s => s.userId === plan.userId && s.date === plan.date && s.meal === plan.meal && s.state !== 'cancelled'))
     return '该职工本餐次已有安排，请换人或调整日期、餐次。'
   return ''

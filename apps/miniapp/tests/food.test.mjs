@@ -27,7 +27,7 @@ test('食安与其他业务共用待办和申请进度，公示数字不替代�
   assert.deepEqual(food.filter(r => foodFilter(r, 'done')).map(r => r.id), [3, 5])
   assert.deepEqual(food.filter(r => foodFilter(r, 'mine')).map(r => r.id), [1, 2, 3, 5])
   assert.deepEqual(food.filter(r => foodFilter(r, 'overdue')).map(r => r.id), [4])
-  assert.ok(['sa-0004', '食安', '第二食堂', '超时', '反馈'].every(q => matches(tasks(desk)[0], q)))
+  assert.ok(['sa-0004', '校园食安', '食堂安全', '食安', '第二食堂', '超时', '反馈'].every(q => matches(tasks(desk)[0], q)))
 })
 
 test('整改提交需佐证，复核通过需给反馈人的回复，派单和催办不携带多余表单字段', () => {

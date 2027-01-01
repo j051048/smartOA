@@ -2,6 +2,27 @@
 
 使用现有本机离线工具链和隔离数据。实测数字、合成样例截图和限制见[验收记录](../output/上线前性能验收/验收记录.md)。原压测使用 RC3、接口 0.39.0 和 045 数据库。当前交付应按[版本基线](../version-baseline.json)同步更新数据库、API、Web 和小程序，再按目标机配置重新测量。
 
+## P0 和 P1 回归
+
+当前版本的[验收记录](../output/P0-P1性能与教师体验验收/验收记录.md)单独保留测试数据、样本数与截图。以下各项顺序执行，压测前按下节构建最新产物。浏览器验证使用本机生产构建与模拟接口。微信编译回调不需要学校密钥。
+
+```powershell
+node scripts/asset-budget.mjs
+node scripts/pwa-offline-check.mjs
+npm.cmd --prefix apps/miniapp run check:mp-weixin
+node scripts/draft-resume-ui.mjs
+node scripts/visual-regression.mjs --compare
+./scripts/school-migrate.test.ps1 -DeskOnly
+./scripts/scale-check.ps1 -Peak
+./scripts/scale-check.ps1 -People
+```
+
+- `-Peak` 用 500 笔报账核验四级审批、幂等、归档和预算流水，混合读按 50、100、200 并发分档。可加 `-Minutes 30` 延长混合读。结果在 .local/verification/scale/results.json，下一次运行前先另存。
+- `-People` 在隔离样例库新建 200 个独立测试账号，分别登录、核对身份、测量首页并在结束时停用。结果在同目录 people.json。测试账号不含本人报账，不能用于外推重度用户延时。
+- `-ProfileOnly` 仅检查专用测试库的 SQL 摘要与扫描行数。不同轮次可能共用历史样例和累计计数，分析时先对照请求量及待审笔数。
+
+工作台和财务队列仅合并同登录会话、同查询条件下同时在途的相同读取，写入后隔离新请求。档案列表连续往后翻时按归档时间和版本编号定位，跨页跳转保留原有分页方式。完整档号或报账号走精确匹配，部分关键词仍可模糊检索。票据编辑用 12 行一组，跨组保留修改并按整张票核算。
+
 ## 本机复验
 
 在项目根目录运行 PowerShell 7.2 以上版本。沿用离线 JDK 25、MySQL 8.4、Node、Python 及 openpyxl、Edge 和 Playwright。首次生成 10 万条合成历史记录会占用本地磁盘，保留夹具可供复跑。

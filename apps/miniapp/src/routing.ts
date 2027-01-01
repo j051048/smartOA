@@ -84,6 +84,14 @@ export function openMessageTarget(message: WxMessage) {
   // 付款批次仅在网页端办理。不得凭出纳待办打开教师的原报账单。
   if (message.paymentBatchId != null) return false
   if (message.openable !== true || !Number.isSafeInteger(message.objectId) || message.objectId <= 0) return false
+  // 开餐需求与实际陪餐班次使用不同编号，不能把缺岗通知当成个人填报任务。
+  if (message.mealGap != null) {
+    const { hallId, date } = message.mealGap
+    if (message.module !== 'meal' || !Number.isSafeInteger(hallId) || hallId <= 0 ||
+        typeof date !== 'string' || !/^20\d{2}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(date)) return false
+    uni.navigateTo({ url: '/pages/meals/index?hall=' + hallId + '&month=' + date.slice(0, 7) + '&gap=' + message.objectId })
+    return true
+  }
   const routes = {
     claim: openDetail, leave: openLeave, repair: openRepair, booking: openBooking, travel: openTravel,
     announcement: viewAnnouncement, meeting: viewMeeting, followup: viewMeetingTask, food: openFood, meal: openMeal, purchase: openPurchase,

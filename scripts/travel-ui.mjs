@@ -97,6 +97,9 @@ export async function travelPilot({origin,call,sessions},today,tag,run){
       async apply(form){
         const p=await open('teacher',true)
         await p.tap('#travel-new')
+        const guide=p.locator('#travel-apply .field-guide')
+        await guide.getByText('总额',{exact:false}).first().tap()
+        await p.waitForFunction(()=>document.querySelector('#travel-amount').getBoundingClientRect().top<innerHeight)
         await p.fill('#travel-origin input',form.origin)
         await p.fill('#travel-destination input',form.destination)
         await p.fill('#travel-reason textarea',form.reason)

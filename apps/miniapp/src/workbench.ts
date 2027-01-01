@@ -7,7 +7,7 @@ import { attendanceLabel, type MeetingRow } from './meetings.ts'
 import { taskStatus, type MeetingTask } from '../../shared/meeting-tasks.ts'
 import { bookingStates, type BookingRow } from './venues.ts'
 import { foodStates, type FoodRow } from '../../shared/food.ts'
-import { shiftStates, type MealShift } from '../../shared/meals.ts'
+import { mealPostNames, shiftStates, type MealShift } from '../../shared/meals.ts'
 import { prioritize } from '../../shared/desk-priority.ts'
 export type { Priority } from '../../shared/desk-priority.ts'
 import { purchaseStates, type PurchaseRow } from '../../shared/purchases.ts'
@@ -32,6 +32,8 @@ export interface Schedule extends ScheduleInput {
   updatedAt: string
 }
 export interface Workbench {
+  claimTotals?: import('../../shared/desk-query').ClaimTotals | null
+  reviewDays?: import('../../shared/activity').ReviewDay[]
   latestDraft?: import('../../shared/teacher-entry').LatestDraft | null
   purchases?: PurchaseRow[]
   travels?: TravelRow[]
@@ -88,6 +90,17 @@ export function priorityTasks(desk?: Workbench) {
   return prioritize(tasks(desk), desk?.today ?? '')
 }
 
+// A dated appointment in the future must not masquerade as an action needed today.
+export function dailyFocus(rows: ReturnType<typeof priorityTasks>) {
+  return rows.filter(row=>!!row.priority && row.priority!=='已催办' &&
+    !(row.kind==='meeting' && row.item.phase==='upcoming')).slice(0,3)
+}
+
+export function deskOwner(user?: { id:number; username:string; unitId:number; enabled:boolean; roles:string[] }) {
+  if (!user?.enabled) return ''
+  return JSON.stringify([user.id,user.username,user.unitId,[...user.roles].sort()])
+}
+
 export function mine(desk?: Workbench): Entry[] {
   if (!desk) return []
   return [
@@ -119,9 +132,9 @@ export function matches(row: Entry, query: string) {
       row.item.unit, row.item.projectName, row.item.start, row.item.end, row.item.task, row.item.claimNo, row.item.archiveNo, travelStates[row.item.state]]
     : row.kind === 'purchase' ? ['采购', '对账', row.item.title, row.item.no, row.item.person, row.item.supplier,
       row.item.hall, row.item.projectName, row.item.unit, row.item.task, purchaseStates[row.item.state]]
-    : row.kind === 'meal' ? [row.item.hall, row.item.date, row.item.person, row.item.caseNo, '食安', '陪餐', shiftStates[row.item.state], row.item.overdue ? '超时 待补录' : '',
-      { breakfast: '早餐', lunch: '午餐', dinner: '晚餐' }[row.item.meal]]
-    : row.kind === 'food' ? [row.item.title, row.item.hall, row.item.no, row.item.category, row.item.worker, '食堂安全', '食安',
+    : row.kind === 'meal' ? [row.item.hall, row.item.date, row.item.person, row.item.caseNo, '校园食安', '食堂安全', '陪餐', shiftStates[row.item.state], row.item.overdue ? '超时 待补录' : '',
+      mealPostNames[row.item.post], row.item.conflict ? '需换班' : '', { breakfast: '早餐', lunch: '午餐', dinner: '晚餐' }[row.item.meal]]
+    : row.kind === 'food' ? [row.item.title, row.item.hall, row.item.no, row.item.category, row.item.worker, '校园食安', '食堂安全', '食安',
       row.item.kind === 'inspection' ? '自查' : '反馈', row.item.overdue ? '超时' : '', foodStates[row.item.state]]
     : row.kind === 'booking' ? [row.item.venueName, row.item.location, row.item.no, row.item.unitName, row.item.applicant,
       row.item.purpose, row.item.meetingTitle, row.item.meetingNo, row.item.start, row.item.end, '场馆预约', bookingStates[row.item.state]]

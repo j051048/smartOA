@@ -82,6 +82,25 @@ scripts/build.ps1
 - **没有真实浏览器 E2E**：Web 测试以 Node 纯函数/共享模块单测和静态无障碍检查为主，不启动浏览器，不覆盖真实点击流、跨浏览器渲染或移动端真机兼容。
 - **不启动真实后端、微信、对象存储或 OCR 模型**：API接口与可靠性用例使用 FastAPI 内存传输与测试替身引擎，黄金集为合成文本；真实外部服务连通性需在部署/预发环境另行验收。
 
+## 前端视觉与交互回归
+
+在仓库根目录运行下列命令。该专项独立于九域 Node 测试，复用本机 Playwright 和 Edge。脚本优先查找本地 Codex 运行时，也可使用 Node 能解析的 `playwright`。三端均读取本地构建产物，浏览器拦截页面请求，使用固定时间和合成数据，无需启动预览、登录学校或连接数据库。
+
+```powershell
+npm.cmd --prefix apps/web run build
+npm.cmd --prefix apps/web run build:company
+npm.cmd --prefix apps/miniapp run build:h5
+node scripts/visual-regression.mjs
+```
+
+- 用例涵盖学校和公司登录、移动端登录及防连点、工作台、应用抽屉、日程编辑及放弃确认、加载与失败重试、窄屏导航。另检查快捷键与输入法、焦点归还、跨业务搜索、优先级筛选、常用服务的账号隔离及存储失败、数字变化、减少动态效果和多档视口溢出。移动端截图来自 H5，微信真机需另验。
+- 默认对照 `qa/visual/expected` 的 23 张基准图，实际截图放在 `.local/verification/visual`。尺寸不同、任一通道差值超过 16 的像素占比大于 0.03%、未预期请求、页面异常或操作断言失败都会报错。
+- 登录页检查初始 JS 和 CSS 合计小于 400 KB，工作台回归包含预算流水趋势、财务与领导岗位、周月切换、鼠标拖动排序、快捷搜索与审批、减少动效和键盘焦点。每次记录 `.local/verification/visual/accessibility.json`，请假和报修额外检查缺项定位、焦点与窄屏滚动。抽查可见实色文字对比度及按钮名称。普通文字要求 4.5∶1，大字 3∶1。渐变插画、禁用态和读屏效果另做人工复核。
+- 业务回归使用隔离测试数据。先按下方及脚本说明准备测试服务，在独立的 PreviewTest 执行 `node scripts/material-preview-check.mjs --mobile` 和 `--desk`，在 ReviewTest 执行 `--formal --web-review`。WechatTest 的业务脚本逐个运行，附加 `--ui` 可复核双端。各脚本共用端口时需串行执行。
+- 基准环境为 Windows、Edge 159.0.4402.78、中文字体、设备像素比 1。浏览器或字体不同可能导致栅格化差异。跨环境可先运行 `node scripts/visual-regression.mjs --capture` 做操作检查和截图。请在一致的环境中逐图核对，确认预期改动后再显式执行 `node scripts/visual-regression.mjs --update` 更新基准，随后重跑默认比对。
+
+快捷审批的写操作另在隔离库中验证。沿用 `scripts/pilot-check.ps1` 的 Formal 和 Finance 阶段。Web 专项检查财务红灯、取消确认、另一终端先签、工作台原位审批和批量冲突。移动专项检查审批直达、应用与业务记录组合搜索、退回补件及归档。
+
 ## 维护约定
 
 - 任何依赖源码快照的**有意**更新，必须同步更新 `vendor/sources.json` / `vendor/wxjava/sources.json` 的计数与摘要，避免校验脚本与 CI 漂移。

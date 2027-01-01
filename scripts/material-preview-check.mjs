@@ -11,7 +11,9 @@ import { createServer } from 'node:net'
 import { reviewFixture } from './review-fixture.mjs'
 
 process.chdir(fileURLToPath(new URL('../',import.meta.url)))
-const apiBuild=process.env.CAMPUS_QA_BUILD==='release'?'.local/verification/release/target'
+const apiBuild=process.env.CAMPUS_QA_BUILD==='pending'&&process.argv.includes('--web-review')?'.local/verification/pending-queue-java'
+  :process.env.CAMPUS_QA_BUILD==='desk'&&process.argv.includes('--desk-query')?'.local/desk-target'
+  :process.env.CAMPUS_QA_BUILD==='release'?'.local/verification/release/target'
   :process.env.CAMPUS_QA_BUILD==='school'&&process.argv.includes('--advice')?'.local/verification/school/target':'apps/api/target'
 const reservation=createServer()
 await new Promise((ok,fail)=>reservation.once('error',fail).listen(0,'127.0.0.1',ok))
@@ -62,6 +64,7 @@ async function setup(child){
     const [u,p]=line.split('\t');passwords.set(u,p)
   }
   for(const u of roots)tokens[u]=(await raw(null,'auth/login',{username:u,password:passwords.get(u)})).token
+  if(process.argv.includes('--desk-query')) return
   if(advice) {
     const unitId=(await raw('teacher','auth/me')).unitId
     const username='guide'+key().slice(0,8),password=key()
@@ -377,6 +380,10 @@ async function main(){
   ],{windowsHide:true,env,stdio:['ignore',log,log]})
   try{
     await setup(child)
+    if(process.argv.includes('--desk-query')||process.argv.includes('--desk')) {
+      await (await import('./desk-query-check.mjs')).verifyDeskQueries(raw,roots)
+      if(process.argv.includes('--desk-query'))return
+    }
     if(webReview) await (await import('./desk-upgrade-ui.mjs')).verifyDesk({
       raw,port,tokens,files,api,ready,dir,sampleBudget,webReview:true})
     else if(formal) await (await import('./formal-clearance-check.mjs')).verifyFormal({api,raw,ready,key,sampleBudget,port,tokens,dir})

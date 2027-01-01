@@ -22,7 +22,7 @@ export type Funding = {
 type Entry = Department & Pick<Funding, 'year' | 'projectCode' | 'projectName' | 'amountCents' | 'availableAfterCents' | 'warning'> & {
   id: number; claimNo: string; revision: number; kind: keyof typeof actions; actor: string; createdAt: string
 }
-export type Ledger = { page: number; size: number; total: number; rows: Entry[] }
+export type Ledger = { page: number; size: number; total: number; rows: Entry[]; monthly?: {month:string; hold:number; release:number; spend:number; entries:number}[] }
 export type Filters = { unitId: number | ''; projectCode: string; kind: keyof typeof actions | ''; q: string }
 
 export function ledgerPath(year: number, filter: Filters, page: number) {

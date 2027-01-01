@@ -61,9 +61,13 @@ export function draftAction(item: DraftFields, rule?: Precheck, funds?: Options)
   if (rule.formal && !rule.confirmed)
     return { kind: 'policy', label: '保存并提醒管理员', hint: '学校尚未核定此金额档的材料制度。可先保存云草稿，待管理员核定后再提交。' }
   if (!item.description.trim()) return focus('填写报账事由', '请补充实际用途。', '#draft-description')
+  if (item.description.trim().length > 1000) return focus('修改报账事由', '报账事由最多 1000 字。', '#draft-description')
   if (!item.title.trim()) return focus('填写报账标题', '请用一句话概括这笔支出。', '#draft-title')
+  if (item.title.trim().length > 100) return focus('修改报账标题', '报账标题最多 100 字。', '#draft-title')
   if (rule.formal && item.previousId && !item.resubmissionNote?.trim())
     return focus('填写补正说明', '请填写补正说明，回应上次退回意见。', '#draft-resubmission-note')
+  if (item.previousId && (item.resubmissionNote?.trim().length ?? 0) > 1000)
+    return focus('修改补正说明', '补正说明最多 1000 字。', '#draft-resubmission-note')
   const issue = materialIssue(rule.requirements, item.attachments)
   if (issue?.kind === 'upload') return issue
   if (issue) return focus(issue.label, issue.hint, issue.id ? '[data-draft-code="' + issue.id + '"]' : '[data-draft-code]')

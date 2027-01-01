@@ -23,7 +23,7 @@ class OfficeSecurity {
     }
 
     @Bean
-    SecurityFilterChain campusFilterChain(HttpSecurity http,OfficeStore store) throws Exception {
+    SecurityFilterChain campusFilterChain(HttpSecurity http,OfficeStore store,DashboardReads reads) throws Exception {
         var bearer = new OncePerRequestFilter() {
             @Override protected void doFilterInternal(HttpServletRequest req,HttpServletResponse resp,
                     FilterChain chain) throws ServletException,IOException {
@@ -38,7 +38,8 @@ class OfficeSecurity {
                         SecurityContextHolder.clearContext();
                     }
                 }
-                chain.doFilter(req,resp);
+                try { chain.doFilter(req,resp); }
+                finally { if (!"GET".equals(req.getMethod())) reads.changed(); }
             }
         };
         return http.sessionManagement(s->s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
@@ -71,7 +72,7 @@ class OfficeSecurity {
                     .access((identity,ctx)->new AuthorizationDecision(
                         identity.get().getPrincipal() instanceof Ticket ticket && ticket.user().has("teacher")
                         && !ticket.user().repairWorker() && !ticket.user().has("administrator") && !ticket.user().has("super_admin")))
-                .requestMatchers("/api/v1/auth/**","/api/v1/workbench","/api/v1/schedules","/api/v1/schedules/**",
+                .requestMatchers("/api/v1/auth/**","/api/v1/workbench","/api/v1/workbench/preferences","/api/v1/schedules","/api/v1/schedules/**",
                     "/api/v1/repairs","/api/v1/repairs/**","/api/v1/attachments","/api/v1/attachments/**").authenticated()
                 .requestMatchers(HttpMethod.POST,"/api/v1/risk/receipt-preview")
                     .access((identity,ctx)->new AuthorizationDecision(

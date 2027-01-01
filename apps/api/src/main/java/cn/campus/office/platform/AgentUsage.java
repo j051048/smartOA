@@ -33,7 +33,8 @@ class AgentUsage {
         Totals add(Group g) { return new Totals(calls+g.calls,success+g.success,running+g.running,charged+g.charged,
             refunded+g.refunded,net+g.net); }
     }
-    record Report(String from,String to,String group,Totals totals,List<Group> groups,int page,long total,List<Call> rows) {}
+    record UsageDay(String date,long calls,long net) {}
+    record Report(String from,String to,String group,Totals totals,List<Group> groups,int page,long total,List<Call> rows,List<UsageDay> daily) {}
     static String column(String group) {
         return switch(group) {
             case "unit" -> "r.unit_id";
@@ -96,9 +97,13 @@ class AgentUsage {
             params.add(key);
             count=list.stream().filter(g->g.key.equals(key)).mapToLong(Group::calls).sum();
         }
+        var daily=db.query("""
+            SELECT DATE(r.created_at + INTERVAL 8 HOUR),COUNT(*),SUM(IF(r.state='refunded',0,r.charged))
+            """+scope+" GROUP BY 1 ORDER BY 1",
+            (r,n)->new UsageDay(r.getString(1),r.getLong(2),r.getLong(3)),params.toArray());
         params.add((page-1)*20);
         var rows=db.query("SELECT "+COLUMNS+scope+" ORDER BY r.created_at DESC,r.id DESC LIMIT 20 OFFSET ?",
             AgentUsage::call,params.toArray());
-        return new Report(start.toString(),end.toString(),group,totals,list,page,count,rows);
+        return new Report(start.toString(),end.toString(),group,totals,list,page,count,rows,daily);
     }
 }

@@ -137,15 +137,25 @@ class PurchaseBook {
         return actions;
     }
     List<Entry> entries(Account actor) {
+        return entries(actor,false);
+    }
+    private List<Entry> entries(Account actor,boolean desk) {
         if(!member(actor)) return List.of();
-        return db.query(SELECT+"""
+        // A credit may still require review on a completed purchase. Never filter solely on p.state.
+        String active=desk?"""
+            AND (p.owner_id=? OR p.state IN ('pending','review','active') OR EXISTS (
+                 SELECT 1 FROM campus_purchase_credit cr WHERE cr.school_id=p.school_id
+                    AND cr.purchase_id=p.id AND cr.state='pending'))
+            """:"";
+        return db.query(SELECT+active+"""
             AND (? IN (p.owner_id,p.approver,p.reviewer) OR EXISTS(SELECT 1 FROM campus_food_effective d
               WHERE d.school_id=p.school_id AND d.hall_id=p.hall_id AND d.duty='fix' AND d.user_id=?))
             ORDER BY p.id DESC
-            """,(r,n)->read(actor,r),actor.id(),actor.id(),actor.id()).stream().filter(e->e.visible(actor)).toList();
+            """,(r,n)->read(actor,r),desk?new Object[]{actor.id(),actor.id(),actor.id(),actor.id()}:
+            new Object[]{actor.id(),actor.id(),actor.id()}).stream().filter(e->e.visible(actor)).toList();
     }
     List<Row> list(Account actor,boolean desk) {
-        return entries(actor).stream().map(Entry::row).filter(r->!desk || r.mine || r.todo).toList();
+        return entries(actor,desk).stream().map(Entry::row).filter(r->!desk || r.mine || r.todo).toList();
     }
     static boolean messageVisible(OfficeStore store,Account actor,long id,String key,boolean todo) {
         return find(store.db,actor,id).filter(e->todo?e.row.todo && key.equals("purchase-"+e.row.version):e.row.mine).isPresent();

@@ -3,6 +3,7 @@ package cn.campus.office.platform;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import org.springframework.context.annotation.Profile;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Service;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
@@ -28,15 +29,20 @@ class VoucherStore {
             Long.class,id).isEmpty()) throw forbidden();
     }
 
-    private List<Edit> history(long id) {
-        return store.db.query("""
-            SELECT e.version_no,f.id,e.actor_name,e.created_at,e.reason,e.changes_json
+    Map<Long,List<Edit>> history(Collection<Long> ids) {
+        var records=new HashMap<Long,List<Edit>>();
+        new NamedParameterJdbcTemplate(store.db).query("""
+            SELECT e.version_no,f.id,e.actor_name,e.created_at,e.reason,e.changes_json,e.revision_id
               FROM campus_voucher_edit e JOIN campus_attachment t
                 ON t.school_id=e.school_id AND t.id=e.attachment_id AND t.revision_id=e.revision_id
               JOIN campus_upload f ON f.school_id=t.school_id AND f.object_key=t.object_key
-              WHERE e.school_id=1 AND e.revision_id=? ORDER BY e.version_no DESC
-            """,(r,n)->new Edit(r.getLong(1),r.getLong(2),r.getString(3),r.getTimestamp(4).toInstant().toString(),
-                r.getString(5),mapper.readValue(r.getString(6),new TypeReference<List<Delta>>(){})),id);
+              WHERE e.school_id=1 AND e.revision_id IN (:ids) ORDER BY e.version_no DESC
+            """,Map.of("ids",ids),r->{
+                records.computeIfAbsent(r.getLong(7),ignored->new ArrayList<>()).add(
+                    new Edit(r.getLong(1),r.getLong(2),r.getString(3),r.getTimestamp(4).toInstant().toString(),
+                    r.getString(5),mapper.readValue(r.getString(6),new TypeReference<List<Delta>>(){})));
+            });
+        return records;
     }
     private String token(long id,boolean lock) {
         var states=store.db.query("""
@@ -61,7 +67,7 @@ class VoucherStore {
                 rs.getLong(1),RiskPolicies.Basis.valueOf(rs.getString(2))),claim.id());
         var result=reports.finance(List.of(input),trial).get(claim.id());
         if(result.documents().size()!=claim.attachments().size()) throw conflict("原件清单发生变化，请重新打开报账详情");
-        var history=history(claim.id());
+        var history=history(List.of(claim.id())).getOrDefault(claim.id(),List.of());
         return new Result(result.status(),true,result.thresholdCents(),result.updatedAt(),result.claimAmountCents(),result.invoiceTotalCents(),
             result.receiptTotalCents(),result.documents(),result.issues(),history.isEmpty()?0:history.getFirst().version(),
             token(claim.id(),false),claim.canDecide() && claim.stage()==2 && !result.status().equals("running")

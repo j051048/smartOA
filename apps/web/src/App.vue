@@ -2,7 +2,8 @@
 import { onMounted, onUnmounted, ref } from 'vue'
 import { ElButton, ElDrawer, ElInput, ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowRight, KeyRound, LockKeyhole, UserRound } from '@lucide/vue'
-import Workspace from './Workspace.vue'
+import { lazyPanel } from './lazy-panel'
+const Workspace = lazyPanel(() => import('./Workspace.vue'))
 import InstallApp from './InstallApp.vue'
 import { errorText, hasSession, request, setToken } from './api'
 import { passwordHint, validPassword, type User } from './office'
@@ -126,7 +127,11 @@ async function changePassword() {
 </script>
 
 <template>
-  <div v-if="restoring" class="login-shell"><p>正在验证登录状态…</p></div>
+  <div v-if="restoring" class="login-shell">
+    <p role="status" class="session-status">
+      <img src="/emblem.svg" alt="" width="44" height="44" />正在验证登录状态…
+    </p>
+  </div>
   <main v-else-if="!user" class="login-shell">
     <div class="login-wrap">
       <section class="login-intro">
@@ -134,30 +139,31 @@ async function changePassword() {
         <h1>教职工工作台</h1>
         <p>处理待办，跟进报账，安排每一天。</p>
       </section>
-      <form class="login-form" @submit.prevent="login">
-        <h2>{{ challenge?.passwordChangeRequired ? '设置个人密码' : challenge ? '管理员身份验证' : '账号登录' }}</h2>
+      <form class="login-form" aria-labelledby="login-title" :aria-busy="busy"
+        :aria-describedby="error ? 'login-error' : undefined" @submit.prevent="login">
+        <h2 id="login-title">{{ challenge?.passwordChangeRequired ? '设置个人密码' : challenge ? '管理员身份验证' : '账号登录' }}</h2>
         <p v-if="challenge?.passwordChangeRequired" class="login-pwa-note" role="status">首次使用或密码重置后，请先设置个人密码。{{ passwordHint }}</p>
         <p v-else-if="!challenge" class="login-pwa-note">无需安装微信，浏览器可直接用校园账号（职工账号）和密码登录，也可安装到桌面使用。</p>
         <label for="username">职工账号</label>
-        <ElInput id="username" v-model="username" :disabled="busy || !!challenge" name="username" autocomplete="username" maxlength="32"
+        <ElInput id="username" v-model="username" :disabled="busy || !!challenge" name="username" autocomplete="username" maxlength="32" aria-required="true"
           placeholder="请输入账号" size="large" :prefix-icon="UserRound" />
         <label for="password">{{ challenge?.passwordChangeRequired ? '当前密码' : '密码' }}</label>
-        <ElInput id="password" v-model="password" :disabled="busy" name="password" type="password" autocomplete="current-password"
+        <ElInput id="password" v-model="password" :disabled="busy" name="password" type="password" autocomplete="current-password" aria-required="true"
           :show-password="!challenge" placeholder="请输入密码" size="large" :prefix-icon="LockKeyhole" />
         <template v-if="challenge?.passwordChangeRequired">
           <label for="new-password">新密码</label>
-          <ElInput id="new-password" v-model="newPassword" :disabled="busy" type="password" autocomplete="new-password" />
+          <ElInput id="new-password" v-model="newPassword" :disabled="busy" type="password" autocomplete="new-password" aria-required="true" />
           <label for="repeat-password">重复新密码</label>
-          <ElInput id="repeat-password" v-model="repeated" :disabled="busy" type="password" autocomplete="new-password" />
+          <ElInput id="repeat-password" v-model="repeated" :disabled="busy" type="password" autocomplete="new-password" aria-required="true" />
         </template>
         <template v-if="challenge?.otpRequired">
           <label for="otp">动态验证码</label>
-          <ElInput id="otp" v-model="otp" :disabled="busy" inputmode="numeric" autocomplete="one-time-code"
+          <ElInput id="otp" v-model="otp" :disabled="busy" inputmode="numeric" autocomplete="one-time-code" aria-required="true"
             maxlength="6" placeholder="请输入身份验证器中的 6 位数字" />
         </template>
-        <p v-if="error" class="error hint" role="alert">{{ error }}</p>
+        <p v-if="error" id="login-error" class="error hint" role="alert">{{ error }}</p>
         <ElButton id="login" type="primary" native-type="submit" size="large" :loading="busy">
-          {{ challenge?.passwordChangeRequired ? '修改密码并登录' : '登录工作台' }} <ArrowRight :size="17" />
+          {{ busy ? '请稍候…' : challenge?.passwordChangeRequired ? '修改密码并登录' : '登录工作台' }} <ArrowRight v-if="!busy" :size="17" />
         </ElButton>
         <ElButton v-if="challenge" :disabled="busy" native-type="button" @click="leave()">返回账号登录</ElButton>
         <div class="login-note"><KeyRound :size="16" /><p>请使用学校分配的校园账号。<br />如忘记密码，请联系学校管理员。</p></div>
@@ -167,7 +173,7 @@ async function changePassword() {
   <template v-else>
     <Workspace :user="user" @logout="logout" @password="changing = true" @unbound="leave(); ElMessage.success('已解除微信绑定，请重新登录。')" />
     <ElDrawer v-model="changing" title="修改密码" size="min(430px, 100%)" @closed="clearSecrets">
-      <form class="editor" @submit.prevent="changePassword">
+      <form class="editor" :aria-busy="busy" @submit.prevent="changePassword">
         <label>当前密码<input id="current-password" v-model="currentPassword" type="password" autocomplete="current-password" required /></label>
         <label>新密码<input id="new-password" v-model="newPassword" type="password" autocomplete="new-password" required /></label>
         <label>重复新密码<input id="repeat-password" v-model="repeated" type="password" autocomplete="new-password" required /></label>
@@ -179,3 +185,7 @@ async function changePassword() {
   </template>
   <InstallApp />
 </template>
+
+<style scoped>
+.session-status { display:grid; justify-items:center; gap:14px; }
+</style>

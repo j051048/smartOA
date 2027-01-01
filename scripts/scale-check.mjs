@@ -7,7 +7,7 @@ import {resolve} from 'node:path'
 import {createServer} from 'node:net'
 import {setTimeout as sleep} from 'node:timers/promises'
 import {once} from 'node:events'
-import {createHash} from 'node:crypto'
+import {createHash,randomUUID} from 'node:crypto'
 
 const base=process.argv.includes('--baseline')
 const dir='.local/verification/scale',pilot=dir+'/pilot',local=pilot+'/.local'
@@ -31,6 +31,24 @@ function sql(input){
 const uuid=readFileSync(local+'/mysql-instance/data/auto.cnf','utf8').match(/server-uuid=([a-f0-9-]{36})/i)?.[1]
 assert.ok(uuid && sql('SELECT @@server_uuid')===uuid,'Wrong MySQL fixture')
 assert.equal(sql('SELECT @@port'),'13416')
+// Test server only. MySQL digest text replaces literals with placeholders.
+function slowStatements(){
+  if(!cfg.rootPassword || !uuid || sql('SELECT @@server_uuid')!==uuid)return []
+  const input=`SELECT SUBSTRING(DIGEST_TEXT,1,110),COUNT_STAR,ROUND(SUM_TIMER_WAIT/1000000000),
+      ROUND(MAX_TIMER_WAIT/1000000000),SUM_ROWS_EXAMINED
+    FROM performance_schema.events_statements_summary_by_digest
+    WHERE SCHEMA_NAME='campus_office' AND DIGEST_TEXT REGEXP '^(SELECT|WITH)'
+    ORDER BY SUM_TIMER_WAIT DESC LIMIT 12`
+  const op=spawnSync(resolve('.local/mysql-8.4.13.1-winx64/bin/mysql.exe'),[
+    '--no-defaults','--no-login-paths','--protocol=TCP','--host=127.0.0.1','--port=13416','--user=root',
+    '--ssl-mode=REQUIRED','--default-character-set=utf8mb4','--local-infile=0','--batch','-N','--raw'
+  ],{env:{...env,MYSQL_PWD:cfg.rootPassword},windowsHide:true,input,encoding:'utf8',timeout:10000})
+  if(op.status!==0)return []
+  return op.stdout.trim().split('\n').filter(Boolean).map(row=>{
+    const [statement,count,totalMs,maxMs,examined]=row.trim().split('\t')
+    return {statement,count:Number(count),totalMs:Number(totalMs),maxMs:Number(maxMs),examined:Number(examined)}
+  })
+}
 function seed(){
   assert.equal(sql("SELECT code FROM campus_school WHERE id=1"),'CAMPUS_PILOT')
   const seeded=Number(sql("SELECT COUNT(*) FROM campus_org_unit WHERE code LIKE 'SCALE!_%' ESCAPE '!'"))
@@ -50,7 +68,7 @@ function seed(){
 function summary(samples,elapsed) {
   samples.sort((a,b)=>a-b)
   const quantile=q=>Math.round(samples[Math.ceil(samples.length*q)-1])
-  return {samples:samples.length,p50ms:quantile(.5),p95ms:quantile(.95),maxMs:quantile(1),perSecond:+(1000*samples.length/elapsed).toFixed(2)}
+  return {samples:samples.length,p50ms:quantile(.5),p95ms:quantile(.95),p99ms:quantile(.99),maxMs:quantile(1),perSecond:+(1000*samples.length/elapsed).toFixed(2)}
 }
 async function measure(name,count,workers,fn,warmup=true) {
   if(warmup)await fn(0)
@@ -77,9 +95,9 @@ async function run(){
     '--spring.datasource.url=jdbc:mysql://127.0.0.1:13416/campus_office?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&sslMode=REQUIRED'
   ],{env:{...env,CAMPUS_MYSQL_PASSWORD:cfg.password},cwd:pilot,stdio:['ignore',log,log],windowsHide:true})
   const tokens={}
-  async function api(who,path,body,expected=200){
+  async function api(who,path,body,expected=200,method){
     const data=body instanceof FormData
-    const r=await fetch('http://127.0.0.1:'+port+'/api/v1/'+path,{method:body?'POST':'GET',redirect:'error',
+    const r=await fetch('http://127.0.0.1:'+port+'/api/v1/'+path,{method:method??(body?'POST':'GET'),redirect:'error',
       headers:{...who?{Authorization:'Bearer '+tokens[who]}:{},...body&&!data?{'Content-Type':'application/json'}:{}},
       body:data?body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(90000)})
     const value=r.headers.get('content-type')?.includes('json')?await r.json():Buffer.from(await r.arrayBuffer())
@@ -98,6 +116,48 @@ async function run(){
     const passwords=new Map(readFileSync(accounts,'utf8').trim().split(/\r?\n/).map(l=>l.split('\t')))
     for(const username of ['root','teacher','other','head','finance','leader','principal']){
       tokens[username]=(await api(null,'auth/login',{username,password:passwords.get(username)})).token
+    }
+    if(process.argv.includes('--people')){
+      // Unique synthetic accounts, established via the same local admin/login API as any other user.
+      // Never reuse actual staff credentials. Disable every successfully created account in finally.
+      const unitId=(await api('teacher','auth/me')).unitId
+      const people=[], profiles=new Map()
+      try {
+        for(let i=0;i<200;i++){
+          const username='peak_'+randomUUID().replaceAll('-','').slice(0,16)
+          const password=randomUUID()
+          const profile={roles:['teacher'],name:'隔离压测教师'+i,unitId}
+          const account=await api('root','admin/users',{username,password,...profile,enabled:true})
+          profiles.set(account.id,profile)
+          const login=await api(null,'auth/login',{username,password})
+          assert.equal(login.user.id,account.id)
+          tokens[username]=login.token
+          people.push(username)
+          if(people.length%50===0)console.log('Created',people.length,'isolated accounts')
+        }
+        assert.equal(new Set(people.map(name=>tokens[name])).size,200)
+        for(const workers of [50,100,200]){
+          await measure('distinctHome'+workers,workers*2,workers,async i=>{
+            const data=await api(people[i%workers],'workbench?view=home')
+            assert.deepEqual(data.mine,[])
+            assert.deepEqual(data.pending,[])
+            assert.ok(!data.latestDraft)
+          },false)
+        }
+        report.reads=slowStatements()
+      }finally{
+        for(const [id,profile] of profiles)await api('root','admin/users/'+id,{...profile,enabled:false},200,'PUT')
+        console.log('Disabled',profiles.size,'isolated accounts')
+      }
+      writeFileSync(dir+'/people.json',JSON.stringify(report,null,2)+'\n')
+      return
+    }
+    if(process.argv.includes('--profile')){
+      await measure('homeProfile',6,1,async()=>assert.ok(await api('teacher','workbench?view=home')))
+      await measure('queueProfile',6,1,async()=>assert.ok((await api('finance','claims?scope=pending&page=1')).page))
+      report.reads=slowStatements()
+      writeFileSync(dir+'/profile.json',JSON.stringify(report,null,2)+'\n')
+      return
     }
     await measure('directory',5,1,async()=>assert.ok((await api('root','admin/directory')).users.length>=10200))
     if(!base)await measure('adminSummary',5,1,async()=>{
@@ -118,8 +178,18 @@ async function run(){
     })
     await measure('teacherWorkbench',8,2,async()=>assert.ok((await api('teacher','workbench')).pending))
     if(!base){
+      const pref='workbench/preferences', before=await api('teacher',pref)
+      const next=await api('teacher',pref,{view:'all',revision:before.revision,keys:['claim','food']})
+      assert.deepEqual((await api('teacher',pref)).keys,['claim','food'])
+      await api('teacher',pref,{view:'all',revision:before.revision,keys:[]},409)
+      await api('teacher',pref+'?view=finance',null,403)
+      assert.deepEqual((await api('other',pref)).keys,[])
+      await api('teacher',pref,{view:'all',revision:next.revision,keys:before.keys})
+      console.log('PASS cross-device preferences, conflict and identity isolation')
+      await measure('teacherHome',24,4,async()=>assert.ok((await api('teacher','workbench?view=home')).claimTotals))
       await (await import('./scale-actions.mjs')).verify({api,measure,sql,report})
       await (await import('./scale-ui.mjs')).verifyUI({port,tokens,dir,report})
+      report.reads=slowStatements()
     }
     writeFileSync(dir+'/'+(base?'baseline':'results')+'.json',JSON.stringify(report,null,2)+'\n')
   }finally{if(child.exitCode===null){child.kill();await once(child,'exit')}}

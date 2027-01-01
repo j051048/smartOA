@@ -3,7 +3,7 @@ import test from 'node:test'
 import {changeIssue,csvFor,makeRunInput,quotaChoices,rangeIssue} from '../src/agents.ts'
 import {appGroups,shortcutsFor} from '../src/desk-apps.ts'
 
-test('教师首页精简，全部应用保留智能体与食堂安全，权限目录保留扫描入口，维修账号不能从常用服务进入',()=>{
+test('教师首页精简，全部应用保留智能体与校园食安，权限目录保留扫描入口，维修账号不能从常用服务进入',()=>{
   const apps=['claim','scan','leaves','repairs','venues','announcements','meetings','agents','food','drafts'].map(key=>({key,label:key,group:'日常办公'}))
   const entries=role=>shortcutsFor({roles:[role]},apps).map(a=>a.key)
   assert.deepEqual(entries('teacher'),['claim','leaves','repairs','venues','announcements','meetings','food'])

@@ -61,7 +61,8 @@ final class Budgets {
                    long availableAfterCents,boolean warning,String heldAt,String settledAt) {}
     record Event(long id,int year,long unitId,String unitName,String projectCode,String projectName,String claimNo,
                  int revision,String kind,long amountCents,long availableAfterCents,String actor,String createdAt,boolean warning) {}
-    record Ledger(int page,long total,int size,List<Event> rows) {}
+    record Movement(String month,long hold,long release,long spend,long entries) {}
+    record Ledger(int page,long total,int size,List<Event> rows,List<Movement> monthly) {}
 
     record Allocation(String code,String name,long limit) {}
     record DepartmentPlan(long id,long limit,List<Allocation> projects) {}

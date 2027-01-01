@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { priorityQueues, queues } from '../src/desk.ts'
-import { loadSearch, searchJobs, searchRecords, selectResults } from '../src/desk-search.ts'
+import { batchSearch, loadSearch, searchJobs, searchRecords, selectResults } from '../src/desk-search.ts'
+import { expandClaims, withMissing } from '../../shared/desk-query.ts'
 import { preset } from '../../shared/school-modules.ts'
 
 const today = '2026-12-30'
@@ -12,6 +13,34 @@ const task = { id:1, title:'核对 BX-123', date:today, state:'open', inTodo:tru
 const claim = { id:1, title:'实验室器材', submitterName:'金老师', unitName:'教研组', claimNo:'BX-123',
   amountCents:15000, category:'procurement', createdAt:when, state:'rejected', canResubmit:true }
 const desk = { today, tasks:[task], pending:[], mine:[claim] }
+
+test('权限内一次搜索整合历史列表，补全首页未展示的报账，单类切换只查询该类',async()=>{
+  const user=actor('teacher','finance')
+  const jobs=searchJobs(user,full,today,()=>assert.fail('不得追加逐业务请求'))
+  const requested=[]
+  const read=async path=>{
+    requested.push(path)
+    return {groups:{claim:[claim],pending:[],mine:[{...claim,id:81}],task:[task]}}
+  }
+  const result=await batchSearch(jobs,user,today,'BX-123','',read,()=>true)
+  assert.equal(requested.length,1)
+  const records=searchRecords(expandClaims(desk,result.batch),jobs,result.rows)
+  assert.deepEqual(records.map(r=>r.key),['claim-81','task-1','claim-1'])
+  const scoped=await batchSearch(jobs,user,today,'待审批','claim',read,()=>true)
+  assert.deepEqual(scoped.rows.map(r=>r.key),['claim-1'])
+  assert.equal(requested[1],'workbench?view=search&types=claim&q='+encodeURIComponent('待审批'))
+  assert.equal(withMissing(12,{missingTodo:488}),500)
+  assert.equal(withMissing(12,{missingProgress:50},true),62)
+})
+
+test('过期搜索不会触发回退，权限拒绝也不会再发起旧版接口请求', async()=>{
+  const user=actor('teacher')
+  const jobs=searchJobs(user,full,today,()=>assert.fail('不应回退'))
+  let live=true
+  assert.equal(await batchSearch(jobs,user,today,'林老师','',async()=>{live=false;return {}},()=>live),undefined)
+  const denied=await batchSearch(jobs,user,today,'林老师','leave',async()=>{throw {status:403}},()=>true)
+  assert.deepEqual(denied,{rows:[],failed:['请假']})
+})
 
 test('首页、待办、搜索按双端统一顺序排列，保持原待办总数与来源', () => {
   const data = { ...desk, announcements:[

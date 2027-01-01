@@ -40,6 +40,20 @@ test('打开消息只按服务端允许的业务路由跳转，历史或异常�
   assert.deepEqual(visited, [])
 })
 
+test('补排通知仅打开服务器授权的食堂和月份，不能误入同编号个人填报页', t => {
+  const visited = []
+  globalThis.uni = { navigateTo: ({url}) => visited.push(url) }
+  t.after(() => { delete globalThis.uni })
+  const message = { module:'meal', openable:true, objectId:32, mealGap:{ hallId:7, date:'2027-01-15' } }
+  for (const patch of [{module:'food'}, {openable:false}, {mealGap:{}}, {mealGap:{hallId:7,date:'2027-42-01'}},
+    {mealGap:{hallId:'7&redirect=evil',date:'2027-01-15'}}, {mealGap:{hallId:7,date:'2027-01-15&next=evil'}}]) {
+    assert.equal(openMessageTarget({...message,...patch}),false)
+  }
+  assert.equal(openMessageTarget(message),true)
+  assert.equal(openMessageTarget({...message,mealGap:null}),true)
+  assert.deepEqual(visited,['/pages/meals/index?hall=7&month=2027-01&gap=32','/pages/meal/index?id=32'])
+})
+
 test('出纳待办仅显示网页端办理指引，教师结果仍能查看原单进度', t => {
   const visited = []
   globalThis.uni = { navigateTo: ({ url }) => visited.push(url) }

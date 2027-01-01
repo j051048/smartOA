@@ -1,20 +1,27 @@
 <script setup lang="ts">
+const animateRows=()=>!window.matchMedia('(prefers-reduced-motion: reduce)').matches
 import { computed, ref, watch, type Component } from 'vue'
-import { ArrowLeft, ArrowRight, CalendarCheck, CalendarClock, CalendarDays, CheckCheck, ChevronRight, ClipboardCheck, FilePenLine, Inbox, Landmark, Megaphone, RefreshCw, ScanLine, Search, Undo2, Wrench } from '@lucide/vue'
-import { findRows, ongoing, preview, priorityQueues, type DeskRow, type Workbench } from './desk'
+import { ArrowLeft, ArrowRight, ArrowDownWideNarrow, SlidersHorizontal, CalendarCheck, CalendarClock, CalendarDays, CheckCheck, ChevronRight, ClipboardCheck, FilePenLine, Inbox, Landmark, Megaphone, RefreshCw, ScanLine, Search, Undo2, Wrench } from '@lucide/vue'
+import { findRows, ongoing, preview, priorityNote, priorityQueues, type DeskRow, type Workbench } from './desk'
 import DeskCalendar from './DeskCalendar.vue'
+import DeskLoadingRows from './DeskLoadingRows.vue'
 import { permissions, roles, type User } from './office'
 import { Luggage, ShoppingBasket, Soup, Utensils } from '@lucide/vue'
 import { foodAccess } from './food'
 import partners from '../../miniapp/src/static/desk-partners.png'
 import { greeting, recentDraft } from '../../shared/teacher-entry'
-import { categories } from './reimbursement'
+import { categories, formatAmount } from './reimbursement'
+import { priorityChoices, priorityGuide, type Priority } from '../../shared/desk-priority'
+import ReviewerOverview from './ReviewerOverview.vue'
+import DeskNumber from './DeskNumber.vue'
 
 const props = defineProps<{
+  result?: import('./desk').QuickResult; reviewing?: boolean
+  initialPriority?: Priority | '待审批'
   user: User; data?: Workbench; loading: boolean; failure: string; mode: 'home' | 'todo' | 'progress'; points?: number
   services: Array<{key: string; label: string; icon: Component; tone: string}>
 }>()
-const emit = defineEmits<{ service: [key: string]; open: [row: DeskRow]; refresh: []; day: [date: string]; leave: [id: number]; resume: [id: number] }>()
+const emit = defineEmits<{ dismiss: []; service: [key: string]; allTodo: [priority: Priority | '待审批']; editServices: []; open: [row: DeskRow]; refresh: []; day: [date: string]; leave: [id: number]; resume: [id: number] }>()
 const calendar = ref<InstanceType<typeof DeskCalendar>>()
 const full = computed(() => props.mode !== 'home')
 const progress = computed(() => props.mode === 'progress')
@@ -24,11 +31,12 @@ const query = ref('')
 const page = ref(1)
 const { teacher, reviewer, repairs, leaves, business, admin } = permissions(props.user)
 const hasFood = foodAccess(props.user)
-const foodFilter = hasFood ? [{ key: 'food', name: '食堂安全' }] : []
+const foodFilter = hasFood ? [{ key: 'food', name: '校园食安' }] : []
 const expanded = ref(false)
 const personal = computed(() => !teacher && hasFood && view.value === 'mine')
 function seeAll() {
   if (personal.value) expanded.value = !expanded.value
+  else if(view.value==='todo') emit('allTodo',focus.value)
   else emit('service', view.value)
 }
 const kinds = progress.value ? [
@@ -55,16 +63,48 @@ const kinds = progress.value ? [
 ]
 const icon = { task: CalendarCheck, return: Undo2, approval: ClipboardCheck, application: FilePenLine, repair: Wrench, leave: CalendarClock, announcement: Megaphone, meeting: ScanLine, followup: CheckCheck, booking: Landmark, food: Soup, meal: Utensils, travel: Luggage, purchase: ShoppingBasket }
 const lists = computed(() => priorityQueues(props.data))
-const todo = computed(() => lists.value.todo.length)
+function inspect(id:number) {
+  const row=lists.value.todo.find(item=>item.kind==='approval' && item.id===id)
+  if(row && !props.loading && !props.reviewing) emit('open',row)
+}
+function retire(el:Element){ el.setAttribute('inert','') }
+const following=computed(()=>!props.loading && !props.failure && props.result
+  ? filtered.value.find(row=>row.kind==='approval' && row.item.canDecide && row.id!==props.result?.id) : undefined)
+const todo = computed(() => lists.value.todo.length + (props.data?.claimTotals?.missingTodo ?? 0))
+const todayActions=computed(()=>teacher && !full.value && !props.failure
+  ? lists.value.todo.filter(row=>row.priority && row.priority!=='已催办' && !(row.kind==='meeting' && row.item.phase==='upcoming')).slice(0,3) : [])
+const actionLabel=(row:DeskRow)=> row.kind==='return'?'去补正':row.kind==='meal'?'去记录':
+  row.priority==='可签到'?'去签到':row.kind==='announcement'?'看通知':'查看'
 const active = computed(() => ongoing(lists.value.mine))
 const source = computed(() => progress.value ? active.value : lists.value[view.value])
-const filtered = computed(() => findRows(source.value, query.value, kind.value))
+const matching = computed(() => findRows(source.value, query.value, kind.value))
+const focus = ref<Priority | '待审批'>(props.mode==='todo' ? props.initialPriority ?? '' : '')
+const guide = ref(false)
+const priorities = computed(() => {
+  if (progress.value || view.value !== 'todo') return []
+  const rows = matching.value
+  const totals=!kind.value && !query.value ? props.data?.claimTotals : undefined
+  const approvals = reviewer && !kind.value ? totals?.pending ?? rows.filter(row => row.kind === 'approval').length : 0
+  const choices=priorityChoices(rows)
+  if(totals) {
+    const returned=choices.find(p=>p.value==='待补正')
+    if(returned) returned.count+=Math.max(0,totals.returns-rows.filter(r=>r.kind==='return').length)
+  }
+  return [...choices, ...(approvals ? [{ value:'待审批' as const, count:approvals }] : [])]
+})
+const filtered = computed(() => !focus.value ? matching.value : matching.value.filter(row =>
+  focus.value === '待审批' ? row.kind === 'approval' : row.priority === focus.value))
+watch([priorities,()=>props.loading,()=>props.failure], ([options,loading,failure]) => {
+  if (loading || failure || !props.data) return
+  if (!options.some(option => option.value === focus.value)) focus.value = ''
+},{immediate:true})
+watch([view,kind,query], () => { focus.value = ''; guide.value = false })
 const limit = computed(() => full.value ? 12 : 4)
 const pages = computed(() => Math.max(1, Math.ceil(filtered.value.length / limit.value)))
 const rows = computed(() => !full.value ? personal.value && expanded.value ? filtered.value
   : view.value === 'mine' ? preview(filtered.value) : filtered.value.slice(0,4)
   : filtered.value.slice((page.value - 1) * limit.value, page.value * limit.value))
-watch([kind, query, view], () => { page.value = 1 })
+watch([kind, query, view, focus], () => { page.value = 1 })
 watch(pages, value => { page.value = Math.min(page.value, value) })
 const day = computed(() => {
   const today = props.data?.today
@@ -81,6 +121,13 @@ defineExpose({ canLeave: () => calendar.value?.canLeave() ?? true, refreshCalend
 
 <template>
   <div class="desk">
+    <div v-if="result" role="status" class="quick-result panel" id="desk-receipt">
+      <div><b>{{result.result.title}} · {{result.no}}</b>　{{result.result.next}}
+        <p v-if="result.result.note">{{result.result.note}}</p>
+      </div>
+      <button v-if="following" class="action-link" :disabled="reviewing" @click="emit('open',following)">查看下一笔 · {{following.title}}</button>
+      <button class="text-link" @click="emit('dismiss')">收起</button>
+    </div>
     <template v-if="!full">
       <section class="welcome">
         <img class="partners" :src="partners" alt="众小科与众小合" />
@@ -89,35 +136,46 @@ defineExpose({ canLeave: () => calendar.value?.canLeave() ?? true, refreshCalend
         <div class="identity">{{ user.roles.map(r => roles[r]).join(' · ') }}</div>
         <div v-if="data" class="stats" aria-label="个人工作概览">
           <button id="desk-count-todo" @click="emit('service', 'todo')">
-            <b>{{ todo }}</b>待我处理<ChevronRight :size="14" />
+            <DeskNumber :value="todo" />待我处理<ChevronRight :size="14" />
           </button>
           <button id="desk-count-progress" v-if="business || hasFood" @click="emit('service', 'progress')">
-            <b>{{ active.length }}</b>申请进行中<ChevronRight :size="14" />
+            <DeskNumber :value="active.length + (data.claimTotals?.missingProgress ?? 0)" />申请进行中<ChevronRight :size="14" />
           </button>
           <button id="desk-count-calendar" @click="emit('day', data.today)">
-            <b>{{ data.todayCount }}</b>今日日程<ChevronRight :size="14" />
+            <DeskNumber :value="data.todayCount" />今日日程<ChevronRight :size="14" />
           </button>
           <button v-if="teacher && !reviewer" id="home-scan" @click="emit('service','scan')">
             <ScanLine :size="22" />发票扫描
           </button>
           <button id="desk-count-agents" v-else-if="points !== undefined" @click="emit('service', 'agents')">
-            <b>{{ points }}</b>可用积分<ChevronRight :size="14" />
+            <DeskNumber :value="points" />可用积分<ChevronRight :size="14" />
           </button>
         </div>
-        <p v-else role="status">{{ failure ? '工作台数据暂时不可用' : '正在读取工作概览…' }}</p>
+        <p v-else-if="failure && !loading">工作台数据暂时不可用</p>
+        <p v-else class="overview-loading" role="status">正在读取工作概览…</p>
       </section>
+      <section v-if="todayActions.length" class="panel today-actions" aria-label="今日要事">
+        <h2>今日要事</h2>
+        <button v-for="row in todayActions" :key="row.key" :disabled="loading || reviewing"
+          :title="row.subtitle" @click="emit('open',row)">
+          <small :class="{ urgent: row.priority==='已逾期'||row.kind==='return' }">{{row.priority}}</small>
+          <span>{{row.title}}</span><strong>{{actionLabel(row)}}</strong><ChevronRight :size="14"/>
+        </button>
+      </section>
+      <ReviewerOverview v-if="reviewer && data?.reviewDays" :data="data" :finance="user.roles.includes('finance')"
+        :leader="user.roles.includes('school_leader')||user.roles.includes('supervising_leader')" @inspect="inspect" @review="emit('service','pending')" />
       <section class="panel shortcuts" aria-label="常用服务">
         <div class="bar">
           <h2>常用服务</h2>
-          <button id="desk-search-records" @click="emit('service','search')">
-            <Search :size="15" />跨业务搜索
+          <button id="desk-customize" aria-haspopup="dialog" @click="emit('editServices')">
+            <SlidersHorizontal :size="14" />自定义
           </button>
-          <button id="desk-refresh" :disabled="loading" @click="refresh">
+          <button id="desk-refresh" :disabled="loading" :aria-busy="loading" @click="refresh">
             <RefreshCw :size="14" :class="{spin: loading}" />刷新
           </button>
           <button id="desk-apps" @click="emit('service','apps')">全部应用<ChevronRight :size="15" /></button>
         </div>
-        <div class="services" :style="{ '--items': services.length }">
+        <div class="services" :style="{ '--items': Math.max(4,services.length) }">
           <button v-for="entry in services" :key="entry.key" :id="'service-' + entry.key" @click="emit('service', entry.key)">
             <span class="app-tile" :class="entry.tone"><component :is="entry.icon" :size="24" /></span>
             {{ entry.label }}
@@ -130,7 +188,7 @@ defineExpose({ canLeave: () => calendar.value?.canLeave() ?? true, refreshCalend
       </section>
     </template>
     <div class="desk-content" :class="{ full }">
-      <section class="panel feed">
+      <section class="panel feed" :aria-busy="loading">
         <div class="bar" v-if="!full">
           <div class="switch">
             <button id="desk-todo" :aria-pressed="view === 'todo'" @click="view = 'todo'">
@@ -146,11 +204,22 @@ defineExpose({ canLeave: () => calendar.value?.canLeave() ?? true, refreshCalend
               @click="kind = option.key">{{ option.name }} <span v-if="data">{{ option.key ? source.filter(x=>x.kind === option.key).length : source.length }}</span>
             </button>
           </div>
-          <label><Search :size="16" /><input id="desk-filter" v-model="query" type="search" placeholder="搜索事项、单号或地点" maxlength="100" /></label>
-          <button id="desk-refresh" :disabled="loading" @click="refresh"><RefreshCw :size="15" :class="{spin: loading}" />刷新</button>
+          <label><Search :size="16" /><input id="desk-filter" v-model="query" type="search" aria-label="搜索事项、单号或地点" placeholder="搜索事项、单号或地点" maxlength="100" /></label>
+          <button id="desk-refresh" :disabled="loading" :aria-busy="loading" @click="refresh"><RefreshCw :size="15" :class="{spin: loading}" />刷新</button>
         </div>
-        <div v-if="failure" class="blank" role="alert"><p>{{ failure }}</p><button class="text-link" @click="refresh">重新加载</button></div>
-        <div v-else-if="!data" class="blank" role="status">正在加载…</div>
+        <div v-if="!progress && view === 'todo' && data && source.length > 1" class="priorities" role="group" aria-label="按优先级筛选">
+          <button v-for="option in priorities" :key="option.value" :data-priority="option.value"
+            :class="{ urgent:option.value === '已逾期' }" :aria-pressed="focus === option.value"
+            @click="focus = focus === option.value ? '' : option.value">{{ option.value }} <b>{{ option.count }}</b></button>
+          <button v-if="focus" id="desk-clear-priority" @click="focus = ''">显示全部</button>
+          <button v-else id="desk-order" :aria-expanded="guide" @click="guide = !guide"><ArrowDownWideNarrow :size="14" />智能排序</button>
+          <p v-if="guide && !focus">{{ priorityGuide }} 报账待审批按申请时间先后排列。</p>
+        </div>
+        <div v-if="failure && !loading" class="blank" role="alert"><p>{{ failure }}</p><button class="text-link" @click="refresh">重新加载</button></div>
+        <template v-else-if="!data">
+          <p v-if="full" class="feed-loading" role="status">{{ progress ? '正在读取申请进度…' : '正在读取待办…' }}</p>
+          <DeskLoadingRows />
+        </template>
         <div v-else-if="!rows.length" class="blank">
           <span class="empty-icon"><CheckCheck v-if="!progress && view === 'todo' && !query" :size="27" /><Inbox v-else :size="27" /></span>
           <h3>{{ query ? '没有匹配的事项' : progress ? '暂无进行中的申请' : view === 'mine' ? '还没有提交过申请' : kind ? '暂无此类待办' : '暂无待办' }}</h3>
@@ -162,9 +231,20 @@ defineExpose({ canLeave: () => calendar.value?.canLeave() ?? true, refreshCalend
           <p v-else-if="!kind">勾选「加入待办」的个人日程会显示在这里。</p>
           <button v-if="!progress && !query && !kind && view === 'todo'" class="text-link" @click="emit('service','create')">添加日程 <ArrowRight :size="14" /></button>
         </div>
-        <button v-for="row in rows" v-else :key="row.key" class="desk-row" :data-row="row.key" @click="emit('open', row)">
+        <TransitionGroup v-else name="queue" :css="animateRows()" @before-leave="retire">
+        <button v-for="row in rows" :key="row.key" class="desk-row" :data-row="row.key"
+          :data-quick-claim="row.kind === 'approval' && reviewer ? row.id : undefined" @click="emit('open', row)">
           <span class="tile" :class="row.kind"><component :is="icon[row.kind]" :size="19" /></span>
-          <span class="row-info"><strong>{{ row.title }}</strong><small><b v-if="row.priority && row.priority !== row.label" class="urgency">{{ row.priority }} · </b>{{ row.subtitle }}</small></span>
+          <template v-if="row.kind === 'approval' && reviewer">
+            <span class="row-info">
+              <strong>{{ row.title }}</strong>
+              <small :title="row.subtitle">{{ row.item.submitterName }} · {{ row.item.unitName }} · {{ row.item.claimNo }}</small>
+            </span>
+            <span class="approval-amount">¥ {{ formatAmount(row.item.amountCents) }}</span>
+            <span class="act-approval">去审批<ChevronRight :size="13" /></span>
+          </template>
+          <template v-else>
+            <span class="row-info"><strong>{{ row.title }}</strong><small><b v-if="priorityNote(row)" class="urgency">{{ priorityNote(row) }} · </b>{{ row.subtitle }}</small></span>
           <span class="desk-tag" :class="row.kind === 'repair' ? row.item.overdue ? 'return' : 'repair'
             : row.kind === 'food' || row.kind === 'meal' ? row.item.overdue ? 'return' : 'food'
             : row.kind === 'travel' ? ['returned','rejected'].includes(row.item.state) ? 'return' : 'purchase'
@@ -177,7 +257,9 @@ defineExpose({ canLeave: () => calendar.value?.canLeave() ?? true, refreshCalend
             : row.kind === 'task' ? row.label === '已过期' ? 'return' : 'task'
             : row.item.canResubmit ? 'return' : row.item.state === 'archived' ? 'archived' : 'approval'">{{ row.label }}</span>
           <ChevronRight class="end" :size="15" />
+          </template>
         </button>
+        </TransitionGroup>
         <div v-if="full && data && rows.length" class="table-footer">
           <span>共 {{ filtered.length }} 项</span>
           <div class="row-actions">
@@ -193,6 +275,24 @@ defineExpose({ canLeave: () => calendar.value?.canLeave() ?? true, refreshCalend
 </template>
 
 <style scoped>
+.today-actions { display:flex; align-items:center; gap:12px; padding:12px 20px; min-width:0 }
+.today-actions h2 { font-size:15px; flex:none }
+.today-actions button { flex:1; min-width:0; display:flex; align-items:center; gap:6px; padding:9px 8px;
+  border-radius:8px; color:var(--teal); font-size:13px }
+.today-actions button:hover { background:#eff8f6 }
+.today-actions button+button { border-left:1px solid var(--line) }
+.today-actions span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--ink,#1b3236); text-align:left; flex:1 }
+.today-actions small,.today-actions strong,.today-actions svg { flex:none }
+.today-actions small { font-size:12px }
+.today-actions .urgent { color:#a44724 }
+@media(max-width:1240px) {
+  .today-actions { display:grid; gap:0; grid-template-columns:minmax(0,1fr); padding:12px }
+  .today-actions button+button { border-left:none; border-top:1px solid var(--line) }
+}
+.quick-result{padding:14px 20px;display:flex;align-items:center;gap:12px;flex-wrap:wrap;border-left:4px solid var(--teal);font-size:14px}
+.quick-result div{margin-right:auto}
+.quick-result p{margin:5px 0 0;color:var(--muted)}
+.quick-result button{overflow-wrap:anywhere;max-width:100%}
 .desk, .desk-content { display:grid; gap:20px; min-width:0; }
 #desk-resume { display:flex; align-items:center; width:100%; padding:12px 16px; gap:8px; background:#eff8f6; color:var(--teal); border-radius:11px; margin-top:16px; font-size:14px; }
 #desk-resume:hover { background:#e1f4ef; }
@@ -209,8 +309,9 @@ defineExpose({ canLeave: () => calendar.value?.canLeave() ?? true, refreshCalend
 .welcome h1, .today span, .identity { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .today span { border-left:1px solid #a2cfc4; padding-left:11px; margin-left:4px; }
 .welcome h1 { font-size:clamp(24px,2.2vw,31px); margin:8px 0 3px; letter-spacing:0; max-width:56%; }
-.welcome p { color:#294a47; margin-top:19px; min-height:32px; }
-.stats { display:flex; align-items:center; margin-top:13px; }
+.welcome p { display:flex; align-items:center; color:#294a47; margin-top:13px; min-height:35px; }
+.feed-loading { font-size:13px; padding-top:14px; }
+.stats { display:flex; align-items:center; margin-top:13px; flex-wrap:wrap; row-gap:6px; }
 .stats button { color:#325c58; font-size:14px; padding:4px 18px; position:relative; white-space:nowrap; }
 .stats button:first-child { padding-left:0; }
 .stats button + button::before { content:""; position:absolute; left:0; height:20px; width:1px; background:#abd5ca; }
@@ -222,6 +323,7 @@ defineExpose({ canLeave: () => calendar.value?.canLeave() ?? true, refreshCalend
 .stats:has(#desk-count-agents,#home-scan) button + button { padding-left:10px; }
 .stats:has(#desk-count-agents,#home-scan) svg { display:none; }
 @media (max-width:1170px) {
+  .welcome p { min-height:54px; }
   .stats:has(#desk-count-agents,#home-scan) button { flex-direction:column; gap:2px; }
   .stats:has(#desk-count-agents,#home-scan) b { margin-right:0; }
 }
@@ -229,15 +331,32 @@ defineExpose({ canLeave: () => calendar.value?.canLeave() ?? true, refreshCalend
 .stats button#home-scan svg { display:block;color:inherit;margin:0;flex-shrink:0 }
 .shortcuts { padding:16px 23px 12px; }
 .shortcuts h2 { margin-right:auto; }
-#desk-search-records { color:var(--teal); font-weight:600; }
+#desk-customize { color:var(--teal); font-weight:550; }
+.priorities { display:flex; align-items:center; gap:6px; flex-wrap:wrap; padding-top:12px; font-size:12px; }
+.priorities button, .act-approval { display:inline-flex; align-items:center; gap:5px; padding:6px 10px; border-radius:7px; color:var(--teal); background:#edf9f7; white-space:nowrap; }
+.priorities button.urgent { color:#b84230; background:#ffede8; }
+.priorities button[aria-pressed=true] { color:#fff; background:var(--teal); }
+.priorities button:hover { box-shadow:inset 0 0 0 1px currentColor; }
+#desk-order,#desk-clear-priority { margin-left:auto; background:none; color:var(--muted); padding-right:3px; }
+.priorities p { width:100%; margin:2px 0; color:var(--muted); line-height:1.7; }
+.approval-amount { font-size:14px; font-weight:650; font-variant-numeric:tabular-nums; color:var(--ink); white-space:nowrap; }
+.act-approval { padding:8px 9px 8px 12px; gap:2px; font-size:13px; font-weight:600; }
+.desk-row:is(:hover,:focus-visible) .act-approval { color:white; background:var(--teal); }
+.desk-row[data-quick-claim] { display:grid; grid-template-columns:auto minmax(0,1fr) auto auto; }
+@media (max-width:550px), (min-width:841px) and (max-width:1200px) {
+  .desk-row[data-quick-claim] { grid-template-columns:auto minmax(0,1fr) auto; row-gap:5px; }
+  .desk-row[data-quick-claim] .tile { grid-row:span 2; }
+  .act-approval { grid-row:1 / 3; grid-column:3; }
+  .approval-amount { grid-column:2; font-size:13px; white-space:normal; overflow-wrap:anywhere; }
+}
 .urgency { color:#b1541d; font-weight:600; }
 #desk-apps { color:var(--teal); font-weight:600; padding-left:12px; }
 #desk-apps:hover { text-decoration:underline; text-underline-offset:4px; }
 .bar { justify-content:space-between; gap:12px; }
-.bar button { gap:5px; font-size:13px; color:#647e7a; min-height:28px; }
+.bar button { gap:5px; font-size:13px; color:#526e68; min-height:28px; }
 .bar button:hover { color:var(--teal); }
 .services { display:grid; grid-template-columns:repeat(var(--items),minmax(0,1fr)); margin-top:6px; }
-.services button { display:grid; justify-items:center; align-content:start; gap:9px; border-radius:12px; padding:9px 4px; font-size:14px; }
+.services button { min-width:0; overflow-wrap:anywhere; display:grid; justify-items:center; align-content:start; gap:9px; border-radius:12px; padding:9px 4px; font-size:14px; }
 .services button:hover { background:#f5faf8; color:var(--teal); }
 .tile,.empty-icon { width:48px; height:48px; display:grid; place-items:center; border-radius:15px; background:#e1f5e9; color:#087963; flex:none; }
 .approval,.leave { color:#386fd7; background:#e9f0ff; }
@@ -303,6 +422,7 @@ defineExpose({ canLeave: () => calendar.value?.canLeave() ?? true, refreshCalend
   .today span { display:none; }
   .welcome h1 { max-width:61%; font-size:21px; }
   .stats, .welcome p { background:#fafffd; margin:19px -16px 0; border:1px solid #deede7; border-radius:0 0 18px 18px; padding:7px 0; text-align:center; }
+  .welcome p { min-height:60px; justify-content:center; }
   .stats button, .stats button:first-child { padding:1px; flex:1; flex-direction:column; justify-content:center; font-size:12px; gap:2px; }
   .stats b { font-size:20px; margin:0; }
   .stats svg { display:none; }

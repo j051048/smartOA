@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FieldGuide from '@/components/FieldGuide.vue'
 import { computed,reactive,ref,shallowRef } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
 import { createTravel, errorText,getBudgetOptions,getTravels,requireUser } from '@/api'
@@ -87,6 +88,7 @@ async function submit(){
     <view v-else id="travel-apply">
       <TravelStandard :policy="board.policy" />
       <view class="card">
+        <FieldGuide :fields="[['travel-origin','出发地',form.origin], ['travel-destination','目的地',form.destination], ['travel-reason','事由',form.reason], ['travel-amount','总额',form.amount]]" />
         <view class="between"><text class="heading">行程计划</text><text class="state">{{travelDays(form.start,form.end)}} 天</text></view>
         <view class="pair">
           <label class="field" id="travel-origin">出发地<input v-model="form.origin" :disabled="busy" maxlength="80" placeholder="出发城市" /></label>

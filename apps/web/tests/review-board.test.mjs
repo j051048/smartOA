@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { boardRows, boardUnits, boardView, nextReview } from '../src/review-board.ts'
+import { boardRows, boardUnits, boardView, nextReview, pageSummaries, pendingPath, pendingFocus } from '../src/review-board.ts'
 
 const finance = { id: 9, roles: ['finance'], enabled: true }
 const actor = { ...finance, roles: ['finance','supervising_leader','school_leader'] }
@@ -10,6 +10,22 @@ const claim = (id, patch = {}) => ({
 })
 const brief = (id, patch = {}) => ({ id, revision: 2, formal: true, ...patch })
 const current = (stage, kind='primary', state='pending') => ({ stage, kind, state })
+
+test('待审翻页仅请求一次服务端列表，保留中文、符号及全部筛选', () => {
+  const filter={keyword:'  办公 # &+%  ',category:'repair',start:'2026-01-01',end:'2026-01-31'}
+  const query=pendingPath(2,12,filter,{department:'初一 & 教研',tag:'risk'})
+  const [path,params]=query.split('?')
+  assert.equal(path,'claims')
+  assert.deepEqual(Object.fromEntries(new URLSearchParams(params)),{scope:'pending',page:'2',size:'12',...filter,
+    keyword:filter.keyword.trim(),department:'初一 & 教研',tag:'risk'})
+})
+test('当前页摘要拒绝错版、越权和页外记录，优先核对可指向其他页',()=>{
+  const data={items:[claim(1),claim(2),claim(3,{submitterId:9}),claim(4,{stage:3})],
+    briefs:{1:brief(1),2:brief(2,{revision:1}),3:brief(3),4:brief(4),5:brief(5,{late:true})}}
+  assert.deepEqual(pageSummaries(data,finance),{1:brief(1)})
+  assert.equal(pendingFocus({...claim(5),brief:data.briefs[5],tags:['risk']}).rank,0)
+  assert.equal(pendingFocus({...claim(6),brief:data.briefs[5],tags:['unknown']}).reason,'待取摘要')
+})
 
 test('看板只统计本人当前可审批的节点，禁用、本人提交、越岗、已办及重复记录排除', () => {
   const rows = [claim(1),claim(2,{stage:3}),claim(3,{submitterId:9}),claim(4,{canDecide:false}),

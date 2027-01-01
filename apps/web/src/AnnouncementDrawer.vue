@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FieldGuide from './FieldGuide.vue'
 import { computed, nextTick, onBeforeUnmount, reactive, ref, shallowRef } from 'vue'
 import { ElButton, ElDrawer, ElMessage, ElMessageBox } from 'element-plus'
 import { CircleCheck, RefreshCw } from '@lucide/vue'
@@ -162,6 +163,8 @@ defineExpose({ show, canLeave })
         </div>
       </template>
       <form v-else-if="audience" class="editor" id="announcement-form" @submit.prevent="review(true)">
+          <FieldGuide :fields="[['announcement-title','标题',draft.title], ['announcement-body','正文',draft.body], ['announcement-due','回执期限',draft.due]]"
+            hint="选择接收范围，在预览中核对人数与附件。" />
         <label>通知标题<input id="announcement-title" v-model="draft.title" maxlength="100" placeholder="请输入通知标题" required /></label>
         <label>通知正文<textarea id="announcement-body" v-model="draft.body" placeholder="填写通知内容与办理要求" rows="5" maxlength="5000" required /></label>
         <label>回执截止日期（北京时间，含当日）

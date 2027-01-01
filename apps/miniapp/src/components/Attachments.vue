@@ -3,12 +3,13 @@ import { computed, onUnmounted, ref, watch } from 'vue'
 import { currentUser, downloadAttachment, errorText, uploadAttachment } from '@/api'
 import { requestId, sizeText, type Attachment } from '@/office'
 import type { Requirement } from '@/domain'
+import { materialUpload, type UploadRow } from '../../../shared/material-upload'
 
 declare const wx: { env: { USER_DATA_PATH: string }; chooseMedia?: typeof uni.chooseMedia }
 
-const props = defineProps<{ files: Attachment[]; previousFiles?: Attachment[]; editable?: boolean; disabled?: boolean; rules?: Requirement[]; contractVisible?: boolean; heading?: string; fileHint?: string; photosOnly?: boolean; optionalPhotos?: boolean; invoiceScan?: boolean; single?: boolean; capacity?: number }>()
+const props = defineProps<{ files: Attachment[]; previousFiles?: Attachment[]; editable?: boolean; disabled?: boolean; rules?: Requirement[]; contractVisible?: boolean; heading?: string; fileHint?: string; photosOnly?: boolean; optionalPhotos?: boolean; invoiceScan?: boolean; single?: boolean; capacity?: number; resumable?: boolean }>()
 const limit = computed(() => props.single ? 1 : props.photosOnly ? 4 : Math.min(8,props.capacity ?? 8))
-const emit = defineEmits<{ change: [files: Attachment[]]; busy: [value: boolean] }>()
+const emit = defineEmits<{ change: [files: Attachment[]]; busy: [value: boolean]; failures: [count: number] }>()
 const uploading = ref(false)
 let disposed = false
 const opening = ref(0)
@@ -45,6 +46,7 @@ function closePreview() {
 }
 onUnmounted(() => {
   disposed = true
+  batch = undefined
   opening.value = 0
   closePreview()
 })
@@ -93,7 +95,10 @@ async function preview(file: Attachment, previous = false) {
 }
 
 type Picked = { path: string; size: number; name?: string; browserFile?: File }
-const progress = ref('')
+const transfers = ref<UploadRow[]>([])
+const failed = computed(() => transfers.value.filter(row => row.error).length)
+let batch: ReturnType<typeof materialUpload<Picked, Attachment>> | undefined
+let uploadOwner: number | undefined
 async function send({ path, size, name = '', browserFile }: Picked, active: () => boolean) {
   if (!Number.isSafeInteger(size) || size < 1 || size > 5 * 1024 * 1024) {
     throw new Error('文件不能为空，每份最多 5 MB。')
@@ -109,7 +114,7 @@ async function send({ path, size, name = '', browserFile }: Picked, active: () =
     // #ifdef MP-WEIXIN
     // 部分微信临时路径没有原扩展名。仅在需要时准备带后缀的副本，供服务端按文件名和实际内容双重核验。
     if (!/\.(pdf|png|jpe?g)$/i.test(path)) {
-      const suffix = name ? 'pdf' : await new Promise<string>((resolve, reject) => {
+      const suffix = name ? name.split('.').pop()!.toLowerCase() : await new Promise<string>((resolve, reject) => {
         uni.getImageInfo({
           src: path,
           success: info => {
@@ -149,45 +154,71 @@ function capacity(material?: Requirement, replace?: number) {
 
 // 一批只更新一次草稿，避免第一个文件抢先触发单票填单或后续文件覆盖前一个。
 async function add(picks: Picked[], material?: Requirement, replace?: number) {
-  if (!picks.length || uploading.value || props.disabled) return
+  if (!picks.length || uploading.value || props.disabled || failed.value || !currentUser()) return
   const free = capacity(material, replace)
   if (picks.length > free || (!replace && props.files.length + picks.length > limit.value)) {
     error.value = '本次最多可选 ' + Math.max(0, free) + ' 份，请重新选择。'
     return
   }
+  uploadOwner = currentUser()?.id
+  batch = materialUpload<Picked, Attachment>(picks, replace, material && { code: material.code, label: material.label })
+  await transfer()
+}
+function finishBatch() {
+  if (!failed.value) { batch = undefined; transfers.value = [] }
+  if (props.resumable) emit('failures', failed.value)
+}
+function discard(index: number) {
+  if (!batch || uploading.value || props.disabled) return
+  transfers.value = batch.discard(index)
+  finishBatch()
+}
+async function transfer(retry?: number) {
+  const active = () => !disposed && uploadOwner != null && currentUser()?.id === uploadOwner
+  if (!batch || !active() || props.disabled || uploading.value) return
   uploading.value = true
-  const owner = currentUser()?.id
-  const active = () => !disposed && owner != null && currentUser()?.id === owner
+  error.value = ''
   emit('busy', true)
-  const completed: Attachment[] = []
-  const failures: string[] = []
   try {
-    for (let i = 0; i < picks.length; i++) {
-      progress.value = (i + 1) + ' / ' + picks.length
-      const pick = picks[i]
-      try {
-        const file = await send(pick, active)
-        completed.push(material ? { ...file, code: material.code, label: material.label } : file)
-      } catch (e) {
-        failures.push((pick.name || '第 ' + (i + 1) + ' 份') + ' · ' + errorText(e))
-      }
-      if (!active()) return
-    }
-    if (completed.length && replace) {
+    const next = await batch.run({
+      files: () => props.files, active, retry, limit: limit.value,
+      message: errorText, status: rows => { transfers.value = rows },
+      send: async pick => {
+        // #ifdef H5
+        if (retry !== undefined && pick.browserFile) {
+          const path = URL.createObjectURL(pick.browserFile)
+          try { return await send({ ...pick, path }, active) }
+          finally { URL.revokeObjectURL(path) }
+        }
+        // #endif
+        return send(pick, active)
+      },
+    })
+    if (!active()) return
+    if (next) {
       closePreview()
       selecting.value = 0
-      emit('change', props.files.map(old => old.id === replace ? { ...completed[0], code: old.code, label: old.label } : old))
-    } else if (completed.length) emit('change', [...props.files, ...completed])
-    if (failures.length) error.value = (completed.length ? '已上传 ' + completed.length + ' 份。' : '') + '未上传 ' + failures.join('、')
+      emit('change', next)
+    }
+    if (!props.resumable && failed.value) {
+      error.value = '未上传 ' + transfers.value.filter(row => row.error).map(row => row.name + ' · ' + row.error).join('、')
+      transfers.value = []
+    }
+    finishBatch()
+  } catch (e) {
+    if (active()) error.value = errorText(e)
   } finally {
-    progress.value = ''
     uploading.value = false
-    emit('busy', false)
+    if (!disposed) emit('busy', false)
   }
 }
 
 function choose(source: 'message' | 'image' | 'camera', material?: Requirement, replace?: number) {
-  if (props.disabled || uploading.value) return
+  if (props.disabled || uploading.value || failed.value) return
+  const owner = currentUser()?.id
+  const accept = (picks: Picked[]) => {
+    if (!disposed && owner && currentUser()?.id === owner) return add(picks, material, replace)
+  }
   const count = source === 'camera' ? 1 : capacity(material, replace)
   if (count < 1) return
   error.value = ''
@@ -199,7 +230,7 @@ function choose(source: 'message' | 'image' | 'camera', material?: Requirement, 
   input.onchange = async () => {
     const picks = Array.from(input.files || [], browserFile => ({ browserFile, size: browserFile.size,
       name: browserFile.name, path: URL.createObjectURL(browserFile) }))
-    try { await add(picks, material, replace) } finally { picks.forEach(p => URL.revokeObjectURL(p.path)) }
+    try { await accept(picks) } finally { picks.forEach(p => URL.revokeObjectURL(p.path)) }
   }
   input.click()
   // #endif
@@ -219,7 +250,7 @@ function choose(source: 'message' | 'image' | 'camera', material?: Requirement, 
           error.value = '请从聊天中选择 PDF 文件。'
           return
         }
-        void add(tempFiles.map(({ path, size, name }) => ({ path, size, name })), material, replace)
+        void accept(tempFiles.map(({ path, size, name }) => ({ path, size, name })))
       },
       fail,
     })
@@ -231,7 +262,7 @@ function choose(source: 'message' | 'image' | 'camera', material?: Requirement, 
         count, mediaType: ['image'], sizeType: ['compressed'], sourceType,
         success: ({ tempFiles }) => {
           if (tempFiles?.length && tempFiles.every(f => f.tempFilePath))
-            void add(tempFiles.map(f => ({ path: f.tempFilePath, size: f.size })), material, replace)
+            void accept(tempFiles.map(f => ({ path: f.tempFilePath, size: f.size })))
           else fail()
         },
         fail,
@@ -244,7 +275,7 @@ function choose(source: 'message' | 'image' | 'camera', material?: Requirement, 
         const selected = Array.isArray(tempFiles) ? tempFiles : [tempFiles]
         const paths = Array.isArray(tempFilePaths) ? tempFilePaths : [tempFilePaths]
         if (selected.length && selected.every((f,i) => f && paths[i]))
-          void add(selected.map((f,i) => ({ path: paths[i], size: f.size })), material, replace)
+          void accept(selected.map((f,i) => ({ path: paths[i], size: f.size })))
         else fail()
       },
       fail,
@@ -256,7 +287,7 @@ function choose(source: 'message' | 'image' | 'camera', material?: Requirement, 
 function chooseDocument(replace?: number, required?: Requirement) {
   const material = replace ? undefined : required ?? contractRule.value
   if ((!replace && (!material || props.files.filter(f => f.code === material.code).length >= material.max))
-    || uploading.value || props.disabled) return
+    || uploading.value || props.disabled || failed.value) return
   // #ifdef H5
   choose('message', material, replace)
   // #endif
@@ -311,7 +342,7 @@ function remove(id: number) {
             <view class="hint">{{ sizeText(file.size) }} · {{ restricted(file) ? '原件受限' : opening === file.id ? '下载中' : '查看' }}</view>
           </view>
         </button>
-        <button v-if="editable && !photosOnly" :id="'replace-' + file.id" class="replace" :disabled="disabled || uploading" hover-class="pressed" @tap="chooseDocument(file.id)">换件</button>
+        <button v-if="editable && !photosOnly && !failed" :id="'replace-' + file.id" class="replace" :disabled="disabled || uploading" hover-class="pressed" @tap="chooseDocument(file.id)">换件</button>
         <button v-if="editable" :id="'remove-' + file.id" class="remove" :disabled="disabled || uploading" hover-class="pressed" @tap="remove(file.id)">移除</button>
       </view>
       <template v-if="editable && rules && rules.length && (rules.length > 1 || obsolete(file))">
@@ -329,7 +360,7 @@ function remove(id: number) {
       </template>
       <view v-else-if="file.label" class="material-label wrap">材料类别 · {{ file.label }}</view>
     </view>
-    <view v-if="editable && files.length < limit" class="choices" :class="{ scanning: invoiceScan }">
+    <view v-if="editable && files.length < limit && !failed" class="choices" :class="{ scanning: invoiceScan }">
       <!-- #ifdef MP-WEIXIN -->
       <button v-if="!photosOnly" id="attachment-camera" :disabled="disabled || uploading" @tap="choose('camera')" hover-class="pressed">{{ invoiceScan ? '拍照扫描' : '拍照上传' }}</button>
       <button id="attachment-image" :disabled="disabled || uploading" @tap="choose('image')" hover-class="pressed">{{ photosOnly ? '拍照或相册' : '从相册选' }}</button>
@@ -340,15 +371,23 @@ function remove(id: number) {
       <button v-if="!photosOnly" id="attachment-pdf" :disabled="disabled || uploading" @tap="choose('message')" hover-class="pressed">选择 PDF</button>
       <!-- #endif -->
     </view>
-    <view v-if="editable && contractRule && !invoiceScan" class="contract-choice">
+    <view v-if="editable && contractRule && !invoiceScan && !failed" class="contract-choice">
       <button class="contract-upload" :disabled="disabled || uploading || contractFull || files.length >= limit"
         hover-class="pressed" @tap="chooseDocument()">{{ contractFull ? '合同已达上限' : '上传合同' }}</button>
       <view class="hint">上传后自动预审合同。请使用完整清晰的原件。</view>
     </view>
-    <view v-if="uploading" class="hint tip">正在上传 {{ progress }}，请稍候…</view>
+    <view v-if="transfers.length" class="hint tip" role="status">
+      <view v-for="row in transfers" :key="row.index" class="transfer">
+        <view class="wrap">{{ row.name }} · {{ row.state }} {{ row.error || '' }}</view>
+        <view v-if="row.error" class="row">
+          <button class="link replace" :disabled="disabled || uploading" @tap="transfer(row.index)">重试上传</button>
+          <button class="remove" :disabled="disabled || uploading" @tap="discard(row.index)">取消此份</button>
+        </view>
+      </view>
+    </view>
     <view v-if="error" class="error">{{ error }}</view>
     <!-- #ifdef H5 -->
-    <view v-if="previewUrl" class="preview">
+    <view v-if="previewUrl" class="preview preview-surface" role="dialog" :aria-label="(heading || '报账凭证') + '预览'">
       <view class="between tools">
         <button @tap="closePreview">关闭预览</button>
         <a :href="previewUrl" :download="previewName">{{ heading ? '下载附件' : '下载凭证' }}</a>
@@ -362,6 +401,7 @@ function remove(id: number) {
 
 <style scoped>
 .tip { margin-top: 14rpx; }
+.transfer { padding: 12rpx 0; border-top: 1px solid var(--line); }
 .file { border-bottom: 1px solid var(--line); padding: 22rpx 0; }
 .info { flex: 1; min-width: 0; text-align: left; }
 .ext { color: var(--brand); background: var(--mist); width: 76rpx; height: 76rpx; line-height: 76rpx; text-align: center; font-size: 24rpx; border-radius: 15rpx; font-weight: 650; }
@@ -383,7 +423,11 @@ function remove(id: number) {
 .contract-upload { width: 100%; margin-bottom: 12rpx; padding: 18rpx; text-align: center; color: var(--brand); font-weight: 600; border: 1px solid currentColor; border-radius: 16rpx; }
 .contract-upload[disabled] { color: var(--muted); }
 /* #ifdef H5 */
-.preview { position: fixed; z-index: 2000; inset: 0; display: flex; flex-direction: column; background: #123744; padding-top: 48px; }
+.preview {
+  position: fixed; z-index: 2000; inset: 0; display: flex; flex-direction: column; background: #123744;
+  padding: var(--window-top, 48px) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  max-width: 440px; margin: 0 auto; overscroll-behavior: contain;
+}
 .preview .tools { margin: 0 auto; width: min(95%, 620px); gap: 16px; }
 .preview button, .preview a { padding: 14px; font-size: 16px; color: white; }
 .preview iframe, .preview img { width: 100%; flex: 1; min-height: 0; object-fit: contain; border: 0; }

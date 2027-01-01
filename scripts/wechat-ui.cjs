@@ -14,10 +14,8 @@ async function pageFor(origin) {
     isMobile:mobile,hasTouch:mobile,deviceScaleFactor:mobile?1.5:1})
   p.setDefaultTimeout(15000)
   p.on('pageerror',()=>{failure ||= 'page script error'})
-  if(p.routeWebSocket) await p.routeWebSocket('**/*',socket=>{
-    if(new URL(socket.url()).origin===origin.replace('http:','ws:')) socket.connectToServer()
-    else socket.close()
-  })
+  const root=path.resolve(mobile?'apps/miniapp/dist/build/h5':'apps/web/dist')
+  if(p.routeWebSocket) await p.routeWebSocket('**/*',socket=>socket.close())
   await p.route('**/*',async route=>{
     const req=route.request(),url=new URL(req.url()),method=req.method()
     const business=url.pathname.startsWith('/api/v1/')
@@ -28,8 +26,16 @@ async function pageFor(origin) {
       return route.abort()
     }
     try {
-      const options={maxRedirects:0,timeout:15000}
-      if(business) options.url=api+url.pathname+url.search
+      // Fulfil the exact local builds. Do not depend on or contact the developer's daily preview servers.
+      if(!business) {
+        const file=path.resolve(root,url.pathname==='/'?'index.html':decodeURIComponent(url.pathname.slice(1)))
+        if(!file.startsWith(root+path.sep)||!fs.existsSync(file)||!fs.statSync(file).isFile()) {
+          failure ||= 'static resource missing'
+          return route.abort()
+        }
+        return route.fulfill({path:file})
+      }
+      const options={maxRedirects:0,timeout:15000,url:api+url.pathname+url.search}
       const response=await route.fetch(options)
       const code=response.status()
       if(code>=300 && code<400 && code!==304) {

@@ -3,6 +3,7 @@ package cn.campus.office.platform;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
 import org.springframework.context.annotation.Profile;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.ObjectMapper;
 
@@ -37,15 +38,18 @@ class FinanceClearance {
     private String token(Object input) {
         return HexFormat.of().formatHex(OfficeStore.digest(mapper.writeValueAsString(input).getBytes(StandardCharsets.UTF_8)));
     }
-    private List<Entry> history(long id) {
-        return store.db.query("""
-            SELECT snapshot_json,actor_name,decision,note,created_at
-            FROM campus_finance_check WHERE school_id=1 AND revision_id=? ORDER BY id DESC
-            """,(r,n)->{
+    Map<Long,List<Entry>> history(Collection<Long> ids) {
+        var records=new HashMap<Long,List<Entry>>();
+        new NamedParameterJdbcTemplate(store.db).query("""
+            SELECT snapshot_json,actor_name,decision,note,created_at,revision_id
+            FROM campus_finance_check WHERE school_id=1 AND revision_id IN (:ids) ORDER BY id DESC
+            """,Map.of("ids",ids),r->{
             Snapshot s=mapper.readValue(r.getString(1),Snapshot.class);
-            return new Entry(s.item,r.getString(2),r.getString(3),r.getString(4),r.getTimestamp(5).toInstant().toString(),
-                s.late,s.riskVersion,s.thresholdCents,s.thresholdBasis);
-        },id);
+            records.computeIfAbsent(r.getLong(6),ignored->new ArrayList<>()).add(new Entry(s.item,r.getString(2),
+                r.getString(3),r.getString(4),r.getTimestamp(5).toInstant().toString(),
+                s.late,s.riskVersion,s.thresholdCents,s.thresholdBasis));
+        });
+        return records;
     }
     static boolean cleared(Item item,List<Entry> history) {
         return item.level.equals("info") || history.stream().anyMatch(e->e.item.token.equals(item.token));
@@ -94,11 +98,19 @@ class FinanceClearance {
         // The final archive has no acting reviewer, even if a late result is pending.
         boolean canReview=actor!=null && (assigned || (late && actor.id()==w.reviewer()));
         int risk=policies.forClaim(id).version();
+        Map<Long,String> names=new HashMap<>();
+        for(var f:claim.attachments()) names.put(f.id(),f.name());
+        return assemble(id,status,bill,combo,formal,late,canReview,risk,names,
+            late?reports.contracts(List.of(id)).getOrDefault(id,List.of()):List.of(),
+            history(List.of(id)).getOrDefault(id,List.of()));
+    }
+
+    Report assemble(long id,FinanceFollowups.Status status,FinanceReview.Result bill,JointReview.Result combo,
+                    boolean formal,boolean late,boolean canReview,int risk,Map<Long,String> names,
+                    List<ContractReview.Document> contracts,List<Entry> history) {
         String basis=bill.thresholdBasis().name();
         var checklist=new Checklist(id);
         List<String> important=new ArrayList<>(),ordinary=new ArrayList<>();
-        Map<Long,String> names=new HashMap<>();
-        for(var f:claim.attachments()) names.put(f.id(),f.name());
         for(var d:combo.documents()) {
             var v=bill.documents().stream().filter(x->x.id()==d.id()).findFirst().orElse(null);
             if(Set.of("application_a","application_b","application_c").contains(d.code())) {
@@ -151,14 +163,13 @@ class FinanceClearance {
         if(late) {
             var lines=new ArrayList<String>();
             lines.add("本版二审之后识别结果有变化，须核查新增风险和原审批意见，记录处理措施。原审批和预算流水保持不变。");
-            for(var c:reports.contracts(List.of(id)).getOrDefault(id,List.of())) {
+            for(var c:contracts) {
                 if(c.analysis()!=null) for(var finding:c.analysis().findings())
                     if(Set.of("high","medium","manual").contains(finding.level()))
                         lines.add(c.name()+" · "+finding.title()+" · "+finding.reason());
             }
             checklist.add("followup","延迟识别跟进","explain",null,lines,List.of(status.token(),combo.token()));
         }
-        var history=history(id);
         int outstanding=(int)checklist.items.stream().filter(i->!cleared(i,history)).count();
         return new Report(formal,canReview,late,status.waiting(),risk,bill.thresholdCents(),basis,checklist.items,history,outstanding);
     }

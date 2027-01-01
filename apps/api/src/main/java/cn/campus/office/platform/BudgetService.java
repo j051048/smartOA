@@ -243,7 +243,12 @@ class BudgetService {
             from+=" AND LOCATE(:q,CONCAT_WS(' ',e.claim_no,e.unit_name,e.project_code,e.name))>0";
             args.put("q",query.strip());
         }
-        long total=jdbc.queryForObject("SELECT COUNT(*) "+from,args,Long.class);
+        var monthly=jdbc.query("""
+            SELECT DATE_FORMAT(e.created_at + INTERVAL 8 HOUR,'%Y-%m'),SUM(IF(e.kind='hold',e.amount_cents,0)),
+                SUM(IF(e.kind='release',e.amount_cents,0)),SUM(IF(e.kind='spend',e.amount_cents,0)),COUNT(*)
+            """+from+" GROUP BY 1 ORDER BY 1",args,
+            (r,n)->new Movement(r.getString(1),r.getLong(2),r.getLong(3),r.getLong(4),r.getLong(5)));
+        long total=monthly.stream().mapToLong(Movement::entries).sum();
         var rows=jdbc.query("""
             SELECT e.id,e.unit_id,e.unit_name,e.project_code,e.name,e.claim_no,e.revision_no,e.kind,e.amount_cents,
                 e.available_after_cents,e.actor_name,e.created_at,e.warning
@@ -251,6 +256,6 @@ class BudgetService {
             (r,n)->new Event(r.getLong(1),year,r.getLong(2),r.getString(3),r.getString(4),r.getString(5),
                 r.getString(6),r.getInt(7),r.getString(8),r.getLong(9),r.getLong(10),r.getString(11),
                 r.getTimestamp(12).toInstant().toString(),r.getBoolean(13)));
-        return new Ledger(page,total,size,rows);
+        return new Ledger(page,total,size,rows,monthly);
     }
 }

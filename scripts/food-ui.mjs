@@ -16,7 +16,7 @@ export async function verifyUi({origin,call,people,sessions}){
   const browser=await chromium.launch({channel:'msedge',headless:true})
   let stage='launch',active
   mkdirSync(out,{recursive:true})
-  async function open(user,mobile=false,inbox=false){
+  async function open(user,mobile=false,inbox=false,tab='issues'){
     const dist=path.resolve(mobile?'apps/miniapp/dist/build/h5':'apps/web/dist')
     const p=await browser.newPage({serviceWorkers:'block',isMobile:mobile,hasTouch:mobile,
       viewport:mobile?{width:393,height:895}:{width:1510,height:1020},deviceScaleFactor:mobile?1.5:1})
@@ -60,6 +60,7 @@ export async function verifyUi({origin,call,people,sessions}){
       await p.waitForSelector('#food-feedback')
     }else{
       await p.click('#nav-food')
+      await p.click('#meal-tab-'+tab)
       await p.waitForSelector('#food-board')
     }
     return p
@@ -148,7 +149,7 @@ export async function verifyUi({origin,call,people,sessions}){
 
   try{
     stage='Web bulletin'
-    const publisher=await open('admin')
+    const publisher=await open('admin',false,false,'notices')
     await publisher.click('#food-publish-2')
     const number=(await call('admin','food')).halls.find(h=>h.id===2).publicationVersion+1
     const bulletin='午餐公示 · 时蔬、菌菇豆腐、紫菜汤（联调第 '+number+' 版）'
@@ -246,7 +247,8 @@ export async function verifyUi({origin,call,people,sessions}){
     assert.ok((await messages.innerText('#food-reply')).includes(reply))
     await messages.close()
     console.log('PASS mobile inbox opening the correct food case and reporter reply')
-    const desk=await open('admin')
+    stage='closed statistics on the food safety bulletin'
+    const desk=await open('admin',false,false,'notices')
     const hall=(await call('admin','food')).halls.find(h=>h.id===1)
     const closed=await desk.innerText('[data-food-hall="1"] [data-stat="closed"]')
     assert.equal(Number(closed.trim()),hall.stats.closed)

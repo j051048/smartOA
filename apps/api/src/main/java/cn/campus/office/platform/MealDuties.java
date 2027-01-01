@@ -20,7 +20,7 @@ class MealDuties {
     MealDuties(OfficeStore store,FoodService food) { this.store=store; db=store.db; this.food=food; }
 
     record Hall(long id,String name,boolean canPlan,boolean canSupervise) {}
-    record Person(long id,String name,String unit,String username) {}
+    record Person(long id,String name,String unit,String username,boolean canLead,boolean canTeach) {}
     record Duty(long hallId,long userId,String person,String duty,boolean active,Long agentId,String agent,
                 String start,String end,boolean delegated) {}
     record Change(String actor,String hall,String summary,String reason,String createdAt) {}
@@ -40,7 +40,7 @@ class MealDuties {
     }
     List<Person> people() {
         return store.accounts(null).stream().filter(FoodFlow::member)
-            .map(a->new Person(a.id(),a.name(),a.unitName(),a.username())).toList();
+            .map(a->new Person(a.id(),a.name(),a.unitName(),a.username(),MealRotation.leader(a),a.has("teacher"))).toList();
     }
     private long version() {
         return 1+store.count("SELECT COALESCE(MAX(version_no),0) FROM campus_food_authorization WHERE school_id=1");
@@ -70,6 +70,11 @@ class MealDuties {
         return new Roles(AnnouncementRules.today().toString(),version(),halls(actor),people(),list(),changes);
     }
     static void checkDirectory(OfficeStore store,Account proposed) {
+        if(FoodFlow.member(proposed) && store.count("""
+            SELECT COUNT(*) FROM campus_meal_shift WHERE school_id=1 AND user_id=? AND state='scheduled'
+              AND service_day>=? AND ((duty_post='leader' AND ?=0) OR (duty_post='teacher' AND ?=0))
+            """,proposed.id(),AnnouncementRules.today(),MealRotation.leader(proposed),proposed.has("teacher"))>0)
+            throw conflict("请先调整该人员待完成的陪餐岗位，再变更角色");
         if(FoodFlow.member(proposed)) return;
         var id=proposed.id();
         if(store.count("SELECT COUNT(*) FROM campus_food_duty WHERE school_id=1 AND user_id=?",id)>0 ||

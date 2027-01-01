@@ -1,5 +1,8 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
+import { lazyPanel } from './lazy-panel'
+import type { QuickResult } from './desk'
+import { canOpenSearch, modalVisible } from './interaction'
+import { computed, defineAsyncComponent, nextTick, onMounted, onBeforeUnmount, ref, shallowRef, watch } from 'vue'
 import { ElButton, ElDrawer, ElMessage, ElMessageBox } from 'element-plus'
 import {
   BadgeHelp, Luggage, Cpu, Landmark, Banknote, ChevronRight, FilePenLine, Files, FolderOpen, MessagesSquare, Soup, Sparkles, ShoppingBasket,
@@ -8,12 +11,12 @@ import {
   LayoutDashboard, CalendarDays, CalendarPlus, CalendarClock, ListTodo, Bell, Search, Wrench, Megaphone, ScanLine, ScanText, Workflow, Clock3,
 } from '@lucide/vue'
 import { categories, formatAmount, getStatus, readDrafts, saveDrafts, type Draft, type Expense } from './reimbursement'
-import ExpenseForm from './ExpenseForm.vue'
-import ReceiptPreview from './ReceiptPreview.vue'
-import RiskCenter from './RiskCenter.vue'
-import Claims from './Claims.vue'
+const ExpenseForm = lazyPanel(() => import('./ExpenseForm.vue'))
+const ReceiptPreview = lazyPanel(() => import('./ReceiptPreview.vue'))
+const RiskCenter = lazyPanel(() => import('./RiskCenter.vue'))
+const Claims = lazyPanel(() => import('./Claims.vue'))
 import Notifications from './Notifications.vue'
-import PoliciesView from './PoliciesView.vue'
+const PoliciesView = lazyPanel(() => import('./PoliciesView.vue'))
 import type { BillingTab } from './school-billing'
 import './admin-nav.css'
 const AdminOverview = defineAsyncComponent(() => import('./AdminOverview.vue'))
@@ -25,25 +28,28 @@ const billingTab = ref<BillingTab>('overview')
 const CreditOrders=defineAsyncComponent(()=>import('./CreditOrders.vue'))
 const creditApprovals=ref<InstanceType<typeof CreditOrders>>()
 import PolicyReminders from './PolicyReminders.vue'
-import BudgetsView from './BudgetsView.vue'
-import DirectoryView from './DirectoryView.vue'
-import RolesView from './RolesView.vue'
+const BudgetsView = lazyPanel(() => import('./BudgetsView.vue'))
+const DirectoryView = lazyPanel(() => import('./DirectoryView.vue'))
+const RolesView = lazyPanel(() => import('./RolesView.vue'))
 import { mayPay, mayReview, notificationScope, permissions, roles, type Claim, type Role, type Scope, type User } from './office'
 import { errorText, request } from './api'
 import { createReadGuard } from './scoped-read'
-import { queues, type DeskRow, type Workbench } from './desk'
-import DeskSearchResults from './DeskSearchResults.vue'
+import { queues, type DeskClaim, type DeskRow, type Workbench } from './desk'
+import { withMissing } from '../../shared/desk-query'
+import type { Priority } from '../../shared/desk-priority'
+import DeskFinder from './DeskFinder.vue'
 import { preset, enabled, validModules, type Modules } from '../../shared/school-modules'
-import SchoolSettings from './SchoolSettings.vue'
-import { appGroups, shortcutsFor } from './desk-apps'
+const SchoolSettings = lazyPanel(() => import('./SchoolSettings.vue'))
+import { useDeskServices } from './use-desk-services'
+const DeskServiceEditor = lazyPanel(() => import('./DeskServiceEditor.vue'))
 import { foodAccess } from './food'
-import type { RecordTarget } from './wechat'
+import type { MealGap, RecordTarget } from './wechat'
 import type { StartDraft } from './claim-drafts'
 import DeskCalendar from './DeskCalendar.vue'
 import WorkbenchView from './WorkbenchView.vue'
-import RepairsView from './RepairsView.vue'
-import LeavesView from './LeavesView.vue'
-import AnnouncementsView from './AnnouncementsView.vue'
+const RepairsView = lazyPanel(() => import('./RepairsView.vue'))
+const LeavesView = lazyPanel(() => import('./LeavesView.vue'))
+const AnnouncementsView = lazyPanel(() => import('./AnnouncementsView.vue'))
 
 const VenuesView = defineAsyncComponent(() => import('./VenuesView.vue'))
 const LeaveAttendance = defineAsyncComponent(() => import('./LeaveAttendance.vue'))
@@ -64,6 +70,8 @@ const FoodView = defineAsyncComponent(() => import('./FoodView.vue'))
 const MealsView = defineAsyncComponent(() => import('./MealsView.vue'))
 const meals = ref<InstanceType<typeof MealsView>>()
 const focusMeal = ref<number>()
+const focusGap = ref<MealGap>()
+const mealKey = ref(0)
 const food = ref<InstanceType<typeof FoodView>>()
 const focusFood = ref<number>()
 const MeetingsView = defineAsyncComponent(() => import('./MeetingsView.vue'))
@@ -98,7 +106,7 @@ const sections = {
   todo: { name: '待办中心', group: '日常办公', icon: ListTodo, description: '集中办理需要你处理的事项，点击对应记录查看详情。' },
   progress: { name: '申请进行中', group: '日常办公', icon: Clock3,
     description: '只显示本人尚在办理的申请和食安事项。退回待补正的单据请到待办中心查看。' },
-  food: { name: '食堂安全', group: '日常办公', icon: Soup, description: '' },
+  food: { name: '校园食安', group: '日常办公', icon: Soup, description: '' },
   travels: { name: '差旅与借款', group: '经费管理', icon: Luggage, description: '出发前申请经费和预借款。返程后在原单核对行程、提交报销，按差额补付或归还。' },
   purchases: { name: '采购与对账', group: '经费管理', icon: ShoppingBasket, description: '' },
   agents: { name: '智能体中心', group: access.root ? '组织管理' : '日常办公', icon: Sparkles, description: '' },
@@ -146,13 +154,14 @@ const sections = {
 }
 type Page = keyof typeof sections
 const pages: Page[] = ['home', 'todo']
+if (hasFood) pages.push('food')
 if (access.root) pages.unshift('console','billing')
 if (access.teacher) pages.push('mine')
 if (access.business || hasFood) pages.push('progress')
 if (access.leaves) pages.push('leaves')
 if (access.admin || access.leaves) pages.push('attendance')
 if (access.repairs) pages.push('repairs')
-if (hasFood) pages.push('food', 'meals')
+if (hasFood) pages.push('meals')
 if (!access.technician) pages.push('agents')
 if (access.admin || access.business) pages.push('announcements','meetings','meetingTasks','venues')
 pages.push('calendar')
@@ -177,7 +186,7 @@ function available(key:string){
   return enabled(modules.value,access.root && key==='meals' ? 'food' : key)
 }
 const visiblePages=computed(()=>pages.filter(k=>available(k) && !(access.teacher && k==='expense') &&
-  !(simple && ['risk','agents','food','meals','purchases','travels','archive','progress'].includes(k))))
+  (k!=='meals' || access.root) && !(simple && ['risk','agents','purchases','travels','archive','progress'].includes(k))))
 // Derive every shortcut from the same authorized pages used by search and navigation.
 type Folder = {label:string;icon:typeof Users;keys:Page[];daily?:boolean}
 const menuItems: (Page|Folder)[] = [
@@ -227,6 +236,12 @@ async function readModules(){
 }
 
 const page = ref<Page>(pages[0])
+const initialPriority=ref<Priority|'待审批'>('')
+async function showAllTodo(priority:Priority|'待审批') {
+  initialPriority.value=priority
+  try { await navigate('todo'); await nextTick() }
+  finally { initialPriority.value='' }
+}
 const deskView = ref<InstanceType<typeof WorkbenchView>>()
 const calendar = ref<InstanceType<typeof DeskCalendar>>()
 type CalendarTarget = { date?: string; focusId?: number; create?: boolean }
@@ -248,7 +263,9 @@ const application = ref<'claims' | 'repairs' | 'leaves' | 'venues' | 'food' | 'p
 const desk = shallowRef<Workbench>()
 const loading = ref(false)
 const failure = ref('')
-const count = computed(() => desk.value && queues(desk.value).todo.length)
+const count = computed(() => desk.value && withMissing(queues(desk.value).todo.length,desk.value.claimTotals))
+const mealCount = computed(() => desk.value?.meals?.filter(s=>s.mine && s.todo && s.state==='scheduled' && s.date===desk.value?.today).length)
+const selectedPage = computed(() => page.value==='meals' && !access.root ? 'food' : page.value)
 const tones: Partial<Record<Page,string>> = {
   agents: 'violet', models: 'aqua', purchases: 'orange', travels: 'blue', meetingTasks: 'violet',
   leaves: 'blue', repairs: 'orange', meetings: 'violet', announcements: 'red', venues: 'aqua', mine: 'blue',
@@ -265,25 +282,51 @@ const apps = [
   ...(access.business ? [{ key: 'notices', label: '站内通知', icon: Bell, tone: 'red', group: '日常办公' }] : []),
   { key: 'messages', label: '微信与消息', icon: MessagesSquare, tone: 'aqua', group: '日常办公' },
 ]
-const availableApps=computed(()=>apps.filter(app=>available(app.key) && !(access.teacher && app.key==='expense'))
+const availableApps=computed(()=>apps.filter(app=>available(app.key) && !(access.teacher && app.key==='expense') && (app.key!=='meals' || access.root))
   .map(app=>access.teacher && app.key==='drafts' ? {...app,label:'报账草稿'} : app))
-const shortcuts = computed(()=>shortcutsFor(props.user, availableApps.value))
+const { shortcuts, editing: editingServices, saveSynced: saveServices, refresh: refreshServices } = useDeskServices(() => props.user, availableApps)
+function refreshVisibleServices(){ if(!document.hidden && !editingServices.value)void refreshServices() }
+onMounted(()=>document.addEventListener('visibilitychange',refreshVisibleServices))
+onBeforeUnmount(()=>document.removeEventListener('visibilitychange',refreshVisibleServices))
 const searchOpen = ref(false)
 const appsOnly = ref(false)
-const queryInput = ref<HTMLInputElement>()
-const query = ref('')
-const matchedApps = computed(() => !appsOnly.value && !query.value.trim() ? [] :
-  appGroups(availableApps.value.filter(app => !appsOnly.value || app.key !== 'home'), query.value))
+const finder = ref<InstanceType<typeof DeskFinder>>()
+const quickClaim = shallowRef<DeskClaim>()
+const quickResult = shallowRef<QuickResult>()
+function reviewed(outcome?:QuickResult) {
+  quickResult.value=outcome
+  void notifications.value?.count()
+  void readDesk()
+}
+watch(page,()=>{quickResult.value=undefined})
+const shortcutHint = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ K' : 'Ctrl K'
 const reads = createReadGuard()
 const opens = createReadGuard()
-async function readDesk() {
+// Only share reads within this mounted, authenticated workspace. A mutation, explicit refresh
+// or a change of visibility always starts a new read and invalidates its predecessor.
+let lastRead = 0, currentPath = '', lastModuleCheck = 0
+function deskPath(target:Page) {
+  return target==='todo' || target==='progress' ? 'workbench' : 'workbench?view=home'
+}
+function ensureDesk(target:Page) {
+  const path=deskPath(target)
+  if (currentPath===path && (loading.value || desk.value && Date.now()-lastRead<5000)) return
+  void loadDesk(path)
+}
+function readDesk() { return loadDesk(deskPath(page.value)) }
+async function loadDesk(path:string) {
+  currentPath=path
+  if (path==='workbench' && desk.value?.claimTotals) desk.value=undefined
   void reminders.value?.refresh()
-  void readModules()
+  if (Date.now()-lastModuleCheck>15_000) {
+    lastModuleCheck=Date.now()
+    void readModules()
+  }
   const ticket = reads.begin()
   loading.value = true
   try {
-    const data = await request<Workbench>('workbench', undefined, undefined, ticket.signal)
-    if (reads.accepts(ticket)) { desk.value = data; failure.value = '' }
+    const data = await request<Workbench>(path, undefined, undefined, ticket.signal)
+    if (reads.accepts(ticket)) { desk.value = data; failure.value = ''; lastRead=Date.now() }
   } catch (err) {
     if (reads.accepts(ticket)) { desk.value = undefined; failure.value = errorText(err) }
   } finally {
@@ -305,6 +348,16 @@ function service(key: string) {
 function openCalendar(date?: string, focusId?: number, create = false) {
   void navigate('calendar', undefined, '', undefined, { date, focusId, create })
 }
+function openTask(row: DeskRow) {
+  if (quickClaim.value || editingServices.value) return
+  if (row.kind === 'approval' && row.item.canDecide && access.reviewer && !row.item.canResubmit) {
+    opens.cancel()
+    quickResult.value = undefined
+    quickClaim.value = row.item
+    return
+  }
+  return openDeskRow(row)
+}
 function openDeskRow(row: DeskRow) {
   searchOpen.value = false
   if (row.kind === 'task') return openCalendar(row.item.date, row.item.id)
@@ -321,6 +374,7 @@ async function openRecord(row: RecordTarget, expectedArchive?:string) {
   if (row.kind === 'travel') return navigate('travels', undefined, '', undefined, undefined, row.id)
   if (row.kind === 'purchase') return navigate('purchases', undefined, '', undefined, undefined, row.id)
   if (row.kind === 'meal') return navigate('meals', undefined, '', undefined, undefined, row.id)
+  if (row.kind === 'meal-gap') return navigate('meals', undefined, '', undefined, undefined, undefined, undefined, 'overview', row.gap)
   if (row.kind === 'food') return navigate('food', undefined, '', undefined, undefined, row.id)
   if (row.kind === 'leave') return openLeave(row.id)
   if (row.kind === 'announcement') return openAnnouncement(row.id)
@@ -344,17 +398,14 @@ async function openRecord(row: RecordTarget, expectedArchive?:string) {
   }
 }
 function search(onlyApps = false) {
-  if (document.querySelector('.el-overlay:not([style*="display: none"])')) return
+  if (searchOpen.value || editingServices.value || quickClaim.value || mobileNav.value || modalVisible()) return false
   appsOnly.value = onlyApps
-  query.value = ''
   searchOpen.value = true
-  if (!onlyApps) void readDesk()
+  if (!onlyApps) ensureDesk(page.value)
+  return true
 }
 function shortcut(event: KeyboardEvent) {
-  if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey || searchOpen.value) return
-  if ((event.target as HTMLElement)?.closest?.('input, textarea, select, [contenteditable]')) return
-  event.preventDefault()
-  search()
+  if (canOpenSearch(event) && search()) event.preventDefault()
 }
 const noticeClaim = ref<Claim>()
 const notifications = ref<InstanceType<typeof Notifications>>()
@@ -367,6 +418,16 @@ const userFilter = ref<Role | ''>('')
 const section = computed(() => ({...sections[page.value],group:pageGroup(page.value)}))
 const collapsed = ref(false)
 const mobileNav = ref(false)
+const navToggle = ref<HTMLButtonElement>()
+const navClose = ref<HTMLButtonElement>()
+const narrow = window.matchMedia('(max-width: 940px)')
+function dismissNav() {
+  if (mobileNav.value) mobileNav.value = false
+}
+watch(mobileNav, open => {
+  if (open) navClose.value?.focus({ preventScroll: true })
+  else if (narrow.matches && !modalVisible()) navToggle.value?.focus({ preventScroll: true })
+}, { flush: 'post' })
 const help = ref(false)
 const drafts = ref<Draft[]>([])
 const draft = ref<Draft | null>(null)
@@ -455,8 +516,8 @@ function openAdmin(key:string,unit?:number,tab?:BillingTab){
   if(key==='approvals')return navigate('approvals',undefined,'',undefined,undefined,unit)
   service(key)
 }
-async function navigate(target: Page, item?: Draft, filter: Role | '' = '', claim?: Claim, date?: CalendarTarget, focusId?: number, start?: StartDraft, tab: BillingTab = 'overview') {
-  if (!pages.includes(target)) return
+async function navigate(target: Page, item?: Draft, filter: Role | '' = '', claim?: Claim, date?: CalendarTarget, focusId?: number, start?: StartDraft, tab: BillingTab = 'overview', gap?:MealGap) {
+  if (quickClaim.value || !pages.includes(target)) return
   opens.cancel()
   if (cloud.value && target !== page.value && !await cloud.value.canLeave()) return
   if (deskView.value && target !== page.value && !await deskView.value.canLeave()) return
@@ -466,7 +527,7 @@ async function navigate(target: Page, item?: Draft, filter: Role | '' = '', clai
   if (food.value && (target !== page.value || focusId || claim) && !await food.value.canLeave()) return
   if (travels.value && (target !== page.value || focusId || claim) && !await travels.value.canLeave()) return
   if (purchases.value && (target !== page.value || focusId || claim) && !await purchases.value.canLeave()) return
-  if (meals.value && (target !== page.value || focusId) && !await meals.value.canLeave()) return
+  if (meals.value && !await meals.value.canLeave()) return
   if (leaves.value && (target !== page.value || focusId || claim) && !await leaves.value.canLeave()) return
   if (announcements.value && (target !== page.value || focusId || claim) && !await announcements.value.canLeave()) return
   if (venues.value && (target !== page.value || focusId || claim) && !await venues.value.canLeave()) return
@@ -491,11 +552,15 @@ async function navigate(target: Page, item?: Draft, filter: Role | '' = '', clai
   if (target !== 'approvals') importStaff.value = false
   userFilter.value = filter
   if (target === 'repairs') focusRepair.value = focusId
-  if (target === 'food') focusFood.value = focusId
+  if (target === 'food' || target === 'meals') {
+    focusFood.value = target === 'food' ? focusId : undefined
+    focusMeal.value = target === 'meals' ? focusId : undefined
+    focusGap.value = gap
+    mealKey.value++
+  }
   if (target === 'travels') focusTravel.value = focusId
   if (target === 'payments') focusPayment.value = focusId
   if (target === 'purchases') focusPurchase.value = focusId
-  if (target === 'meals') focusMeal.value = focusId
   if (target === 'leaves') focusLeave.value = focusId
   if (target === 'announcements') focusAnnouncement.value = focusId
   if (target === 'venues') focusBooking.value = focusId
@@ -506,7 +571,10 @@ async function navigate(target: Page, item?: Draft, filter: Role | '' = '', clai
     calendarTarget.value = date ?? {}
     calendarKey.value++
   }
-  if (target === 'console' || target === 'home' || target === 'todo' || target === 'progress') void readDesk()
+  if (target === 'console' || target === 'home' || target === 'todo' || target === 'progress') {
+    if (page.value==='drafts') void loadDesk(deskPath(target))
+    else ensureDesk(target)
+  }
   if (target === 'drafts') {
     readLocal()
     startDraft.value = start
@@ -563,6 +631,7 @@ onMounted(() => {
     void openRecord({kind:'approval',id:Number(archive[1])},archive[2])
   }
   window.addEventListener('keydown', shortcut)
+  narrow.addEventListener('change', dismissNav)
   document.addEventListener('visibilitychange', syncDesk)
   polling = window.setInterval(syncDesk, 60_000)
 })
@@ -570,6 +639,7 @@ onBeforeUnmount(() => {
   reads.cancel()
   opens.cancel()
   window.removeEventListener('keydown', shortcut)
+  narrow.removeEventListener('change', dismissNav)
   document.removeEventListener('visibilitychange', syncDesk)
   window.clearInterval(polling)
 })
@@ -577,12 +647,12 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="shell" :class="{ collapsed, 'mobile-nav': mobileNav }" @keydown.esc="mobileNav = false">
-    <button v-if="mobileNav" class="scrim" aria-label="关闭导航" @click="mobileNav = false"></button>
-    <aside class="sidebar" aria-label="业务导航">
+    <button v-if="mobileNav" class="scrim" aria-label="关闭导航" tabindex="-1" @click="dismissNav"></button>
+    <aside class="sidebar" id="business-nav" aria-label="业务导航">
       <div class="brand">
         <img src="/emblem.svg" alt="" width="36" height="36" />
         <strong>校园智慧办公</strong>
-        <button class="icon-link mobile-only" aria-label="关闭导航" @click="mobileNav = false"><X /></button>
+        <button ref="navClose" class="icon-link mobile-only" aria-label="关闭导航" @click="dismissNav"><X /></button>
       </div>
       <nav v-if="access.root" class="office-nav admin-menu" aria-label="管理控制台">
         <template v-for="folder in directory" :key="'page' in folder?folder.page:folder.label">
@@ -607,11 +677,12 @@ onBeforeUnmount(() => {
         <template v-for="group in groups" :key="group">
           <h2 v-if="group !== '日常办公'">{{ group }}</h2>
           <button v-for="key in visiblePages.filter(i => sections[i].group === group)" :key="key"
-            :class="{ active: page === key }" :aria-current="page === key ? 'page' : undefined"
+            :class="{ active: selectedPage === key }" :aria-current="selectedPage === key ? 'page' : undefined"
             :id="'nav-' + key" :title="sections[key].name" @click="navigate(key)">
             <component :is="sections[key].icon" :size="19" />
             <span>{{ sections[key].name }}</span>
             <small v-if="key === 'todo' && count" class="nav-count">{{ count }}</small>
+            <small v-if="key === 'food' && mealCount" class="nav-count" title="今日本人待填陪餐">{{ mealCount }}</small>
             <small v-if="key === 'drafts' && !access.teacher">{{ drafts.length }}</small>
           </button>
         </template>
@@ -628,12 +699,12 @@ onBeforeUnmount(() => {
         </div>
       </footer>
     </aside>
-    <div class="workspace">
+    <div class="workspace" :inert="mobileNav">
       <header class="topbar">
         <button class="icon-link desktop-only" :aria-label="collapsed ? '展开导航' : '收起导航'" @click="collapsed = !collapsed">
           <PanelLeftOpen v-if="collapsed" /><PanelLeftClose v-else />
         </button>
-        <button class="icon-link mobile-only" aria-label="打开导航" @click="mobileNav = true"><Menu /></button>
+        <button ref="navToggle" class="icon-link mobile-only" aria-label="打开导航" aria-controls="business-nav" :aria-expanded="mobileNav" @click="mobileNav = true"><Menu /></button>
         <div class="crumbs">
           <template v-if="section.group !== '日常办公'"><span>{{ section.group }}</span><ChevronRight :size="15" /></template>
           <strong>{{ section.name }}</strong>
@@ -642,8 +713,8 @@ onBeforeUnmount(() => {
         <button v-if="access.root" id="admin-desk" class="text-link" @click="navigate(page==='home'?'console':'home')">
           <LayoutDashboard :size="15"/>{{ page==='home'?'管理首页':'日常工作台' }}
         </button>
-        <button id="desk-search" class="desk-search" aria-label="跨业务搜索" @click="search()">
-          <Search :size="16" /><span>跨业务搜索</span><kbd>/</kbd>
+        <button id="desk-search" class="desk-search" aria-label="跨业务搜索" aria-keyshortcuts="/ Control+k Meta+k" title="跨业务搜索（/ 或 Ctrl / ⌘ + K）" aria-haspopup="dialog" :aria-expanded="searchOpen && !appsOnly" @click="search()">
+          <Search :size="16" /><span>跨业务搜索</span><kbd>{{ shortcutHint }}</kbd>
         </button>
         <button v-if="!simple || connection === 'offline'" class="status" :class="connection" title="重新检查校园服务" :disabled="connection === 'loading'" @click="refresh(); syncDesk()">
           <i></i>{{ statusText }}<RefreshCw :size="14" :class="{ spin: connection === 'loading' }" />
@@ -675,8 +746,9 @@ onBeforeUnmount(() => {
         <SchoolBilling v-else-if="access.root && page==='billing'" ref="billing" :initial-tab="billingTab" @changed="readDesk" />
         <CreditOrders v-else-if="mayApproveCredit && page==='creditApprovals'" ref="creditApprovals" approver/>
         <WorkbenchView v-else-if="page === 'home' || page === 'todo' || page === 'progress'" :key="page" ref="deskView" :mode="page"
-          :data="desk" :user="user" :services="shortcuts" :loading="loading" :failure="failure" :points="simple ? undefined : desk?.agentWallet?.balance"
-          @open="openDeskRow" @service="service" @day="openCalendar" @leave="openLeave" @refresh="readDesk"
+          :initial-priority="initialPriority" @all-todo="showAllTodo"
+          :data="desk" :user="user" :services="shortcuts" :result="quickResult" :reviewing="!!quickClaim" @dismiss="quickResult=undefined" :loading="loading" :failure="failure" :points="simple ? undefined : desk?.agentWallet?.balance"
+          @open="openTask" @edit-services="editingServices = true" @service="service" @day="openCalendar" @leave="openLeave" @refresh="readDesk"
           @resume="id => access.teacher && id === desk?.latestDraft?.id && beginDraft({ id })" />
         <SchoolOnboarding v-else-if="page==='onboarding' && access.root" v-model:unit-id="setupUnit" @open="openSetup" />
         <SchoolMaintenance v-else-if="page==='maintenance' && access.root" ref="maintenance" />
@@ -692,11 +764,10 @@ onBeforeUnmount(() => {
           @opened="focusPurchase = undefined" @changed="readDesk" @claim="id => openRecord({kind:'approval',id})" />
         <DeskCalendar v-else-if="page === 'calendar'" :key="calendarKey" ref="calendar" :initial-date="calendarTarget.date"
           :focus-id="calendarTarget.focusId" :create-on-mount="calendarTarget.create" @changed="readDesk" @leave="openLeave" />
-        <FoodView v-else-if="page === 'food' || (page === 'mine' && application === 'food')" :key="page"
-          ref="food" :modules="modules" :mine="page === 'mine'" :focus-id="page === 'food' ? focusFood : undefined"
-          @opened="focusFood = undefined" @changed="readDesk" @meals="navigate('meals')" />
-        <MealsView v-else-if="page === 'meals'" ref="meals" :modules="modules" :root="access.root" :focus-id="focusMeal"
-          @opened="focusMeal = undefined" @changed="readDesk" @food="id => id ? openRecord({ kind: 'food', id }) : navigate('food')" />
+        <FoodView v-else-if="page === 'mine' && application === 'food'" ref="food" :modules="modules" mine @changed="readDesk" />
+        <MealsView v-else-if="page === 'meals' || page === 'food'" :key="mealKey" ref="meals" :modules="modules"
+          :root="access.root" :focus-id="focusMeal" :case-id="focusFood" :gap="focusGap"
+          @opened="focusMeal = focusFood = undefined" @changed="readDesk" @food="id => openRecord({ kind:'food', id })" />
         <AnnouncementsView v-else-if="page === 'announcements'" ref="announcements" :admin="access.admin"
           :focus-id="focusAnnouncement" @opened="focusAnnouncement = undefined" @changed="readDesk" />
         <MeetingsView v-else-if="page === 'meetings'" ref="meetings" :admin="access.admin"
@@ -759,22 +830,18 @@ onBeforeUnmount(() => {
           @offline="connection = 'offline'" @online="connection = 'online'" @retry="refresh" />
       </main>
     </div>
-    <ElDrawer v-model="searchOpen" :title="appsOnly ? '全部应用' : '跨业务搜索'" size="min(560px, 100%)" destroy-on-close @opened="queryInput?.focus()">
-      <div class="desk-results">
-        <label><Search :size="18" /><input v-model="query" type="search" ref="queryInput" id="desk-query" maxlength="100"
-          :placeholder="appsOnly ? '搜索应用名称或分类' : '输入服务名、单号、标题或待办地点'" /></label>
-        <template v-for="group in matchedApps" :key="group.title">
-          <h3>{{ group.title }}</h3>
-          <div class="app-grid">
-            <button v-for="entry in group.entries" :key="entry.key" :id="'app-' + entry.key" @click="service(entry.key)">
-              <span class="app-tile" :class="entry.tone"><component :is="entry.icon" :size="18" /></span>{{ entry.label }}
-            </button>
-          </div>
-        </template>
-        <DeskSearchResults v-if="searchOpen && !appsOnly" :query="query" :data="desk" :user="user" :modules="modules"
-          :failure="failure" :loading="loading" @open="openDeskRow" @refresh="readDesk" />
-        <p v-else-if="!matchedApps.length">没有匹配的应用</p>
-      </div>
+    <Claims v-if="quickClaim" scope="pending" :user="user" :quick="quickClaim" @closed="quickClaim = undefined"
+      @decided="reviewed" @stale="readDesk" />
+    <DeskServiceEditor v-if="editingServices" :apps="availableApps" :selected="shortcuts" :user="user"
+      :save="saveServices" @close="editingServices = false" />
+    <ElDrawer v-model="searchOpen" :title="appsOnly ? '全部应用' : '跨业务搜索'" :size="appsOnly ? 'min(560px, 100%)' : 'min(700px, 100%)'"
+      :modal-class="appsOnly ? '' : 'finder-layer'" destroy-on-close @opened="finder?.focus()">
+      <DeskFinder v-if="searchOpen" ref="finder" :apps-only="appsOnly" :apps="availableApps" :favorites="shortcuts"
+        :data="desk" :user="user" :modules="modules" :loading="loading" :failure="failure"
+        @service="service" @open="openDeskRow" @refresh="readDesk" />
+      <template v-if="!appsOnly" #footer>
+        <span><kbd>↑ ↓</kbd>选择</span><span><kbd>Enter</kbd>打开</span><span><kbd>Esc</kbd>关闭</span>
+      </template>
     </ElDrawer>
     <WechatDrawer v-if="wechat" :initial="wechat" :root="access.root" @closed="wechat = undefined"
       @open="openRecord" @unbound="emit('unbound')" />
@@ -801,9 +868,9 @@ onBeforeUnmount(() => {
           <p>出差前在「差旅与借款」选择经费项目并申请借款。返程后从同一张申请提交报销，按提示核对实际行程和票据。已借款的差旅请勿另建普通报账。归还余款时，转账后上传回单，等待出纳确认。</p>
           <p>在「采购与对账」选择年度项目并提交申请。事前审批和合同审核通过后逐批登记到货，食材由所选食堂的负责人验收。选择已验收批次，按合计金额登记发票。财务核对通过后，在发票下点击「转报账」补齐材料。退回时从原发票补件重提，归档后可查核销结果。</p>
           <h3>在哪里查看陪餐安排？</h3>
-          <p>打开「陪餐管理」查看个人班次，陪餐当天可从待办直接填写记录。若发现异常，选择「发现问题」并说明情况，提交后可跟进食安工单。食品安全员可为所辖食堂排班，校级督办可查看进度、催交记录。</p>
+          <p>打开「校园食安 → 我的陪餐」查看本人班次，陪餐当天可从待办直接填报。若发现异常，选择「发现问题」并说明情况，提交后可跟进食安工单。食品安全员可发布轮值、补排和换班。校级督办可查看所辖食堂的岗位缺口、催交记录并导出月度台账。</p>
           <h3>如何反馈食堂问题？</h3>
-          <p>在「食堂安全」选择「提交反馈」，写明食堂、位置和情况。可在「申请进行中」跟进，办结回复保留在原单。食品安全员负责自查和派单，负责人上传整改佐证后交食安总监复核。</p>
+          <p>在「校园食安」选择「问题反馈」，写明食堂、位置和情况。可在「问题跟踪」查看进度和办结回复。食品安全员负责自查和派单，负责人上传整改佐证后交食安总监复核。</p>
         </template>
         <template v-if="access.root">
           <h3>如何配置食安岗位和陪餐？</h3>

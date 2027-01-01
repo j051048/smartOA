@@ -1,4 +1,4 @@
-// 校园食堂安全。权限和时效以服务端每次返回的结果为准。
+// 校园食安。权限和时效以服务端每次返回的结果为准。
 export const foodStates = {triage:'待核实', rectify:'待整改', verify:'待复核', done:'已办结', recorded:'自查正常'}
 export const foodActions = {assign:'派发整改', fix:'提交复核', reject:'退回整改', pass:'复核通过', remind:'催办'}
 export const foodKinds = {feedback:'问题反馈', inspection:'食堂自查'}

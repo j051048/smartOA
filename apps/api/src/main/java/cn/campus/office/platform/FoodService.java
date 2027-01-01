@@ -112,6 +112,9 @@ class FoodService {
     List<Row> desk(Account actor) {
         return FoodFlow.member(actor)?rows(actor.id(),duties(actor),true,Instant.now()):List.of();
     }
+    List<Row> history(Account actor) {
+        return FoodFlow.member(actor)?rows(actor.id(),duties(actor),false,Instant.now()):List.of();
+    }
 
     Board board(Account actor) {
         var roles=duties(actor);
@@ -245,7 +248,7 @@ class FoodService {
             var users=staff.stream().filter(u->flow.responsible(u.id,u.duty)).map(Assignment::id).toList();
             if(users.isEmpty() && !action.equals("create") && !action.equals("auto"))
                 throw conflict("缺少本食堂的在岗处理人，请核对食安岗位");
-            inbox.addAll(users,"food",item.id,key,"todo",remind?"食安超时催办":"食堂安全待办",task);
+            inbox.addAll(users,"food",item.id,key,"todo",remind?"食安超时催办":"校园食安待办",task);
             if(action.equals("auto")) {
                 var leads=staff.stream().filter(u->u.duty.equals("lead")).map(Assignment::id).toList();
                 inbox.addAll(leads,"food",item.id,"food-"+item.version+"-escalate","progress","食安超时提醒",
@@ -281,7 +284,7 @@ class FoodService {
         if(!Set.of("inspect","fix","review").contains(duty)) return;
         for(var i:db.query(BASE+" AND c.hall_id=? AND c.due_at IS NOT NULL",FoodService::read,hall)) {
             if(i.flow.responsible(user,duty)) inbox.add(user,"food",i.id,"food-"+i.version+"-handoff-"+eventKey,
-                "todo","食安岗位交接","请接续办理食堂安全事项");
+                "todo","食安岗位交接","请接续办理校园食安事项");
         }
     }
     Detail create(Account actor,Map<String,Object> body) {

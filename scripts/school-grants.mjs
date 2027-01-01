@@ -10,7 +10,7 @@ const identifier=name=>'`'+name+'`'
 const quote=value=>"'"+value.replaceAll('\\','\\\\').replaceAll("'","''")+"'"
 const roles=['DB','BACKUP','MIGRATION']
 const appendOnly=new Set([
-  'campus_payment_policy','campus_pay_dispatch',
+  'campus_payment_policy','campus_pay_dispatch','campus_meal_rotation',
   'campus_audit','campus_approval_record','campus_archive','campus_archive_evidence','campus_archive_part','campus_budget_entry',
   'campus_flow_history','campus_flow_snapshot','campus_flow_requirement','campus_finance_handover','campus_voucher_edit','campus_rule_version',
   'campus_material_release','campus_risk_policy','campus_risk_basis','campus_agent_change',
@@ -23,8 +23,8 @@ const appendOnly=new Set([
   'campus_meal_event','campus_purchase_event','campus_model_policy','campus_quality_charge',
   'campus_pay_reference','campus_pay_receipt','campus_pay_voucher','campus_pay_event'
 ])
-const noDelete=new Set(['campus_travel','campus_travel_money','campus_purchase_paper','campus_purchase_credit','campus_meeting_task','campus_ai_advice','campus_ai_feedback','campus_model_call',
-  'campus_quality_sample','campus_quality_run','campus_flow_rule','campus_pay_batch','campus_pay_item','campus_leave_plan','campus_leave_step','campus_leave_rule'])
+const noDelete=new Set(['campus_desk_preference','campus_travel','campus_travel_money','campus_purchase_paper','campus_purchase_credit','campus_meeting_task','campus_ai_advice','campus_ai_feedback','campus_model_call',
+  'campus_quality_sample','campus_quality_run','campus_flow_rule','campus_pay_batch','campus_pay_item','campus_leave_plan','campus_leave_step','campus_leave_rule','campus_meal_requirement'])
 const rights=table=>appendOnly.has(table)?'INSERT':noDelete.has(table)?'INSERT,UPDATE':'INSERT,UPDATE,DELETE'
 const writeTables=bundle=>[...expected(bundle,bundle.length)].filter(([,type])=>type==='InnoDB').map(([name])=>name)
 const tableScope=(db,name)=>identifier(db)+'.'+identifier(name)

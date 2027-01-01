@@ -2,6 +2,9 @@ package cn.campus.office.platform;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Timestamp;
+import java.time.DayOfWeek;
+import java.time.LocalDate;
 import java.util.*;
 import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -32,15 +35,20 @@ class ClaimAccess {
         String archivedAt,String archiveNo,boolean canDecide,boolean canResubmit,List<Attachment> attachments,List<RecordItem> records,
         int ruleVersion,String policyName,Budgets.Funding budget,RepairOrders.Source repair,Flow flow) {}
 
-    private static final String JOINS="""
+    private static final String SUBMISSION="""
         FROM campus_claim_revision c
         JOIN campus_submission s ON s.school_id=c.school_id AND s.revision_id=c.id
+        """;
+    private static final String ASSIGNMENT="""
         LEFT JOIN campus_flow_assignment a ON a.school_id=c.school_id AND a.revision_id=c.id AND a.stage=c.current_stage AND a.user_id=:uid
+        """;
+    private static final String RELATED="""
         LEFT JOIN campus_archive ar ON ar.school_id=c.school_id AND ar.revision_id=c.id
         LEFT JOIN campus_submission newer ON newer.school_id=c.school_id AND newer.previous_id=c.id
         LEFT JOIN campus_purchase_claim pc ON pc.school_id=c.school_id AND pc.revision_id=c.id
         LEFT JOIN campus_travel_claim tc ON tc.school_id=c.school_id AND tc.revision_id=c.id
         """;
+    private static final String JOINS=SUBMISSION+ASSIGNMENT+RELATED;
     private static final String BASE=JOINS+" WHERE c.school_id=1 AND ";
     private static final String BASE_WITH_RULES=JOINS+"""
         LEFT JOIN campus_flow_snapshot fs ON fs.school_id=c.school_id AND fs.revision_id=c.id
@@ -53,17 +61,42 @@ class ClaimAccess {
         WHERE c.school_id=1 AND
         """;
     private static final String OWN="(c.submitter_id=:uid AND :teacher=1)";
-    private static final String PENDING="""
+    static final String PENDING="""
         (c.state='in_review' AND a.user_id=:uid AND NOT a.signed AND c.submitter_id<>:uid AND
           ((a.stage=1 AND :head=1 AND c.unit_id=:unit) OR (a.stage=2 AND :finance=1) OR
            (a.stage=3 AND :leader=1) OR (a.stage=4 AND :principal=1)))
         """;
-    private static final String DONE="""
-        EXISTS (SELECT 1 FROM campus_approval_record p WHERE p.school_id=1 AND p.revision_id=c.id
-          AND p.actor_id=:uid AND
+    private static final String MY_DECISION="""
+          p.actor_id=:uid AND
           ((p.stage=1 AND :head=1 AND c.unit_id=:unit) OR (p.stage=2 AND :finance=1) OR
-           (p.stage=3 AND :leader=1) OR (p.stage=4 AND :principal=1)))
+           (p.stage=3 AND :leader=1) OR (p.stage=4 AND :principal=1))
         """;
+    private static final String DONE="EXISTS (SELECT 1 FROM campus_approval_record p WHERE p.school_id=1 AND p.revision_id=c.id AND "+MY_DECISION+")";
+
+    record ReviewDay(String date,long approved,long rejected,long elapsedSeconds) {}
+    static boolean hasReviewOverview(Account actor) {
+        return actor.enabled() && !actor.repairWorker() && !actor.has("administrator") && !actor.has("super_admin")
+            && OfficeStore.STEPS.stream().anyMatch(actor::has);
+    }
+    static LocalDate overviewStart(LocalDate today) {
+        var monday=today.with(DayOfWeek.MONDAY);
+        var first=today.withDayOfMonth(1);
+        return monday.isBefore(first)?monday:first;
+    }
+    List<ReviewDay> reviewDays(Account actor,LocalDate today) {
+        if(!hasReviewOverview(actor)) return List.of();
+        var filters=args(actor);
+        filters.put("start",Timestamp.from(overviewStart(today).atStartOfDay(AnnouncementRules.ZONE).toInstant()));
+        filters.put("end",Timestamp.from(today.plusDays(1).atStartOfDay(AnnouncementRules.ZONE).toInstant()));
+        return jdbc.query("""
+            SELECT DATE(p.decided_at + INTERVAL 8 HOUR),SUM(p.decision='approved'),SUM(p.decision='rejected'),
+                SUM(GREATEST(0,TIMESTAMPDIFF(SECOND,c.created_at,p.decided_at)))
+            FROM campus_approval_record p
+            JOIN campus_claim_revision c ON c.id=p.revision_id AND c.school_id=p.school_id
+            WHERE p.school_id=1 AND p.decided_at>=:start AND p.decided_at<:end AND
+            """+MY_DECISION+" GROUP BY 1 ORDER BY 1",filters,
+            (r,n)->new ReviewDay(r.getString(1),r.getLong(2),r.getLong(3),r.getLong(4)));
+    }
     // A handover is scoped to this revision. It never confers approval or correction rights.
     static final String FOLLOWUP="""
         (:finance=1 AND EXISTS (SELECT 1 FROM campus_finance_responsibility w WHERE w.school_id=c.school_id
@@ -83,19 +116,110 @@ class ClaimAccess {
     record DeskClaim(long id,String claimNo,int revision,String submitterName,String unitName,
                      String category,long amountCents,String title,String state,int stage,String createdAt,
                      boolean canDecide,boolean canResubmit) {}
-    List<DeskClaim> desk(Account actor) {
-        if(actor.has("super_admin") || actor.has("administrator")) return List.of();
-        return jdbc.query("""
-            SELECT c.id,c.claim_no,c.revision_no,s.submitter_name,s.unit_name,c.category,c.amount_cents,
-                   s.title,c.state,c.current_stage,c.created_at,c.submitter_id,ar.archive_no,pc.purchase_id,tc.travel_id
-            """+BASE+"newer.revision_id IS NULL AND ("+OWN+" OR "+PENDING+") ORDER BY c.id DESC",args(actor),(r,n)->{
-                boolean mine=r.getLong("submitter_id")==actor.id();
-                String state=r.getString("archive_no")!=null?"archived":r.getString("state");
-                return new DeskClaim(r.getLong("id"),r.getString("claim_no"),r.getInt("revision_no"),
-                    r.getString("submitter_name"),r.getString("unit_name"),r.getString("category"),
-                    r.getLong("amount_cents"),r.getString("title"),state,r.getInt("current_stage"),
-                    timestamp(r,"created_at"),!mine,mine && "rejected".equals(state) && r.getObject("purchase_id")==null && r.getObject("travel_id")==null);
+    record ClaimTotals(int pending,int progress,int returns,long amountCents,int units,List<Integer> stages,
+                       int missingTodo,int missingProgress) {
+        ClaimTotals subtract(List<DeskClaim> sample) {
+            int todo=0,active=0;
+            for(var c:sample) {
+                if(c.canDecide || c.canResubmit) todo++;
+                if(!c.canDecide && "in_review".equals(c.state)) active++;
+            }
+            return new ClaimTotals(pending,progress,returns,amountCents,units,stages,pending+returns-todo,progress-active);
+        }
+    }
+    record DeskPage(List<DeskClaim> rows,ClaimTotals totals) {}
+    private static final String DESK_FIELDS="""
+        SELECT c.id,c.claim_no,c.revision_no,s.submitter_name,s.unit_name,c.category,c.amount_cents,s.title,
+               IF(ar.archive_no IS NULL,c.state,'archived') state,c.current_stage,c.created_at,
+               (c.submitter_id=:uid AND c.state='rejected' AND ar.archive_no IS NULL
+                 AND pc.purchase_id IS NULL AND tc.travel_id IS NULL AND newer.revision_id IS NULL) resubmit,
+        """;
+    // Owners are never eligible to sign. Their own history can use the owner index without resolving
+    // approvers, delegations, handovers and co-signatures for every archived revision.
+    private static final String DESK_OWN=SUBMISSION+RELATED+" WHERE c.school_id=1 AND newer.revision_id IS NULL AND "+OWN;
+    private static DeskClaim deskRow(ResultSet r)throws SQLException {
+        return new DeskClaim(r.getLong("id"),r.getString("claim_no"),r.getInt("revision_no"),
+            r.getString("submitter_name"),r.getString("unit_name"),r.getString("category"),
+            r.getLong("amount_cents"),r.getString("title"),r.getString("state"),r.getInt("current_stage"),
+            timestamp(r,"created_at"),r.getBoolean("can_decide"),r.getBoolean("resubmit"));
+    }
+    // Keep owner and assignment predicates on separate index paths. A submitter may never review their own claim.
+    private static String deskQuery(Account actor,String where) {
+        var branches=new ArrayList<String>();
+        if(actor.has("teacher"))
+            branches.add(DESK_FIELDS+"0 can_decide "+DESK_OWN+where);
+        if(hasReviewOverview(actor))
+            branches.add(DESK_FIELDS+"1 can_decide "+BASE+"newer.revision_id IS NULL AND "+PENDING+where);
+        return String.join(" UNION ALL ",branches);
+    }
+    // Only home is bounded. Full queues, search and detail always resolve fresh visibility.
+    DeskPage desk(Account actor,boolean home) {
+        var query=deskQuery(actor,"");
+        if(!AnnouncementRules.eligible(actor) || query.isEmpty()) return new DeskPage(List.of(),null);
+        var params=args(actor);
+        if(!home) return new DeskPage(jdbc.query(query+" ORDER BY 1 DESC",params,(r,n)->deskRow(r)),null);
+        if(!hasReviewOverview(actor)) return teacherHome(params);
+        // Include the first four for each role, largest leadership item, newest own applications and returns.
+        // Aggregates and rows share one authorized snapshot. Do not infer counts from the truncated payload.
+        return jdbc.query("WITH eligible AS ("+query+"""
+            ), ranked AS (
+              SELECT eligible.*,
+                     ROW_NUMBER() OVER(PARTITION BY can_decide,IF(can_decide,current_stage,resubmit)
+                        ORDER BY IF(can_decide,created_at,NULL),IF(can_decide,NULL,created_at) DESC,id DESC) AS seq,
+                     ROW_NUMBER() OVER(PARTITION BY (can_decide AND current_stage>=3)
+                        ORDER BY amount_cents DESC,id DESC) AS by_amount
+                FROM eligible
+            ), counts AS (
+              SELECT SUM(can_decide) pending,SUM(NOT can_decide AND state='in_review') progress,
+                     SUM(resubmit) corrections,SUM(IF(can_decide,amount_cents,0)) amount,
+                     COUNT(DISTINCT IF(can_decide AND current_stage>=3,unit_name,NULL)) units,
+                     SUM(can_decide AND current_stage=1) s1,SUM(can_decide AND current_stage=2) s2,
+                     SUM(can_decide AND current_stage=3) s3,SUM(can_decide AND current_stage=4) s4
+                FROM eligible
+            )
+            SELECT ranked.*,counts.* FROM ranked CROSS JOIN counts
+             WHERE seq<=4 OR (can_decide AND current_stage>=3 AND by_amount=1) ORDER BY id DESC
+            """,params,r->{
+                if(!r.next())return new DeskPage(List.of(),null);
+                var totals=new ClaimTotals(r.getInt("pending"),r.getInt("progress"),r.getInt("corrections"),
+                    r.getLong("amount"),r.getInt("units"),List.of(r.getInt("s1"),r.getInt("s2"),r.getInt("s3"),r.getInt("s4")),0,0);
+                var rows=new ArrayList<DeskClaim>();
+                do { rows.add(deskRow(r)); } while(r.next());
+                return new DeskPage(rows,totals.subtract(rows));
             });
+    }
+    private DeskPage teacherHome(Map<String,Object> params) {
+        // Aggregate only active/rejected owner rows, never previous revisions or archived history.
+        var totals=jdbc.queryForObject("""
+            SELECT SUM(c.state='in_review' AND ar.archive_no IS NULL),
+                   SUM(c.state='rejected' AND ar.archive_no IS NULL AND pc.purchase_id IS NULL AND tc.travel_id IS NULL)
+            """+DESK_OWN+" AND c.state IN ('in_review','rejected')",params,(r,n)->
+                new ClaimTotals(0,r.getInt(1),r.getInt(2),0,0,List.of(0,0,0,0),0,0));
+        String newest=DESK_FIELDS+"0 can_decide "+DESK_OWN;
+        String limit=" ORDER BY c.id DESC LIMIT 4";
+        String sql=newest+limit;
+        if(totals.returns>0)sql="("+sql+") UNION ("+newest+
+            " AND c.state='rejected' AND ar.archive_no IS NULL AND pc.purchase_id IS NULL AND tc.travel_id IS NULL"+
+            limit+") ORDER BY 1 DESC";
+        var rows=jdbc.query(sql,params,(r,n)->deskRow(r));
+        return new DeskPage(rows,totals.subtract(rows));
+    }
+    List<DeskClaim> searchDesk(Account actor,List<String> literals,boolean processed) {
+        if(!AnnouncementRules.eligible(actor) || (processed && !hasReviewOverview(actor))) return List.of();
+        var params=args(actor);
+        var filters=new StringBuilder();
+        // Use bound literals, never LIKE syntax. Keep SQL bounded even for 50 one-character terms.
+        // The exact per-field matcher runs on the reduced, already authorized set in DeskSearch.
+        for(String word:literals.stream().sorted(Comparator.comparingInt(String::length).reversed()).limit(4).toList()) {
+            var name="term"+params.size();
+            filters.append(" AND LOCATE(:").append(name).append("""
+                ,LOWER(CONCAT_WS(' ',CONVERT(c.claim_no USING utf8mb4),s.title,s.submitter_name,s.unit_name)))>0
+                """);
+            params.put(name,word);
+        }
+        var sql=processed ? DESK_FIELDS+PENDING+" AS can_decide "+BASE+" ar.revision_id IS NULL AND "+PROCESSED+filters
+            : deskQuery(actor,filters.toString());
+        return jdbc.query(sql+" ORDER BY 1 DESC",params,(r,n)->deskRow(r));
     }
     static Map<String,Object> args(Account actor) {
         var args=new HashMap<String,Object>();
@@ -256,6 +380,13 @@ class ClaimAccess {
     }
 
     List<Claim> list(Account actor,String scope,Long id) {
+        return list(actor,scope,id,null);
+    }
+    List<Claim> pendingPage(Account actor,List<Long> ids) {
+        if(ids.isEmpty()) return List.of();
+        return list(actor,"pending",null,ids);
+    }
+    private List<Claim> list(Account actor,String scope,Long id,List<Long> page) {
         var params=args(actor); params.put("id",id);
         String filter=switch(scope) {
             case "mine" -> OWN+" AND newer.revision_id IS NULL";
@@ -266,6 +397,10 @@ class ClaimAccess {
             case "detail" -> "c.id=:id AND "+VIEW;
             default -> throw invalid("请选择有效的单据范围");
         };
+        if(page!=null) {
+            filter+=" AND c.id IN (:page)";
+            params.put("page",page);
+        }
         var byId=new LinkedHashMap<Long,Claim>();
         var versions=new HashMap<Integer,MaterialRules>();
         var claims=jdbc.query("SELECT c.*,s.title,s.description,s.submitter_name,s.unit_name,ar.archive_no,ar.archived_at,pc.purchase_id,tc.travel_id,"
@@ -281,12 +416,12 @@ class ClaimAccess {
             if(!versions.containsKey(version)) versions.put(version,catalog.decode(version,r.getString("policy_json")));
             return new Claim(r.getLong("id"),r.getString("claim_no"),r.getInt("revision_no"),r.getLong("submitter_id"),
                 r.getString("submitter_name"),r.getString("unit_name"),r.getString("category"),r.getLong("amount_cents"),
-                r.getString("title"),r.getString("description"),state,r.getInt("current_stage"),timestamp(r,"created_at"),
+                r.getString("title"),page==null?r.getString("description"):"",state,r.getInt("current_stage"),timestamp(r,"created_at"),
                 timestamp(r,"archived_at"),r.getString("archive_no"),r.getBoolean("allowed"),
                 actor.has("teacher") && actor.id()==r.getLong("submitter_id") && state.equals("rejected") && r.getObject("newer_id")==null
                     && r.getObject("purchase_id")==null && r.getObject("travel_id")==null,
                 new ArrayList<>(),new ArrayList<>(),version,versions.get(version).name(),funding(r),
-                r.getObject("repair_id")==null?null:new RepairOrders.Source(r.getLong("repair_id"),r.getString("repair_no"),
+                page!=null || r.getObject("repair_id")==null?null:new RepairOrders.Source(r.getLong("repair_id"),r.getString("repair_no"),
                     r.getString("repair_place"),r.getLong("amount_cents"),r.getInt("quote_version"),
                     r.getString("source_description"),new ArrayList<>()),
                 new Flow(Objects.requireNonNullElse(r.getString("rule_name"),"默认四级审批"),
@@ -309,6 +444,8 @@ class ClaimAccess {
                 if(state==null) state=!"in_review".equals(claim.state)?"closed":stage==claim.stage?"pending":"waiting";
                 claim.flow.steps.add(new FlowStep(stage,r.getString(3),r.getString(4),state,r.getString(5)));
             });
+        // The pending table needs routing for batch eligibility, never attachments or comments.
+        if(page!=null) return claims;
         if(claims.stream().anyMatch(c->c.repair!=null)) jdbc.query("""
             SELECT c.id,u.id,u.file_name,u.file_size FROM campus_claim_revision c
             JOIN campus_repair wr ON wr.school_id=c.school_id AND wr.claim_no=c.claim_no

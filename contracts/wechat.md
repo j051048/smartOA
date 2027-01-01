@@ -19,7 +19,7 @@ type WxOverview = {enabled:boolean,bound:number,counts:Record<Delivery,number>,m
 - 已登录 GET /auth/wechat 返回 WxStatus。POST /auth/wechat/bind 传 {code,password} 复核本人当前校园密码，返回 WxStatus。POST /auth/wechat/unbind 传 {password}，成功返回 {ok:true}，所有会话退出。密码错误 400，连续失败可 429。绑定冲突 409。绑定不等于授权。
 - 已登录 POST /auth/wechat/subscribe 传 {requestId,code,decisions:{todo?:string,progress?:string}}，每项值 accept、reject、ban 或 filter，至少一项。requestId 12–64 英数字或下划线短横线。用户点击后先调 wx.requestSubscribeMessage，再取新 wx.login code 复核同一微信身份；按模板映射结果。一次性订阅每次接受记 1 次本地可用数，拒绝或停用清空对应剩余。POST /auth/wechat/disable 传 {kind} 停用本系统对应类别。两者返回 WxStatus。偏好与可用数是本地记录，最终发送以微信为准。
 - 已登录 GET /messages 返回 Messages（本人最近 100 条，含站内兜底）。POST /messages/{id}/read 传 {} 返回 WxMessage 并标已读。打开前重验 openable，false 仅查看历史。可打开的消息若带有非空 paymentBatchId，按下文的付款批次权限处理，其余按 module 和 objectId 进入本人可读原单。原报账、通知铃铛计数保持原样，业务消息独立展示。微信推送落地路径 pages/messages/index?id=消息id，未登录时引导登录后继续，必须再次校验本人权限。管理员 GET /admin/wechat/overview 返回 WxOverview（仅 super_admin）。
-- [食堂安全](food.md)按在岗职责发送待办和超时提醒，提交人收到进度消息。消息正文只用固定短语。退回、办结或调岗后进入旧消息会重新核验权限。
+- [校园食安](food.md)按在岗职责发送待办和超时提醒，提交人收到进度消息。消息正文只用固定短语。退回、办结或调岗后进入旧消息会重新核验权限。
 - [采购对账](purchases.md)使用 purchase 通知当前办理人和申请人。过期版本的待办失效，查看原单时按现有岗位校验。
 - [差旅与借款](travel.md)使用 travel 提醒当前办理人，申请人没有待办时接收进度。发起本次操作的人不收到自己的事件提醒。待办仅对最新版本和当前处理人有效，进度入口限申请人。
 - [陪餐管理](meals.md)使用 meal 发送排班、当日待办、手动催交及超时督办。换人、取消和填报后原待办失效。异常工单后续使用 food 通知。

@@ -13,11 +13,11 @@ test('食安入口保留教师八个快捷位置，排除超级管理员和校�
   for (const role of ['teacher','administrator','finance','department_head','school_leader','supervising_leader'])
     assert.ok(foodAccess({ roles:[role] }))
   for (const role of ['vendor','repairer','super_admin']) assert.ok(!foodAccess({ roles:[role] }))
-  const food = { key:'food', label:'食堂安全', group:'日常办公' }
+  const food = { key:'food', label:'校园食安', group:'日常办公' }
   const apps = ['claim','scan','leaves','repairs','venues','announcements','meetings','drafts'].map(key=>({ key })).concat(food)
   assert.deepEqual(shortcutsFor({roles:['teacher']},apps).map(a=>a.key),
     ['claim','leaves','repairs','venues','announcements','meetings','food'])
-  assert.deepEqual(appGroups([food],'整改派单')[0].entries,[food])
+  for (const q of ['校园食安', '食堂安全', '整改派单']) assert.deepEqual(appGroups([food],q)[0].entries,[food])
   assert.deepEqual(appGroups([food],'众小合')[0].entries,[food])
 })
 
@@ -36,7 +36,7 @@ test('本人事项和经办待办各自筛选，办结和正常自查不占用�
   assert.deepEqual(ongoing(mine).map(r=>r.id),[21,22,23])
   assert.deepEqual(todo.map(r=>r.key),['food-21','food-26'])
   assert.deepEqual(deskSearch(data,'超时').map(r=>r.id),[21])
-  assert.equal(deskSearch(data,'第一食堂').length,6)
+  for (const q of ['第一食堂', '校园食安', '食堂安全']) assert.equal(deskSearch(data,q).length,6)
   assert.equal(deskSearch(data,'食堂自查')[0].id,25)
   assert.equal(preview(['food','booking','repair','leave','application'].map(kind=>({kind}))).length,4)
 })

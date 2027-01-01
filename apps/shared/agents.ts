@@ -12,7 +12,7 @@ export interface AgentRun {call:AgentCall; wallet:AgentWallet; lines:string[]; e
 export interface AgentInput {requestId:string; agent:AgentCode; price:number; text?:string; uploadId?:number}
 export interface AgentTotals {calls:number; success:number; running:number; charged:number; refunded:number; net:number}
 export interface AgentGroup extends AgentTotals {key:string; label:string}
-export interface AgentUsage {from:string; to:string; group:AgentDimension; totals:AgentTotals; groups:AgentGroup[]; page:number; total:number; rows:AgentCall[]}
+export interface AgentUsage {from:string; to:string; group:AgentDimension; totals:AgentTotals; groups:AgentGroup[]; page:number; total:number; rows:AgentCall[]; daily?: {date:string; calls:number; net:number}[]}
 export interface AgentMember {id:number; name:string; username:string; unitId:number; unit:string; roles:string[]; wallet:AgentWallet}
 export interface AgentQuota {scope:'role'|'unit'|'user'; key:string; label:string; points:number}
 export interface AgentAdmin {

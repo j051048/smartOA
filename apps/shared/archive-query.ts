@@ -8,7 +8,7 @@ export type ArchivePage = {
   page:number; size:number; total:number; totalCents:string; snapshot:number; items:ArchiveRow[]
 }
 export type ArchiveFilter = {keyword:string;category?:string;start?:string;end?:string;state?:string}
-export function archivePath(page:number,size:number,filter:ArchiveFilter,snapshot=0,terms=false,processed=false) {
+export function archivePath(page:number,size:number,filter:ArchiveFilter,snapshot=0,terms=false,processed=false,previous?:ArchivePage) {
   const entries = ['page='+page,'size='+size]
   if(processed){
     entries.push('scope=processed')
@@ -19,6 +19,12 @@ export function archivePath(page:number,size:number,filter:ArchiveFilter,snapsho
     if(value)entries.push((terms&&name==='keyword'?'terms':name)+'='+encodeURIComponent(value))
   }
   if(snapshot>0)entries.push('snapshot='+snapshot)
+  const last=previous?.items[previous.items.length-1]
+  if(last && previous && previous.snapshot===snapshot && snapshot && previous.page+1===page && previous.size===size) {
+    const time=last.archivedAt && Date.parse(last.archivedAt)
+    if(processed || time)entries.push('afterId='+last.id)
+    if(!processed && time)entries.push('afterTime='+time)
+  }
   return 'claims/archive/page?'+entries.join('&')
 }
 

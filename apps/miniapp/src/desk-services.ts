@@ -60,8 +60,8 @@ export function serviceCatalog(user: User, reviewer: boolean, repair: ReturnType
     office.push(service('repairs', name, 'repair', 'mint', { url: '/pages/repairs/index' },
       '维修 报修 ' + (user.roles.includes('vendor') ? '服务号 绑定' : '')))
   }
-  if (food) office.push(service('food', '食堂安全', 'he', 'food', { url: '/pages/food/index' }, '食安 食品安全 餐厅 就餐 食堂自查 问题反馈 整改派单 验收 复核 超时催办 统计公示 众小合'))
-  if (food) office.push(service('meals', '陪餐管理', 'calendar', 'mint', { url: '/pages/meals/index' }, '我的陪餐 排班 记录 履职 督办'))
+  if (food) office.push(service('food', '校园食安', 'he', 'food', { url: '/pages/food/index' }, '食堂安全 食安 食品安全 餐厅 就餐 食堂自查 问题反馈 整改派单 验收 复核 超时催办 统计公示 众小合'))
+  if (food) office.push(service('meals', '陪餐管理', 'calendar', 'mint', { url: '/pages/meals/index' }, '我的陪餐 排班 轮值 换班 记录 履职 督办 月度台账 缺岗 补排'))
   if (food) office.push(service('purchases', teacher ? '采购申请' : '采购对账', 'todo', 'blue',
     { url: '/pages/purchases/index' }, '事前采购 采购审批 食堂采购 批次对账 预算预占 合同审核 到货验收 发票核销 合票 拆票 红冲'))
   if (food && modules.purchases) office.push(service('stock', '物资库存', 'doc', 'mint',
@@ -158,9 +158,26 @@ export function withFavorites(catalog: DeskCatalog, keys: unknown): DeskCatalog 
 export function searchServices(sections: Section[], query: string) {
   const term = query.trim().toLowerCase()
   if (!term) return sections
+  const words = term.split(/\s+/)
   return sections.map(group => ({
     name: group.name,
     entries: group.entries.filter(item =>
-      [group.name, item.name, item.keywords].some(field => field.toLowerCase().includes(term))),
+      words.every(word => [group.name, item.name, item.keywords].some(field => field.toLowerCase().includes(word)))),
   })).filter(group => group.entries.length)
+}
+
+// Use the authorized catalog. In the task tab we route filters locally to avoid switching
+// to an already visible tab. An exact service name wins if a broad group matched too.
+export function quickServices(catalog: DeskCatalog, query: string) {
+  const phrase = query.trim()
+  if (!phrase) return []
+  const matches: Service[] = []
+  for (const group of searchServices(catalog.sections, phrase)) {
+    for (const entry of group.entries) {
+      if ('filter' in entry.target && entry.target.filter === 'search') continue
+      if (entry.name === phrase) matches.unshift(entry)
+      else matches.push(entry)
+    }
+  }
+  return matches.slice(0,4)
 }

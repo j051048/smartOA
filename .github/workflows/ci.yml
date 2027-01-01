@@ -106,6 +106,8 @@ jobs:
         run: npm test
       - name: Typecheck and production build
         run: npm run build
+      - name: Check entry and offline cache size
+        run: node ../../scripts/asset-budget.mjs
       - name: Build the isolated company console
         run: npm run build:company
       - name: Verify the offline company demo

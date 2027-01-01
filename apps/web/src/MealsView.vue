@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { ArrowLeft, CalendarDays, RefreshCw, UserRoundCog } from '@lucide/vue'
+import { CalendarDays, RefreshCw, UserRoundCog } from '@lucide/vue'
+import type { MealGap } from './wechat'
 import xiaohe from '../../miniapp/src/static/desk-he.png'
 import MealDuties from './MealDuties.vue'
 import MealShifts from './MealShifts.vue'
 
 import type { Modules } from '../../shared/school-modules'
-const props = defineProps<{ modules: Modules; root:boolean; focusId?:number }>()
+const props = defineProps<{ modules: Modules; root:boolean; focusId?:number; caseId?:number; gap?:MealGap }>()
 const emit = defineEmits<{ opened:[]; changed:[]; food:[id:number] }>()
 const duties = ref<InstanceType<typeof MealDuties>>()
 const shifts = ref<InstanceType<typeof MealShifts>>()
@@ -21,18 +22,16 @@ defineExpose({ canLeave, sync: () => active.value?.sync() })
 </script>
 
 <template>
-  <section class="hero meal-hero">
+  <section v-if="root" class="hero meal-hero">
     <img :src="xiaohe" alt="众小合" />
     <div>
-      <h1>{{ root ? '食安岗位与排班' : '陪餐管理' }}</h1>
+      <h1>食安岗位与排班</h1>
       <p v-if="!modules.food">已暂停新增授权和排班，仍可处理在途事项、交接或撤销岗位。</p>
       <p v-else-if="!modules.meals">陪餐排班暂停新增。已排班次仍可办理。</p>
-      <p v-else>{{ root ? '分食堂授权、安排替班和陪餐。管理端仅查看岗位与履职进度。'
-        : '众小合与你一起记录每餐。发现问题后，可在原记录跟进整改。' }}</p>
+      <p v-else>分食堂授权、安排替班和陪餐。管理端仅查看岗位与履职进度。</p>
     </div>
-    <button v-if="!root && modules.food" class="text-link" @click="emit('food',0)"><ArrowLeft :size="16"/>食堂安全</button>
   </section>
-  <section class="panel data-panel">
+  <section v-if="root" class="panel data-panel">
     <div class="panel-title">
       <div class="case-tabs">
         <button v-if="root" id="meal-tab-duties" :aria-pressed="!roster" @click="switchTab(false)"><UserRoundCog :size="17"/>岗位授权</button>
@@ -41,8 +40,9 @@ defineExpose({ canLeave, sync: () => active.value?.sync() })
       <button id="meal-refresh" class="text-link" :disabled="active?.busy" @click="active?.sync()"><RefreshCw :size="15"/>刷新</button>
     </div>
     <MealDuties :enabled="modules.food" v-if="root && !roster" ref="duties" @changed="emit('changed')" />
-    <MealShifts v-else :enabled="modules.meals" ref="shifts" :root="root" :focus-id="focusId" @changed="emit('changed')" @opened="emit('opened')" @food="id => emit('food',id)" />
   </section>
+  <MealShifts v-if="roster" ref="shifts" :modules="modules" :root="root" :focus-id="focusId" :case-id="caseId" :gap="gap"
+    @changed="emit('changed')" @opened="emit('opened')" @food="id => emit('food',id)" />
 </template>
 
 <style scoped src="./case-list.css"></style>

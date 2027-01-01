@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FieldGuide from '@/components/FieldGuide.vue'
 import { computed, ref } from 'vue'
 import { onHide, onLoad, onShow, onUnload } from '@dcloudio/uni-app'
 import { checkAvailability, errorText, listBookings, listVenues } from '@/api'
@@ -160,7 +161,8 @@ onShow(() => {
           :meeting-mode="mode === 1 ? 'venue' : mode === 2 ? 'booking' : 'text'" :disabled="busy" @apply="apply" />
         <view class="card">
           <view class="between"><text class="heading">{{ meeting ? '会议安排' : '通知内容' }}</text><text class="hint">北京时间</text></view>
-          <label class="field">{{ meeting ? '会议主题' : '通知标题' }}
+          <FieldGuide :fields="[['publish-title','标题',title], ['publish-body','通知正文',meeting||body]]" />
+        <label class="field">{{ meeting ? '会议主题' : '通知标题' }}
             <input id="publish-title" v-model="title" maxlength="100" :disabled="busy" :placeholder="meeting ? '如 教学工作例会' : '如 期末材料提交安排'" />
           </label>
           <template v-if="meeting">

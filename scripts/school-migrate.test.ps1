@@ -1,7 +1,7 @@
 #requires -Version 7.2
 # Local offline rehearsal. Only fresh dedicated school fixtures on 13386.
 [CmdletBinding()]
-param([switch]$GrantsOnly,[switch]$RcUpgrades,[switch]$ApprovalOnly,[switch]$PaymentOnly,[switch]$ArchiveOnly,[switch]$PurchaseOnly,[switch]$TravelOnly,[switch]$PointsOnly)
+param([switch]$GrantsOnly,[switch]$RcUpgrades,[switch]$ApprovalOnly,[switch]$PaymentOnly,[switch]$ArchiveOnly,[switch]$PurchaseOnly,[switch]$TravelOnly,[switch]$PointsOnly,[switch]$MealOnly,[switch]$DeskOnly)
 $ErrorActionPreference='Stop'
 $base=Split-Path $PSScriptRoot -Parent
 $launcher=Join-Path $PSScriptRoot 'mysql.ps1'
@@ -432,7 +432,7 @@ function Test-MigrationScenario([int]$Version,[switch]$DenyAlter){
             Test-Run 'activate'
             Test-Run 'activate' '' 'fresh app'
             Test-Run 'audit'
-            foreach($table in 'campus_credit_order','campus_credit_review','campus_license_grant','campus_point_statement','campus_point_plan','campus_point_event','campus_audit','campus_model_policy','campus_archive','campus_approval_record','campus_budget_entry','campus_flow_snapshot','campus_flow_requirement',
+            foreach($table in 'campus_meal_rotation','campus_credit_order','campus_credit_review','campus_license_grant','campus_point_statement','campus_point_plan','campus_point_event','campus_audit','campus_model_policy','campus_archive','campus_approval_record','campus_budget_entry','campus_flow_snapshot','campus_flow_requirement',
                              'campus_travel_entry','campus_travel_policy','campus_travel_fund','campus_travel_event','campus_travel_claim',
                              'campus_purchase_allocation','campus_purchase_credit_part','campus_stock_item','campus_stock_move',
                              'campus_meeting_minutes','campus_minute_request','campus_meeting_event','campus_office_file',
@@ -481,6 +481,15 @@ function Test-MigrationScenario([int]$Version,[switch]$DenyAlter){
         }else{
             $sql=($files|Select-Object -First $Version|ForEach-Object {[IO.File]::ReadAllText($_.FullName)}) -join "`n"
             $null=Invoke-IsolatedSql ($sql+"`nINSERT INTO campus_school(id,code,name) VALUES(1,'schooltest','Migration QA');")
+            if($Version -eq 48){
+                $null=Invoke-IsolatedSql @"
+INSERT INTO campus_org_unit(id,school_id,code,name) VALUES(1,1,'school','School');
+INSERT INTO campus_user(id,school_id,home_unit_id,staff_code,display_name) VALUES(1,1,1,'a','A');
+INSERT INTO campus_food_hall(school_id,id,name) VALUES(1,1,'Dining Hall');
+INSERT INTO campus_meal_shift(school_id,hall_id,service_day,meal,user_id,planner_id,request_id,original_user,state,submitted_at,record_note)
+VALUES(1,1,'2026-01-01','lunch',1,1,'migration-test-048',1,'submitted','2026-01-01 04:10:00','original');
+"@
+            }
             if($Version -eq 37){
                 # A partially signed four-stage claim from RC1 must remain usable after migration.
                 $null=Invoke-IsolatedSql @'
@@ -535,6 +544,11 @@ VALUES(1,1,1,'QA',1,'QA','2026-12-01','guide',2,'success',JSON_OBJECT(),'',UTC_T
         }
         Test-Run 'check'
         Test-Run 'apply' '' '' 0
+        if($Version -eq 48){
+            $count=Invoke-IsolatedSql "SELECT COUNT(*) FROM campus_meal_shift WHERE request_id='migration-test-048' AND duty_post='staff' AND state='submitted' AND record_note='original';"
+            if($count -ne 1 -or (Invoke-IsolatedSql "SELECT COUNT(*) FROM campus_meal_requirement;") -ne 0){throw 'Historical meal altered or backfilled.'}
+            Write-Host 'PASS 048 meal history and original note preserved without inventing historical requirements'
+        }
         if($Version -eq 47){
             if((Invoke-IsolatedSql "SELECT COUNT(*) FROM campus_payment_policy;") -ne 0){throw 'Unexpected active policy on upgrade.'}
             New-PaymentArchive -Evidence
@@ -652,8 +666,18 @@ INSERT INTO campus_archive(school_id,revision_id,claim_no,archive_no) VALUES(1,2
         Write-Host "PASS migration from $Version, verified history and no-op rerun"
     }finally {& $launcher -Action stop -SchoolTest $schoolId}
 }
-if(@($GrantsOnly,$RcUpgrades,$ApprovalOnly,$PaymentOnly,$ArchiveOnly,$PurchaseOnly,$TravelOnly,$PointsOnly | Where-Object { $_ }).Count -gt 1){
+if(@($GrantsOnly,$RcUpgrades,$ApprovalOnly,$PaymentOnly,$ArchiveOnly,$PurchaseOnly,$TravelOnly,$PointsOnly,$MealOnly,$DeskOnly | Where-Object { $_ }).Count -gt 1){
     throw 'Choose only one subset.'
+}
+if($DeskOnly){
+    Test-MigrationScenario 49
+    Test-MigrationScenario 50
+    return
+}
+if($MealOnly){
+    Test-MigrationScenario 48
+    Test-MigrationScenario 49
+    return
 }
 if($PointsOnly){
     Test-MigrationScenario 45
@@ -730,4 +754,5 @@ Test-MigrationScenario 45
 Test-MigrationScenario 46
 Test-MigrationScenario 47
 Test-MigrationScenario 48
+Test-MigrationScenario 49
 Test-MigrationScenario 32 -DenyAlter

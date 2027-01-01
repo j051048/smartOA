@@ -5,7 +5,8 @@ import {execFileSync} from 'node:child_process'
 import {samplePdf} from '../apps/miniapp/scripts/sample-pdf.mjs'
 
 const roles=['head','finance','leader','principal']
-const n=32, amountCents=12850
+const peak=process.argv.includes('--peak')
+const n=peak?500:32, amountCents=12850
 const vote=stage=>({stage,decision:'approved',opinion:'隔离审批验收'})
 const page='claims/archive/page?',exportPath='claims/archive/export'
 const business='claims/'
@@ -46,13 +47,51 @@ async function approvals({api,measure,sql,report}) {
   const path=i=>business+docs[i].id+'/decisions'
   await api('other',path(0),vote(1),403)
   await api('principal',path(0),vote(4),[403,409])
-  const replays=await Promise.all(Array.from({length:n},()=>api('teacher','claims',forms[0])))
+  const replays=await Promise.all(Array.from({length:32},()=>api('teacher','claims',forms[0])))
   assert.ok(replays.every(d=>d.id===docs[0].id))
   const balance=async()=> (await options()).projects.find(p=>p.code===project.code).balance
   const before=project.balance
   assert.equal((await balance()).heldCents,before.heldCents+n*amountCents)
   for(let stage=1;stage<=4;stage++){
     const actor=roles[stage-1]
+    if(stage===2){
+      const pending='claims?scope=pending&page=1&size=12'
+      const getPage=async()=>{
+        const data=await api('finance',pending)
+        report.queueSize=data.total
+        assert.ok(data.total>=n)
+        assert.equal(data.items.length,12)
+        assert.ok(data.items.every(row=>data.briefs[row.id] && row.canDecide))
+      }
+      await measure('pendingCold',1,1,getPage,false)
+      await measure('pendingWarm',12,2,getPage)
+      await api('teacher',pending,null,403)
+      if(peak) {
+        const read=async i=>{
+          switch(i%5){
+            case 0: return getPage()
+            case 1: assert.equal((await api('finance',page+'keyword=DA-S00000000001')).total,1); break
+            case 2: assert.ok((await api('teacher','workbench?view=home')).claimTotals); break
+            case 3: {
+              const other=await api('other','workbench?view=home')
+              assert.deepEqual(other.pending,[])
+              assert.ok(other.mine.every(r=>!r.title.includes('隔离并发测试')))
+              break
+            }
+            case 4: assert.ok((await api('teacher','budgets/options')).version); break
+          }
+        }
+        for(const clients of [50,100,200]) await measure('mixed'+clients,clients*2,clients,read,false)
+        const minutes=Number(process.argv.find(s=>s.startsWith('--minutes='))?.split('=')[1]||0)
+        if(Number.isInteger(minutes)&&minutes>0&&minutes<=60){
+          const end=Date.now()+minutes*60000
+          for(let i=0;Date.now()<end;i++){
+            await measure('sustained'+i,100,50,read,false)
+            await new Promise(ok=>setTimeout(ok,1500))
+          }
+        }
+      }
+    }
     if(stage===4){
       const results=[]
       await measure('sameFinal',64,64,async i=>{
@@ -66,7 +105,7 @@ async function approvals({api,measure,sql,report}) {
       console.log('PASS 64 competing final decisions, 1 commit and 63 stale requests refused')
     }
     const count=stage===4?n-1:n
-    await measure('stage'+stage,count,count,async i=>{
+    await measure('stage'+stage,count,Math.min(32,count),async i=>{
       const result=await api(actor,path(stage===4?i+1:i),vote(stage))
       assert.equal(result.records.length,stage)
       assert.equal(result.state,stage===4?'archived':'in_review')
@@ -105,7 +144,7 @@ async function approvals({api,measure,sql,report}) {
   verifyZip(await api('finance',record+'/package'))
   report.packages={bytes:zip.length,completed:delivered.length,busy:responses.length-delivered.length,retry:true}
   console.log('PASS multi-block ZIP, overload and retry',JSON.stringify(report.packages))
-  console.log('PASS 32 replays, 32 archives, 128 signatures, 64 journal entries, one final notification, verified ZIP')
+  console.log('PASS 32 replays,',n,'archives,',n*4,'signatures,',n*2,'journal entries, one final notification, verified ZIP')
 }
 
 function checkSheet(file,first,last){
@@ -130,6 +169,12 @@ async function ledger({api,measure,sql,report}) {
   assert.equal(all.total,100000)
   assert.equal(all.totalCents,sql('SELECT SUM(amount_cents) FROM campus_claim_revision WHERE id BETWEEN 100000 AND 199999'))
   assert.equal(all.items[0].id,199999)
+  const last=all.items.at(-1)
+  const next=await api('finance',page+query+'&size=50&page=2&snapshot='+all.snapshot+'&afterId='+last.id+'&afterTime='+Date.parse(last.archivedAt))
+  assert.deepEqual(next.items,(await fetchPage(2)).items)
+  assert.equal(next.totalCents,all.totalCents)
+  await api('finance',page+query+'&page=2&afterId='+last.id,null,400)
+  await api('other',page+'keyword=da-s00000000001').then(r=>assert.equal(r.total,0))
   await measure('firstPage',10,2,async()=>assert.equal((await fetchPage(1)).items.length,50))
   await measure('lastPage',5,1,async()=>assert.equal((await fetchPage(2000)).items.at(-1).id,100000))
   await measure('lookup',5,1,async()=>{
@@ -137,6 +182,8 @@ async function ledger({api,measure,sql,report}) {
     assert.equal(exact.total,1)
     assert.equal(exact.items[0].id,100001)
   })
+  const zh=await api('finance',page+'keyword='+encodeURIComponent('历史材料采购 BX-S00000000001'))
+  assert.deepEqual(zh.items.map(r=>r.id),[100001])
   const terms=encodeURIComponent('已归档 DA-S00000000001')
   const hit=await api('finance',page+'terms='+terms)
   assert.deepEqual(hit.items.map(r=>r.id),[100001])

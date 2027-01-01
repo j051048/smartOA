@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FieldGuide from './FieldGuide.vue'
 import { computed, nextTick, onBeforeUnmount, reactive, ref, shallowRef } from 'vue'
 import { ElButton, ElDrawer, ElMessage, ElMessageBox } from 'element-plus'
 import { Camera, Check, Clock, Soup, X } from '@lucide/vue'
@@ -220,6 +221,8 @@ onBeforeUnmount(() => { open.value = false; guard.cancel() })
             <p class="tip">公示对校内食堂用户可见，当日有效。请勿填写个人信息或工单详情。</p>
           </template>
           <template v-if="kind">
+          <FieldGuide :fields="[['food-hall','食堂',hallId], ['food-description','现场情况',description]]"
+            hint="说明位置和具体情况，现场照片请避开学生面部。" />
             <label>食堂
               <select id="food-hall" v-model="hallId">
                 <option v-for="h in choices" :key="h.id" :value="h.id">{{ h.name }}</option>

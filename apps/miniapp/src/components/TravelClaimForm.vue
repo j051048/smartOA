@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FieldGuide from '@/components/FieldGuide.vue'
 import { computed,onMounted,onUnmounted,reactive,ref,shallowRef,watch } from 'vue'
 import { errorText,getClaim,precheck,travelAction } from '@/api'
 import { formatCents,type PrecheckResult } from '@/domain'
@@ -104,6 +105,7 @@ async function submit(){
 
 <template>
   <view id="travel-claim-form">
+    <FieldGuide :fields="[['travel-mode-0','首段交通方式',form.legs[0]?.mode]]" />
     <view v-if="previous" class="hint">正在读取退回材料…</view>
     <view v-if="previousError" class="notice warning">{{previousError}}</view>
     <view v-if="opinion" class="notice warning wrap">退回意见 · {{opinion}}</view>

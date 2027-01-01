@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { Plus, ScanLine } from '@lucide/vue'
-import { appendLine, editCell, lineGroups, lineSummary, toggleLine, type Editable } from '../../shared/voucher-lines'
+import { appendLine, editCell, lineEdited, lineGroups, lineSummary, toggleLine, type Editable } from '../../shared/voucher-lines'
 import type { DocumentReview } from './finance-review'
 import type { layout } from './voucher'
 
@@ -12,15 +12,36 @@ const props = defineProps<{
 const emit = defineEmits<{ update: [fields: Editable[]]; locate: [key: string] }>()
 const root = ref<HTMLElement>()
 const invoice = computed(() => props.doc.kind === 'invoice')
+const page=ref(0)
+const size=12
+const located=computed(()=>new Set(props.model.marks.map(m=>m.key)))
 const rows = computed(() => lineGroups(props.fields).map((cells, index) => {
   const key = 'line-' + index
-  return { cells, index, key, source: props.doc.lines[index], mark: props.model.marks.some(m => m.key === key) }
+  return { cells, index, key, source: props.doc.lines[index], mark: located.value.has(key) }
 }))
+const pages=computed(()=>Math.ceil(rows.value.length/size))
+const shown=computed(()=>rows.value.slice(page.value*size,(page.value+1)*size))
+watch(pages,n=>page.value=Math.max(0,Math.min(page.value,n-1)))
+watch(()=>props.active,key=>{
+  const index=Number(key?.match(/^line-(\d+)/)?.[1])
+  if(Number.isInteger(index) && index<rows.value.length)page.value=Math.floor(index/size)
+},{immediate:true})
 const summary = computed(() => lineSummary(props.fields, invoice.value,
   (invoice.value ? props.header.netCents : props.header.totalCents) ?? '', props.header.taxCents ?? ''))
+const missing=computed(()=>rows.value.find(r=>!r.cells[0].deleted && r.cells.some(lineEdited) &&
+  r.cells.some(c=>!c.text.trim() && (c.field==='name' || (c.field==='amountCents' && (c.added||c.derived))))))
+async function resume() {
+  const row=missing.value
+  if(!row) return
+  page.value=Math.floor(row.index/size)
+  await nextTick()
+  const field=row.cells[0].text.trim()?'amountCents':'name'
+  root.value?.querySelector<HTMLInputElement>('#'+props.prefix+'-'+row.key+'-'+field)?.focus()
+}
 async function add() {
   if (props.disabled || rows.value.length >= 500) return
   const index = rows.value.length
+  page.value=Math.floor(index/size)
   emit('update', appendLine(props.fields, invoice.value))
   await nextTick()
   root.value?.querySelector<HTMLInputElement>('#' + props.prefix + '-line-' + index + '-name')?.focus()
@@ -39,7 +60,17 @@ function input(f: Editable, event: Event) {
       </button>
     </div>
     <p class="hint">数量和单价自动算出行金额，{{ invoice ? '税率自动算出税额，' : '' }}可按原件修正。票面合计单独核对。</p>
-    <div v-for="row in rows" :key="row.index" class="edit-row" :class="{ focused: active === row.key }">
+    <button type="button" class="action-link" v-if="missing" :disabled="disabled" @click="resume">补齐第 {{missing.index+1}} 项的品名或金额 ↘</button>
+    <nav v-if="pages>1" class="bar" aria-label="票据明细分页">
+      <button type="button" :disabled="!page" @click="page--">上一组</button>
+      <label>明细
+        <select v-model.number="page" aria-label="跳转明细">
+          <option v-for="n in pages" :value="n-1" :key="n">{{(n-1)*size+1}}–{{Math.min(rows.length,n*size)}}</option>
+        </select> 共 {{rows.length}} 项
+      </label>
+      <button type="button" :disabled="page+1>=pages" @click="page++">下一组</button>
+    </nav>
+    <div v-for="row in shown" :key="row.index" class="edit-row" :class="{ focused: active === row.key }">
       <div class="bar">
         <button v-if="row.mark" type="button" :data-locate="row.key"
           :data-preview-locate="prefix === 'preview' ? row.key : undefined" @click="emit('locate', row.key)">

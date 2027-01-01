@@ -22,6 +22,13 @@ final class ArchiveQuery {
     private final String from,where;
     private final boolean needRevision,processed;
     private final long snapshot;
+    private String seek="";
+    // Production document numbers have a 12-character suffix. Older partial terms
+    // and literal punctuation continue to use substring matching.
+    static String exactNumber(String text) {
+        String normalized=text.toUpperCase(Locale.ROOT);
+        return normalized.matches("(BX|DA)-(?:[0-9A-F]{12}|S[0-9]{11})")?normalized:"";
+    }
 
     record Row(long id,String claimNo,int revision,long submitterId,String submitterName,String unitName,
         String category,long amountCents,String title,String state,int stage,String createdAt,String archivedAt,String archiveNo) {}
@@ -62,7 +69,8 @@ final class ArchiveQuery {
         if(!actor.enabled() || actor.repairWorker() || actor.has("administrator") || actor.has("super_admin"))throw forbidden();
         params=ClaimAccess.args(actor);
         boolean finance=actor.has("finance");
-        boolean search=!f.keyword.isEmpty();
+        String exact=exactNumber(f.keyword);
+        boolean search=!f.keyword.isEmpty() && exact.isEmpty();
         boolean combined=!f.terms.isEmpty();
         processed=f.processed;
         needRevision=!processed && (!finance || !f.category.isEmpty() || combined);
@@ -83,10 +91,14 @@ final class ArchiveQuery {
             // On a closed revision PENDING cannot apply. Transfers require finance, already covered by that role.
             if(!finance)sql.append(" AND ").append(ClaimAccess.ARCHIVE_PARTICIPANT);
         }
+        if(!exact.isEmpty()) {
+            sql.append(" AND ").append(exact.startsWith("DA-")?"ar.archive_no":processed?"c.claim_no":"ar.claim_no").append("=:document");
+            params.put("document",exact);
+        }
         if(search) {
             // LOCATE treats %, _ and backslash literally. Codes use a binary collation in the legacy schema.
-            sql.append(" AND (LOCATE(:kw,LOWER(").append(processed?"c.claim_no":"ar.claim_no").append("""
-                ))>0 OR LOCATE(:kw,LOWER(ar.archive_no))>0
+            sql.append(" AND (LOCATE(:kw,LOWER(CONVERT(").append(processed?"c.claim_no":"ar.claim_no").append("""
+                 USING utf8mb4)))>0 OR LOCATE(:kw,LOWER(CONVERT(ar.archive_no USING utf8mb4)))>0
                    OR LOCATE(:kw,LOWER(s.title))>0 OR LOCATE(:kw,LOWER(s.submitter_name))>0
                    OR LOCATE(:kw,LOWER(s.unit_name))>0)
                 """);
@@ -99,6 +111,12 @@ final class ArchiveQuery {
             for(String term:new LinkedHashSet<>(Arrays.asList(f.terms.toLowerCase(Locale.ROOT).split("(?U)\\s+")))) {
                 if("报账 报销 已归档 ¥ ·".contains(term))continue;
                 String key="term"+i++;
+                String document=exactNumber(term);
+                if(!document.isEmpty()) {
+                    sql.append(document.startsWith("DA-")?" AND ar.archive_no=:":" AND ar.claim_no=:").append(key);
+                    params.put(key,document);
+                    continue;
+                }
                 sql.append(" AND (LOCATE(:").append(key).append(",LOWER(CONCAT_WS(' ',")
                     .append("CONVERT(ar.claim_no USING utf8mb4),CONVERT(ar.archive_no USING utf8mb4),")
                     .append("s.title,s.submitter_name,s.unit_name,")
@@ -129,9 +147,23 @@ final class ArchiveQuery {
         return value;
     }
     static Page read(NamedParameterJdbcTemplate jdbc,Account actor,Map<String,String> args) {
-        var fields=new Fields(new HashMap<>(args)).only("scope","state","page","size","keyword","terms","category","start","end","snapshot");
+        var fields=new Fields(new HashMap<>(args)).only("scope","state","page","size","keyword","terms","category","start","end","snapshot","afterId","afterTime");
         var query=new ArchiveQuery(jdbc,actor,Filter.parse(fields,number(args,"snapshot",0,253402271999999L)));
-        return query.page((int)number(args,"page",1,Integer.MAX_VALUE),(int)number(args,"size",20,100));
+        int page=(int)number(args,"page",1,Integer.MAX_VALUE);
+        if(args.containsKey("afterId") || args.containsKey("afterTime")) {
+            long id=number(args,"afterId",0,999999999999999L);
+            long time=number(args,"afterTime",0,253402271999999L);
+            if(page<=1 || id==0 || query.snapshot==0 ||
+                    (query.processed ? time!=0 || id>query.snapshot : time==0 || time>query.snapshot))
+                throw invalid("翻页位置已失效，请刷新后重试");
+            query.params.put("lastId",id);
+            if(query.processed) query.seek=" AND c.id<:lastId";
+            else {
+                query.params.put("lastTime",new Timestamp(time));
+                query.seek=" AND (ar.archived_at<:lastTime OR (ar.archived_at=:lastTime AND ar.revision_id<:lastId))";
+            }
+        }
+        return query.page(page,(int)number(args,"size",20,100));
     }
     private Totals totals() {
         String latest=processed?"MAX(c.id)":"MAX(ar.archived_at)";
@@ -140,9 +172,9 @@ final class ArchiveQuery {
                 processed?r.getLong(3):r.getTimestamp(3)==null?0:r.getTimestamp(3).getTime()));
     }
     private String selection(long offset,int limit) {
-        params.put("offset",offset); params.put("limit",limit);
-        if(processed)return "SELECT c.id AS revision_id"+from+where+" ORDER BY c.id DESC LIMIT :limit OFFSET :offset";
-        return "SELECT ar.revision_id,ar.archived_at"+from+(needRevision?REVISION:"")+where+SORT;
+        params.put("offset",seek.isEmpty()?offset:0); params.put("limit",limit);
+        if(processed)return "SELECT c.id AS revision_id"+from+where+seek+" ORDER BY c.id DESC LIMIT :limit OFFSET :offset";
+        return "SELECT ar.revision_id,ar.archived_at"+from+(needRevision?REVISION:"")+where+seek+SORT;
     }
     private Page page(int page,int size) {
         Totals totals=totals();

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, h, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElButton, ElDrawer, ElMessage, ElMessageBox } from 'element-plus'
 import { Check, Cloud, Download, RefreshCw, Upload, X } from '@lucide/vue'
 import { ApiError, downloadAttachment, errorText, request, sessionGeneration } from './api'
@@ -25,6 +25,8 @@ import helperImage from '../../miniapp/src/static/desk-he.png'
 import type { ScanPatch } from '../../shared/scan-fill'
 import { claimSteps as steps } from '../../shared/teacher-entry'
 import { suggestedTitle } from '../../shared/correction-replies'
+import { draftResolution, type ConflictRow } from '../../shared/draft-resume'
+import { materialUpload, type UploadRow } from '../../shared/material-upload'
 
 const props = defineProps<{ user: User; target: StartDraft; drafts: CloudDraft[]; draftError: string }>()
 const emit = defineEmits<{ closed: []; submitted: [claim: Claim]; choose: [id: number] }>()
@@ -51,6 +53,13 @@ const reads = createReadGuard()
 const busy = ref('')
 const failure = ref('')
 const conflict = ref(false)
+const differences = ref<ConflictRow[]>([])
+let resolution: { latest: CloudDraft; merge: ReturnType<typeof draftResolution<CloudDraft>>; stamp: string } | undefined
+const choosing = computed(() => !!differences.value.length)
+const incomplete = computed(() => differences.value.some(row => !row.choice))
+const transfers = ref<UploadRow[]>([])
+const failedTransfers = computed(() => transfers.value.filter(row => row.state === '失败').length)
+let batch: ReturnType<typeof materialUpload<File, Material>> | undefined
 const syncFailure = ref('')
 const saving = ref(false)
 const unresolved = ref(false)
@@ -81,7 +90,7 @@ const scanForm = computed(() => ({
   title: form.value?.title ?? '', description: form.value?.description ?? '', amount: amount.value, repairId: form.value?.repairId,
 }))
 const retrying = ref(false)
-const locked = computed(() => !!busy.value || retrying.value || stale.value || closing.value)
+const locked = computed(() => !!busy.value || retrying.value || stale.value || closing.value || choosing.value)
 const currentProject = computed(() => {
   const data = budget.value?.data
   return data ? selection(data, project.value) : undefined
@@ -130,10 +139,14 @@ const unconfirmed = computed(() => result.value?.formal && !result.value.confirm
 const reminderKey = computed(() => JSON.stringify([form.value?.category, cents.value, result.value?.ruleVersion]))
 const reminded = computed(() => unconfirmed.value && reminder.value === reminderKey.value)
 const action = computed(() => form.value ? draftAction(fields(), result.value, budget.value?.data) : undefined)
+const primaryLabel = computed(() => retrying.value ? '重试本次提交' : conflict.value ? '请先核对云草稿'
+  : checking.value || budget.value?.busy ? '正在核对…' : failedTransfers.value ? '处理上传失败的材料'
+  : reminded.value ? '刷新材料清单' : action.value?.label)
 const actionHint = computed(() => {
-  if (conflict.value) return '草稿有变化。请先保留当前修改，再重新载入。'
+  if (conflict.value) return '本端内容已保留，请核对云草稿。'
   if (retrying.value || busy.value || invoiceScan.value) return ''
   if (checking.value || budget.value?.busy) return '正在核对材料清单与项目经费…'
+  if (failedTransfers.value) return '有 ' + failedTransfers.value + ' 份材料未上传，请单独重试或取消。'
   if (reminded.value) return '已登记管理员待办。学校核定此档制度后，刷新清单即可继续。'
   return checkAmount(amount.value) || action.value?.hint
 })
@@ -163,8 +176,9 @@ async function canLeave() {
     clearTimeout(timer)
     if (saving.value) await writer.idle()?.catch(() => {})
     if (dirty.value && !retrying.value && !conflict.value && !syncFailure.value) await sync()
-    if (!dirty.value && !retrying.value && !unresolved.value && !saving.value) return true
+    if (!dirty.value && !retrying.value && !unresolved.value && !saving.value && !failedTransfers.value) return true
     const leave = await ElMessageBox.confirm(retrying.value ? '提交结果尚未确认，建议先重试或前往我的申请核对。' :
+      failedTransfers.value ? '还有材料未上传，关闭后需重新选择。未保存的修改也可能丢失。' :
       '有修改还未保存，关闭后可能丢失。' + (syncFailure.value || ''),
       '关闭报账草稿？', { type: 'warning', confirmButtonText: '关闭', cancelButtonText: '继续编辑' }).catch(() => false)
     return !!leave
@@ -173,7 +187,7 @@ async function canLeave() {
 defineExpose({ canLeave })
 async function close(done: () => void) { if (await canLeave()) { stop(); done() } }
 function warn(event: BeforeUnloadEvent) {
-  if (active() && (dirty.value || busy.value || saving.value || unresolved.value || retrying.value)) { event.preventDefault(); event.returnValue = '' }
+  if (active() && (dirty.value || busy.value || saving.value || unresolved.value || retrying.value || failedTransfers.value)) { event.preventDefault(); event.returnValue = '' }
 }
 function problem(e: unknown) {
   if (e instanceof ApiError && e.disconnected) return '暂时无法连接，请检查网络后重试。'
@@ -185,7 +199,7 @@ async function load() {
   if (form.value) {
     busy.value = '准备重新载入'
     clearTimeout(timer)
-    const yes = await ElMessageBox.confirm('将用最新草稿替换当前表单。未保存的修改将丢失，请先复制需要保留的内容。', '重新载入草稿？',
+    const yes = await ElMessageBox.confirm('将用最新草稿替换当前表单。未保存的修改和上传失败的材料将丢失。', '重新载入草稿？',
       { confirmButtonText: '重新载入', cancelButtonText: '保留本端内容' }).catch(() => false)
     busy.value = ''
     if (!yes || !active()) return
@@ -234,6 +248,8 @@ async function load() {
     writer = writerForDrawer()
     manualCodes.clear()
     inferred.value.clear()
+    transfers.value = []
+    batch = undefined
     syncFailure.value = ''
     previous.value = prior
     repair.value = source
@@ -365,7 +381,7 @@ function requestMaterial(code: string) {
   supplementFile.value?.click()
 }
 async function upload(event: Event, replace?: number, code = '') {
-  if (!active() || !form.value || locked.value || conflict.value) return
+  if (!active() || !form.value || locked.value || conflict.value || failedTransfers.value) return
   const input = event.target as HTMLInputElement
   const files = Array.from(input.files ?? [])
   input.value = ''
@@ -375,19 +391,40 @@ async function upload(event: Event, replace?: number, code = '') {
     return
   }
   const list = form.value.attachments
-  failure.value = checkUpload(files, list.length - Number(replace !== undefined))
-  if (failure.value) return
+  if (files.length + list.length - Number(replace !== undefined) > 8 || replace !== undefined && (!list[replace] || files.length !== 1)) {
+    failure.value = '每笔最多 8 份材料，替换时请只选一份。'
+    return
+  }
+  batch = materialUpload<File, Material>(files, replace === undefined ? undefined : list[replace].id, { code: code || defaultCode() })
+  await transfer()
+}
+function skipUpload(index: number) {
+  if (!active() || locked.value || !batch) return
+  transfers.value = batch.discard(index)
+  if (!failedTransfers.value) { batch = undefined; transfers.value = [] }
+}
+async function transfer(retry?: number) {
+  if (!active() || !form.value || locked.value || conflict.value || !batch) return
+  failure.value = ''
+  busy.value = '正在上传材料'
   try {
-    for (const [i, original] of files.entries()) {
-      busy.value = '正在上传 ' + (i + 1) + ' / ' + files.length
-      const body = new FormData()
-      body.append('file', original)
-      const file = await request<Material>('attachments', body)
-      if (!active()) return
-      fill.uploaded(file.id)
-      if (replace !== undefined) list.splice(replace, 1, { ...file, code: list[replace].code })
-      else list.push({ ...file, code: code || defaultCode() })
+    const next = await batch.run({
+      retry, active, files: () => form.value!.attachments, limit: 8, message: problem,
+      status: rows => { transfers.value = rows },
+      send: original => {
+        const reason = checkUpload([original], 0)
+        if (reason) throw new Error(reason)
+        const body = new FormData()
+        body.append('file', original)
+        return request<Material>('attachments', body)
+      },
+    })
+    if (!active() || !form.value) return
+    if (next) {
+      for (const file of next) if (!form.value.attachments.some(old => file.id === old.id)) fill.uploaded(file.id)
+      form.value.attachments = next
     }
+    if (!failedTransfers.value) { batch = undefined; transfers.value = [] }
   } catch (e) { failure.value = errorText(e) }
   finally {
     busy.value = ''
@@ -451,9 +488,9 @@ async function sync() {
     return active()
   } catch (e) {
     if (active()) {
-      conflict.value = e instanceof ApiError && (e.status === 409 || e.status === 403)
+      conflict.value = e instanceof ApiError && [403, 404, 409].includes(e.status)
       syncFailure.value = conflict.value
-        ? '草稿已在其他设备修改、提交或删除。已暂停保存并保留当前内容，请复制需保留的修改，再重新载入。'
+        ? '草稿已变化或无权访问。已暂停保存并保留当前内容，请核对云草稿或查看我的申请。'
         : problem(e) + ' 修改仍在本页，请重试保存。'
     }
     return false
@@ -476,6 +513,60 @@ watch([userInput, dirty, locked, checking, saving, syncFailure, conflict, () => 
 function saveOnReturn() {
   if (document.visibilityState === 'hidden' && active() && dirty.value && !locked.value && !saving.value &&
     !syncFailure.value && !conflict.value && !budget.value?.busy) void sync()
+}
+function reconnect() {
+  if (active() && !locked.value && !saving.value && !conflict.value && !checking.value && writer.uncertain()) void sync()
+}
+function cancelMerge() { resolution = undefined; differences.value = [] }
+async function compareCloud() {
+  const base = saved.value
+  if (!active() || !base || !form.value || !conflict.value || locked.value || saving.value || previews.value?.opened) return
+  if (checkAmount(amount.value)) { failure.value = '请先修正本端金额后再合并。'; return }
+  if (failedTransfers.value) { failure.value = '请先取消失败的上传，合并后重新选择。'; checkMaterials(); return }
+  busy.value = '正在核对云草稿'
+  failure.value = ''
+  try {
+    const latest = await request<CloudDraft>('claim-drafts/' + base.id)
+    if (!active()) return
+    const merge = draftResolution(base, fields(), latest, {
+      ...categories, ...Object.fromEntries(materialTypes.value.map(r => [r.code, r.label])),
+    })
+    resolution = { latest, merge, stamp: userInput.value }
+    differences.value = merge.rows
+    if (!choosing.value) await applyMerge()
+    else {
+      await nextTick()
+      top.value?.querySelector('#draft-differences')?.scrollIntoView({ block: 'start' })
+    }
+  } catch (e) { if (active()) failure.value = problem(e) }
+  finally { busy.value = '' }
+}
+async function applyMerge() {
+  if (!active() || !resolution || incomplete.value || !conflict.value) return
+  if (resolution.stamp !== userInput.value) {
+    cancelMerge()
+    failure.value = '本端表单又有变化，请重新核对云草稿。'
+    return
+  }
+  const { latest, merge } = resolution
+  const item = merge.resolve(differences.value)
+  const mismatch = checkSource(item, repair.value)
+  if (mismatch) { cancelMerge(); failure.value = mismatch; return }
+  busy.value = '正在重新核对制度与经费'
+  try {
+    writer.stop()
+    writer = writerForDrawer()
+    manualCodes.clear()
+    inferred.value.clear()
+    cancelMerge()
+    setForm(item, latest)
+    if (!sameContent({ ...item, ruleVersion: latest.ruleVersion }, latest)) snapshot.value = ''
+    syncFailure.value = failure.value = ''
+    conflict.value = false
+    // setForm replaces the keyed fieldset, so BudgetTrial reloads on mount.
+    await check()
+    if (active()) ElMessage.success('已合并，请核对经费、材料和金额。')
+  } finally { busy.value = '' }
 }
 async function resolveConflict() {
   const draft = saved.value
@@ -514,6 +605,7 @@ async function remindAdmin() {
 async function advance() {
   if (!active() || !form.value || conflict.value || busy.value || closing.value || checking.value || budget.value?.busy) return
   if (retrying.value) return save(true)
+  if (failedTransfers.value) { checkMaterials(); return }
   failure.value = ''
   const target = action.value
   if (!target) return
@@ -534,6 +626,7 @@ async function advance() {
 }
 async function save(submit = false) {
   if (!active() || busy.value || closing.value || conflict.value || !form.value || checking.value || (!submit && retrying.value)) return
+  if (submit && failedTransfers.value) { checkMaterials(); return }
   clearTimeout(timer)
   failure.value = checkAmount(amount.value)
   if (failure.value) return
@@ -591,6 +684,9 @@ async function save(submit = false) {
   } finally { confirming.value = false; busy.value = '' }
 }
 function stop() {
+  batch = undefined
+  transfers.value = []
+  cancelMerge()
   clearTimeout(timer)
   clearTimeout(precheckTimer)
   checks.cancel()
@@ -605,12 +701,14 @@ watch(() => props.user.id, user => {
   open.value = false
 }, { flush: 'sync' })
 onMounted(() => {
+  window.addEventListener('online', reconnect)
   window.addEventListener('beforeunload', warn)
   document.addEventListener('visibilitychange', saveOnReturn)
   void load()
 })
 onBeforeUnmount(() => {
   stop()
+  window.removeEventListener('online', reconnect)
   window.removeEventListener('beforeunload', warn)
   document.removeEventListener('visibilitychange', saveOnReturn)
 })
@@ -632,6 +730,19 @@ onBeforeUnmount(() => {
         <button v-if="saved && !conflict" id="draft-reload" class="text-link" :disabled="locked || saving || unresolved" @click="load">
           <RefreshCw :size="14" />重新载入</button>
       </div>
+      <section v-if="choosing" id="draft-differences" class="rule" aria-label="跨端修改对照">
+        <strong>两端都修改了 {{ differences.length }} 项，请逐项选择</strong>
+        <p class="hint">其余修改自动合并。合并后仍需核对并确认提交。</p>
+        <div v-for="row in differences" :key="row.key" class="compare-row">
+          <p>{{ row.label }} · 修改前 {{ row.before }}</p>
+          <button v-for="side in (['local','cloud'] as const)" :key="side" :aria-pressed="row.choice === side"
+            @click="row.choice = side">{{ side === 'local' ? '本端' : '云端' }}　{{ row[side] }}</button>
+        </div>
+        <div class="bar">
+          <button class="text-link" @click="cancelMerge">暂不合并</button>
+          <ElButton type="primary" :disabled="incomplete || !!busy" @click="applyMerge">合并到草稿</ElButton>
+        </div>
+      </section>
       <div v-if="invoiceScan" class="scan-head">
         <img :src="helperImage" alt="" />
         <div><h3>众小合 · 选票智能填单</h3>
@@ -670,6 +781,11 @@ onBeforeUnmount(() => {
           <p v-else>请核实金额、用途和报账类型。手动修改的内容会保留。</p>
         </div>
         <div v-show="!invoiceScan">
+          <div v-if="!conflict && !retrying" class="rule bar" role="status">
+            <span>{{ actionHint || (action?.kind === 'submit' ? '可进入确认页，请再核对金额和材料。' : busy || '正在核对…') }}</span>
+            <button v-if="failedTransfers || action?.kind !== 'submit'" class="text-link" type="button"
+              :disabled="locked || checking || budget?.busy" @click="advance">{{ primaryLabel }}</button>
+          </div>
         <details :open="!auto" class="sentence-box">
           <summary>用一句话填写</summary>
           <SentenceFill mode="claim" :disabled="locked || checking" :repair-locked="!!(repair || form.repairId)"
@@ -715,7 +831,7 @@ onBeforeUnmount(() => {
               <strong v-else-if="!pending.length">所需材料份数已齐</strong>
               <div v-for="r in pending" :key="r.code" class="line">
                 <span class="warn">{{ r.label }} · {{ r.status }}</span>
-                <button v-if="r.count < r.min && form.attachments.length < 8" class="text-link" :data-draft-add="r.code"
+                <button v-if="r.count < r.min && form.attachments.length < 8 && !failedTransfers && !conflict" class="text-link" :data-draft-add="r.code"
                   @click="requestMaterial(r.code)"><Upload :size="14" />补充上传</button>
               </div>
             </template>
@@ -745,13 +861,22 @@ onBeforeUnmount(() => {
                 {{ showMaterial(file.code) }}{{ result ? '（请重选）' : '' }}</option>
               <option v-for="r in materialTypes" :key="r.code" :value="r.code">{{ r.label }}</option>
             </select>
-            <label class="pick" :class="{ disabled: locked }">替换
+            <label v-if="!failedTransfers && !conflict" class="pick" :class="{ disabled: locked }">替换
               <input type="file" :data-draft-replace="file.id" accept=".pdf,.png,.jpg,.jpeg" @change="upload($event, i)" />
             </label>
             <button class="icon-link" :aria-label="'移除' + file.name" title="移除材料" :data-draft-remove="file.id" @click="form.attachments.splice(i,1)">
               <X :size="16" /></button>
           </div>
-          <label v-if="form.attachments.length < 8" class="pick add" :class="{ disabled: locked }">
+          <div v-if="transfers.length" class="rule" role="status">
+            <div v-for="row in transfers" :key="row.index" class="bar upload-row">
+              <span>{{ row.name }} · {{ row.state }} {{ row.error }}</span>
+              <template v-if="row.error">
+                <button v-if="!conflict" class="text-link" :disabled="locked" @click="transfer(row.index)">重试上传</button>
+                <button class="text-link" :disabled="locked" @click="skipUpload(row.index)">取消此份</button>
+              </template>
+            </div>
+          </div>
+          <label v-if="form.attachments.length < 8 && !failedTransfers && !conflict" class="pick add" :class="{ disabled: locked }">
             <Upload :size="18" />{{ invoiceScan ? '选择票据并识别' : '补充材料' }} <span>JPG、PNG、PDF · 单份 ≤ 5 MB</span>
             <input type="file" id="draft-file" multiple accept=".pdf,.png,.jpg,.jpeg" @change="upload($event)" />
           </label>
@@ -774,7 +899,8 @@ onBeforeUnmount(() => {
       <p v-if="actionHint && !syncFailure && !failure" id="draft-action-hint" class="issue" :class="{ warn: unconfirmed }" role="status">{{ actionHint }}</p>
       <div class="controls">
         <span v-if="busy" role="status">{{ busy }}…</span>
-        <ElButton v-if="!form || conflict" id="draft-refresh-conflict" :disabled="locked || saving" @click="load">重新载入草稿</ElButton>
+        <ElButton v-if="!form || conflict && !choosing" id="draft-refresh-conflict" :disabled="locked || saving" @click="load">重新载入草稿</ElButton>
+        <ElButton v-if="conflict && saved && !choosing" id="draft-merge" type="primary" :disabled="locked || saving || !!previews?.opened" @click="compareCloud">核对并合并</ElButton>
         <template v-if="form">
           <ElButton v-if="!invoiceScan && !retrying" id="draft-back" text :disabled="locked" @click="continueForm(true)">上一步</ElButton>
           <ElButton v-if="!conflict && !retrying && (saved || dirty || syncFailure)" id="draft-save" text :disabled="locked || checking || saving"
@@ -782,7 +908,7 @@ onBeforeUnmount(() => {
           <ElButton v-if="invoiceScan" id="scan-manual" type="primary" :disabled="locked" @click="continueForm()">
             {{ form.attachments.length ? '下一步 · 核对信息' : '直接手填' }}</ElButton>
           <ElButton v-else id="draft-submit" type="primary" :disabled="!!busy || checking || budget?.busy || conflict || closing" @click="advance">
-            {{ retrying ? '重试本次提交' : conflict ? '请重新载入' : checking || budget?.busy ? '正在核对…' : reminded ? '刷新材料清单' : action?.label }}</ElButton>
+            {{ primaryLabel }}</ElButton>
         </template>
       </div>
     </template>
@@ -791,6 +917,12 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .draft-editor { color:#203e42; }
+.compare-row { display:grid; gap:8px; grid-template-columns:repeat(2,minmax(0,1fr)); margin-block:12px; overflow-wrap:anywhere; }
+.compare-row p { grid-column:1/-1; }
+.compare-row button { text-align:left; border:1px solid var(--line); padding:10px; border-radius:8px; color:inherit; background:white; overflow-wrap:anywhere; }
+.compare-row button[aria-pressed=true] { outline:2px solid var(--teal); color:var(--teal); }
+.upload-row > span { flex:1; min-width:100px; overflow-wrap:anywhere; }
+.upload-row button { min-height:36px; }
 #draft-steps { display:flex; list-style:none; padding:0; gap:6px; margin:0 0 14px; }
 #draft-steps li { display:flex; flex:1; align-items:center; justify-content:center; gap:8px; color:#5c7177; font-size:14px; background:#f1f5f5; border-radius:10px; min-height:46px; }
 #draft-steps span { display:grid; place-items:center; width:22px; height:22px; border-radius:50%; border:1px solid currentColor; font-weight:600; }

@@ -35,6 +35,11 @@ class ApprovalSummary {
         var checks=clearance.view(claim,actor,followups.sources(id,false),bill,combo);
         var docs=reports.contracts(List.of(id)).getOrDefault(id,List.of());
         int count=(int)claim.attachments().stream().filter(a->"contract".equals(a.code())).count();
+        return project(id,claim.revision(),count,bill,combo,checks,docs,linesAllowed);
+    }
+
+    static Brief project(long id,int revision,int count,FinanceReview.Result bill,JointReview.Result combo,
+                         FinanceClearance.Report checks,List<ContractReview.Document> docs,boolean linesAllowed) {
         int high=0,medium=0,manual=0,pending=count,over=0,incomplete=0,receipts=0,pendingReceipts=0;
         if(count!=docs.size()) throw conflict("合同清单已变化，请刷新");
         for(var doc:docs) {
@@ -70,7 +75,7 @@ class ApprovalSummary {
             +(int)checks.items().stream().filter(i->"block".equals(i.level())).count();
         boolean verify=!"ready".equals(combo.status()) || !combo.findings().isEmpty() || !bill.issues().isEmpty()
             || combo.documents().stream().anyMatch(d->!"ready".equals(d.state()));
-        return new Brief(id,claim.revision(),checks.waiting(),checks.late(),checks.formal(),
+        return new Brief(id,revision,checks.waiting(),checks.late(),checks.formal(),
             checks.formal() || checks.late()?checks.outstanding():0,gaps,discrepancies,verify,count,high,medium,manual,
             pending,receipts,pendingReceipts,incomplete,over,bill.thresholdCents(),bill.thresholdBasis().name(),pages);
     }

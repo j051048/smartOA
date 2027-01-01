@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FieldGuide from './FieldGuide.vue'
 import { computed, nextTick, onBeforeUnmount, reactive, ref, shallowRef } from 'vue'
 import { ElButton, ElDrawer, ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowRight, Camera, MapPin, RefreshCw, Wrench, X } from '@lucide/vue'
@@ -247,6 +248,8 @@ onBeforeUnmount(() => { open.value = false; guard.cancel(); providerGuard.cancel
       <form v-if="selected" id="repair-form" ref="panel" @submit.prevent="save">
         <fieldset class="editor" :disabled="saving || stale">
           <template v-if="selected === 'create'">
+          <FieldGuide :fields="[['repair-place','地点',fields.place], ['repair-title','事项',fields.title], ['repair-description','故障描述',fields.description]]"
+            hint="写清楼栋、房间和设备，便于派单。" />
             <SentenceFill mode="repair" :current="fields" :disabled="saving || stale" @apply="Object.assign(fields,$event)" />
             <label>报修事项<input id="repair-title" v-model="fields.title" maxlength="80" placeholder="例如 投影仪散热故障" required /></label>
             <label>报修地点<input id="repair-place" v-model="fields.place" maxlength="120" placeholder="楼栋、楼层和房间号" required /></label>

@@ -1,0 +1,93 @@
+/* Both Web entrances keep their own font, palette, geometry and business states. */
+:root {
+  --ui-press: 120ms;
+  --ui-exit: 150ms;
+  --ui-enter: 205ms;
+  --ui-ease: cubic-bezier(.2,.8,.2,1);
+  --ui-focus: 2px solid var(--teal);
+}
+
+@media screen {
+  :where(button, input, select, textarea, [href]) {
+    scroll-margin-block: 12px;
+  }
+  button:not(.annotation, .scrim, .shade) {
+    touch-action: manipulation;
+    transition: scale var(--ui-press) var(--ui-ease), background-color var(--ui-press),
+                border-color var(--ui-press), color var(--ui-press), box-shadow var(--ui-press);
+  }
+  button:is(:disabled, .is-disabled, [aria-disabled=true]) { cursor: not-allowed; }
+  button:is(.is-loading, [aria-busy=true]) { cursor: progress; }
+  button:focus-visible, a[href]:focus-visible, summary:focus-visible,
+  [role=button]:focus-visible, :is(input[type=checkbox],input[type=radio]):focus-visible {
+    outline: var(--ui-focus);
+    outline-offset: 3px;
+  }
+  :where(input,select,textarea):not([type=checkbox],[type=radio],[type=file],[type=range],[type=hidden],
+    [type=color],.el-input__inner) {
+    transition: border-color var(--ui-press), box-shadow var(--ui-press);
+  }
+  /* Outlines do not resize fields. Keep error borders, native toggles and wrapped inputs intact. */
+  :is(input,select,textarea):focus:not([type=checkbox],[type=radio],[type=file],[type=hidden],
+    [type=range],[type=color],.el-input__inner,.desk-results input,.tools label input) {
+    outline: var(--ui-focus);
+    outline-offset: 1px;
+  }
+  :is(input,select,textarea):disabled { cursor: not-allowed; }
+  dialog[open] { overscroll-behavior: contain; }
+  :where(dialog[open] form, .el-drawer__body, .el-message-box__message) {
+    scroll-padding-block: 12px;
+  }
+}
+
+@media screen and (prefers-reduced-motion: no-preference) {
+  /* Never shift a document highlight, a full row or the overlay under the pointer. */
+  :is(.btn,.icon,.el-button,.icon-link,.action-link,.text-link,.cal-add,
+      .el-drawer__close-btn,.el-message-box__headerbtn,.hero .action button):enabled:active:not(
+      .is-loading,.is-disabled,[aria-busy=true],[aria-disabled=true]) {
+    scale: .976;
+  }
+  :is(.sidebar nav, .services, .app-grid, .desk-row, .tabs) button:enabled:active:not(
+      [aria-disabled=true],[aria-busy=true]), button.desk-row:enabled:active {
+    opacity: .78;
+  }
+  dialog[open] { animation: ui-arrive var(--ui-enter) var(--ui-ease); }
+  dialog[open]::backdrop { animation: ui-backdrop var(--ui-exit) ease-out; }
+}
+
+@keyframes ui-arrive {
+  from { opacity: 0; translate: 0 8px; }
+  to { opacity: 1; translate: 0 0; }
+}
+@keyframes ui-backdrop { from { opacity: 0; } }
+
+/* Vue transition hooks and close callbacks still need to run in reduced-motion mode. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after, dialog::backdrop {
+    transition-duration: 0s !important;
+    transition-delay: 0s !important;
+    animation: none !important;
+    scroll-behavior: auto !important;
+  }
+  button:enabled:active:not(.annotation,.scrim,.shade,.is-loading,[aria-busy=true],[aria-disabled=true]) {
+    opacity: .78;
+  }
+}
+@media (forced-colors: active) {
+  :root { --ui-focus: 2px solid Highlight; }
+}
+
+@media (prefers-reduced-motion:no-preference) {
+  .queue-move,.queue-enter-active,.queue-leave-active {transition:transform .16s ease-out,opacity .14s ease-out}
+  .queue-enter-from {opacity:0;transform:translateY(4px)}
+  .queue-leave-to {opacity:0;transform:translateX(-10px)}
+  .queue-leave-active {pointer-events:none}
+}
+
+.el-drawer__body :is(input,textarea,select,button,[role=alert]) {scroll-margin-block:64px}
+.el-drawer__body :is(input,textarea,select):user-invalid{border-color:#b3442c;box-shadow:0 0 0 2px #b3442c1a}
+.el-drawer__body input[inputmode=decimal]{font-variant-numeric:tabular-nums}
+@media(max-width:620px){
+ .el-drawer__body :is(input:not([type=checkbox],[type=radio],[type=file]),textarea,select){font-size:16px}
+ .el-drawer__footer{padding-bottom:max(12px,env(safe-area-inset-bottom))}
+}

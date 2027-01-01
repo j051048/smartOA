@@ -30,8 +30,9 @@ export async function verifyDesk({raw,port,tokens,files,multi,api,ready,dir,expe
       const req=route.request(), u=new URL(req.url()), business=u.pathname.startsWith(apiPath)
       if(u.origin!==url || u.username || u.password) return route.abort()
       if(!business) {
-        if(!officePilot && process.env.CAMPUS_QA_BUILD!=='release') return route.continue()
-        const root=path.resolve(mobile?'apps/miniapp/dist/build/h5':'apps/web/dist')
+        const queueBuild=webReview && process.env.CAMPUS_QA_BUILD==='pending'
+        if(!officePilot && !queueBuild && process.env.CAMPUS_QA_BUILD!=='release') return route.continue()
+        const root=path.resolve(mobile?'apps/miniapp/dist/build/h5':queueBuild?'.local/verification/pending-queue-web':'apps/web/dist')
         const file=path.resolve(root,u.pathname==='/'?'index.html':u.pathname.slice(1))
         if(!file.startsWith(root+path.sep)||!existsSync(file)) return route.abort()
         return route.fulfill({path:file})

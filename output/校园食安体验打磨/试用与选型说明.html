@@ -1,0 +1,58 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>校园食安 · 试用和选型说明</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f4f7f6;color:#1b3236;font:15px/1.85 "PingFang SC","Microsoft YaHei UI","Microsoft YaHei",sans-serif}
+main{max-width:940px;margin:28px auto;padding:32px clamp(16px,5vw,56px) 50px;background:#fff;border:1px solid #e3ebe8;border-radius:14px}
+h1{font-size:clamp(22px,4vw,28px);color:#0f434b;margin-top:0}h2{font-size:20px;margin:28px 0 10px}p,li{margin:0 0 12px}
+table{font-size:14px;text-align:left;width:100%;border-spacing:0;border:1px solid #e3ebe8;border-radius:9px;overflow:hidden}
+table tr+tr>*{border-top:1px solid #e3ebe8}td,th{padding:10px 13px;vertical-align:top}th{background:#edf9f7}th:first-child,td:first-child{width:19%;font-weight:600}
+a{color:#006d60;text-underline-offset:3px}code{font:inherit;background:#f4f7f6;padding:2px 5px}
+ol,ul{padding-left:1.6em}
+@media(max-width:680px){main{margin:0}td,th{padding:9px 6px}td:first-child,th:first-child{width:22%}}
+</style><main>
+<h1>校园食安 · 教师陪餐体验样例</h1>
+<p><a href="校园食安.html">打开离线 HTML</a>　<a href="电脑端.png">电脑端</a>　<a href="手机端.png">手机端</a>　<a href="填报抽屉.png">异常填报</a>　<a href="手机填报.png">手机填写</a></p>
+<p><strong>本轮是局部体验提升，正式项目保持原状。</strong> 双击 HTML 即可试用。文件内已嵌入图标、校徽、校园插画与原版人物 IP，可以只转发这一个文件。页面使用虚构教师和 2026 年 12 月 16 日的示例排班，没有后台连接。照片只在当前页面预览。刷新或重置会清除本次模拟内容。</p>
+<h2>先试三件事</h2>
+<ol><li>进入「我的陪餐」，点「填写陪餐记录」。选择「总体满意」，按实际情况选一句常用描述，或直接输入。点「稍后再填」，再打开，刚写的内容仍在。核对后提交，查看左侧待办数、今日卡片和月度台账。</li>
+<li>重置演示。这次选「发现问题」，试一次空提交，再填位置和情况，可附一张本地测试图。核对页可返回修改。提交后进入「问题跟踪」，看到新工单等待核实。之前已办结的示例可打开查看回复。页面右上角「问题反馈」可单独使用，不会代替陪餐填报。</li>
+<li>点日历上有圆点的日期，或在安排表筛选「待陪餐」。按 <code>/</code> 搜索「第二食堂」，按 <code>Esc</code> 关闭。点击左侧「工作台」预览两位原版 IP，或从「待办中心」直接打开当天班次。窄屏通过左上角展开菜单。</li></ol>
+<h2>针对真实教师页面的取舍</h2>
+<p>现有桌面页面已把今日安排、排班表、日历和公示放在合适的位置。午餐后老师最关心的是今天该填哪一班、发现问题会交给谁、操作是否已经生效。负责人需要可靠的状态和文字证据。因而把精力放在这些节点，保留原有导航和内容顺序。</p>
+<table><tr><th>场景</th><th>细节</th><th>设计目的</th></tr>
+<tr><td>识别当天任务</td><td>原薄荷色校园插画与众小合继续出现在今日卡片，优先呈现食堂、餐次和时间。主按钮会随记录情况变化</td><td>一眼看出能否填报，避免重复提交</td></tr>
+<tr><td>填写与核对</td><td>桌面右抽屉，手机底部面板。未预选满意度，常用描述按需添加，可手动编辑。提示空白输入，问题上报会说明流向</td><td>少打字，同时避免无意间确认检查结果</td></tr>
+<tr><td>退出与返回</td><td>临时保留本页未交内容，关闭恢复焦点。输入检查、返回修改均保留现场照片</td><td>临时打断后可继续，减少重复填写</td></tr>
+<tr><td>记录与台账</td><td>今日待办、个人班次、异常工单和台账共用同一份演示数据。记录状态用文字和颜色共同表达</td><td>数字变化有据可查，未交记录不自动认定缺席</td></tr>
+<tr><td>动效</td><td>按压 125 ms，标签下划线 185 ms，面板进场 205 ms、退出约 150 ms。仅过渡位移、缩放、透明度</td><td>无循环动画、弹跳、玻璃模糊或拟物光效。系统减少动态效果时取消动画和按压位移</td></tr>
+</table>
+<h2>原品牌资产与实现边界</h2>
+<ul><li>原样嵌入 <a href="../../apps/web/public/emblem.svg">Web 校徽</a>、<a href="../../apps/web/public/desk-campus.svg">校园插画</a>、<a href="../../apps/miniapp/src/static/desk-he.png">众小合</a>、<a href="../../apps/miniapp/src/static/desk-partners.png">双人 IP</a>。功能图标取自项目现用的 Lucide，许可说明随 HTML 保留。</li>
+<li>沿用 <a href="../../apps/web/src/style.css">Web 现有样式</a> 的主色 <code>#006d60</code>、底色 <code>#f4f7f6</code>、正文 <code>#1b3236</code> 和原有薄荷色、状态色。字体顺序保持 PingFang SC、Microsoft YaHei UI、Microsoft YaHei、sans-serif。使用系统实际可用字体。</li>
+<li>实现为 HTML、原生 dialog、少量 DOM 状态和 CSS 过渡。无 CDN、外部接口、新增包、常驻计时器或动画渲染循环。示例中只有陪餐与日常问题反馈能模拟提交，其他业务菜单为关联信息预览。没有改动审批、权限、提醒、存储或制度。</li>
+<li>手机截图展示响应式网页。真实小程序若确认采用，需用现有 uni-app 组件复现底部面板和原生选图，在真机验证软键盘、安全区域、读屏和动效设置。Web 可在现有 Vue 的 MealPersonal、MealDrawer 和 MealShifts 上增量调整。正式数据和附件权限仍由服务端判断。</li>
+<li><strong>这是最小 Demo。确认方向后再集成，实际集成继续使用原品牌 Logo、众小科与众小合、色彩和字体体系。</strong> 若要推广至报账和审批，优先复用焦点归还、保留输入和提交回执。每个业务单独核对其提交风险和权限。</li></ul>
+<h2>选型与参考</h2>
+<p>本轮采用以下三项思路。三者都没有作为运行时代码安装。</p>
+<table><tr><th>原始资料</th><th>采用方式</th></tr>
+<tr><td><a href="https://github.com/emilkowalski/skills/blob/main/skills/emil-design-eng/SKILL.md">Emil 的交互动效指导</a></td><td>高频点击即时回应，较大区域发生变化时才用短过渡，尊重减少动态效果偏好</td></tr>
+<tr><td><a href="https://github.com/radix-ui/primitives/blob/main/packages/react/dialog/src/dialog.tsx">Radix Dialog 交互源码</a></td><td>参考标题关联、键盘关闭和焦点回到触发点，用浏览器的模态能力实现</td></tr>
+<tr><td><a href="https://github.com/pbakaus/impeccable/blob/main/skill/reference/polish.md">Impeccable 精修检查</a></td><td>先检查漏填、重复、错误或误导性状态，再校正对齐、文字密度和跨屏表现</td></tr>
+</table>
+<p>其余项目按本次页面需求比较。下表是选型判断，未对库做设备性能排名。</p>
+<table><tr><th>方向</th><th>原仓库与取舍</th></tr>
+<tr><td>过渡控制</td><td><a href="https://github.com/motiondivision/motion">Motion</a> 覆盖手势、布局和弹簧，<a href="https://github.com/juliangarnier/anime">Anime.js</a> 适合编排多对象时间线，<a href="https://github.com/Popmotion/popmotion">Popmotion</a> 提供低层插值。<a href="https://github.com/gre/bezier-easing">bezier-easing</a> 可在 JS 求缓动值。当前只有短过渡，CSS 已能直接表达。</td></tr>
+<tr><td>专项动效</td><td><a href="https://github.com/barvian/number-flow">NumberFlow</a> 适合频繁变化的数字，<a href="https://github.com/airbnb/lottie-web">Lottie</a> 播放导出的动画。一次提交的状态和小额计数直接更新，沿用静态人物原图。</td></tr>
+<tr><td>拖拽与上传</td><td><a href="https://github.com/clauderic/dnd-kit">dnd kit</a> 有多种输入方式和排序能力，陪餐任务按时间列示。 <a href="https://github.com/react-dropzone/react-dropzone">react-dropzone</a> 管理拖入和选择校验，本页只需要选图、预览和移除。</td></tr>
+<tr><td>组件效果</td><td><a href="https://github.com/magicuidesign/magicui">Magic UI</a>、<a href="https://github.com/DavidHDev/react-bits">React Bits</a> 提供动画组件与背景，<a href="https://github.com/imskyleen/animate-ui">Animate UI</a> 提供动效封装。现有 Vue 和 uni-app 页面无需引入另一套 UI 运行时。</td></tr>
+<tr><td>导航与呈现</td><td><a href="https://github.com/dip/cmdk">cmdk</a> 适合键盘命令面板，此处仅过滤班次和公示。<a href="https://github.com/JoseRFelix/react-toggle-dark-mode">主题切换</a> 不符合保留现有主题的范围。<a href="https://github.com/flohoeller/affectui">affectUI</a> 面向智能体的决策界面，陪餐记录无需工具轨迹。</td></tr>
+<tr><td>图表</td><td><a href="https://github.com/apache/echarts">ECharts</a> 可用于多月份、多食堂趋势。教师单月履职用数字与明细便于直接核对。</td></tr>
+<tr><td>材质与场景</td><td><a href="https://github.com/rdev/liquid-glass-react">Liquid Glass</a> 的折射依赖浏览器效果支持。<a href="https://github.com/paper-design/shaders">Paper Shaders</a> 和 <a href="https://github.com/mrdoob/three.js">Three.js</a> 分别适合着色器背景与三维场景。已有清晰插画，额外合成与渲染无法帮助填表。</td></tr>
+<tr><td>图形与物理</td><td><a href="https://github.com/veltman/flubber">Flubber</a> 路径形变、<a href="https://github.com/liabru/matter-js">Matter.js</a> 刚体模拟在此无明确对象。<a href="https://github.com/color-js/color.js">Color.js</a> 可用于离线色彩分析，此处沿用既有颜色。</td></tr>
+<tr><td>页面审视</td><td><a href="https://github.com/Leonxlnx/taste-skill">taste-skill</a>、<a href="https://github.com/LeoStehlik/no-slop-ui">no-slop-ui</a> 和 <a href="https://github.com/Nutlope/hallmark">Hallmark</a> 可从参考界面、表格层次、窄屏和键盘等角度核查。这里已有正式界面和明确的精修目标，未叠加多套评审流程。</td></tr>
+<tr><td>视觉方向</td><td><a href="https://github.com/agshinrajabov/no-slop-design">no-slop-design</a>、<a href="https://github.com/yasirnoori/unslop-dashboard">unslop-dashboard</a> 和 <a href="https://github.com/nextlevelbuilder/ui-ux-pro-max-skill">UI UX Pro Max</a> 分别侧重调研、仪表盘细节和样式检索。已具备原品牌、真实字段与组件规范，沿用原有方向。</td></tr>
+<tr><td>跨平台设计</td><td><a href="https://github.com/komako-workshop/stringers">Stringers</a> 更贴近移动原生场景，<a href="https://github.com/anthropics/skills">Anthropic Skills</a> 有通用设计实践。本轮限定现有校园 OA 界面，不另建跨平台主题。</td></tr>
+</table>
+<h2>离线检查</h2>
+<p>在本机 Edge 禁止联网的条件下，检查了 320、360、390、540、620、768、800、820、981、1024、1180、1280、1440 像素宽度。覆盖主页面、填报及核对、问题跟踪、台账、导航、减少动态效果、键盘退出与焦点返回。另测试普通提交、独立反馈、选择与移除图片、日历筛选、搜索和重置。无需访问学校数据。没有做小程序真机、服务端或正式系统的验收。</p>
+</main></html>

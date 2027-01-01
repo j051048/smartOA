@@ -50,6 +50,17 @@ export async function sampleBudget(api, amountCents) {
   return { budgetYear: year, budgetVersion: version, projectCode: project.code }
 }
 
+// uni-app bundles the shared uploader into vendor.js. Load that exact build
+// with stubbed wx globals rather than duplicating the upload scheduler here.
+export function compiledMaterialUpload(source = readFileSync(new URL('common/vendor.js', build), 'utf8')) {
+  const exports = {}
+  runInNewContext(source, {
+    exports, global: {}, wx: { getSystemInfoSync() { return {} } }, Page() {}, Component() {}, App() {},
+  }, { timeout: 3000 })
+  assert.equal(typeof exports.materialUpload, 'function', '编译包缺少材料上传调度器')
+  return exports.materialUpload
+}
+
 // 在编译产物中触发「拍照上传」，模拟微信返回已压缩的本机合成图片。
 // 上传和鉴权仍由调用方提供的 compiledClient().api 处理。
 export async function compiledClaimPhoto(api, path, size) {
@@ -64,8 +75,10 @@ export async function compiledAttachments(api, picks, kind = 'pdf') {
   const action = button?.match(/bindtap="\{\{(\w+)}}"/)?.[1]
   assert.ok(action, '找不到拍照上传按钮')
   let compiled, changed, error
-  const uploads = []
+  const uploads = [], completed = []
+  let changes = 0, active = 0, peak = 0
   const vendor = {
+    materialUpload: compiledMaterialUpload(),
     wx$1: {}, // No chooseMedia in this legacy camera fixture.
     defineComponent: v => v, _export_sfc: v => v, watch() {}, onUnmounted() {},
     ref: value => ({value}), computed: fn => ({get value() { return fn() }}),
@@ -91,7 +104,12 @@ export async function compiledAttachments(api, picks, kind = 'pdf') {
       currentUser: api.currentUser,
       uploadAttachment(selected) {
         assert.equal(selected, picks[uploads.length].path)
-        const upload = api.uploadAttachment(selected)
+        const index = uploads.length
+        peak = Math.max(peak, ++active)
+        const upload = api.uploadAttachment(selected).then(file => {
+          completed[index] = file.id
+          return file
+        }).finally(() => { active-- })
         uploads.push(upload)
         return upload
       },
@@ -103,16 +121,25 @@ export async function compiledAttachments(api, picks, kind = 'pdf') {
     require: name => imports[name],
   })
   const props = { editable: true, files: [], rules: [] }
-  const render = compiled.setup(props, { expose() {}, emit(name, items) { if (name === 'change') changed = items } })
+  const render = compiled.setup(props, { expose() {}, emit(name, items) {
+    if (name === 'change') {
+      changes++
+      assert.equal(active, 0, '文件尚未全部上传就写入了草稿')
+      assert.equal(uploads.length, picks.length)
+      changed = items
+    }
+  } })
   render(props, [])[action]()
   for(let i=0;i<picks.length;i++){
     assert.ok(uploads[i], '未触发附件上传')
-    const attachment = await uploads[i]
+    await uploads[i]
     await new Promise(resolve => setImmediate(resolve))
     if (error) throw error
-    if(i<picks.length-1) assert.equal(changed,undefined)
-    else assert.equal(changed?.[i]?.id, attachment.id)
+    if(active || uploads.length < picks.length) assert.equal(changed,undefined)
   }
+  assert.equal(changes, 1, '一批只应写入一次草稿')
+  assert.equal(peak, Math.min(2, picks.length))
+  assert.deepEqual(Array.from(changed, f => f.id), completed, '上传结果须按选择顺序写入')
   return Array.from(changed)
 }
 

@@ -1,7 +1,7 @@
 #requires -Version 7.2
 # Only the dedicated performance fixture. Reuse the locally built Java artifact.
 [CmdletBinding()]
-param([switch]$Baseline)
+param([switch]$Baseline,[switch]$ProfileOnly,[switch]$People,[switch]$Peak,[ValidateRange(0,60)][int]$Minutes=0)
 $ErrorActionPreference='Stop'
 Push-Location (Split-Path $PSScriptRoot -Parent)
 $mysql=Join-Path $PSScriptRoot 'mysql.ps1'
@@ -17,6 +17,9 @@ try {
     & $mysql -Action start -ScaleTest
     try {
         if($Baseline){ & node.exe scripts/scale-check.mjs '--baseline' }
+        elseif($ProfileOnly){ & node.exe scripts/scale-check.mjs --profile }
+        elseif($People){ & node.exe scripts/scale-check.mjs --people }
+        elseif($Peak){ & node.exe scripts/scale-check.mjs --peak --minutes=$Minutes }
         else { & node.exe scripts/scale-check.mjs }
         if($LASTEXITCODE){throw 'Performance rehearsal failed'}
     } finally { & $mysql -Action stop -ScaleTest }

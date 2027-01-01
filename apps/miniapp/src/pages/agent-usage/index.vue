@@ -7,6 +7,15 @@ import { dateIssue, dimensions, runStates, usageTime } from '@/agents'
 import type { AgentDimension, AgentUsage, AgentCall } from '../../../../shared/agents'
 
 const report = shallowRef<AgentUsage>()
+import { usagePoints } from '../../../../shared/activity'
+const trend=computed(()=>{
+  const data=report.value
+  if(!data?.daily?.length) return []
+  const points=usagePoints(data.from,data.to,data.daily)
+  const max=Math.max(1,...points.map(p=>p.values[1]||0))
+  return points.map(p=>({label:p.label,calls:p.values[0],net:p.values[1],width:(p.values[1]||0)*100/max+'%'}))
+})
+const showTrend=ref(false)
 const mine = ref(false)
 const canReport = ref(false)
 const canSwitch = ref(false)
@@ -146,6 +155,17 @@ onPullDownRefresh(async () => {
         <view class="name">{{ selected || '全部调用' }} · {{ report.total }} 条</view>
         <button v-if="key" class="link" @tap="select()">清除筛选</button>
       </view>
+      <view v-if="trend.length" class="card usage-trend">
+        <button class="between" :aria-expanded="showTrend" @tap="showTrend=!showTrend">
+          <text>调用与净积分趋势</text><text class="link">{{showTrend?'收起':'展开'}}</text>
+        </button>
+        <view v-if="showTrend">
+          <view v-for="point in trend" :key="point.label" class="row trend-item">
+            <text>{{point.label}}</text><view class="meter"><view :style="{width:point.width}"/></view>
+            <text>{{point.calls}} 次 · {{point.net}} 分</text>
+          </view>
+        </view>
+      </view>
       <view v-if="report.rows.length" class="card list">
         <button v-for="r in report.rows" :key="r.id" :id="'usage-row-' + r.id" class="row detail" hover-class="pressed"
           :disabled="r.userId !== owner" @tap="details(r)">
@@ -197,4 +217,8 @@ onPullDownRefresh(async () => {
 .section button { flex-shrink: 0; }
 .pager { margin: 25rpx 0; }
 .pager button[disabled] { opacity: .45; }
+.usage-trend button{width:100%;font-weight:600}
+.trend-item{gap:14rpx;font-size:24rpx;padding:10rpx 0}
+.meter{flex:1;background:#e2f1ec;height:12rpx;border-radius:8rpx;overflow:hidden}
+.meter view{height:100%;background:#197365}
 </style>

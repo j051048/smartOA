@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import FieldGuide from '@/components/FieldGuide.vue'
 import ProcessingResult from '@/components/ProcessingResult.vue'
 import { repairReceipt } from '@/processing-result'
 import { computed, ref } from 'vue'
@@ -158,6 +159,7 @@ onPullDownRefresh(async () => {
           <image class="tool" src="/static/repair.png" />
           <view class="heading">填写故障信息</view>
         </view>
+        <FieldGuide :fields="[['repair-place','地点',place], ['repair-title','事项',title], ['repair-description','故障说明',description]]" />
         <label id="repair-place" class="field">报修地点
           <input v-model="place" :disabled="locked" maxlength="120" placeholder="例如，教学楼 302 教室" />
         </label>

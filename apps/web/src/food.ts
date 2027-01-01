@@ -7,6 +7,6 @@ export function foodAccess(user: User) {
 }
 
 export function foodKeywords(row: FoodRow) {
-  return ['食堂安全', '食安', row.title, row.hall, row.no, row.category, row.worker,
+  return ['校园食安', '食堂安全', '食安', row.title, row.hall, row.no, row.category, row.worker,
     foodKinds[row.kind], foodStates[row.state], row.overdue ? '已超时' : ''].join(' ')
 }

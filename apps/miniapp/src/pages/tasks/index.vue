@@ -2,18 +2,21 @@
 import { computed, ref, shallowRef, watch } from 'vue'
 import { onHide, onPullDownRefresh, onShow, onUnload } from '@dcloudio/uni-app'
 import * as api from '@/api'
-import { archiveLookup, emptyArchives, type ArchiveRow } from '../../../../shared/archive-query'
+import { archiveLookup, archivePath, emptyArchives, type ArchiveRow, type ArchivePage } from '../../../../shared/archive-query'
+import { expandClaims, type SearchBatch } from '../../../../shared/desk-query'
 import { currentUser, errorText, getWorkbench, listClaims, requireUser } from '@/api'
 import { categoryLabels, formatCents } from '@/domain'
 import { availableScopes, canReview, localTime, statusText, type Claim, type Scope } from '@/office'
-import { consumeFilter, openDetail, openSchedule } from '@/routing'
+import { consumeFilter, openDetail, openSchedule, type Filter } from '@/routing'
 import { getModules } from '@/school-modules'
-import { foodAccess } from '@/desk-services'
-import { chinaDay, matches, mine, priorityTasks, type Entry } from '@/workbench'
+import { deskCatalog, foodAccess, quickServices, type DeskCatalog } from '@/desk-services'
+import { chinaDay, matches, mine, priorityTasks, type Entry, type Workbench } from '@/workbench'
 import { isInProgress } from '../../../../shared/desk-progress'
+import { priorityChoices, priorityGuide, type Priority } from '../../../../shared/desk-priority'
 import DeskEntry from '@/components/DeskEntry.vue'
+import DeskServices from '@/components/DeskServices.vue'
 import { updateBadge, refreshBadge } from '@/deskBadge'
-import { group, groups, loadHistory, mergeResults, sources } from './search'
+import { batchHistory, group, groups, mergeResults, sources } from './search'
 
 type ListScope = Scope | 'todo' | 'search'
 const tabs = ref<{ scope: ListScope; label: string }[]>([])
@@ -26,7 +29,10 @@ const page=ref(1)
 const recordCount=ref(0)
 let snapshot=0
 let debounce:ReturnType<typeof setTimeout>|undefined
-const entries = ref<Entry[]>([])
+const entries = ref<(Entry & { priority?: Priority })[]>([])
+const priority = ref<Priority>('')
+const explain = ref(false)
+const catalog = shallowRef<DeskCatalog>()
 const search = ref('')
 const focus = ref(false)
 const error = ref('')
@@ -37,7 +43,11 @@ const allowFeedback = ref(false)
 const canBook = ref(false)
 let sequence = 0, owner = 0
 let jobs: ReturnType<typeof sources> = []
-const todo = shallowRef<Entry[]>([]), own = shallowRef<Entry[]>([])
+const preview=shallowRef<Workbench>()
+const batch=shallowRef<SearchBatch>()
+let searchDelay:ReturnType<typeof setTimeout>|undefined
+let abortHistory:(()=>void)|undefined, abortArchive:(()=>void)|undefined
+let searchSequence=0
 const phase = ref<'idle'|'loading'|'ready'|'partial'>('idle')
 const failures = ref<string[]>([])
 const category = ref<keyof typeof groups | ''>('')
@@ -46,41 +56,71 @@ const history = shallowRef<Entry[]>([])
 const archive = shallowRef(emptyArchives<Entry>())
 const lookup = archiveLookup<Entry>(state=>{ archive.value=state })
 const status = computed(()=>phase.value==='loading'||archive.value.loading?'loading':archive.value.failed?'partial':phase.value)
-const combined = computed(() => scope.value === 'search' ? mergeResults(todo.value, own.value, history.value.concat(archive.value.rows)) : [])
+const combined = computed(() => {
+  if(scope.value!=='search'||!preview.value)return []
+  const data=expandClaims(preview.value,batch.value)
+  return mergeResults(priorityTasks(data), mine(data), history.value.concat(archive.value.rows))
+})
 const choices = computed(() => {
   const kinds=new Set(combined.value.map(group))
-  if (jobs.some(j=>j.archive))kinds.add('claim')
+  for(const job of jobs)kinds.add(job.kind)
   return [...kinds].map(key => ({ key,title:groups[key] }))
 })
 const hits = computed(() => search.value.trim() || category.value
   ? combined.value.filter(row => (!category.value || category.value === group(row)) && matches(row, search.value)) : [])
+const shortcuts = computed(() => {
+  if (scope.value !== 'search' || category.value || !catalog.value) return
+  const favorites = quickServices(catalog.value, search.value)
+  if (favorites.length) return { favorites, sections: [] }
+})
 const shown = computed(() => hits.value.slice(0,limit.value))
 const visible = computed(() => paged.value ? recordCount.value : scope.value === 'search' ? hits.value.length : unified.value ? results.value.length : filtered.value.length)
 
-async function supplement() {
+function cancelHistory() {
+  ++searchSequence
+  clearTimeout(searchDelay)
+  abortHistory?.()
+  abortHistory=undefined
+  history.value=[]
+  batch.value=undefined
+  phase.value='idle'
+  failures.value=[]
+}
+function supplement() {
+  cancelHistory()
   if (scope.value !== 'search' || busy.value || error.value || phase.value !== 'idle' ||
       !(search.value.trim() || category.value) || !jobs.length) return
-  const id = sequence
+  const id = sequence, query=searchSequence
   phase.value = 'loading'
-  const data = await loadHistory(jobs.filter(j=>!j.archive), () => id === sequence && currentUser()?.id === owner)
-  if (!data || id !== sequence || currentUser()?.id !== owner) return
-  history.value = data.entries
-  failures.value = data.failures
-  phase.value = data.failures.length ? 'partial' : 'ready'
+  const live=()=>query===searchSequence && id===sequence && currentUser()?.id===owner
+  searchDelay=setTimeout(async()=>{
+    const data=await batchHistory(jobs,search.value,category.value,
+      path=>api.request(path,undefined,true,undefined,cancel=>{abortHistory=cancel}),live)
+    if (!data || !live()) return
+    abortHistory=undefined
+    batch.value=data.batch
+    history.value = data.entries
+    failures.value = data.failures
+    phase.value = data.failures.length ? 'partial' : 'ready'
+  },180)
 }
 watch([search,category], () => { limit.value = 25; void supplement() })
 
 watch([scope,search,category,busy,error],()=>{
+  abortArchive?.()
+  abortArchive=undefined
   const enabled=scope.value==='search' && !busy.value && !error.value && (search.value.trim() || category.value)
     && (!category.value || category.value==='claim')
   lookup.schedule(enabled?jobs.find(j=>j.archive)?.archive:undefined,search.value)
 })
 function clearRows() {
+  cancelHistory()
+  abortArchive?.()
+  abortArchive=undefined
   lookup.schedule()
-  rows.value = []; entries.value = []; history.value = []
-  jobs = []; todo.value = []; own.value = []
-  phase.value = 'idle'
-  failures.value = []
+  rows.value = []; entries.value = []
+  catalog.value = undefined
+  jobs = []; preview.value=undefined
 }
 function hide() {
   clearTimeout(debounce)
@@ -91,11 +131,15 @@ onHide(hide)
 onUnload(hide)
 
 const unified = computed(() => scope.value === 'todo' || scope.value === 'mine')
-const results = computed(() => entries.value.filter(row => {
+const matched = computed(() => entries.value.filter(row => {
   if (applicationFilter.value === 'progress' && !isInProgress(row.kind, row.item)) return false
   if (applicationFilter.value === 'rejected' && !(row.kind === 'mine' && row.item.canResubmit)) return false
   return matches(row, search.value)
 }))
+const priorities = computed(() => priorityChoices(matched.value))
+const results = computed(() => scope.value === 'todo' && priority.value
+  ? matched.value.filter(row => row.priority === priority.value) : matched.value)
+watch(search, () => { priority.value = '' })
 const filtered = computed(() => {
   if(paged.value)return rows.value
   const q = search.value.trim().toLowerCase()
@@ -103,12 +147,18 @@ const filtered = computed(() => {
 })
 const hasReturns = computed(() => entries.value.some(row => row.kind === 'mine' && row.item.canResubmit))
 
-function change(scopeValue: ListScope) {
-  if (scopeValue === scope.value) return
-  scope.value = scopeValue
+function selectFilter(requested: Filter) {
   search.value = ''
   category.value = ''
-  applicationFilter.value = 'all'
+  priority.value = ''
+  explain.value = false
+  applicationFilter.value = requested === 'rejected' || requested === 'progress' ? requested : 'all'
+  const target = requested === 'rejected' || requested === 'progress' ? 'mine' : requested
+  scope.value = tabs.value.some(tab => tab.scope === target) ? target : 'todo'
+}
+function change(scopeValue: Filter) {
+  if (scopeValue === scope.value) return
+  selectFilter(scopeValue)
   void refresh()
 }
 
@@ -157,14 +207,22 @@ async function refresh() {
   clearRows()
   try {
     if (scope.value === 'todo' || scope.value === 'mine' || scope.value === 'search') {
-      const [desk,config] = await Promise.all([getWorkbench(),getModules()])
+      const [desk,config] = await Promise.all([scope.value==='search'
+        ? api.request<Workbench>('/workbench?view=home') : getWorkbench(),getModules()])
       if (id !== sequence || currentUser()?.id !== owner) return
       allowFeedback.value = config.food
       if (scope.value === 'search') {
-        todo.value = priorityTasks(desk)
-        own.value = mine(desk)
-        jobs = sources(user, config, desk.today, api)
-      } else entries.value = scope.value === 'mine' ? mine(desk) : priorityTasks(desk)
+        preview.value=desk
+        catalog.value = deskCatalog(user, config)
+        jobs = sources(user, config, desk.today, {
+          ...api,
+          listArchived:(page,size,text,snapshot,terms,processed)=>api.request<ArchivePage>(
+            '/'+archivePath(page,size,{keyword:text},snapshot,terms,processed),undefined,true,undefined,cancel=>{abortArchive=cancel})
+        })
+      } else {
+        entries.value = scope.value === 'mine' ? mine(desk) : priorityTasks(desk)
+        if (priority.value && !priorities.value.some(p => p.value === priority.value)) priority.value = ''
+      }
       updateBadge(desk)
     } else if(paged.value) {
       void refreshBadge()
@@ -187,7 +245,7 @@ onShow(() => {
   const user = requireUser()
   if (!user) { hide(); return }
   if (owner !== user.id) {
-    scope.value = 'todo'; search.value = ''; applicationFilter.value = 'all'; category.value = ''
+    selectFilter('todo')
   }
   owner = user.id
   teacher.value = user.roles.includes('teacher')
@@ -199,16 +257,8 @@ onShow(() => {
   tabs.value.push({scope:'search', label:'跨业务搜索'})
   const requested = consumeFilter()
   focus.value = requested === 'search'
-  if (requested) {
-    search.value = ''
-    applicationFilter.value = requested === 'rejected' || requested === 'progress' ? requested : 'all'
-    category.value = ''
-    scope.value = requested === 'rejected' || requested === 'progress' ? 'mine' : requested
-  }
-  if (!tabs.value.some(tab => tab.scope === scope.value)) {
-    scope.value = 'todo'
-    applicationFilter.value = 'all'
-  }
+  if (requested) selectFilter(requested)
+  else if (!tabs.value.some(tab => tab.scope === scope.value)) selectFilter('todo')
   void refresh()
 })
 onPullDownRefresh(async () => {
@@ -224,8 +274,17 @@ onPullDownRefresh(async () => {
         </button>
       </view>
       <view id="task-search" class="row search">
-        <input v-model="search" :focus="focus" :placeholder="scope === 'search' ? '搜标题、单号、人员或状态' : scope === 'todo' ? '搜索待办事项、单号或日程' : '搜索事由、编号或经办人'" confirm-type="search" maxlength="100" @blur="focus = false" />
+        <input v-model="search" :focus="focus" :placeholder="scope === 'search' ? '搜应用、标题、单号、人员或状态' : scope === 'todo' ? '搜索待办事项、单号或日程' : '搜索事由、编号或经办人'" confirm-type="search" maxlength="100" @blur="focus = false" />
         <button v-if="search" class="link" @tap="search = ''">清空</button>
+      </view>
+      <view v-if="shortcuts" class="card quick-services">
+        <view class="between"><text class="heading">相关应用</text><navigator class="link" url="/pages/apps/index">全部应用 ›</navigator></view>
+        <DeskServices :catalog="shortcuts" quick @filter="change" />
+      </view>
+      <view v-if="scope === 'todo' && priorities.length" class="row filters types">
+        <button :class="{ chosen: !priority }" :aria-pressed="!priority" @tap="priority = ''">全部 {{ matched.length }}</button>
+        <button v-for="p in priorities" :key="p.value" :class="{ chosen: priority === p.value }"
+          :aria-pressed="priority === p.value" @tap="priority = p.value">{{ p.value }} {{ p.count }}</button>
       </view>
       <view v-if="scope === 'search'" id="search-status" :data-phase="status" class="hint scope-note">
         <view>仅查有权查看的业务记录。日程含个人待办及前后 30 天安排。</view>
@@ -244,9 +303,12 @@ onPullDownRefresh(async () => {
           :class="{ chosen: applicationFilter === 'rejected' }" @tap="applicationFilter = 'rejected'">待补件</button>
       </view>
       <view class="between caption">
+        <button v-if="scope === 'todo' && !busy && !error && entries.length" class="link"
+          :aria-expanded="explain" @tap="explain = !explain">优先排序 {{ explain ? '⌃' : '⌄' }}</button>
         <text class="hint">{{ busy ? '正在更新…' : error ? '读取失败' : scope === 'search' && !search.trim() && !category ? '按业务或关键词查找' : (scope==='search' && archive.more?'已加载 ':'共 ') + visible + ' 项' }}</text>
         <button class="link" :disabled="busy" hover-class="pressed" @tap="refresh">刷新</button>
       </view>
+      <view v-if="scope === 'todo' && explain && entries.length" class="hint guide">{{ priorityGuide }}</view>
       <view v-if="error" class="card error">{{ error }}</view>
       <view v-else-if="scope === 'search'" id="search-results" class="card todo-list">
         <view v-if="!shown.length && !archive.more" class="empty hint">{{ busy || status === 'loading' ? '正在搜索…' : !search.trim() && !category ? '输入关键词，可用空格组合搜索' : '当前范围没有匹配的记录' }}</view>
@@ -300,6 +362,8 @@ onPullDownRefresh(async () => {
 
 <style scoped>
 .todo-list { padding-top: 8rpx; padding-bottom: 8rpx; }
+.quick-services { margin-top: 20rpx; }
+.guide { margin: -4rpx 8rpx 18rpx; }
 .add { text-align: center; margin-top: 26rpx; padding: 14rpx; width: 100%; }
 .launch { flex-wrap: wrap; justify-content: center; }
 .launch .add { width: 50%; }

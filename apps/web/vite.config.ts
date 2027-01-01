@@ -45,12 +45,21 @@ function pwaServiceWorker(revision: string | undefined): Plugin {
         hash = fnv1a(hash, file.content)
       }
       const version = `${PWA_STATIC_REVISION}-${hash.toString(36)}`
-      const precache = [
-        '/',
-        '/index.html',
-        ...files.map((file) => `/${file.name}`),
-        ...PWA_PUBLIC_ASSETS,
-      ]
+      // Only follow static imports from the entry. Dynamic business chunks
+      // join this version's cache on first use, never during installation.
+      const shell = new Set(['/index.html', ...PWA_PUBLIC_ASSETS])
+      function include(name: string) {
+        if (shell.has('/' + name)) return
+        shell.add('/' + name)
+        const item = bundle[name]
+        if (item?.type !== 'chunk') return
+        item.imports.forEach(include)
+        item.viteMetadata?.importedCss.forEach(include)
+      }
+      for (const item of Object.values(bundle)) {
+        if (item.type === 'chunk' && item.isEntry) include(item.fileName)
+      }
+      const precache = [...shell]
       this.emitFile({
         type: 'asset',
         fileName: 'sw.js',

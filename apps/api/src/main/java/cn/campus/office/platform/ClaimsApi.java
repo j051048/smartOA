@@ -35,7 +35,7 @@ class ClaimsApi {
         this.travel=travel; this.submissions=submissions;
     }
 
-    @GetMapping @Transactional(readOnly=true)
+    @GetMapping(params="!page") @Transactional(readOnly=true)
     public Object list(@AuthenticationPrincipal Ticket ticket,@RequestParam String scope) {
         var actor=ticket.user();
         if(actor.has("administrator") || actor.has("super_admin") ||

@@ -69,7 +69,7 @@ void showPage()
 </script>
 
 <template>
-  <view class="contract-viewer">
+  <view class="contract-viewer preview-surface" role="dialog" aria-label="原文与标注">
     <view class="between tools">
       <button :disabled="page <= 1" @tap="page--">上一页</button>
       <text>{{ page }} / {{ doc.pages }} 页</text>
@@ -80,7 +80,7 @@ void showPage()
     <view class="risk-headline wrap" :class="headline.tone">{{ headline.text }}</view>
     <scroll-view class="canvas" scroll-x scroll-y :scroll-into-view="anchor">
       <view v-if="error" class="empty">{{ error }}<button class="retry" @tap="showPage">重新加载</button></view>
-      <view v-else-if="!path" class="empty">正在加载原文…</view>
+      <view v-else-if="!path" class="empty" role="status"><view class="busy-ring" aria-hidden="true" />正在加载原文…</view>
       <view v-else class="paper" :class="{ enlarged }">
         <image class="page" mode="widthFix" :src="path" @load="loaded = true" @error="error = '无法显示该页，请重试。'" />
         <template v-if="loaded">
@@ -110,7 +110,10 @@ void showPage()
 <style scoped>
 .contract-viewer { position: fixed; z-index: 2000; top: 0; right: 0; bottom: 0; left: 0; display: flex; flex-direction: column; background: #103741; color: white; }
 /* #ifdef H5 */
-.contract-viewer { padding-top: var(--window-top); max-width: 440px; margin: 0 auto; }
+.contract-viewer {
+  padding: var(--window-top, 44px) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+  max-width: 440px; margin: 0 auto; overscroll-behavior: contain;
+}
 /* #endif */
 .tools { padding: 0 14rpx; font-size: 26rpx; }
 .tools button { padding: 24rpx 14rpx; }

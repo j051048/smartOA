@@ -76,21 +76,23 @@ self.addEventListener('fetch', (event) => {
         }
         return response;
       } catch {
-        return (await caches.match(SHELL_URL, { ignoreVary: true })) || Response.error();
+        return (await (await caches.open(CACHE_NAME)).match(SHELL_URL, { ignoreVary: true })) || Response.error();
       }
     })());
     return;
   }
 
+  if (!PRECACHE.includes(url.pathname) && !url.pathname.startsWith('/assets/') && !url.pathname.startsWith('/icons/')) return;
+  if (url.search) return;
   event.respondWith((async () => {
     // 常见静态服务器会返回 Vary: Origin，而预缓存请求与带 crossorigin 的模块请求头不同；
     // 这里只匹配同源静态资源，忽略 Vary 才能稳定命中预缓存。
-    const cached = await caches.match(request, { ignoreVary: true });
+    const cache = await caches.open(CACHE_NAME);
+    const cached = await cache.match(request, { ignoreVary: true });
     if (cached) return cached;
     const response = await fetch(request);
     if (response && response.ok && response.type === 'basic') {
       const copy = response.clone();
-      const cache = await caches.open(CACHE_NAME);
       await cache.put(request, copy).catch(() => {});
     }
     return response;
