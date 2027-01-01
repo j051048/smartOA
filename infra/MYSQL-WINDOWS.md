@@ -26,7 +26,7 @@ pwsh -NoProfile -File scripts/mysql.ps1 stop
 | `.local/mysql-instance/server.json` | 本机进程标识和启动时间，用于识别本脚本创建的进程 |
 | `.local/mysql-local.json` | 本机连接配置和随机口令，请勿分享、打印或提交 |
 
-首次启动只创建 `campus_office` 空库和仅限本机的 `campus_app` 账号。表结构由应用的数据库迁移负责，本脚本不执行 Docker 初始化目录内的 DDL。启动后验证应用账号可以通过 TLS 登录目标数据库。只开放 `127.0.0.1:13306`，关闭 X Protocol。停止命令向已核对身份的实例发出受控关闭请求，保留数据。
+首次启动只创建 `campus_office` 空库和仅限本机的 `campus_app` 账号。本脚本不执行 DDL。Java 使用 [local 配置](../apps/api/src/main/resources/application-local.yml)启动时，按清单初始化开发库。正式学校单独执行迁移并核对历史记录。启动后验证应用账号可以通过 TLS 登录目标数据库。只开放 `127.0.0.1:13306`，关闭 X Protocol。停止命令向已核对身份的实例发出受控关闭请求，保留数据。
 
 Windows 下使用 [`--no-monitor`](https://dev.mysql.com/doc/refman/8.4/en/server-options.html#option_mysqld_no-monitor) 保持单进程运行，避开监控子进程对中文路径的截断。重启请依次运行脚本的 `stop` 与 `start`。客户端的 `@@version` 可能显示 `8.4.13`，完整更新版本以归档和服务器启动信息为准。
 

@@ -14,7 +14,8 @@
 | 到校安装与升级 | [Linux 正式交付](linux-delivery.md)、[安装向导](school-install.md)、[签名版本管理](school-release.md) | 学校可登录并改密，完成上网入口、权限、业务及恢复核验 |
 | 接管已有学校 | [数据迁移](schema-migrations.md)、[备份与恢复](school-operations.md) | 有版本与恢复点记录，切换后仅一处可写 |
 | 改动后复测 | [质量保障](../qa/README.md)、[试点演练](pilot-deployment.md) | 各项退出码为 0，未验证的外部依赖单独登记 |
-| 发布前复验 | [固定 WSL 验收](linux-release-lab.md)、[隔离灾备](linux-dr.md) | 将本次提交、镜像摘要及验收证据对应起来，区分双引擎模拟与物理异机实测 |
+| 修改审批、财务或 UI 后发版 | [OCR 镜像复用与超时排查](linux-ocr-image.md)、[RC4.1 升级与回退](rc4.1-delivery.md) | 构建时复用稳定的依赖，交付前确认目标版本、模型摘要和中文预览 |
+| 发布前复验 | [固定 WSL 验收](linux-release-lab.md)、[隔离灾备](linux-dr.md) | RC4.1 的冷构建脚本会拒绝中文样例挂载。先做[容器联调](container-deployment.md)，双 WSL 与物理异机恢复分别留证 |
 
 ## 2　先核对交接内容
 
@@ -116,6 +117,7 @@ pwsh -NoProfile -File scripts/school-check.ps1 -Build -Operations -OnboardingUI
 | 5173 已占用 | `campus.cmd start` 已启动 Web，勿重复运行独立的 `vite dev` |
 | 5174 无法访问 | 是否生成 `apps/miniapp/dist/build/h5/index.html`，检查本机端口和 Vite 代理 |
 | OCR 失败而试算正常 | 两个 Python 环境不同。核对 3.12 虚拟环境、锁文件、模型摘要与可用内存 |
+| 从源码升级成功，旧工具却拒绝版本 | 检查签发端、学校工具及公司端是否都支持 `1.0.0-rc.4.1`。源码文档的更新不会改写历史 ZIP、HTML 手册或签名包 |
 | 生产新装提示已有数据 | 先停止建校，核实实例身份和备份，再走已有学校的接管升级流程 |
 | 公司与学校都能登录但 AI 未启用 | 校码、当月授权、网关地址、各校独立密钥、积分和 Web 场景开关须一致 |
 | 看不到历史报告中的图片或日志 | 查阅[索引](../DOCUMENTS.md)标记的原始引用，按当前工具重跑并保留脱敏证据 |

@@ -2,7 +2,7 @@
 
 全新验证机先按[源码交接](../contracts/source-handoff.md)准备前端、Java、浏览器与两个 Python 环境。交付前在项目根目录运行 `node scripts/markdown-audit.mjs`，核对文档索引、源码链接大小写、版本及迁移文件。校级发行包和 Linux 相关离线用例位于 `scripts/*.test.mjs`，Windows 离线回归通过 `scripts/pilot-check.ps1 -Phase Build` 一并执行。按[首校验收清单](../contracts/company-launch.md)单独记录现场 Linux、正式域名、真实网关和微信真机验证。
 
-本目录提供跨 Web、微信小程序、Java API、Python 服务的可重复自动化质量测试。CI 配置位于 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml)，在推送到 `main`、`pull_request` 和 `workflow_dispatch` 时运行。仓库令牌只读，不依赖部署环境、外部服务或任何密钥。
+本目录提供跨 Web、微信小程序、Java API、Python 服务的可重复自动化质量测试。CI 配置位于 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml)，在推送到 `main`、`pull_request` 和 `workflow_dispatch` 时运行。仓库令牌只读。CI 使用隔离的测试数据，无需学校生产凭据或付费模型密钥。首次安装依赖、拉取基础镜像和准备 OCR 文件需要可用的下载源。
 
 领域映射、测试入口和覆盖范围统一维护在 [`qa/domains.mjs`](domains.mjs)，运行编排器为 [`qa/run-all.mjs`](run-all.mjs)。CI 的 QA matrix、文档自检和结果汇总都严格使用项目的**标准九大领域**，每个测试文件只归属一个领域，避免重复计算或擅自新增、合并领域。
 
@@ -17,7 +17,7 @@
 | 3 | 性能测试 | `performance` | 金额解析、预算计算、5000 人通知筛选、扫描计划生成的单机吞吐基准与宽松时间预算 | `qa/tests/performance.test.mjs` |
 | 4 | 可靠性测试 | `reliability` | 空/畸形报告安全降级、输入只读、幂等与冲突不抛异常、微信绑定防重入与非法链接拒绝、网络异常/非 Error 拒绝后恢复、超限拒绝、配置校验失败关闭、OCR 忙碌时 503 与槽位释放、未知投递数据不误报 | `qa/tests/reliability.test.mjs`、`qa/python/test_risk_quality.py`、`qa/python/test_api_integration.py` |
 | 5 | 安全测试 | `security` | 本机监听、异常细节不泄露、数据库 TLS、无硬编码密码、Spring Security 默认拒绝、票据不泄露令牌、办公室账号与维修人员隔离、最小权限、凭据模式扫描、敏感文件忽略、提示注入不成为指令 | `qa/tests/security.test.mjs`、`apps/api/src/test/.../OfficeSecurityQaTest.java` |
-| 6 | 测试自动化 | `test-automation` | 统一编排器、九域顺序与文件映射自检、`--list`/`--domain` CLI、测试资产规范、既有 JUnit/Node/Python 资产接入 CI；push/PR/手动触发、只读令牌、并发取消、QA matrix 与九域逐项一致、`quality-gate` 聚合 `backend/web/miniapp/services/qa/sources`、依赖快照、action 版本固定、锁文件与 README 本地链接 | `qa/tests/test-automation.test.mjs`、`qa/tests/ci-automation.test.mjs`、`qa/run-all.mjs`、`.github/workflows/ci.yml` |
+| 6 | 测试自动化 | `test-automation` | 统一编排器、九域顺序与文件映射自检、`--list`/`--domain` CLI、测试资产规范、既有 JUnit/Node/Python 资产接入 CI；push/PR/手动触发、只读令牌、并发取消、QA matrix 与九域逐项一致、`quality-gate` 聚合 `backend/web/miniapp/services/qa/sources/release/delivery`、依赖快照、action 版本固定、锁文件与 README 本地链接 | `qa/tests/test-automation.test.mjs`、`qa/tests/ci-automation.test.mjs`、`qa/run-all.mjs`、`.github/workflows/ci.yml` |
 | 7 | 兼容性测试 | `compatibility` | Node 22/24（Web）、Node 24（小程序）、Java 25、Python 3.13 兼容矩阵；锁文件与包清单同步、脚本可用性、移动端 viewport、中文 lang、UTF-8 严格解码且无 NUL 字节 | `qa/tests/compatibility.test.mjs`、CI 兼容矩阵 |
 | 8 | 专项测试 | `specialized` | 无障碍静态专项（图片 alt、非正数 tabindex、按钮可访问名称）；OCR 与本地合同规则 Agent 的本地确定性黄金集：OCR 合法/非法结构与失败关闭，合同高风险/公平/学校为乙方/稀疏/低置信度/提示注入六类结论；断言无外部模型/网络依赖并保留人工复核优先 | `qa/tests/specialized.test.mjs`、`qa/tests/ai-specialized.test.mjs`、`qa/ai/ocr-golden.json`、`qa/ai/contract-golden.json`、`qa/python/test_ai_evaluation.py` |
 | 9 | 数据测试 | `data` | 迁移编号连续、命名与 `application-local.yml` 的 `schema-locations` 一致；表数量基线与名称唯一、每表主键、InnoDB；外键引用目标存在且数量基线；禁止破坏性 DDL/LOAD DATA/OUTFILE/DUMPFILE，`INSERT ... SELECT` 必须带 WHERE 与非字面量约束 | `qa/tests/data.test.mjs` |
@@ -28,7 +28,7 @@
 
 - 黄金集位于 `qa/ai/ocr-golden.json` 与 `qa/ai/contract-golden.json`，固定 `schema: qa-ai-golden-v1`、`fixture_version: 1`、`mode: local-deterministic`。OCR 规范 v1 共 9 个样例（2 个合法、7 个拒绝）；合同规则 Agent 共 6 个样例（涵盖高风险、公平否定条款、学校为乙方、稀疏输入、低置信度与提示注入）。
 - `qa/python/test_ai_evaluation.py` 真正调用 `services.paddle_ocr.engine.normalize_result` 和 `services.risk.contract_agent.analyze` 比对黄金输出；`qa/tests/ai-specialized.test.mjs` 校验样例结构、覆盖、安全边界声明与源码不引入外部模型/网络依赖。
-- 当前 AI 测试是**本地确定性**评测：未调用外部大模型，合同结论来自只读本地规则初筛并始终提示人工复核，不是对真实 LLM 创造性、事实正确性或长上下文能力的评测；外部 LLM/RAG/Agent 评测、AI 自动生成用例/定位缺陷/自愈自动化的接入仍属后续扩展。
+- 此处只检查本地证据规范与合同规则，保留人工复核。公司网关模拟、付费模型的效果评测与实际扫描识别需分别记录。
 
 ## 本地运行
 
@@ -63,24 +63,24 @@ scripts/build.ps1
 
 ## CI 任务与质量门禁
 
-- **API · Java 25 / Maven**：运行全部 JUnit（含安全票据不泄露令牌、办公室账号与维修人员隔离测试）。
-- **Web · Node 22 / 24**：`npm ci`、单元测试、类型检查与 Vite 生产构建。
-- **Miniapp · Node 24**：`npm ci`、单元测试、类型检查、微信小程序与 H5 构建。
-- **Python services**：安装风控开发依赖（含 Pillow 用于 OCR 假引擎测试），运行风控、OCR、QA Python 测试；其中 `qa/python/test_api_integration.py` 执行真实 FastAPI 应用的内存接口测试，`qa/python/test_ai_evaluation.py` 执行 AI 黄金集评测。
-- **QA matrix**：九个领域各自独立运行，单个领域失败不遮蔽其他领域结果；matrix 必须与规范 id 顺序逐项一致。`specialized` 任务同时执行无障碍静态检查与 AI 黄金集/安全边界检查。
-- **Dependency source check**：运行 `python scripts/check-sources.py` 校验依赖源码快照。
-- **quality-gate**：`if: always()` 聚合 `backend`、`web`、`miniapp`、`services`、`qa`、`sources` 六个上游任务结果，只有全部为 `success` 才通过。它保证 Python 侧真正执行黄金集评测与接口集成测试，不会因某个矩阵任务失败而被跳过。
+| 任务 | 检查内容 |
+| --- | --- |
+| `backend` | Java 25、Maven 和 JUnit，含权限隔离测试 |
+| `web` | Node 22、24 分别执行学校与公司端测试和构建、资源体积检查及离线演示自检。Node 24 额外运行公司 HTTPS 与本机网关模拟 |
+| `miniapp` | Node 24 单元测试、类型检查、微信构建、`check:mp-weixin` 兼容性和包体检查、H5 构建 |
+| `services` | Python 3.13 下运行风控、OCR 与 `qa/python`，含 FastAPI 内存接口和 AI 黄金集 |
+| `qa` | 九个领域分别执行，单个失败保留其他领域结果 |
+| `sources` | `python scripts/check-sources.py` 和 `python -B vendor/nexus/verify.py` 核对依赖快照、许可与复用文件 |
+| `release` | 干净检出运行 `node scripts/release-baseline.mjs --clean`、`node --test scripts/*.test.mjs`，再用 `bash scripts/school-migrate-ci.sh` 验证 MySQL 8.4 新校建库、旧库迁移与授权 |
+| `delivery` | 静态检查 Compose 后运行 `python -B scripts/container-check.py --live --journey`，检验四个镜像、隔离数据库、TLS、OCR、Chromium 首单流程、加密备份及恢复 |
+
+`quality-gate` 通过 `if: always()` 汇总以上八组上游任务。全部返回 `success` 才放行。核对目标提交对应的运行结果，勿将任务定义或本机单项通过记作线上验收通过。
 
 ## 边界与限制
 
-本项目在无部署环境、无密钥、无外网的条件下运行，能力边界如下：
-
-- **未调用外部大模型**：专项测试中的 AI 用例只覆盖本地 OCR 证据规范化与本地合同规则 Agent；不访问真实模型服务，也不评测云端 LLM/RAG/Agent 的生成质量、幻觉率或延迟。
-- **没有真实压测**：性能测试为单机确定性基准、重复性和宽松时间预算，不代表高并发生产容量、长稳或负载/压力测试结论。
-- **没有渗透测试**：安全测试是静态配置、源码约束、最小权限与自动化用例，不替代授权渗透测试、漏洞扫描或合规审计。
-- **没有真实 MySQL**：数据测试对迁移 SQL 做静态结构和规则检查，不连接真实 MySQL 实例，也不执行迁移、备份恢复、事务隔离或真实查询计划验证。
-- **没有真实浏览器 E2E**：Web 测试以 Node 纯函数/共享模块单测和静态无障碍检查为主，不启动浏览器，不覆盖真实点击流、跨浏览器渲染或移动端真机兼容。
-- **不启动真实后端、微信、对象存储或 OCR 模型**：API接口与可靠性用例使用 FastAPI 内存传输与测试替身引擎，黄金集为合成文本；真实外部服务连通性需在部署/预发环境另行验收。
+- 九域中的 `data` 静态检查迁移，`performance` 使用单机基准，`security` 校验权限与配置。生产容量的真实压测和授权渗透测试需独立进行。真实 MySQL 由 `release` 和 `delivery` 另行覆盖。
+- 黄金集未调用外部大模型。轻量 OCR 测试使用模拟引擎和合成证据。冷构建时若在下载 PaddlePaddle 阶段超时，先按[镜像交付手册](../contracts/linux-ocr-image.md)定位失败层。恢复后重跑交付任务，分别检查扫描图片推理、中文 PDF 渲染与文本提取。缓存命中不证明无缓存构建可用。
+- 真实浏览器 E2E、微信编译产物和真机分别记录。私人服务器的复验还需核对目标版本和业务数据，真实相机、订阅消息、正式网关账单与现场灾备按[首校验收清单](../contracts/company-launch.md)留证。
 
 ## 前端视觉与交互回归
 
@@ -93,6 +93,7 @@ npm.cmd --prefix apps/miniapp run build:h5
 node scripts/visual-regression.mjs
 ```
 
+- 学校模块专项在安装 Web 依赖后单独运行 `node apps/web/tests/school-settings-ui.mjs`，核对选择、发布与服务端回显。
 - 用例涵盖学校和公司登录、移动端登录及防连点、工作台、应用抽屉、日程编辑及放弃确认、加载与失败重试、窄屏导航。另检查快捷键与输入法、焦点归还、跨业务搜索、优先级筛选、常用服务的账号隔离及存储失败、数字变化、减少动态效果和多档视口溢出。移动端截图来自 H5，微信真机需另验。
 - 默认对照 `qa/visual/expected` 的 23 张基准图，实际截图放在 `.local/verification/visual`。尺寸不同、任一通道差值超过 16 的像素占比大于 0.03%、未预期请求、页面异常或操作断言失败都会报错。
 - 登录页检查初始 JS 和 CSS 合计小于 400 KB，工作台回归包含预算流水趋势、财务与领导岗位、周月切换、鼠标拖动排序、快捷搜索与审批、减少动效和键盘焦点。每次记录 `.local/verification/visual/accessibility.json`，请假和报修额外检查缺项定位、焦点与窄屏滚动。抽查可见实色文字对比度及按钮名称。普通文字要求 4.5∶1，大字 3∶1。渐变插画、禁用态和读屏效果另做人工复核。

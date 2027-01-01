@@ -4,6 +4,8 @@
 
 **旧补丁预检。** 本机实测 MySQL 8.4.7 无法解析 005 的 `manual BOOLEAN NOT NULL`，8.4.13 可以通过。只要待执行清单含 005，迁移工具先用 PREPARE 检查语法，不执行建表。若提示 `MySQL parser incompatible with migration 005`，保留历史脚本和校验值，先核验完整备份和停机冷副本，再升至已验证的 8.4 补丁。若此前已留下 running 状态，按中断恢复流程处理。详见[跨版本演练](linux-release-lab.md)。
 
+**RC4 升到 RC4.1**　两版学校库均为 050，迁移清单和摘要一致。旧校先检查实际版本和历史摘要。确认一致后，按[已有学校升级流程](rc4.1-delivery.md)更新应用，无需因更换字体或 OCR 依赖而初始化、补跑历史 SQL 或还原数据库。下节的迁移动作用于仍低于 050 的学校。
+
 ## 050 工作台偏好和大数据量查询
 
 [050 迁移](../infra/mysql/init/050_desk_performance.sql)新增 campus_desk_preference，用账号、岗位视图和版本号管理常用服务。同步建立 6 个查询索引，并更新 campus_food_effective 视图。当前共 149 张业务表、8 个视图、1394 个业务列，另有迁移历史表。大库应先在等量副本测量建索引耗时及可用磁盘。

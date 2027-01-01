@@ -20,7 +20,7 @@
 | --- | --- |
 | `CAMPUS_LICENSE_PUBLIC_KEY_FILE` | 已核对指纹、独立只读挂载的公司授权签发公钥路径，需学校 API 用户可读。不要使用发行包公钥 |
 | `CAMPUS_COMPANY_AI_URL` | 公司受信 HTTPS 地址，如 `https://gateway.example.edu/gateway/v1`。不要追加 advice |
-| `CAMPUS_COMPANY_AI_KEY` | 公司为本校签发的独立凭据，仅注入后端 |
+| `CAMPUS_COMPANY_AI_KEY` | 公司为本校签发的独立凭据，仅在学校常驻 API 运行时注入。关闭该变量的构建期可用设置，勿写入 Docker 构建参数、镜像或离线包 |
 | `CAMPUS_AI_ENABLED` | 默认 0，准备完毕后设为 1 |
 | `CAMPUS_AI_SCENES` | 允许的场景范围，按需缩小 `guide,contract,voucher,supplement` |
 | `CAMPUS_AI_TIMEOUT_SECONDS` | 建议保留 60 秒，并给公司向上游请求和返回结果留出余量 |

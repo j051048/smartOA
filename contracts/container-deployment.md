@@ -16,6 +16,10 @@ API 镜像要求显式指定 demo 或 school，自动选择相应 Spring profile
 
 Coolify 可维持 Web、API、MySQL 独立资源。两个应用以仓库根目录构建 `deploy/Dockerfile.web` 和 `deploy/Dockerfile.api`，API 在专用内网注册 `smartoa-api` 别名。仅发布 Web，通过反向代理终止 HTTPS，限制请求来源，避免向公网发布 8080、8010、3306。Compose 示例仅映射宿主机 127.0.0.1 的 Web 端口。使用容器代理时让代理加入相应前端网络。不要跨学校共用带相同 API 别名的网络。独立 Dockerfile API 不读取 Compose 的环境默认值或必填提示，须按 [Coolify 部署手册](../deploy/coolify.md) 和 [环境变量模板](../deploy/coolify.school.env.example)填写变量、挂载数据库 CA，并用一次性任务完成建校、迁移与备份；演示环境另见 [演示模板](../deploy/coolify.demo.env.example)。
 
+## OCR 随学校 API 一起交付
+
+RC4.1 的 `deploy/Dockerfile.api` 在复制业务代码之前安装 PaddlePaddle、模型和中文字体。日常构建保留受信构建器缓存，旧校升级前检查成品中的模型摘要和中文 PDF 渲染。公司批量供货时按校签发，客户机无需重复运行 pip。独立的公司 OCR 基础镜像尚未发布。详见完整源码中的[复用边界、下载排障和离线检查](linux-ocr-image.md)。
+
 ## 先做交付检查
 
 从仓库根目录运行。配置检查使用临时合成参数，不读取项目 .env 或校园密钥，不连接数据库。
@@ -24,7 +28,14 @@ Coolify 可维持 Web、API、MySQL 独立资源。两个应用以仓库根目�
 python3 -B scripts/container-check.py
 ```
 
-已有独立 Compose 可执行文件时可追加 `--compose /绝对路径/docker-compose`。有本机 Linux Docker 引擎和 OpenSSL 后，使用以下命令构建并演练。请预留镜像、依赖和模型下载空间，避免在正式宿主机试跑。
+已有独立 Compose 可执行文件时可追加 `--compose /绝对路径/docker-compose`。Windows 上若默认 `docker --context default compose` 返回 125，且本机已安装独立的 `docker-compose.exe`，可在 PowerShell 运行以下命令进行相同的离线配置检查。
+
+```powershell
+$compose = (Get-Command docker-compose.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+python -B scripts/container-check.py --compose $compose
+```
+
+`--compose` 只用于离线渲染检查，不与 `--live` 一起用。有本机 Linux Docker 引擎和 OpenSSL 后，使用以下命令构建并演练。请预留镜像、依赖和模型下载空间，避免在正式宿主机试跑。
 
 ```sh
 python3 -B scripts/container-check.py --live
@@ -36,7 +47,7 @@ python3 -B scripts/container-check.py --live
 
 ## 构建标识与发布核对
 
-- `deploy/Dockerfile.api` 和 `deploy/Dockerfile.web` 在构建阶段接受 `CAMPUS_BUILD_REVISION`（完整提交 SHA 或不可变发布标签）。API 镜像把版本与构建标识写入 `BuildInfo`，由 `/api/v1/status` 返回 `version` 和 `revision`；Web 镜像生成 `/version.json`，由 Nginx 以 `no-cache` 返回，Service Worker 按网络优先且不拦截该文件。它不是运行期环境变量，不要在启动后修改容器文件。
+- `deploy/Dockerfile.api` 和 `deploy/Dockerfile.web` 在构建阶段接受 `CAMPUS_BUILD_REVISION`（完整提交 SHA 或不可变发布标签）。API 的 `BuildInfo` 从 JAR 读取版本，从镜像设置的环境变量读取构建标识，经 `/api/v1/status` 返回 `version` 和 `revision`。Web 构建生成 `/version.json`，Nginx 以 `no-cache` 返回，Service Worker 不拦截该文件。发布后既要检查两端一致，也要比对目标值。不要在运行时覆盖镜像标识或改写文件。
 - 构建参数只能为空，或由 1 到 128 个字母、数字、`.`、`_`、`-` 组成且以字母或数字开头的提交/标签；格式错误会使镜像构建失败。空值仅允许本地开发构建，正式发布核对要求非空。Compose 从 [配置模板](../deploy/school.env.example) 的 `CAMPUS_BUILD_REVISION` 传入 `api` 和 `web` 构建；Coolify 的 Dockerfile 应用需在 API、Web 两个应用的构建参数中分别设置同一个值，并在同一次发布重新构建两者。Coolify 的 GitHub webhook 自动部署不会更新这两个构建参数：正式学校应关闭 `main` 无审批自动部署，每次发布先将两端参数同时改为同一次发布的完整提交 SHA 或新的不可变发布标签再手动重建；若保留自动部署，必须把参数更新纳入每次发版流程，不能沿用上一次构建值。
 - API 与 Web 部署完成后，在可访问正式站点的运维机（Node.js 22+）执行 `node scripts/version-check.mjs --api https://office.school.example --web https://office.school.example`。脚本分别读取 `<API>/api/v1/status` 和 `<Web>/version.json`，要求响应为 JSON、两边语义化版本一致、`revision` 非空且完全相等；接受 HTTPS 站点地址，仅本机 `localhost`/`127.0.0.1`/`[::1]` 可用 HTTP。失败（例如缺少构建标识、版本不一致或 `/version.json` 被回退为 HTML）必须以同一提交和 `CAMPUS_BUILD_REVISION` 重建两个镜像，不得靠运行期替换文件绕过。
 

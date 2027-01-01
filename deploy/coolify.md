@@ -132,7 +132,7 @@ docker run --rm --env-file /secure/init.env \
 
 Coolify 的 Dockerfile 构建不会自动注入当前 Git 提交。发布时在 **API 与 Web 两个应用**的构建参数（Build Arguments，或当前 Coolify 版本中勾选为构建期可用的变量）里设置同一个 `CAMPUS_BUILD_REVISION`，值为完整提交 SHA 或不可变发布标签。它是构建参数，不是运行期补丁；只需让 Dockerfile 在构建阶段读到它，不要在容器启动后替换 `/version.json` 或 JAR 内容。
 
-- API 镜像把版本与 `CAMPUS_BUILD_REVISION` 写入 `BuildInfo`，由 `/api/v1/status` 返回 `version` 和 `revision`。
+- API 的 `BuildInfo` 从 JAR 读取应用版本，并读取镜像中设置的 `CAMPUS_BUILD_REVISION` 环境变量，由 `/api/v1/status` 返回 `version` 和 `revision`。不要在运行时覆盖该标识。
 - Web 镜像构建时生成 `/version.json`（内容含 `version` 与可选 `revision`），Nginx 返回 `no-cache`，Service Worker 不拦截该文件。
 - 两个镜像的 `version` 来自同一应用版本；发布核对还要求两边的 `revision` **非空且完全相等**。为空时本地开发可正常构建，但正式发布核对会失败。
 - `CAMPUS_BUILD_REVISION` 格式错误会直接使镜像构建失败；运行入口也会拒绝格式非法的值。Compose 构建和手工 `docker build` 使用同一参数名。
@@ -149,6 +149,12 @@ node scripts/version-check.mjs \
 成功时输出 `{"ok":true,"version":"1.0.0-rc.4.1","revision":"<同一提交或标签>","api":"https://office.school.example/api/v1/status","web":"https://office.school.example/version.json"}`。脚本分别读取 `<API>/api/v1/status` 与 `<Web>/version.json`，要求两者为 JSON、版本一致且构建标识非空一致；不允许 HTML 回退页、重定向、凭据或非本机 HTTP。失败时先看两个应用的构建日志，确认本次 API 与 Web 都由同一提交、同一 `CAMPUS_BUILD_REVISION` 重新构建并部署。
 
 使用 Compose 时，在环境文件中填写该变量，或在执行构建的 shell 中导出 `CAMPUS_BUILD_REVISION="$(git rev-parse HEAD)"`（shell 变量优先于 `--env-file`），再执行 `docker compose ... build api web migrate backup`。`migrate`、`backup` 镜像不带版本端点，但仍使用同一发布标签和同一提交构建。手工构建镜像也可显式传入 `--build-arg CAMPUS_BUILD_REVISION=<提交或标签>`。
+
+### 常规升级保留 OCR 缓存
+
+RC4.1 学校 API 已含 PaddlePaddle、OCR 模型和中文字体。日常修改审批、财务和 UI 时，沿用受信构建器，检查实际构建命令未强制加 `--no-cache`。查看 pip、模型准备、字体安装步骤有无 `CACHED`。换机或缓存失效时仍可能重新下载。先保留旧镜像，尽可能在切换前完成新镜像检查。切换后除两端一致外，还要把 `version` 和 `revision` 与指定发布目标逐项比对。
+
+构建参数只传本次需要的非秘密标识。核对学校网关 Key、数据库及其他业务凭据仅供运行时使用。公司跨校交付可使用按校签发的离线成品。专用 OCR 基础镜像仍在规划中，无需新增 Coolify 资源或填写自定义镜像变量。参见完整源码中的[OCR 下载排障和离线检查](../contracts/linux-ocr-image.md)。
 
 ## 5. Web 应用
 
@@ -264,6 +270,10 @@ node scripts/school-ops.mjs restore 20261230T010203Z-0123456789abcdef0123456789a
 | 页面能打开，`/api/` 返回 502 | API 未运行，或 Web 与 API 不在同一网络、API 未设置 `smartoa-api` 网络别名；检查 Web 容器内能否解析并连接 `smartoa-api:8080` |
 | 安装 PWA 无提示 | 确认访问的是 HTTPS 正式域名（本地 localhost 例外），并检查 `/manifest.webmanifest`、`/sw.js` 和 `/icons/` 返回 200 |
 | 学校换库或调岗后余额为 0、旧流水仍在 | 属[智能体中心与用量](../contracts/agents.md)的既定计费规则：可用余额按 0 展示，已有流水与原部门保留；不是部署错误 |
+
+### 构建阶段出现 ReadTimeoutError
+
+若首个错误位于 `pip install --require-hashes`，下载 `paddlepaddle` 时在 `files.pythonhosted.org` 超时，先核实原服务状态和构建节点的文件下载链路。不要把后续清理临时容器时的 `No such container` 当作首因。原服务正常且未切换时，保留原库、原卷和旧镜像。下载恢复后使用正常缓存重试，保留依赖哈希和 TLS 校验。运行时填 `PIP_TIMEOUT` 或改 AI 网关配置无法修复构建阶段的超时。
 
 ### 票据与合同的中文预览检查
 

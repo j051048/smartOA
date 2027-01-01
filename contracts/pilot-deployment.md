@@ -1,6 +1,6 @@
 # 校园 OA 本机试点验收与发布演练
 
-本页仅覆盖 Windows 本机试点。正式学校按[Linux 交付](linux-delivery.md)或[Windows 单校部署](school-deployment.md)办理。需要在新环境验证无缓存镜像构建、跨版本迁移、故障回退和双引擎灾备时，请使用[固定发布前验收](linux-release-lab.md)。
+本页仅覆盖 Windows 本机试点。正式学校按[Linux 交付](linux-delivery.md)或[Windows 单校部署](school-deployment.md)办理。无缓存构建、跨版本迁移、故障回退和双引擎灾备先看[固定发布前验收](linux-release-lab.md)的适用范围。RC4.1 的 API 冷构建脚本会拒绝中文样例挂载，此处 Windows 验收通过不能替代该项。
 
 本机验证使用合成单据、独立账号、固定回环端口和本地微信模拟服务。发布演练运行编译后的 Web、H5、Java 和 Python 服务。学校服务器、真实微信和日常业务流量均保持原状。结果见[本轮验收记录](../output/试点上线准备/验收记录.md)。
 

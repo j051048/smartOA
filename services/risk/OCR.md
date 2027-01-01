@@ -2,6 +2,12 @@
 
 [四场景联调](../../contracts/company-coolify.md)中的合成 PDF 可通过文本层验证金额、日期和证据位置。该步骤不能证明拍照图片识别率或外部模型效果。学校 API 的票据异常解释需要经办财务另行触发。
 
+## 学校容器
+
+Linux x86-64 使用 [Dockerfile.api](../../deploy/Dockerfile.api) 内的 Python 3.11、[锁定依赖](../paddle_ocr/requirements.lock)、[两套模型](../paddle_ocr/校园模型准备.md)和中文字体。构建时分别检查中文 PDF 预览与运行环境，验收还需用图片走一次实际识别。若构建在下载 PaddlePaddle 时超时，按[镜像交付手册](../../contracts/linux-ocr-image.md)排查依赖下载和缓存，保留哈希校验。更新审批、财务、UI 时优先复用已验证的构建层，多校部署可直接交付预构建的离线发行包。
+
+## Windows 开发机
+
 Windows x64 在仓库根目录执行下列命令。需要 uv 和 Python 3.12，中文自检使用系统的微软雅黑字体。首次安装会从 PyPI 下载二进制依赖，并按需从官方源准备已固定的模型。已有离线缓存时可加 `-Offline`。
 
 ```powershell
@@ -12,7 +18,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/setup-ocr.ps1 -S
 
 ## 处理方式
 
-报账入口由 [finance_worker.py](finance_worker.py) 调用 [recognize_bytes](recognize.py)，一次子进程只读一份材料。请用仓库根目录作为工作目录，Windows 原生加载器使用相对路径读取模型。识别时关闭 PaddleX 远端模型探测。原件通过标准输入传入内存，识别模块不上传原件或写入原件文件。标准输出中的证据可能包含个人或业务信息，调用方应避免记录。
+学校 API 通过 [finance_pair.py](finance_pair.py) 调用[票据提取逻辑](finance_worker.py)。默认开启 `CAMPUS_OCR_REUSE_MODEL=true`，满足条件的发票、签收单和通用凭证可复用本机识别进程。关闭后按单份材料启动进程。该开关只影响运行时的模型加载，不能解决构建时的依赖下载超时。请用仓库根目录作为工作目录，Windows 原生加载器使用相对路径读取模型。识别时关闭 PaddleX 远端模型探测。原件通过标准输入传入内存，识别模块不上传原件或写入原件文件。标准输出中的证据可能包含个人或业务信息，调用方应避免记录。
 
 需要独立验证识别环节时，可用 `.local/ocr-venv/Scripts/python.exe -B -m services.risk.recognize`。标准输入是附件原始字节，标准输出是 UTF-8 JSON。成功时返回 `engine` 和 `pages`，每页包含从 1 开始的 `page`、`method` 与 `lines`。每行包含 `text`、`confidence` 和相对页面左上角的归一化矩形 `box`，坐标依次为左、上、右、下。失败时返回 `code` 并以非零状态退出。
 
@@ -34,7 +40,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/setup-ocr.ps1 -S
 
 合同沿用图像读取、单页像素和字符限制，另由[合同读取模块](contract_pages.py)支持 1 至 30 页 PDF、单份最多 30 万字符。每份最多 5 MiB，自动分析限时 300 秒。每条证据对应原文整行，单项最多展示 120 行，超出会提示。预览从原件按页渲染，标注使用归一化坐标，不改动源文件。手写、印章、低清照片、多栏排版以及图文混排可能影响提取和定位，请核对原件。
 
-`-Smoke` 运行[票据测试](tests/test_recognize.py)、[合同检查](tests/test_contract_agent.py)和[证据校验与扫描件测试](tests/test_contract_worker.py)，覆盖纯文字 PDF、PNG、JPEG、文字和扫描混合 PDF、跨列合并、两页扫描合同及超限处理。测试会阻止并检查 Python 套接字的连接请求。要在已准备好的机器离线复测，可运行以下命令。
+`-Smoke` 运行[票据测试](tests/test_recognize.py)、[合同检查](tests/test_contract_agent.py)、[证据校验与扫描件测试](tests/test_contract_worker.py)和[合同规则测试](tests/test_contract_policy.py)，覆盖纯文字 PDF、PNG、JPEG、文字和扫描混合 PDF、跨列合并、两页扫描合同及超限处理。测试会阻止并检查 Python 套接字的连接请求。要在已准备好的机器离线复测，可运行以下命令。
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/setup-ocr.ps1 -Offline -Smoke

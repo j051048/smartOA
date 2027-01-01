@@ -1,5 +1,13 @@
 # 固定 WSL 发布前验收
 
+## RC4.1 的适用范围
+
+**当前双 WSL 全新构建会在处理 API 配方时停止。** `deploy/Dockerfile.api` 用构建期只读挂载加载 `services/risk/tests/digital_invoice_fixture.py` 检查中文 PDF。`scripts/lab-cold.py` 在移除已知缓存挂载后拒绝其他所有挂载，默认和 `--regional` 两条路径都会报 `Review new build mounts before running a cold build`。这是本机配方检查，和 Coolify 的 pip 下载超时分开处理。
+
+可先在具备 Docker、OpenSSL 和浏览器依赖的隔离机按[容器交付](container-deployment.md)执行 `python3 -B scripts/container-check.py --live --journey`，再做[OCR 成品检查](linux-ocr-image.md)。这些结果只覆盖对应检查。RC4.1 双 WSL 无缓存构建、故障回退和灾备全流程仍须另验，不能沿用 V11 的历史通过记录。
+
+后续修订脚本时，单独审查该合成样例的源、目标和只读属性，保留未知挂载拒绝及中文检查，分别复跑默认源和区域源。以下为兼容版本的完整操作流程。
+
 ## 本机每次发版
 
 在项目根目录双击 [release-lab.cmd](../release-lab.cmd)。先完成 Windows 的 `pilot-check.ps1 -Phase Build` 和部署脚本全套 Node 测试，再执行独立 WSL 实机演练。只有全部完成、最后出现 `PASS`，并且同一批号目录新增了 `passed.json`，才能在验收记录中填通过。脚本不会推 GitHub、发布学校、操作私人 Coolify 或调用真实付费模型。

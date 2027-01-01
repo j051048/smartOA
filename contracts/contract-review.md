@@ -37,6 +37,10 @@ Python analyze(pages) 直接输出以上 Analysis（Java 负责金额对照追�
 
 POST /claims/{id}/contracts/{attachmentId}/review 逐份合同一次提交复核，body={taskId,attempt,manual:boolean,summary:string,decisions:[{code,decision,note}]}，返回最新 Report。summary 必填 1–500 字，note 0–300 字，纠正或排除时 note 必填。ready 时 manual=false 且六项各一次，需主动选择，无默认同意。failed 或 running 时可显式选择按原件人工复核，manual=true，decisions=[] 并填 summary。已完成不可覆盖，只有当前二审财务在未复核的文档上可操作。财务同意前检查每份已复核，随时允许退回。识别失败不妨碍人工处置。无合同报账和旧审批不受影响。
 
+若原件只列采购方和供应方，能分别可靠提取两个不同主体时，`notices` 提示原文称谓和名称。未标明甲乙方时保留空值，`schoolRole` 为 `unknown`，由财务对照合同核实校方角色和风险方向。Web 将未能提取的主体或金额标为「未识别」。
+
+「系统初筛结果」保留原等级。单份合同有复核记录或整单 `complete=true` 时可显示「已复核」。只有摘要或预览权限时也能看到整单完成状态，单份 `review` 为空不能据此认定财务漏审。
+
 ## 权限与记录
 
 先验证当前用户能否读取这版报账，再按实际分派返回相应范围。只有当次分派的二审财务可从 Web 或小程序提交处置，分管领导也不能通过普通附件接口获取合同原件。
@@ -45,7 +49,7 @@ POST /claims/{id}/contracts/{attachmentId}/review 逐份合同一次提交复核
 | --- | --- | --- |
 | 经办教师本人 | preview | 原件、风险等级和原文定位，隐藏详细原因、建议与财务处置记录 |
 | 一审负责人 | preview | 原件、风险说明和原文定位，隐藏财务处置详情 |
-| 二审财务、终审校领导、有归档权限的财务 | full | 原件、标注和财务记录 |
+| 二审财务、终审校领导、有归档权限的财务、当前受交接的财务跟进人 | full | 原件、标注和财务记录。跟进权限仅限交接版本，不能重签原二审 |
 | 分管领导 | summary | 仅六项等级、简要提示和整体完成状态。无原件、页图、引文、签约主体和逐项意见 |
 | 管理员、无关人员 | 无 | 拒绝访问 |
 

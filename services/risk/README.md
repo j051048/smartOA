@@ -12,6 +12,8 @@
 
 ## 快速运行
 
+以下命令用于本机接口联调与轻量测试。开发依赖不含完整 PaddlePaddle 推理环境。学校容器的依赖安装、模型与字体随 [API 镜像](../../contracts/linux-ocr-image.md)交付，Windows 真实识别请按[本地 OCR 自检](OCR.md)准备。
+
 使用 Python 3.11 或以上版本，在仓库根目录执行以下 PowerShell 命令。主应用与本服务使用独立的依赖环境。纯运行可将 `requirements-dev.txt` 换为 `requirements.txt`。
 
 ```powershell
