@@ -152,6 +152,9 @@ async function verify() {
       await p.fill('#opinion',opinion)
       if(stage===2 && !reject) await photo('review')
       await p.click(reject?'#reject':'#approve')
+      const amount=p.locator('.el-message-box__message strong')
+      assert.equal(await amount.innerText(),'¥ 128.50')
+      assert.equal(await amount.evaluate(el=>el.getClientRects().length),1,'金额与货币符号应保持在同一行')
       const pending=p.waitForResponse(r=>r.url().endsWith('/claims/'+id+'/decisions'))
       await p.locator('.el-message-box').getByRole('button',{name:reject?'确认退回':'确认同意',exact:true}).click()
       const response=await pending

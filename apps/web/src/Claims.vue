@@ -2,7 +2,7 @@
 const animateRows=()=>!window.matchMedia('(prefers-reduced-motion: reduce)').matches
 import { reviewShortcut } from './review-tools'
 import { revealSection } from './interaction'
-import { computed, nextTick, onMounted, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { computed, h, nextTick, onMounted, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElButton, ElDrawer, ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowLeft, ArrowRight, Check, CheckCheck, Download, FileSpreadsheet, Inbox, Paperclip, RefreshCw, Search, Undo2 } from '@lucide/vue'
 import { ApiError, downloadArchiveBatch, downloadAttachment, errorText, exportLimit, request, sessionGeneration } from './api'
@@ -497,9 +497,13 @@ async function confirmDecision(current: Claim, agree: boolean) {
   const outcome = onAgreement(current, approvalPath)
   const summary = !agree ? '将单据退回经办人补充材料。' : outcome.message
   return ElMessageBox.confirm(
-    '《' + current.title + '》　¥ ' + formatAmount(current.amountCents) + '。' + summary
-      + (current.budget?.state === 'held' ? !agree ? '将释放本单占用的项目经费。' : outcome.finalStage
-        ? '归档时将把已占用的项目经费转为实际支出。' : '项目经费继续占用。' : ''),
+    h('span', [
+      '《' + current.title + '》　',
+      h('strong', { style: { whiteSpace: 'nowrap' } }, '¥ ' + formatAmount(current.amountCents)),
+      '。' + summary,
+      current.budget?.state !== 'held' ? '' : !agree ? '将释放本单占用的项目经费。' : outcome.finalStage
+        ? '归档时将把已占用的项目经费转为实际支出。' : '项目经费继续占用。',
+    ]),
     '确认' + action + '此单？',
     { confirmButtonText: '确认' + action, cancelButtonText: '取消', type: agree ? 'info' : 'warning', autofocus: false },
   ).catch(() => false)

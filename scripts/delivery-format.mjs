@@ -3,6 +3,7 @@ import {createHash} from 'node:crypto'
 import {isDeepStrictEqual} from 'node:util'
 import {verifyLicense} from './school-license.mjs'
 
+export const releasePattern=/^\d{1,6}\.\d{1,6}\.\d{1,6}(?:-rc\.\d{1,6}(?:\.\d{1,6})?)?$/
 export const digest=bytes=>createHash('sha256').update(bytes).digest('hex')
 export const encode=object=>Buffer.from(JSON.stringify(object)+'\n')
 export const beijingMonth=now=>new Date(now.getTime()+28800000).toISOString().slice(0,7)
@@ -34,7 +35,7 @@ function checkedJson(bytes,hash,limit){
 export function checkTarget(t,school){
   shape(t,'school release sequence schema revision id')
   valid(t.school===school&&Number.isSafeInteger(t.sequence)&&t.sequence>0&&Number.isSafeInteger(t.schema)&&t.schema>0&&
-    t.schema<=1000000&&typeof t.release==='string'&&/^\d{1,6}\.\d{1,6}\.\d{1,6}(-rc\.\d{1,6})?$/.test(t.release)&&
+    t.schema<=1000000&&typeof t.release==='string'&&releasePattern.test(t.release)&&
     typeof t.revision==='string'&&/^[0-9a-f]{40}$/.test(t.revision)&&typeof t.id==='string'&&hex.test(t.id),'请核对发行包校码、序号、版本和清单摘要')
   return t
 }

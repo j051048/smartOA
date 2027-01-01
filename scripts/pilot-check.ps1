@@ -64,6 +64,7 @@ try{
         Invoke-PilotGate 'offline-build' pwsh.exe @('-NoProfile','-File','scripts/build.ps1','-Offline','-ReleaseTest')
         Invoke-PilotGate 'company-build' npm.cmd @('--prefix','apps/web','run','build:company')
         Invoke-PilotGate 'school-service-ui' node.exe @('scripts/school-service-ui.mjs')
+        Invoke-PilotGate 'school-settings-ui' node.exe @('apps/web/tests/school-settings-ui.mjs')
         Invoke-PilotGate 'company-demo' node.exe @('scripts/company-demo.mjs','--self-test')
         Invoke-PilotGate 'company-https' node.exe @('scripts/company-https-check.mjs')
         Invoke-PilotGate 'company-gateway-probe' node.exe @('scripts/company-gateway-probe.mjs')

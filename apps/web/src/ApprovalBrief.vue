@@ -74,7 +74,7 @@ onUnmounted(() => { seq++; clearTimeout(timer) })
     <p v-else-if="!data">正在核对本版材料…</p>
     <template v-else>
       <div v-if="attention.length" role="status" class="attention">
-        {{attention.length}} 项需核对 · {{attention.map(item=>item.title).join('、')}}
+        {{attention.length}} 项需关注 · {{attention.map(item=>item.title).join('、')}}
         <button type="button" class="action-link" v-if="firstCheck" @click="jump(firstCheck)">定位到{{firstCheck.title}}</button>
       </div>
       <div class="signals">

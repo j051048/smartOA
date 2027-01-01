@@ -5,6 +5,7 @@ import {execFileSync} from 'node:child_process'
 import {readFileSync,writeFileSync} from 'node:fs'
 import {join,resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
+import {VERSION} from './version-check.mjs'
 import {scripts,expected,columns} from './school-migrate.mjs'
 
 const root=fileURLToPath(new URL('..',import.meta.url))
@@ -14,7 +15,7 @@ const json=name=>JSON.parse(read(name))
 const sha=text=>createHash('sha256').update(text).digest('hex')
 export function assemble(){
   const release=json('apps/web/package.json').version
-  assert.match(release,/^\d+\.\d+\.\d+(?:-rc\.\d+)?$/)
+  assert.match(release,VERSION)
   for(const app of ['web','miniapp']){
     const lock=json('apps/'+app+'/package-lock.json')
     for(const v of [lock.version,lock.packages[''].version,json('apps/'+app+'/package.json').version])

@@ -27,6 +27,9 @@ const file = computed(() => doc.value && files.get(doc.value.id))
 const task = computed(() => doc.value && [doc.value.id, doc.value.taskId, doc.value.attempt].join('/'))
 const analysis = computed(() => doc.value?.analysis)
 const review = computed(() => doc.value?.review)
+// Preview and summary responses omit individual reviews but still report overall completion.
+const reviewed = computed(() => !!review.value || !!report.value?.complete)
+const screeningLevels = computed(() => reviewed.value ? { ...levels, manual: '未判定' } : levels)
 const summaryOnly = computed(() => report.value?.scope === 'summary')
 const canOpen = computed(() => !!report.value && !summaryOnly.value)
 const completed = computed(() => report.value?.scope === 'full' && report.value.complete)
@@ -46,7 +49,7 @@ const valid = computed(() => doc.value && editing.value && !!reviewBody(doc.valu
 const viewer = ref<InstanceType<typeof ContractPage>>()
 const heading = ref<HTMLElement>()
 const risks = ref<HTMLElement>()
-const counts = computed(() => Object.entries(levels).map(([level, label]) =>
+const counts = computed(() => Object.entries(screeningLevels.value).map(([level, label]) =>
   ({ level, label, count: analysis.value?.findings.filter(f => f.level === level).length ?? 0 })))
 
 watch(task, key => {
@@ -109,7 +112,7 @@ onMounted(() => void load())
       <div v-if="files.size > 1" class="tabs" aria-label="选择合同">
         <button v-for="(entry, i) in report.documents" :key="entry.id" class="contract-select"
           :aria-pressed="entry.id === doc.id" :data-attachment-id="entry.id" :disabled="submitting" @click="activeId = entry.id">
-          合同 {{ i + 1 }} · {{ entry.review ? '已复核' : states[entry.state] }}
+          合同 {{ i + 1 }} · {{ entry.review || report.complete ? '已复核' : states[entry.state] }}
         </button>
       </div>
       <article class="contract-doc" :key="task" :data-attachment-id="doc.id" :data-state="doc.state">
@@ -128,12 +131,13 @@ onMounted(() => void load())
           <p class="multiline">{{ review.summary }}</p>
           <p v-if="review.manual && analysis" class="warn">下方识别结果在人工复核后生成，未纳入当时的逐项核对。</p>
         </div>
+        <h4 v-if="analysis">系统初筛结果</h4>
         <template v-if="analysis && !summaryOnly">
           <dl>
-            <div><dt>甲方{{ analysis.schoolRole === 'A' ? '（校方）' : '' }}</dt><dd>{{ analysis.partyA || '待核对' }}</dd></div>
-            <div><dt>乙方{{ analysis.schoolRole === 'B' ? '（校方）' : '' }}</dt><dd>{{ analysis.partyB || '待核对' }}</dd></div>
+            <div><dt>甲方{{ analysis.schoolRole === 'A' ? '（校方）' : '' }}</dt><dd>{{ analysis.partyA || '未识别' }}</dd></div>
+            <div><dt>乙方{{ analysis.schoolRole === 'B' ? '（校方）' : '' }}</dt><dd>{{ analysis.partyB || '未识别' }}</dd></div>
             <div><dt>合同金额</dt><dd :class="{ error: analysis.amountCents !== claim.amountCents }">
-              {{ analysis.amountCents === null ? '待核对' : '¥ ' + formatAmount(analysis.amountCents) }}
+              {{ analysis.amountCents === null ? '未识别' : '¥ ' + formatAmount(analysis.amountCents) }}
             </dd></div>
             <div><dt>本次报账</dt><dd>¥ {{ formatAmount(claim.amountCents) }}</dd></div>
           </dl>
@@ -159,7 +163,7 @@ onMounted(() => void load())
               <section v-for="(risk, i) in analysis.findings" :key="risk.code" class="contract-risk"
                 :data-code="risk.code" :class="[risk.level, { current: activeMark.startsWith(risk.code + '-') }]">
                 <div class="bar">
-                  <strong>{{ i + 1 }}. {{ risk.title }}</strong><span class="level" :class="risk.level">{{ levels[risk.level] }}</span>
+                  <strong>{{ i + 1 }}. {{ risk.title }}</strong><span class="level" :class="risk.level">{{ screeningLevels[risk.level] }}</span>
                 </div>
                 <p>{{ risk.reason }}</p>
                 <template v-if="!summaryOnly">
@@ -185,7 +189,7 @@ onMounted(() => void load())
                 </template>
               </section>
             </div>
-            <ContractPage v-if="!summaryOnly && doc.pages" ref="viewer" :claim-id="claim.id" :doc="doc" :active="activeMark" @select="select" />
+            <ContractPage v-if="!summaryOnly && doc.pages" ref="viewer" :claim-id="claim.id" :doc="doc" :reviewed="reviewed" :active="activeMark" @select="select" />
           </div>
         </template>
         <div v-if="editing" class="finish">
@@ -217,6 +221,7 @@ onMounted(() => void load())
   display: flex; gap: 7px; align-items: center;
 }
 #contract-heading { margin: 0; color: #0c615f; }
+h4 { margin: 14px 0 6px; font-size: 14px; }
 .bar { justify-content: space-between; margin-block: 8px; flex-wrap: wrap; }
 #contract-review > .bar { margin-top: 0; }
 .tabs, .totals { flex-wrap: wrap; }

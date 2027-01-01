@@ -7,7 +7,7 @@ import { mayReview, type User } from './office'
 import { downloadPayments, errorText } from './api'
 import { formatAmount } from './reimbursement'
 import {
-  actionLabel, approvalLabel, batchMatches, batchStates, cashierTask, checkStates, exception, selectionError, sumCents, timestamp, itemStates,
+  actionLabel, approvalLabel, batchMatches, batchStates, cashierIssue, cashierTask, checkStates, exception, selectionError, sumCents, timestamp, itemStates,
   type PayBoard, type PayClaim,
 } from './payments'
 import PaymentDrawer from './PaymentDrawer.vue'
@@ -28,6 +28,8 @@ const open = ref<number>() // 0 为新批次
 const exporting = ref(false)
 const current = computed(() => data.value?.batches.find(b => b.id === open.value))
 const waiting = computed(() => data.value?.claims.filter(row => row.status === 'waiting') ?? [])
+const cashierWarning = computed(() => finance && data.value && tab.value === 'waiting' && waiting.value.length
+  ? cashierIssue(data.value, selected.value, props.user.id) : '')
 const todo = computed(() => data.value?.batches.filter(actionLabel).length ?? 0)
 const cashierItems = computed(() => data.value?.batches.flatMap(b => b.items.filter(cashierTask)) ?? [])
 const exceptions = computed(() => data.value?.claims.filter(exception).length ?? 0)
@@ -133,7 +135,7 @@ onMounted(refresh)
           <strong v-if="key === 'waiting'">¥ {{ formatAmount(sumCents(waiting)) }}</strong>
           <strong v-if="key === 'batches'">{{ todo }} <small>批待我办</small></strong>
           <strong v-if="key === 'vouchers'">{{ data.vouchers.length }} <small>张凭证</small></strong>
-          <strong v-if="key === 'check'" :class="{ error: exceptions }">{{ exceptions }} <small>笔需核查</small></strong>
+          <strong v-if="key === 'check'" :class="{ error: exceptions }"><small>全校</small> {{ exceptions }} <small>笔需核查</small></strong>
         </button>
       </div>
       <button v-else id="pay-batches" class="leader" @click="show('batches'); filter='mine'">我的付款审批 · {{ todo }} 批待办理</button>
@@ -156,9 +158,11 @@ onMounted(refresh)
           <span v-if="!selected.length && waiting.length">手动组批须经校领导审批</span>
           <span v-if="selected.length" aria-live="polite">{{ selected[0].unitName }} · {{ selected.length }} 笔 · ¥ {{ formatAmount(sumCents(selected)) }}</span>
           <button v-if="selected.length" class="action-link" @click="selected=[]">取消勾选</button>
-          <ElButton type="primary" id="pay-create" :disabled="!selected.length" @click="open=0">发起批量付款</ElButton>
+          <ElButton type="primary" id="pay-create" :disabled="!selected.length || !!cashierWarning"
+            :aria-describedby="cashierWarning ? 'pay-cashier-issue' : undefined" @click="open=0">发起批量付款</ElButton>
         </template>
       </div>
+      <p v-if="cashierWarning" id="pay-cashier-issue" class="warn" role="status">{{ cashierWarning }}</p>
       <p v-if="!count" class="result-placeholder">{{ query || filter ? '没有匹配的记录。' : empty[tab] }}</p>
       <div v-else class="grid-scroll">
         <table v-if="tab === 'waiting'" class="office-table budget-rows">
@@ -232,6 +236,7 @@ onMounted(refresh)
 
 <style scoped>
 .pay-book { font-variant-numeric:tabular-nums; }
+#pay-cashier-issue { margin:0; padding:12px 20px; background:#fff7e8; color:#854300; line-height:1.6; }
 #pay-refresh { margin-left:auto; }
 #pay-export svg { margin-right:6px; }
 .steps { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); border-bottom:1px solid var(--line); }

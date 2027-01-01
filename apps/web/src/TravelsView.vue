@@ -94,8 +94,18 @@ defineExpose({sync:()=>{if(!drawer.value?.open)void read(true)},canLeave:()=>dra
     <p v-else-if="busy" class="result-placeholder">正在读取差旅单…</p>
     <div v-else-if="!rows.length" class="empty">
       <span class="tool"><Luggage :size="26"/></span>
-      <h3>{{all.length?'没有符合条件的差旅单':'暂无差旅申请'}}</h3>
-      <p>{{all.length?'请调整筛选条件或查看全部差旅。':board?.canApply&&board.policy.version?'选择年度项目并填写出差计划，提交后预占预计费用。':'待你办理的差旅申请会显示在这里。'}}</p>
+      <template v-if="query.trim() || state">
+        <h3>没有符合条件的差旅单</h3>
+        <button class="text-link" @click="query='';state=''">清除筛选</button>
+      </template>
+      <h3 v-else-if="scope === 'todo'">暂无待你办理的差旅申请</h3>
+      <h3 v-else-if="scope === 'debt'">暂无未清借款</h3>
+      <template v-else>
+        <h3>暂无差旅申请</h3>
+        <p v-if="board?.canApply && board.policy.version">选择年度项目并填写出差计划，提交后预占预计费用。</p>
+        <p v-else-if="mine">提交后的差旅申请和借款进度会显示在这里。</p>
+        <p v-else>你有权限查看的差旅申请会显示在这里。</p>
+      </template>
     </div>
     <div v-else>
       <button v-for="r in rows" :id="'travel-row-'+r.id" :key="r.id" class="case-row" @click="drawer?.show(r.id)">

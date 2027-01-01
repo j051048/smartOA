@@ -9,6 +9,7 @@ import {initRemote,createRemote} from './company-remote.mjs'
 import {staffDirectory,canSee} from './company-staff.mjs'
 import {initReports,reportView,readAlert,syncAlerts} from './company-reports.mjs'
 import {initReviews,cancelRequests,reviewRows,signing} from './company-review.mjs'
+import {releasePattern} from './delivery-format.mjs'
 import {planGrant} from './school-license.mjs'
 import {initDispatches,dispatchView,dispatchFile,handleDispatch,checkManual,cancelDispatches} from './company-dispatch.mjs'
 import {initLedger,ledgerAction,ledgerView,licenseFile,statementFile} from './company-ledger.mjs'
@@ -189,7 +190,7 @@ export function createCompany({path,key,clock=()=>new Date(),gateway}){
   function validateDelivery(d,planning=false){
     const {schoolCode,action,release,revision,schema,sequence}=d
     ensure(['install','adopt','upgrade','rollback'].includes(action)&&typeof release==='string'&&
-      /^\d{1,6}\.\d{1,6}\.\d{1,6}(-rc\.\d{1,6})?$/.test(release)&&
+      releasePattern.test(release)&&
       typeof revision==='string'&&/^[0-9a-f]{40}$/.test(revision)&&
       positive(schema,1000000)&&positive(sequence,Number.MAX_SAFE_INTEGER),'请检查版本、迁移号、交付序号与提交标识')
     const previous=all('SELECT * FROM deployments WHERE schoolCode=? ORDER BY id DESC LIMIT 2',schoolCode)

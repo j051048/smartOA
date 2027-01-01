@@ -1,9 +1,21 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { compareVersions, endpoint, fetchVersions, normalizeRevision } from './version-check.mjs'
+import { releasePattern } from './delivery-format.mjs'
 
 const status = { status: 'ok', service: 'campus-office', mode: 'local', rulesReady: true, version: '1.0.0-rc.2', revision: 'abc1234' }
 const web = { version: '1.0.0-rc.2', revision: 'abc1234' }
+
+test('站点与交付单接受相同的 RC 补丁版本，拒绝多余段和非数字后缀', () => {
+  for (const version of ['1.0.0', '1.0.0-rc.4', '1.0.0-rc.4.1']) {
+    assert.ok(releasePattern.test(version))
+    assert.equal(compareVersions({ ...status, version }, { ...web, version }).version, version)
+  }
+  for (const version of ['1.0.0.1', '1.0.0-rc.4.', '1.0.0-rc.4.1.2', '1.0.0-rc.4.x']) {
+    assert.ok(!releasePattern.test(version))
+    assert.throws(() => compareVersions({ ...status, version }, { ...web, version }), /API 未返回有效/)
+  }
+})
 
 test('版本与构建标识一致时返回发布证明', () => {
   assert.deepEqual(compareVersions(status, web), { version: '1.0.0-rc.2', revision: 'abc1234' })

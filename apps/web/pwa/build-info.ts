@@ -1,4 +1,4 @@
-export const RELEASE_VERSION_PATTERN = /^[0-9]+\.[0-9]+\.[0-9]+(?:-rc\.[0-9]+)?$/
+export const RELEASE_VERSION_PATTERN = /^\d{1,6}\.\d{1,6}\.\d{1,6}(?:-rc\.\d{1,6}(?:\.\d{1,6})?)?$/
 export const BUILD_REVISION_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
 
 /** Public build metadata emitted as /version.json; it must never contain deployment secrets. */

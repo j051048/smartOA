@@ -315,7 +315,7 @@ async function submit(){
             <label>交付类型<select v-model="deployment.action" name="action">
               <option v-for="(label,k) in deliveryLabels" :key="k" :value="k">{{label}}</option>
             </select></label>
-            <label>发布版本<input v-model.trim="deployment.release" name="release" required placeholder="1.0.0-rc.4"></label>
+            <label>发布版本<input v-model.trim="deployment.release" name="release" required placeholder="1.0.0-rc.4.1"></label>
             <label>交付序号<input v-model="deployment.sequence" name="sequence" type="number" min="1" required></label>
             <label>数据库版本<input v-model="deployment.schema" name="schema" type="number" min="1" max="1000000" required></label>
             <label class="wide">完整 Git 提交标识<input v-model.trim="deployment.revision" name="revision" pattern="[a-f0-9]{40}" required placeholder="40 位小写十六进制"></label>

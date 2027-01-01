@@ -31,6 +31,42 @@ RISKY = """合同总金额：人民币 120,000.00 元
 
 
 class ContractAgentTest(unittest.TestCase):
+    def test_explicit_trading_roles_are_visible_without_assuming_contract_sides(self):
+        for labels in ("采购单位：示范学校 供应商：示例商贸部",
+                       "供货单位：示例商贸部\n购货单位：示范学校",
+                       "采 购 人 名 称：示范学校\n供货方：示例商贸部"):
+            with self.subTest(labels=labels):
+                text = ("办公用品采购合同\n签订日期：2027年01月01日\n" + labels +
+                        "\n项目名称：教学部办公用品采购\n供货方须按期交货，采购方验收后支付货款。\n合同总金额：192.10元")
+                result = analyze([page(text)])
+                self.assertEqual((None, None, "unknown", 19210),
+                                 tuple(result[k] for k in ("partyA", "partyB", "schoolRole", "amountCents")))
+                notes = "".join(result["notices"])
+                self.assertIn("采购方为示范学校", notes)
+                self.assertIn("供应方为示例商贸部", notes)
+                self.assertIn("人工核对", notes)
+                self.assertNotIn("未识别到名称", notes)
+                self.assertEqual("manual", result["findings"][3]["level"])
+
+    def test_trading_role_hint_requires_two_distinct_unambiguous_contract_names(self):
+        text = "采购合同\n采购单位：示范学校\n供应商：示例商贸部"
+        missing_box = page(text)
+        missing_box["lines"][1]["box"] = []
+        for sample in (missing_box, page(text, confidence=.7), page(text + "\n供应商：其他商行"),
+                       page(text + "\n采购人：另一所小学"), page(text + "\n物资签收单"),
+                       page(text + "或其他商行"), page(text.replace("示例商贸部", "详见附件")),
+                       page(text.replace("示例商贸部", "待核实")),
+                       page(text.replace("示例商贸部", "示范学校")), page(text.replace("采购单位", "签收单位")),
+                       page(text.replace("供应商", "开票单位")), page("采购合同\n采购单位：示范学校\n供货方须交货。")):
+            with self.subTest(sample=sample):
+                result = analyze([sample])
+                self.assertEqual("unknown", result["schoolRole"])
+                self.assertIn("人工核对", "".join(result["notices"]))
+                self.assertNotIn("采购方为", "".join(result["notices"]))
+        reversed_sides = analyze([page(text + "\n甲方：示例商贸部\n乙方：示范学校")])
+        self.assertEqual(("示例商贸部", "示范学校", "B"),
+                         tuple(reversed_sides[k] for k in ("partyA", "partyB", "schoolRole")))
+
     def test_party_does_not_absorb_following_signed_date(self):
         for label in ("合同签订日期", "签署时间", "签约日期", "签订日期"):
             with self.subTest(label=label):

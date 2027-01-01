@@ -1,3 +1,4 @@
+import {RELEASE_VERSION_PATTERN} from '../pwa/build-info.ts'
 import {grantFile} from './commercial.ts'
 import {acceptance,beijingMonth,type DeliveryTarget,type Dispatch,type Plan,type Proof,type ReadinessApi} from './school-readiness.mjs'
 
@@ -26,7 +27,7 @@ async function read<T>(file:Blob,max:number,sha256?:string):Promise<T>{
 function target(t:DeliveryTarget,school:string){
   shape(t,'school release sequence schema revision id')
   requireValue(t.school===school&&Number.isSafeInteger(t.sequence)&&t.sequence>0&&Number.isSafeInteger(t.schema)&&t.schema>0&&
-    t.schema<=1_000_000&&typeof t.release==='string'&&/^\d{1,6}\.\d{1,6}\.\d{1,6}(-rc\.\d{1,6})?$/.test(t.release)&&
+    t.schema<=1_000_000&&typeof t.release==='string'&&RELEASE_VERSION_PATTERN.test(t.release)&&
     typeof t.revision==='string'&&/^[0-9a-f]{40}$/.test(t.revision)&&typeof t.id==='string'&&hex.test(t.id),'交付版本或清单摘要有误。')
 }
 function compareVersions(api:unknown,web:unknown){

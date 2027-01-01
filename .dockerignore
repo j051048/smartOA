@@ -23,6 +23,7 @@ apps/web/vite.company.config.ts
 !services/
 !services/risk/
 !services/risk/*.py
+!services/risk/tests/digital_invoice_fixture.py
 !services/paddle_ocr/
 !services/paddle_ocr/*.py
 !services/paddle_ocr/licenses/**

@@ -146,7 +146,7 @@ node scripts/version-check.mjs \
   --web https://office.school.example
 ```
 
-成功时输出 `{"ok":true,"version":"1.0.0-rc.4","revision":"<同一提交或标签>","api":"https://office.school.example/api/v1/status","web":"https://office.school.example/version.json"}`。脚本分别读取 `<API>/api/v1/status` 与 `<Web>/version.json`，要求两者为 JSON、版本一致且构建标识非空一致；不允许 HTML 回退页、重定向、凭据或非本机 HTTP。失败时先看两个应用的构建日志，确认本次 API 与 Web 都由同一提交、同一 `CAMPUS_BUILD_REVISION` 重新构建并部署。
+成功时输出 `{"ok":true,"version":"1.0.0-rc.4.1","revision":"<同一提交或标签>","api":"https://office.school.example/api/v1/status","web":"https://office.school.example/version.json"}`。脚本分别读取 `<API>/api/v1/status` 与 `<Web>/version.json`，要求两者为 JSON、版本一致且构建标识非空一致；不允许 HTML 回退页、重定向、凭据或非本机 HTTP。失败时先看两个应用的构建日志，确认本次 API 与 Web 都由同一提交、同一 `CAMPUS_BUILD_REVISION` 重新构建并部署。
 
 使用 Compose 时，在环境文件中填写该变量，或在执行构建的 shell 中导出 `CAMPUS_BUILD_REVISION="$(git rev-parse HEAD)"`（shell 变量优先于 `--env-file`），再执行 `docker compose ... build api web migrate backup`。`migrate`、`backup` 镜像不带版本端点，但仍使用同一发布标签和同一提交构建。手工构建镜像也可显式传入 `--build-arg CAMPUS_BUILD_REVISION=<提交或标签>`。
 
@@ -192,9 +192,9 @@ python3 -B scripts/container-check.py --live   # 有 Docker + OpenSSL 的 Linux 
 `scripts/school-ops.mjs` 强制显式传入镜像、环境文件、网络（`restore` 固定断网）、校码确认和需要的 CA 挂载，打印不含密钥摘要后调用本机 `docker run`。示例（把引号里的内容换成实际镜像引用、学校专用网络、校码和宿主机 CA 路径）：
 
 ```sh
-MIGRATE_IMAGE='registry.example/school-migrate:1.0.0-rc.4'
-API_IMAGE='registry.example/school-api:1.0.0-rc.4'
-BACKUP_IMAGE='registry.example/school-backup:1.0.0-rc.4'
+MIGRATE_IMAGE='registry.example/school-migrate:1.0.0-rc.4.1'
+API_IMAGE='registry.example/school-api:1.0.0-rc.4.1'
+BACKUP_IMAGE='registry.example/school-backup:1.0.0-rc.4.1'
 NET='school-example-net'
 CA='/etc/campus/school-db-ca.pem'
 CODE='schoolcode'
@@ -256,7 +256,7 @@ node scripts/school-ops.mjs restore 20261230T010203Z-0123456789abcdef0123456789a
 | API 启动日志提示 `TLS certificate verification failed` / `PKIX path building failed` / 主机名不匹配 | 属于数据库 TLS 校验失败，不是账号问题。核对 CA 挂载、证书链、有效期与证书 SAN 是否覆盖当前数据库主机名，使用 `config --probe-db` 复核 |
 | `DEPLOY_CONFIG_ERROR: SPRING_DATASOURCE_*` 或 `SPRING_PROFILES_ACTIVE` | 删掉旧 Spring 覆盖变量；容器入口会从 `CAMPUS_ENV` 自动设置 profile 和监听地址 |
 | 版本核对提示“缺少构建标识”“构建标识不一致”或 `/version.json` 返回 HTML | 在 API 和 Web 应用的构建参数中设置同一个非空 `CAMPUS_BUILD_REVISION` 并重新构建两个镜像；确认 Web 的 `/version.json` 未被 SPA 回退成 `index.html`，不要靠运行期替换文件绕过 |
-| 版本核对提示“版本不一致”或 API 未返回有效 version | API 与 Web 不是同一次发布：用同一提交和发布标签构建并部署两个镜像，API 日志或 `/api/v1/status` 应返回语义化版本（如 `1.0.0-rc.4`） |
+| 版本核对提示“版本不一致”或 API 未返回有效 version | API 与 Web 不是同一次发布：用同一提交和发布标签构建并部署两个镜像，API 日志或 `/api/v1/status` 应返回语义化版本（如 `1.0.0-rc.4.1`） |
 | 建校后没有食堂或启动时报 `CAMPUS_SCHOOL_HALLS` 格式错误 | `CAMPUS_SCHOOL_HALLS` 只在独立 `init.env` 中写一行单引号 JSON 数组、双引号名称、无尾逗号；不传则初始为零个食堂，随后在学校后台创建 |
 | `school-ops.mjs` 提示 `--image`、网络、校码确认或环境文件被拒绝 | 检查镜像角色、完整不可变 tag/digest、`CAMPUS_ENV=school`、`--confirm` 与 `CAMPUS_SCHOOL_CODE` 一致、对应任务环境文件是否含禁止字段；`restore` 不要传 `--network` |
 | 配置了公司网关但仍走本地规则 | 检查 `CAMPUS_AI_ENABLED=1`、网关 HTTPS 证书链、学校专属密钥、当月套餐与余额、`CAMPUS_AI_SCENES` 和 Web 场景开关。在调用日志中取得请求号供公司核对，请勿传递密钥。 |
@@ -264,6 +264,14 @@ node scripts/school-ops.mjs restore 20261230T010203Z-0123456789abcdef0123456789a
 | 页面能打开，`/api/` 返回 502 | API 未运行，或 Web 与 API 不在同一网络、API 未设置 `smartoa-api` 网络别名；检查 Web 容器内能否解析并连接 `smartoa-api:8080` |
 | 安装 PWA 无提示 | 确认访问的是 HTTPS 正式域名（本地 localhost 例外），并检查 `/manifest.webmanifest`、`/sw.js` 和 `/icons/` 返回 200 |
 | 学校换库或调岗后余额为 0、旧流水仍在 | 属[智能体中心与用量](../contracts/agents.md)的既定计费规则：可用余额按 0 展示，已有流水与原部门保留；不是部署错误 |
+
+### 票据与合同的中文预览检查
+
+部分 PDF 只声明宋体等字体，文件本身没有嵌入字形。原文识别可能读到中文，预览图却只剩数字。学校 API 镜像安装 `fonts-wqy-zenhei`，构建时会让运行账号通过正式 PDFium 渲染路径检查一张纯中文测试页。校验失败时请检查镜像字体及读取权限，保留上一版服务。
+
+升级时重建学校 API 和 Web 镜像。上线后用一张新的合成 PDF 核对中文抬头、商品明细、合同主体、原文定位和归档预览。已有档案的完整性校验只确认文件与封存时一致。历史底图若已缺字，请核对冻结原件并保留原始证据，不要覆盖底图或改写摘要。
+
+如果前置代理注入了浏览统计或内联脚本，开发者控制台可能提示 CSP 拦截。请核对域名的代理设置，优先停用 OA 域名不需要的脚本注入，保持应用的安全策略。
 
 ## 9. 官方参考与验证边界
 

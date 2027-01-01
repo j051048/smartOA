@@ -4,9 +4,9 @@
 
 私人服务器联调从[四场景 SSH 试跑](contracts/company-coolify.md)开始。公司员工登录、设备审批和切换回退见[正式生产环境部署说明指南](正式生产环境部署说明指南.md)。本机验证与现场待验项见[联调包验收记录](output/公司网关Coolify/验收记录.md)。
 
-应用 1.0.0-rc.4，接口 0.49.0（210 条路径），学校数据库 050（149 张业务表、8 个视图、1394 个业务列）。[版本基线](version-baseline.json)与[接口定义](contracts/campus-api.openapi.json)可直接比对。
+应用 1.0.0-rc.4.1，接口 0.49.0（210 条路径），学校数据库 050（149 张业务表、8 个视图、1394 个业务列）。[版本基线](version-baseline.json)与[接口定义](contracts/campus-api.openapi.json)可直接比对。
 
-收录 92 份现行项目文档、80 份历史与参考资料、29 份上游说明，另含本索引。路线与命令以现行文档为准。历史报告中的路径、旧版本号与当次测试数量按原样留存。
+收录 93 份现行项目文档、80 份历史与参考资料、29 份上游说明，另含本索引。路线与命令以现行文档为准。历史报告中的路径、旧版本号与当次测试数量按原样留存。
 
 在源码根目录运行 `node scripts/markdown-audit.mjs` 复核。增删文档或修改标题后先用 `node scripts/markdown-audit.mjs --write` 更新本页，再检查差异。工具核对仓库本地链接、标题、迁移清单、锁文件及版本摘要，外链和第三方文档正文不参与。
 
@@ -107,6 +107,7 @@
 - [双端报账审批与手机行政操作](contracts/mobile-approval.md)
 - [校园办公接口 v1](contracts/office.md)
 - [材料、台账和站内通知接口](contracts/phase2.md)
+- [RC4.1 学校端升级与回退](contracts/rc4.1-delivery.md)
 - [外协维修服务号](contracts/repair-official.md)
 - [报修与维保](contracts/repairs.md)
 - [教师报账与学校交付](contracts/teacher-delivery.md)

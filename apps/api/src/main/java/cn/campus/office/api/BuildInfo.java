@@ -26,7 +26,7 @@ final class BuildInfo {
             throw new IllegalStateException("无法读取构建版本信息", error);
         }
         String version = properties.getProperty("version", "").trim();
-        if (!version.matches("[0-9]+\\.[0-9]+\\.[0-9]+(?:-rc\\.[0-9]+)?")) {
+        if (!version.matches("[0-9]+\\.[0-9]+\\.[0-9]+(?:-rc\\.[0-9]+(?:\\.[0-9]+)?)?")) {
             throw new IllegalStateException("构建版本信息无效");
         }
         return new BuildInfo(version, revision(environment.getProperty("CAMPUS_BUILD_REVISION")));

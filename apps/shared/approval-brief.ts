@@ -32,14 +32,17 @@ export function voucherBanner(lines: readonly Amounts[], policy: Policy) {
   return conclusion + ' · ' + basisLabel(policy) + ' ≥ ' + money(policy.thresholdCents) + (count && missing ? ' · 有缺失值' : '')
 }
 type Risk = { level: string; title: string }
-export function contractBanner(items: readonly Risk[]) {
+export function contractBanner(items: readonly Risk[], reviewed = false) {
   const risks = items.filter(f => f.level === 'high' || f.level === 'medium')
   const top = risks.find(f => f.level === 'high') || risks[0]
   const manual = items.some(f => f.level === 'manual')
-  if (!top) return !items.length || manual ? { tone:'manual', text:'待人工核对 · 请查阅合同原件' }
-    : { tone:'low', text:'低风险 · 未发现中高风险条款' }
-  return { tone:top.level, text:(top.level === 'high' ? '高风险' : '中风险') + ' · ' + risks.length + ' 项提示 · ' + top.title
-    + (manual ? ' · 另有待核项' : '') }
+  if (!top) return !items.length || manual
+    ? { tone:'manual', text:reviewed ? '初筛未判定 · 财务已复核' : '待人工核对 · 请查阅合同原件' }
+    : { tone:'low', text:reviewed ? '初筛低风险 · 财务已复核' : '低风险 · 未发现中高风险条款' }
+  const risk = (top.level === 'high' ? '高风险' : '中风险') + ' · ' + risks.length + ' 项提示 · ' + top.title
+  return { tone:top.level, text:reviewed
+    ? '初筛' + risk + (manual ? ' · 另有未判定项' : '') + ' · 财务已复核'
+    : risk + (manual ? ' · 另有待核项' : '') }
 }
 
 // A light describes evidence, never permission to approve. Unknown or incomplete evidence stays visible.
@@ -52,12 +55,13 @@ export function signals(b: Brief): Light[] {
   else if (busy) add('joint','材料','gray','识别中')
   else if (b.needsVerification) add('joint','材料','amber','已交齐，需核对')
   else add('joint','材料','green','已交齐')
+  // Initial findings remain part of the evidence even after finance has reviewed the document.
   const pending = b.contractsPending ? ' · 待核 ' + b.contractsPending + ' 份' : ' · 已复核'
   if (!b.contracts) add('contract','合同','gray','无申报合同')
   else if (b.high || b.medium) add('contract','合同',b.high ? 'red' : 'amber',
-    [b.high ? '高风险 ' + b.high : '',b.medium ? '中风险 ' + b.medium : ''].filter(Boolean).join(' / ') + pending)
+    '初筛' + [b.high ? '高风险 ' + b.high : '',b.medium ? '中风险 ' + b.medium : ''].filter(Boolean).join(' / ') + pending)
   else if (b.manual || b.contractsPending || busy)
-    add('contract','合同',busy ? 'gray' : 'amber',(busy ? '识别中' : b.manual ? '需人工核对' : '低风险') + pending)
+    add('contract','合同',busy ? 'gray' : 'amber',(busy ? '识别中' : b.manual ? '初筛未判定' : '初筛低风险') + pending)
   else add('contract','合同','green','低风险 · 已复核')
   if (b.overLimit) add('voucher','签收','red',b.overLimit + ' 项达到预警线' + (b.incompleteReceipts ? ' · 有缺项' : ''))
   else if (!b.receipts) add('voucher','签收','gray',busy ? '识别中' : '无签收单')

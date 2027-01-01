@@ -36,6 +36,22 @@ test('风险横幅优先保留最高级别，缺结果时请人工核对',()=>{
   const report=contractBanner([{level:'medium',title:'甲'},{level:'manual'},{level:'high',title:'乙'}])
   assert.match(report.text,/高风险.*2 项.*乙.*另有待核项/)
 })
+test('复核后保留初筛的不确定性与风险等级，待复核份数独立显示',()=>{
+  const manual={level:'manual',title:'付款'}
+  const mixed=[manual,{level:'high',title:'验收'}]
+  assert.match(contractBanner([manual]).text,/待人工核对/)
+  assert.match(contractBanner([manual],true).text,/初筛未判定.*已复核/)
+  const banner=contractBanner(mixed,true)
+  assert.equal(banner.tone,'high')
+  assert.match(banner.text,/初筛.*高风险.*验收.*未判定.*已复核/)
+  const contract=extra=>signals({...ok,manual:1,contractsPending:0,...extra}).find(row=>row.key==='contract')
+  assert.equal(contract({}).tone,'amber')
+  assert.match(contract({}).text,/初筛未判定.*已复核/)
+  assert.equal(contract({high:1}).tone,'red')
+  assert.match(contract({high:1}).text,/初筛.*高风险 1.*已复核/)
+  assert.match(contract({contracts:2,contractsPending:1}).text,/待核 1 份/)
+  assert.equal(lights({manual:1,late:true}).clearance,'red')
+})
 test('红灯优先，迟到结果和未复核合同不能显示已通过',()=>{
   const cards=signals({...ok,late:true,contractsPending:1})
   assert.equal(cards[0].key,'clearance')

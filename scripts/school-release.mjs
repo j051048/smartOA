@@ -6,7 +6,7 @@ import {closeSync,constants,copyFileSync,createReadStream,existsSync,fsyncSync,l
   readFileSync,readdirSync,renameSync,statfsSync,unlinkSync,writeFileSync} from 'node:fs'
 import {dirname,isAbsolute,join,relative,resolve,sep} from 'node:path'
 import {fileURLToPath} from 'node:url'
-import {fetchVersions} from './version-check.mjs'
+import {fetchVersions,VERSION} from './version-check.mjs'
 
 const source=fileURLToPath(new URL('..',import.meta.url))
 const roles=['api','web','migrate','backup']
@@ -143,7 +143,7 @@ async function inspect(dir,school,key){
   for(const name of resources)guard(await hash(join(dir,name))===m.files[name],'内容校验失败 '+name)
   const baseline=JSON.parse(read(join(dir,'version-baseline.json')))
   const migrations=baseline.database.migrations
-  guard(m.schema===baseline.database.version&&m.release===baseline.release&&Number.isSafeInteger(m.schema)
+  guard(m.schema===baseline.database.version&&typeof m.release==='string'&&VERSION.test(m.release)&&m.release===baseline.release&&Number.isSafeInteger(m.schema)
     &&Object.keys(migrations).length===m.schema&&Object.values(migrations).every(v=>idPattern.test(v)),'版本基线不匹配')
   return {...label(m,digest(raw)),dir,images:m.images,migrations}
 }
@@ -223,13 +223,14 @@ function runtime(run,target,config,opening,releaseKey,dispatch){
 function sameSchema(old,next){
   return old.schema===next.schema&&Object.entries(old.migrations).every(([k,v])=>v===next.migrations[k])
 }
-function newerOrEqual(next,prior){
-  const tuple=v=>v.split(/\.|-rc\./).map(Number)
-  const a=tuple(next),b=tuple(prior)
-  for(let i=0;i<4;i++){
-    const x=a[i]??Infinity,y=b[i]??Infinity
-    if(x!==y)return x>y
+export function newerOrEqual(next,prior){
+  // A final release outranks every RC. Within an RC, the base precedes its patches.
+  const tuple=v=>{
+    const [major,minor,patch,rc=Infinity,fix=-1]=v.split(/\.|-rc\./).map(Number)
+    return [major,minor,patch,rc,fix]
   }
+  const a=tuple(next),b=tuple(prior)
+  for(let i=0;i<a.length;i++)if(a[i]!==b[i])return a[i]>b[i]
   return true
 }
 const brief=r=>r?label(r,r.id):null

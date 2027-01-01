@@ -412,6 +412,22 @@ async function frequentActions(){
   await p.click('#desk-all')
   await p.waitForSelector('#desk-filter')
   await p.waitForSelector('[data-priority="今日"][aria-pressed="true"]')
+  // Check the filter strip itself: a clipped last category does not overflow the document.
+  const filters=p.locator('.tools .switch')
+  for(const width of [1512,1024]){
+    await p.setViewportSize({width,height:940})
+    assert.ok(await filters.evaluate(el=>el.scrollWidth<=el.clientWidth+1), 'Hidden task filters at '+width+'px')
+  }
+  await p.setViewportSize({width:390,height:844})
+  await p.click('[data-filter="task"]')
+  await p.waitForSelector('[data-filter="task"][aria-pressed="true"]')
+  await p.waitForSelector('[data-row="task-9"]')
+  assert.ok(await filters.evaluate(el=>{
+    const strip=el.getBoundingClientRect()
+    const selected=el.querySelector('[aria-pressed="true"]').getBoundingClientRect()
+    return selected.left>=strip.left-1 && selected.right<=strip.right+1 && document.documentElement.scrollWidth<=innerWidth
+  }), 'The selected task filter must be reachable on a narrow screen')
+  await p.setViewportSize({width:1440,height:940})
   await p.click('#nav-home')
   await p.waitForSelector('#desk-order')
   await p.click('#desk-order')

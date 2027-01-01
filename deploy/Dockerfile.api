@@ -19,6 +19,10 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 COPY scripts/prepare-ocr.py scripts/
 COPY services/paddle_ocr/model_manifest.json services/paddle_ocr/
 RUN python -B scripts/prepare-ocr.py && mv .local/ocr-models .local/ocr-runtime
+# PDFium needs a system CJK fallback for PDFs with non-embedded STSong fonts.
+# Keep this after the pinned OCR layers so font updates do not download models again.
+RUN apt-get update && apt-get install -y --no-install-recommends fonts-wqy-zenhei \
+    && rm -rf /var/lib/apt/lists/*
 COPY --from=eclipse-temurin:25-jre /opt/java/openjdk /opt/java/openjdk
 ARG CAMPUS_BUILD_REVISION
 RUN if [ "${#CAMPUS_BUILD_REVISION}" -gt 128 ]; then echo "CAMPUS_BUILD_REVISION must be empty or a commit SHA/immutable release tag (max 128 characters)" >&2; exit 1; fi; \
@@ -27,7 +31,8 @@ ENV JAVA_HOME=/opt/java/openjdk PATH=/opt/java/openjdk/bin:$PATH \
     PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HOME=/home/campus \
     CAMPUS_BUILD_REVISION=${CAMPUS_BUILD_REVISION} \
     CAMPUS_OCR_PYTHON=/usr/local/bin/python3 CAMPUS_OCR_RUNTIME=/app/.local/ocr-runtime
-COPY services/ services/
+COPY services/risk/*.py services/risk/
+COPY services/paddle_ocr/ services/paddle_ocr/
 COPY deploy/container_api.py deploy/entrypoint-api.sh ./
 COPY --from=build /src/apps/api/target/campus-api.jar /app/campus-api.jar
 RUN useradd --uid 10001 --create-home campus \
@@ -35,6 +40,8 @@ RUN useradd --uid 10001 --create-home campus \
     && chmod -R a+rX,go-w services scripts .local/ocr-runtime \
     && chown campus:campus .local .local/ocr-runtime
 USER campus
+RUN --mount=type=bind,source=services/risk/tests/digital_invoice_fixture.py,target=/app/preview_check.py \
+    python3 -B -c "from preview_check import check_cjk_preview; check_cjk_preview()"
 RUN java -version && python3 -B -m services.risk.runtime_probe check
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=8s --start-period=100s --retries=3 \

@@ -385,8 +385,8 @@ defineExpose({ canLeave: () => calendar.value?.canLeave() ?? true, refreshCalend
 .task,.meeting { color:#7359cc; background:#f0ecff; }
 .booking { color:#008a96; background:#ddf5f4; }
 .food,.meal { color:#137353; background:#def6e7; }
-.tools .switch { max-width:100%; overflow:auto; }
-.tools .switch button { flex-shrink:0; }
+.tools .switch { max-width:100%; flex-wrap:wrap; row-gap:4px; }
+.tools .switch button { flex-shrink:0; min-height:40px; }
 .feed { min-width:0; padding:0 23px 8px; }
 .feed .bar { min-height:63px; border-bottom:1px solid var(--line); }
 .switch { gap:22px; }
@@ -424,8 +424,7 @@ defineExpose({ canLeave: () => calendar.value?.canLeave() ?? true, refreshCalend
 }
 @media(max-width:1040px) {
   .services { grid-template-columns:repeat(4,minmax(0,1fr)); }
-  .tools .switch { width:100%; overflow:auto; }
-  .tools .switch button { flex-shrink:0; min-height:40px; }
+  .tools .switch { width:100%; }
   .tools label { margin-left:0; flex:1; }
   .tools input { width:100%; }
 }
@@ -434,6 +433,7 @@ defineExpose({ canLeave: () => calendar.value?.canLeave() ?? true, refreshCalend
   .desk { gap:14px; }
 }
 @media(max-width:720px) {
+  .tools .switch { flex-wrap:nowrap; overflow-x:auto; }
   .welcome { padding:18px 16px 0; }
   .welcome::before { background-size:auto 100%; bottom:60px; mask-image:linear-gradient(to left,black,transparent 62%); }
   .partners { right:4%; bottom:62px; height:106px; max-width:39%; }

@@ -4,9 +4,20 @@ import { appGroups, shortcutsFor } from '../src/desk-apps.ts'
 import { mayPay } from '../src/office.ts'
 import { downloadBankReceipt, downloadPayments, setToken } from '../src/api.ts'
 import {
-  actionLabel, approvalLabel, batchMatches, cashierChoices, cashierTask, exception, operationBody, paymentActions, paymentForm,
+  actionLabel, approvalLabel, batchMatches, cashierChoices, cashierIssue, cashierTask, exception, operationBody, paymentActions, paymentForm,
   policyBody, policyIssue, preferredCashier, selectionError, sumCents, timestamp,
 } from '../src/payments.ts'
+
+test('待组批提前区分缺少独立出纳和本批申请人回避，调整后恢复', () => {
+  const board = { cashiers: [] }
+  assert.match(cashierIssue(board, [], 1), /另一名财务/)
+  board.cashiers.push({ id: 1 })
+  assert.match(cashierIssue(board, [{ submitterId: 2 }], 1), /另一名财务/)
+  board.cashiers.push({ id: 2 })
+  assert.match(cashierIssue(board, [{ submitterId: 2 }], 1), /调整勾选/)
+  assert.equal(cashierIssue(board, [{ submitterId: 3 }], 1), '')
+  assert.equal(cashierIssue(board, [], 1), '')
+})
 
 test('付款台账仅对财务及校领导开放，工作台入口受已启用服务约束', () => {
   const app = { key: 'payments', label: '付款与入账', group: '经费管理' }

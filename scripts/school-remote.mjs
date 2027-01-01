@@ -9,7 +9,7 @@ import {isDeepStrictEqual} from 'node:util'
 import {school as validateSchool,privateDirectory,save,read as readSmall,checkHealth} from './school-backup-plan.mjs'
 import {endpoint,fetchVersions} from './version-check.mjs'
 import {read,external,inside,release,trust,guard} from './school-release.mjs'
-import {checkDeployment,checkTarget,digest,parseDispatch,validPerformance} from './delivery-format.mjs'
+import {checkDeployment,checkTarget,digest,parseDispatch,releasePattern,validPerformance} from './delivery-format.mjs'
 import {deliver} from './school-delivery.mjs'
 
 const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/
@@ -102,7 +102,7 @@ export async function collectHealth(o,{clock=()=>new Date(),fetchImpl=fetch}={})
       }
       return r
     }})
-    guard(valid(/^\d{1,6}\.\d{1,6}\.\d{1,6}(?:-rc\.\d{1,6})?$/,versions.version)&&
+    guard(valid(releasePattern,versions.version)&&
       valid(/^[a-f0-9]{40}$/,versions.revision),'版本信息不完整')
     if(result.revision&&(result.revision!==versions.revision||result.release!==versions.version)){
       mismatch=true

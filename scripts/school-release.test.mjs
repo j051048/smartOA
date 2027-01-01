@@ -5,11 +5,17 @@ import {execFileSync} from 'node:child_process'
 import {existsSync,readFileSync,writeFileSync,unlinkSync,readdirSync} from 'node:fs'
 import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
-import {release} from './school-release.mjs'
+import {newerOrEqual,release} from './school-release.mjs'
 import {baseline,digest,deliveryFixture} from './school-delivery-fixture.mjs'
 
 const school='test_xyz'
 const fixture=t=>deliveryFixture(school,t)
+
+test('常规升级按数字比较 RC 补丁，禁止降回基础 RC 或越过正式版',()=>{
+  const versions=['1.0.0-rc.4','1.0.0-rc.4.1','1.0.0-rc.4.2','1.0.0-rc.4.10','1.0.0-rc.5','1.0.0','1.0.1-rc.1']
+  for(const [i,next] of versions.entries())for(const [j,prior] of versions.entries())
+    assert.equal(newerOrEqual(next,prior),i>=j,prior+' -> '+next)
+})
 
 test('学校离线包真实验签，拒绝跨校、密钥替换、未签内容、篡改和路径穿越',async t=>{
   const f=await fixture(t)

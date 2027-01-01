@@ -169,7 +169,8 @@ async function main(){
     sealed=await verify(api,sample,'before')
     return {draftVersion:sample.draft.version,archiveSha256:sealed.sha256}
   })
-  const next=await run(current,after,'1.0.0-rc.4',async api=>{
+  const {release}=JSON.parse(readFileSync('version-baseline.json','utf8'))
+  const next=await run(current,after,release,async api=>{
     const reopened=await verify(api,sample,'after')
     assert.deepEqual(reopened,sealed,'Frozen evidence, sheet or reviews changed during upgrade')
     const {input,draft}=sample
@@ -181,7 +182,7 @@ async function main(){
     assert.equal(updated.description,edit.description)
     await api('teacher',path,{...edit,requestId:randomUUID()},409)
     assert.deepEqual(await api('teacher',path),updated)
-    console.log('PASS unchanged historical evidence and RC4 draft continuation with stale edit rejected')
+    console.log('PASS unchanged historical evidence and current draft continuation with stale edit rejected')
     await api('teacher',path+'/discard',{version:updated.version})
     return {draftVersion:updated.version,archiveSha256:reopened.sha256}
   })

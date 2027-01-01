@@ -52,5 +52,19 @@ def digital_invoice(number="26900000001234567891"):
     return native_pdf(invoice_cells(number), width=915, height=480, font=10)
 
 
+def check_cjk_preview():
+    """Fail the image build if PDFium can extract Chinese text but renders a blank page."""
+    from io import BytesIO
+    from PIL import Image
+    from services.risk.contract_pages import render_page
+
+    # No Latin text, numbers or decoration that could hide a missing font.
+    sample = native_pdf([(20, 50, "采购发票签收金额")], width=290, height=110, font=30)
+    with Image.open(BytesIO(render_page(sample, 1))) as page:
+        with page.convert("L") as gray:
+            if sum(gray.histogram()[:110]) < 1000:
+                raise RuntimeError("PDFium CJK preview missing. Install a Chinese fallback font.")
+
+
 if __name__ == "__main__":
     sys.stdout.buffer.write(digital_invoice(*sys.argv[1:]))

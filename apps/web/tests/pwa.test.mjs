@@ -236,6 +236,8 @@ test('Service Worker 预缓存应用外壳，API 与带凭据请求全部直连�
 
 test('Web 构建版本文件只包含公开版本信息并校验构建标识', () => {
   assert.deepEqual(buildInfo('1.0.0-rc.2', ''), { version: '1.0.0-rc.2' })
+  assert.equal(buildInfo('1.0.0-rc.4.1').version, '1.0.0-rc.4.1')
+  assert.throws(() => buildInfo('1.0.0-rc.4.1.2'), /package version/)
   assert.deepEqual(buildInfo('1.0.0-rc.2', ' abc123.rc-2 '), { version: '1.0.0-rc.2', revision: 'abc123.rc-2' })
   assert.throws(() => buildInfo('1.0.0-rc.2', 'bad revision'), /CAMPUS_BUILD_REVISION/)
   assert.throws(() => buildInfo('not-a-version', 'abc123'), /package version/)

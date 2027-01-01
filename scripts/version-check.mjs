@@ -2,7 +2,7 @@
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const VERSION = /^[0-9]+\.[0-9]+\.[0-9]+(?:-rc\.[0-9]+)?$/
+export const VERSION = /^\d{1,6}\.\d{1,6}\.\d{1,6}(?:-rc\.\d{1,6}(?:\.\d{1,6})?)?$/
 const REVISION = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
 const USAGE = `用法：node scripts/version-check.mjs --api <站点根地址> --web <站点根地址>
 

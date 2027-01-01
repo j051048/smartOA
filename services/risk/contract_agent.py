@@ -187,7 +187,38 @@ def _clauses(lines):
         yield clause, refs
 
 
-def _identity(clauses, notices):
+def _procurement_notice(pages):
+    """Preserve original trading roles without assigning contractual sides or risk direction."""
+    from .joint_fields import extract
+    from .recognize import RecognitionError
+
+    try:
+        fields = extract(pages)
+    except RecognitionError:
+        # Missing source coordinates preclude this hint, not the independent contract checks.
+        return None
+    buyer, seller = fields["buyer"], fields["seller"]
+    if fields["kind"] != "contract" or not buyer or not seller or buyer.casefold() == seller.casefold():
+        return None
+    # Joint review also accepts receiving, invoice and application units. These
+    # alone are insufficient to describe the parties to a purchase contract.
+    labels = {"buyer": "采购人|采购单位|采购方|购买方|买方|购方|购货单位|需方|购货方",
+              "seller": "销售方|销方|卖方|供应商|供货单位|供货方|供方|供货商|供应单位|供应方"}
+    sources = {item["field"]: _compact(item["text"]) for item in fields["evidence"]
+               if item["confidence"] >= MIN_CONFIDENCE}
+    if "kind" not in sources:
+        return None
+    for field, roles in labels.items():
+        name = fields[field]
+        if re.search(r"或|见(?:附件|附录|清单)|^(?:未知|待|未)(?:核实|核对|明确|确认|确定|填写|指定|签订|补充|$)", name):
+            return None
+        if not re.search(rf"(?:{roles})(?:单位)?(?:信息)?:?(?:名称)?[:为系是=]{re.escape(name)}",
+                         sources.get(field, "")):
+            return None
+    return f"合同列明采购方为{buyer}，供应方为{seller}。原文未标明甲乙方，请人工核对校方角色及风险方向。"
+
+
+def _identity(clauses, notices, pages):
     parties = {"甲": set(), "乙": set()}
     amounts = set()
     for text, _ in clauses:
@@ -201,16 +232,21 @@ def _identity(clauses, notices):
                 cents *= 10000
             if 0 < cents <= 999_999_999_999:
                 amounts.add(int(cents))
+    trading_roles = None
+    if not any(parties.values()) and not any(re.search("[甲乙]方", text) for text, _ in clauses):
+        trading_roles = _procurement_notice(pages)
     names = {}
     for side, options in parties.items():
         names[side] = next(iter(options)) if len(options) == 1 else None
-        if not names[side]:
+        if not names[side] and not trading_roles:
             problem = "识别到多个名称" if options else "未识别到名称"
             notices.append(f"{side}方{problem}，请人工核对合同主体。")
     schools = [side for side, name in names.items() if name and SCHOOL.search(name)
                and not re.search(r"公司|企业|商行|经营部|事务所", name)]
     school = schools[0] if len(schools) == 1 and all(len(opts) <= 1 for opts in parties.values()) else None
-    if not school:
+    if trading_roles:
+        notices.append(trading_roles)
+    elif not school:
         notices.append("无法唯一确定学校是甲方还是乙方，请人工核对校方角色及风险方向。")
     elif school == "乙":
         notices.append("按名称推测学校为乙方，已从乙方视角检查，请人工确认采购和付款角色。")
@@ -398,7 +434,7 @@ def analyze(pages: list[dict], policy: Policy = DEFAULT_POLICY) -> dict:
     notices = ["本地规则初筛，仅供人工复核。低关注不代表无风险，结果不构成法律意见。"]
     lines = _sources(pages, notices)
     clauses = list(_clauses(lines))
-    names, school, amount = _identity(clauses, notices)
+    names, school, amount = _identity(clauses, notices, pages)
     records = [
         Passage(text, refs, topics, min(lines[ref]["confidence"] for ref in refs))
         for text, refs in clauses

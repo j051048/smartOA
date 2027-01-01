@@ -64,6 +64,12 @@ export function cashierChoices(board: PayBoard, selected: PayClaim[], self: numb
   const excluded = new Set([self, ...selected.map(row => row.submitterId)])
   return board.cashiers.filter(person => !excluded.has(person.id))
 }
+export function cashierIssue(board: PayBoard, selected: PayClaim[], self: number) {
+  if (cashierChoices(board, selected, self).length) return ''
+  if (!board.cashiers.some(person => person.id !== self))
+    return '暂无其他在岗财务可担任出纳。请联系学校管理员配置另一名财务，再刷新台账。'
+  return '可选出纳均为本批申请人。请调整勾选的单据，或联系学校管理员增配财务人员。'
+}
 export function preferredCashier(choices: Cashier[], defaultId: number | null) {
   return choices.find(c => c.id === defaultId)?.id ?? ''
 }

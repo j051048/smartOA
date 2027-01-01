@@ -4,7 +4,7 @@ import { contractBanner } from '../../shared/approval-brief'
 import AnnotatedPage from './AnnotatedPage.vue'
 import type { ContractDoc } from './contract-review'
 
-const props = defineProps<{ claimId: number; doc: ContractDoc; active: string }>()
+const props = defineProps<{ claimId: number; doc: ContractDoc; active: string; reviewed: boolean }>()
 const emit = defineEmits<{ select: [key: string] }>()
 const viewer = ref<InstanceType<typeof AnnotatedPage>>()
 const items = computed(() => props.doc.analysis!.findings.flatMap(finding =>
@@ -14,5 +14,5 @@ defineExpose({ locate: (page: number) => viewer.value?.locate(page) })
 
 <template>
   <AnnotatedPage ref="viewer" :claim-id="claimId" :file-id="doc.id" :pages="doc.pages" :active="active"
-     :banner="contractBanner(doc.analysis?.findings || [])" :items="items" @select="emit('select', $event)" />
+     :banner="contractBanner(doc.analysis?.findings || [], reviewed)" :items="items" @select="emit('select', $event)" />
 </template>
