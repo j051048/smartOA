@@ -1,10 +1,16 @@
 """Feed the two reviewers from the same PDF or OCR pass. Keep the finance CLI compatible."""
+import hashlib
 import json
+import os
 import re
+import struct
 import sys
 
 from .finance_worker import MAX_BYTES, MAX_RESPONSE, analyse
-from .recognize import RecognitionError, _quiet_worker, recognize_bytes
+from .recognize import RecognitionError, _engine, _quiet_worker, recognize_bytes
+
+MAX_BATCH = 6
+FRAME = struct.Struct(">IB")
 
 
 def pair(data, declared):
@@ -25,13 +31,56 @@ def pair(data, declared):
     return primary
 
 
-if __name__ == "__main__":
+def _response(data, declared):
     try:
-        with _quiet_worker():
-            result = pair(sys.stdin.buffer.read(MAX_BYTES + 1), sys.argv[1])
-            response = json.dumps(result, ensure_ascii=False, allow_nan=False).encode("utf-8")
+        result = pair(data, declared)
+        response = json.dumps(result, ensure_ascii=False, allow_nan=False).encode("utf-8")
+        if len(response) > MAX_RESPONSE:
+            return b'{"error":"document_too_large"}', False
+        # Only a successful, complete inference merits keeping the local model.
+        return response, "joint" in result and _engine.cache_info().currsize > 0
     except RecognitionError as e:
-        response = json.dumps({"error": e.code}).encode()
+        return json.dumps({"error": e.code}).encode(), False
     except Exception:
-        response = b'{"error":"recognition_failed"}'
-    sys.stdout.buffer.write(response if len(response) <= MAX_RESPONSE else b'{"error":"document_too_large"}')
+        return b'{"error":"recognition_failed"}', False
+
+
+def _serve_one(source, destination, last):
+    # Locals, including raw bytes and evidence, expire before waiting for another job.
+    header = source.read(FRAME.size)
+    if len(header) != FRAME.size:
+        return False
+    size, name_size = FRAME.unpack(header)
+    if not 12 <= size <= MAX_BYTES or not 1 <= name_size <= 32:
+        return False
+    name = source.read(name_size)
+    if name not in (b"invoice", b"receipt", b"voucher"):
+        return False
+    data = source.read(size)
+    if len(data) != size:
+        return False
+    response, warm = _response(data, name.decode("ascii"))
+    keep = warm and not last
+    destination.write(FRAME.pack(len(response), keep))
+    destination.write(hashlib.sha256(data).digest())
+    destination.write(response)
+    destination.flush()
+    return keep
+
+
+def _serve(source, destination):
+    for index in range(MAX_BATCH):
+        if not _serve_one(source, destination, index + 1 == MAX_BATCH):
+            break
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["--batch"]:
+        # A private response pipe keeps native library output out of every frame.
+        with os.fdopen(os.dup(1), "wb") as out, _quiet_worker():
+            _serve(sys.stdin.buffer, out)
+    else:
+        with _quiet_worker():
+            declared = sys.argv[1] if len(sys.argv) == 2 else ""
+            response, _ = _response(sys.stdin.buffer.read(MAX_BYTES + 1), declared)
+        sys.stdout.buffer.write(response)

@@ -2,9 +2,9 @@
   "release": "1.0.0-rc.3",
   "miniVersionCode": "101",
   "api": {
-    "version": "0.47.0",
+    "version": "0.48.0",
     "paths": 206,
-    "sha256": "55c7c005ee58093a0b096b994b507758c2181daa7487ed9dc9cc4174428745ae"
+    "sha256": "9e4d85d8f9c996f1d5549aafc0c19dab6c72e237880741fafd870ec0f0c677e9"
   },
   "database": {
     "version": 50,

@@ -1,4 +1,5 @@
 import type {customerLabels, Ticket} from './company'
+import type {SiteState} from './remote'
 
 export const serviceActions={issue:'签发客服密钥',rotate:'轮换客服密钥',disable:'停用客服密钥',reply:'公开回复',resolve:'提交解决方案'}
 export type ServiceAction=keyof typeof serviceActions
@@ -13,9 +14,12 @@ export type ServiceReport={
 type MonthlyStats={
   contractCents:number;receivedCents:number;due:number;renewed:number;calls:number;cost:string;revenue:string
   profit:string;unpriced:number;opened:number;closed:number;rated:number;score:number
+  pendingCents:number;unissuedCents:number;success:number;failed:number;running:number;refunded:string
+  averageMs:number|null;samples:number;failures:Record<string,number>
+  days:Array<{date:string;success:number;failed:number;running:number}>
 }
 export type BusinessRow=MonthlyStats&{
-  schoolCode:string;name:string;enabled:boolean;connected:boolean;renewal:string
+  schoolCode:string;name:string;enabled:boolean;connected:boolean;renewal:string;site?:SiteState
   points:null|{month:string;quota:string;available:string;observedAt:string;low:boolean;stale:boolean}
 }
 export type BusinessReport=MonthlyStats&{

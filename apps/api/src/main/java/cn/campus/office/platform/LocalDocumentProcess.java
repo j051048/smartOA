@@ -38,6 +38,11 @@ final class LocalDocumentProcess {
     private static final Path PYTHON=pythonPath(System.getenv("CAMPUS_OCR_PYTHON"),File.separatorChar=='\\');
     private static final Path RUNTIME=absolute(System.getenv("CAMPUS_OCR_RUNTIME"),".local/ocr-runtime");
     static final int MAX_CONCURRENCY=Integer.parseInt(System.getenv().getOrDefault("CAMPUS_OCR_MAX_CONCURRENCY","5"));
+    private static final boolean REUSE_MODEL=Boolean.parseBoolean(System.getenv().getOrDefault("CAMPUS_OCR_REUSE_MODEL","true"));
+    private static final class Finance {
+        static final FinanceProcesses PROCESSES=new FinanceProcesses(30_000);
+        static { Runtime.getRuntime().addShutdownHook(new Thread(PROCESSES::close,"finance-ocr-shutdown")); }
+    }
     private static final Slots SLOTS=new Slots(MAX_CONCURRENCY);
     static Path pythonPath(String configured,boolean windows) {
         return absolute(configured,windows?".local/ocr-venv/Scripts/python.exe":".local/ocr-venv/bin/python3");
@@ -118,7 +123,7 @@ final class LocalDocumentProcess {
     record Response(byte[] bytes,String error) {
         static Response failed(String error) { return new Response(null,error); }
     }
-    private static Response failed(Mode mode,String code,String reason) {
+    static Response failed(Mode mode,String code,String reason) {
         if(mode!=Mode.PROBE) LOG.warn("event=document_worker_failure mode={} code={} reason={}",mode,code,reason);
         return Response.failed(code);
     }
@@ -133,7 +138,9 @@ final class LocalDocumentProcess {
             case PROBE -> "services.risk.runtime_probe";
             default -> "services.risk.contract_worker";
         };
-        var builder=new ProcessBuilder(PYTHON.toString(),"-B","-m",module,argument);
+        boolean batch=mode==Mode.FINANCE && REUSE_MODEL && Set.of("invoice","receipt","voucher").contains(argument)
+            && payload.length>=12 && payload.length<=5*1024*1024 && !"unavailable".equals(PreflightEngine.version());
+        var builder=new ProcessBuilder(PYTHON.toString(),"-B","-m",module,batch?"--batch":argument);
         builder.redirectError(ProcessBuilder.Redirect.DISCARD);
         var env=builder.environment();
         env.keySet().removeIf(k->!Set.of("SYSTEMROOT","WINDIR","USERPROFILE","TEMP","TMP","LOCALAPPDATA","APPDATA",
@@ -142,6 +149,7 @@ final class LocalDocumentProcess {
         env.put("PYTHONUTF8","1");
         env.put("PYTHONNOUSERSITE","1");
         env.put("CAMPUS_OCR_RUNTIME",RUNTIME.toString());
+        if(batch) return Finance.PROCESSES.run(builder::start,argument,payload,limit,TimeUnit.SECONDS.toMillis(timeout));
         Process process;
         try { process=builder.start(); }
         catch(IOException launch) { return failed(mode,"unavailable","launch_failed"); }
@@ -163,11 +171,14 @@ final class LocalDocumentProcess {
             } catch(TimeoutException | ExecutionException invalid) {
                 return failed(mode,"recognition_failed","pipe_io");
             } finally {
-                if(process.isAlive()) {
-                    process.descendants().forEach(ProcessHandle::destroyForcibly);
-                    process.destroyForcibly();
-                }
+                stop(process);
             }
+        }
+    }
+    static void stop(Process process) {
+        if(process.isAlive()) {
+            process.descendants().forEach(ProcessHandle::destroyForcibly);
+            process.destroyForcibly();
         }
     }
 }

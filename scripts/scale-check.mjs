@@ -32,9 +32,12 @@ const uuid=readFileSync(local+'/mysql-instance/data/auto.cnf','utf8').match(/ser
 assert.ok(uuid && sql('SELECT @@server_uuid')===uuid,'Wrong MySQL fixture')
 assert.equal(sql('SELECT @@port'),'13416')
 // Test server only. MySQL digest text replaces literals with placeholders.
-function slowStatements(){
+function readMetrics(kind){
   if(!cfg.rootPassword || !uuid || sql('SELECT @@server_uuid')!==uuid)return []
-  const input=`SELECT SUBSTRING(DIGEST_TEXT,1,110),COUNT_STAR,ROUND(SUM_TIMER_WAIT/1000000000),
+  const input=kind==='health'?
+    "SHOW GLOBAL STATUS WHERE Variable_name IN ('Threads_connected','Innodb_row_lock_current_waits','Aborted_clients');"+
+    "SELECT 'Innodb_deadlocks',COUNT FROM information_schema.innodb_metrics WHERE NAME='lock_deadlocks' AND STATUS='enabled';"
+    :`SELECT SUBSTRING(DIGEST_TEXT,1,110),COUNT_STAR,ROUND(SUM_TIMER_WAIT/1000000000),
       ROUND(MAX_TIMER_WAIT/1000000000),SUM_ROWS_EXAMINED
     FROM performance_schema.events_statements_summary_by_digest
     WHERE SCHEMA_NAME='campus_office' AND DIGEST_TEXT REGEXP '^(SELECT|WITH)'
@@ -43,11 +46,28 @@ function slowStatements(){
     '--no-defaults','--no-login-paths','--protocol=TCP','--host=127.0.0.1','--port=13416','--user=root',
     '--ssl-mode=REQUIRED','--default-character-set=utf8mb4','--local-infile=0','--batch','-N','--raw'
   ],{env:{...env,MYSQL_PWD:cfg.rootPassword},windowsHide:true,input,encoding:'utf8',timeout:10000})
+  if(kind==='health') {
+    assert.equal(op.status,0,'Cannot read local MySQL performance counters')
+    return op.stdout.trim()
+  }
   if(op.status!==0)return []
   return op.stdout.trim().split('\n').filter(Boolean).map(row=>{
     const [statement,count,totalMs,maxMs,examined]=row.trim().split('\t')
     return {statement,count:Number(count),totalMs:Number(totalMs),maxMs:Number(maxMs),examined:Number(examined)}
   })
+}
+const slowStatements=()=>readMetrics('digest')
+function health(){
+  const rows=readMetrics('health')
+  assert.equal(typeof rows,'string','Missing isolated test DB monitoring account')
+  const status=Object.fromEntries(rows.split(/\r?\n/).map(row=>{
+    const [k,v]=row.split('\t')
+    return [k,Number(v)]
+  }))
+  for(const key of ['Threads_connected','Aborted_clients','Innodb_deadlocks','Innodb_row_lock_current_waits']){
+    assert.ok(Number.isFinite(status[key]),'Missing test performance counter '+key)
+  }
+  return status
 }
 function seed(){
   assert.equal(sql("SELECT code FROM campus_school WHERE id=1"),'CAMPUS_PILOT')
@@ -90,7 +110,9 @@ async function run(){
   const {port}=portProbe.address()
   await new Promise(ok=>portProbe.close(ok))
   const log=openSync(dir+'/api.log','w')
-  const child=spawn(pilotJava(),['-Xmx640m','-jar',jar,
+  const soak=process.argv.some(s=>/^--minutes=[1-9]/.test(s))
+  const gcFlags=soak?['-Xlog:gc:file=../scale-gc.log:uptimemillis:filecount=0']:[]
+  const child=spawn(pilotJava(),['-Xmx640m',...gcFlags,'-jar',jar,
     '--spring.profiles.active=local','--server.address=127.0.0.1','--server.port='+port,'--campus.risk.port=18417',
     '--spring.datasource.url=jdbc:mysql://127.0.0.1:13416/campus_office?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&sslMode=REQUIRED'
   ],{env:{...env,CAMPUS_MYSQL_PASSWORD:cfg.password},cwd:pilot,stdio:['ignore',log,log],windowsHide:true})
@@ -112,6 +134,7 @@ async function run(){
       await sleep(300)
     }
     assert.equal((await api(null,'status')).mode,'local')
+    if(soak)console.log("Load counters ready",health())
     seed()
     const passwords=new Map(readFileSync(accounts,'utf8').trim().split(/\r?\n/).map(l=>l.split('\t')))
     for(const username of ['root','teacher','other','head','finance','leader','principal']){
@@ -187,7 +210,7 @@ async function run(){
       await api('teacher',pref,{view:'all',revision:next.revision,keys:before.keys})
       console.log('PASS cross-device preferences, conflict and identity isolation')
       await measure('teacherHome',24,4,async()=>assert.ok((await api('teacher','workbench?view=home')).claimTotals))
-      await (await import('./scale-actions.mjs')).verify({api,measure,sql,report})
+      await (await import('./scale-actions.mjs')).verify({api,measure,sql,report,health,log:dir+'/scale-gc.log'})
       await (await import('./scale-ui.mjs')).verifyUI({port,tokens,dir,report})
       report.reads=slowStatements()
     }

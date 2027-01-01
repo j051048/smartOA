@@ -79,11 +79,23 @@ export async function verifyUI({port,tokens,dir,report}){
     await f.click('#nav-processed')
     await f.waitForSelector('tr[data-claim-id]')
     assert.equal(await claims.count(),12)
+    const jump=f.locator('#ledger-page')
+    await jump.fill('123')
+    await jump.press('Enter')
+    await f.locator('.ledger-pages').getByText(/^123 \/ /).waitFor()
+    const prior=await claims.last().getAttribute('data-claim-id')
+    const request=f.waitForRequest(r=>r.url().includes('claims/archive/page') && new URL(r.url()).searchParams.get('page')==='124')
+    await f.click('.ledger-pages button[aria-label="下一页"]')
+    assert.equal(new URL((await request).url()).searchParams.get('afterId'),prior)
+    await f.locator('.ledger-pages').getByText(/^124 \/ /).waitFor()
+    assert.ok(Number(await claims.first().getAttribute('data-claim-id'))<Number(prior))
+    await jump.scrollIntoViewIfNeeded()
+    await f.screenshot({path:dir+'/processed-page.png'})
     await f.fill('#claim-search','BX-S00000000001')
     await f.waitForSelector('tr[data-claim-id="100001"]')
     assert.equal(await claims.count(),1)
     assert.deepEqual(errors,[])
-    report.web={directory:50,expandedDepartment:50,archive:12,processed:12,exactMatch:1}
+    report.web={directory:50,expandedDepartment:50,archive:12,processed:12,jump:123,continued:124,exactMatch:1}
     console.log('PASS Web paged directory, reviewer coverage, archive paging and exact lookup')
   }finally{await browser.close()}
 }

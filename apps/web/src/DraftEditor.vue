@@ -23,7 +23,7 @@ import SentenceFill from './SentenceFill.vue'
 import type { SentenceFields } from '../../miniapp/src/sentence-fill'
 import helperImage from '../../miniapp/src/static/desk-he.png'
 import type { ScanPatch } from '../../shared/scan-fill'
-import { claimSteps as steps } from '../../shared/teacher-entry'
+import { claimSteps as steps, confirmationAnchor, type ConfirmationEdit } from '../../shared/teacher-entry'
 import { suggestedTitle } from '../../shared/correction-replies'
 import { draftResolution, type ConflictRow } from '../../shared/draft-resume'
 import { materialUpload, type UploadRow } from '../../shared/material-upload'
@@ -602,6 +602,12 @@ async function remindAdmin() {
     if (e instanceof ApiError && e.status === 409) await resolveConflict()
   } finally { busy.value = '' }
 }
+function focusField(selector: string) {
+  const field = top.value?.querySelector<HTMLElement>(selector === '#draft-project' && changedBudget.value && currentProject.value
+    ? '#draft-project-confirm' : selector)
+  field?.scrollIntoView({ block: 'center' })
+  field?.focus({ preventScroll: true })
+}
 async function advance() {
   if (!active() || !form.value || conflict.value || busy.value || closing.value || checking.value || budget.value?.busy) return
   if (retrying.value) return save(true)
@@ -610,13 +616,7 @@ async function advance() {
   const target = action.value
   if (!target) return
   switch (target.kind) {
-    case 'focus': {
-      const field = top.value?.querySelector<HTMLElement>(target.selector === '#draft-project' && changedBudget.value && currentProject.value
-        ? '#draft-project-confirm' : target.selector)
-      field?.scrollIntoView({ block: 'center' })
-      field?.focus({ preventScroll: true })
-      return
-    }
+    case 'focus': return focusField(target.selector)
     case 'refresh': return check()
     case 'budget': return budget.value?.refresh()
     case 'policy': return reminded.value ? check() : remindAdmin()
@@ -649,15 +649,29 @@ async function save(submit = false) {
         return
       }
       const alerts = previews.value?.alertCount ?? 0
-      const summary = h(DraftConfirmation, { draft, project: budget.value?.project?.name,
+      let edit: ConfirmationEdit | undefined
+      const summary = ({ cancel }: { cancel: () => void }) => h(DraftConfirmation, { draft, project: budget.value?.project?.name,
         labels: draft.attachments.map(f => showMaterial(f.code)),
-        reviewing: !!previews.value?.running || (!!draft.attachments.length && !previews.value?.report), alerts })
+        reviewing: !!previews.value?.running || (!!draft.attachments.length && !previews.value?.report), alerts,
+        onEdit: (target: ConfirmationEdit) => {
+          if (!confirming.value || edit !== undefined || !active()) return
+          edit = target
+          cancel()
+        },
+        // The modal restores focus to its opener during the exit transition.
+        // Wait for that transition so the editor keeps keyboard focus.
+        onVnodeUnmounted: () => nextTick(() => {
+          if (edit === undefined || !active() || locked.value || step.value !== 2 || !form.value) return
+          const selector = confirmationAnchor(edit, form.value.attachments, !!repair.value)
+          if (selector) focusField(selector)
+        }),
+      })
       confirming.value = true
       busy.value = '请确认报账内容'
       const yes = await ElMessageBox.confirm(summary, draft.previousId ? '第 3 步 · 确认补件重提' : '第 3 步 · 确认报账',
         { confirmButtonText: '确认提交', cancelButtonText: '返回核对', closeOnClickModal: false }).catch(() => false)
       confirming.value = false
-      if (!yes || !active()) return
+      if (!yes || edit !== undefined || !active()) return
       if (!sameContent(saved.value, fields()) || (previews.value?.alertCount ?? 0) > alerts) {
         failure.value = '报账信息或风险提示有变化，请核对后重新确认。'
         return

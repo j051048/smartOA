@@ -140,11 +140,11 @@ export function createCompany({path,key,clock=()=>new Date(),gateway}){
       return reply
     })
   }
-  function gatewayReport(ref,s,m,page=1){
+  function gatewayReport(ref,s,m,page=1,state=''){
     return transaction(()=>{
       const me=directory.identify(ref)
       ensure(['ops','finance'].includes(me.role)&&canSee(me,s),'无权查看该校计费',403)
-      return ai.report(s,m,page)
+      return ai.report(s,m,page,state)
     },false)
   }
   const readContract=row=>{

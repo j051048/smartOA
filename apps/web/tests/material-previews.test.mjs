@@ -29,7 +29,7 @@ function withPreviews(t, fetch) {
 
 test('上传和续填自动启动，失败不空转，手动重试标记只发一次', async t => {
   const failed = { ...running, items: [{ ...running.items[0], state: 'failed' }] }
-  const queue = [failed, running, result]
+  const queue = [failed, running, { items: [{ taskId: 901, state: 'ready', version: 2 }] }, result]
   const view = withPreviews(t, async () => Response.json(queue.shift()))
   t.mock.timers.tick(250)
   await next()
@@ -42,11 +42,15 @@ test('上传和续填自动启动，失败不空转，手动重试标记只发�
   t.mock.timers.tick(3000)
   assert.deepEqual(view.report.value, result)
   assert.deepEqual(view.api.mock.calls.map(({ arguments: [path, init] }) => {
+    if (init.method === 'GET') {
+      assert.equal(init.body, undefined)
+      return path
+    }
     assert.equal(path, '/api/v1/material-previews')
     assert.equal(init.method, 'POST')
     assert.equal(init.headers.get('Authorization'), 'Bearer test')
     return JSON.parse(init.body)
-  }), [input, { ...input, retryId: 901 }, input])
+  }), [input, { ...input, retryId: 901 }, '/api/v1/material-previews?ids=901', input])
 })
 
 test('修改金额立即失效，替换和分类切换忽略迟到的预审响应，卸载停止请求', async t => {
@@ -125,4 +129,69 @@ test('预审页图走本人任务地址，校验会话和图像类型', async t 
   await assert.rejects(documentPage(0, 27, 2, signal, { previewTask: 0 }))
   fetch.mock.mockImplementation(async () => Response.json({}))
   await assert.rejects(documentPage(0, 27, 2, signal, { previewTask: 901 }))
+})
+
+test('状态不变只读轻量结果，2/4/8 秒退避，跨端版本变化只刷新一遍', async t => {
+  const queue = [running, running, running, running, running, {items:[{taskId:901,state:'running',version:3}]}, result]
+  const view = withPreviews(t, async () => Response.json(queue.shift()))
+  await view.refresh()
+  for (const delay of [2000,4000,8000,8000,8000]) {
+    const n = view.api.mock.callCount()
+    t.mock.timers.tick(delay-1)
+    assert.equal(view.api.mock.callCount(), n)
+    t.mock.timers.tick(1)
+    await next()
+  }
+  assert.equal(view.api.mock.calls.filter(c => c.arguments[1].method === 'POST').length, 2)
+  assert.deepEqual(view.report.value, result)
+})
+
+test('预审状态已失权不重放，规则过期才重新按当前输入核算', async t => {
+  const queue = [Response.json(running), Response.json({}, {status:409}), Response.json(running),
+    Response.json({message:'已无权查看'}, {status:403})]
+  const view = withPreviews(t, async () => queue.shift())
+  await view.refresh()
+  t.mock.timers.tick(2000)
+  await next()
+  assert.equal(view.api.mock.callCount(), 3)
+  t.mock.timers.tick(2000)
+  await next()
+  t.mock.timers.tick(10000)
+  assert.equal(view.api.mock.callCount(), 4)
+  assert.equal(view.report.value, undefined)
+  assert.equal(view.error.value, '已无权查看')
+})
+
+test('弱网只补查两次状态，失败停止，绝不自动重发重试指令', async t => {
+  const view=withPreviews(t, async (_,init) => {
+    if (init.method==='POST') return Response.json(running)
+    throw new Error('offline')
+  })
+  await view.refresh(901)
+  for (const delay of [2000,4000,8000,8000]) { t.mock.timers.tick(delay); await next() }
+  assert.deepEqual(view.api.mock.calls.map(c=>c.arguments[1].method),['POST','GET','GET','GET'])
+  assert.ok(view.error.value)
+  assert.equal(view.report.value,undefined)
+})
+
+test('按序匹配整批任务，跳过免审件，隐藏时暂停，返回后拒绝错位的状态',async t=>{
+  const doc=Object.assign(new EventTarget(),{hidden:false})
+  const win=new EventTarget()
+  Object.assign(globalThis, {document:doc,window:win})
+  t.after(()=>{delete globalThis.document;delete globalThis.window})
+  const view=withPreviews(t, async (_,init) => init.method==='GET'
+    ? Response.json({items:[{taskId:902,state:'running',version:2}]})
+    : Response.json({...running,items:[...running.items,{id:36,code:'minutes',state:'skipped',taskId:0,history:[]}]}))
+  view.query.value=previewInput([file,{id:36,code:'minutes'}],0)
+  await view.refresh()
+  doc.hidden=true
+  doc.dispatchEvent(new Event('visibilitychange'))
+  t.mock.timers.tick(16000)
+  assert.equal(view.api.mock.callCount(),1)
+  doc.hidden=false
+  doc.dispatchEvent(new Event('visibilitychange'))
+  await next()
+  assert.equal(view.api.mock.calls[1].arguments[0],'/api/v1/material-previews?ids=901')
+  assert.equal(view.report.value,undefined)
+  assert.ok(view.error.value)
 })

@@ -7,7 +7,7 @@ import { materialUpload, type UploadRow } from '../../../shared/material-upload'
 
 declare const wx: { env: { USER_DATA_PATH: string }; chooseMedia?: typeof uni.chooseMedia }
 
-const props = defineProps<{ files: Attachment[]; previousFiles?: Attachment[]; editable?: boolean; disabled?: boolean; rules?: Requirement[]; contractVisible?: boolean; heading?: string; fileHint?: string; photosOnly?: boolean; optionalPhotos?: boolean; invoiceScan?: boolean; single?: boolean; capacity?: number; resumable?: boolean }>()
+const props = defineProps<{ files: Attachment[]; previousFiles?: Attachment[]; highlightId?: number; editable?: boolean; disabled?: boolean; rules?: Requirement[]; contractVisible?: boolean; heading?: string; fileHint?: string; photosOnly?: boolean; optionalPhotos?: boolean; invoiceScan?: boolean; single?: boolean; capacity?: number; resumable?: boolean }>()
 const limit = computed(() => props.single ? 1 : props.photosOnly ? 4 : Math.min(8,props.capacity ?? 8))
 const emit = defineEmits<{ change: [files: Attachment[]]; busy: [value: boolean]; failures: [count: number] }>()
 const uploading = ref(false)
@@ -333,7 +333,7 @@ function remove(id: number) {
     </view>
     <view v-if="editable && photosOnly" class="hint tip">{{ optionalPhotos ? '可附最多 4 张' : '上传 1 至 4 张' }} JPG 或 PNG 照片，每张最多 5 MB。</view>
     <view v-else-if="editable" class="hint tip">{{ fileHint || (single ? '上传不扣分。' : '支持多选，每张发票单独一个文件。') }}支持 PDF、JPG、PNG，每份最多 5 MB。</view>
-    <view v-for="file in files" :key="file.id" class="file">
+    <view v-for="file in files" :key="file.id" class="file" :class="{ highlighted: highlightId && file.id === highlightId }">
       <view class="row">
         <button :id="'attachment-' + file.id" class="row info" :disabled="restricted(file)" @tap="preview(file)" hover-class="pressed">
           <view class="ext">{{ file.name.toLowerCase().endsWith('.pdf') ? 'PDF' : '图' }}</view>
@@ -403,6 +403,7 @@ function remove(id: number) {
 .tip { margin-top: 14rpx; }
 .transfer { padding: 12rpx 0; border-top: 1px solid var(--line); }
 .file { border-bottom: 1px solid var(--line); padding: 22rpx 0; }
+.file.highlighted { background: var(--mist); border-radius: 14rpx; outline: 2rpx solid var(--brand); outline-offset: 6rpx; }
 .info { flex: 1; min-width: 0; text-align: left; }
 .ext { color: var(--brand); background: var(--mist); width: 76rpx; height: 76rpx; line-height: 76rpx; text-align: center; font-size: 24rpx; border-radius: 15rpx; font-weight: 650; }
 .name { margin-left: 20rpx; min-width: 0; flex: 1; }

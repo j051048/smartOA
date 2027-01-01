@@ -230,6 +230,8 @@ def configure(env, args):
     ocr = env.get("CAMPUS_OCR_MAX_CONCURRENCY", default_ocr)
     if ocr is not None and ocr not in ("1", "2", "3", "4", "5"):
         reject("CAMPUS_OCR_MAX_CONCURRENCY", "set an integer from 1 to 5")
+    if env.get("CAMPUS_OCR_REUSE_MODEL", "true") not in ("true", "false"):
+        reject("CAMPUS_OCR_REUSE_MODEL", "set true or false")
 
     if mode == "demo":
         for key in sorted(k for k in env if k.startswith((
@@ -290,6 +292,7 @@ def configure(env, args):
 
     env.update(CAMPUS_CONTAINER="true", SPRING_PROFILES_ACTIVE=mode,
                SERVER_ADDRESS="0.0.0.0", SERVER_PORT="8080")
+    env.setdefault("CAMPUS_OCR_REUSE_MODEL", "true")
     env.setdefault("CAMPUS_OCR_MAX_CONCURRENCY", "1" if mode == "demo" else "2")
     if mode == "demo":
         env.setdefault("CAMPUS_DEMO_DB_PORT", "3306")

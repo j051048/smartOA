@@ -134,7 +134,8 @@ class PurchaseSettlement {
                   AND (i.active_hash=a.content_sha256 OR i.active_no=f.invoice_number)
                 WHERE a.school_id=1 AND a.revision_id=?
                 """,claim.id())>0) throw conflict("该发票已有采购对账记录，请退回并核对来源");
-            budgets.settle(actor,claim,archive);
+            if(archive) budgets.spendHeld(actor,claim);
+            else budgets.settle(actor,claim,false);
             return;
         }
         long id=links.getFirst();

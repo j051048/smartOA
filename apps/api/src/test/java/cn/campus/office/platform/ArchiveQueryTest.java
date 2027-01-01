@@ -35,6 +35,34 @@ class ArchiveQueryTest {
                 PilotTest.person(9,1,"teacher"),Map.of("scope","processed"))).status);
     }
 
+    @Test void processedJumpReadsTheSameSliceFromTheNearestEnd() {
+        assertEquals(new ArchiveQuery.Window(0,50,true),ArchiveQuery.Window.nearest(99_950,50,100_000));
+        assertEquals(new ArchiveQuery.Window(0,3,true),ArchiveQuery.Window.nearest(100_000,50,100_003));
+        assertEquals(new ArchiveQuery.Window(3,50,true),ArchiveQuery.Window.nearest(99_950,50,100_003));
+        assertEquals(new ArchiveQuery.Window(50,50,false),ArchiveQuery.Window.nearest(50,50,150));
+        for(int count=0;count<=200;count++) {
+            for(int size:List.of(1,12,20,50,100)) {
+                for(int offset=0;offset<=count;offset+=size) {
+                    var window=ArchiveQuery.Window.nearest(offset,size,count);
+                    assertEquals(Math.min(size,count-offset),window.limit());
+                    assertTrue(window.offset()>=0 && window.offset()<=offset);
+                    long first=window.oldestFirst()?count-window.offset()-window.limit():window.offset();
+                    assertEquals(offset,first);
+                }
+            }
+        }
+    }
+
+    @Test void invalidProcessedPagingFailsBeforeCheckingHandoverHistory() {
+        var finance=PilotTest.person(9,1,"finance");
+        for(var args:List.of(Map.of("scope","processed","size","0"),
+                Map.of("scope","processed","snapshot","10","afterId","11","page","2"),
+                Map.of("scope","processed","snapshot","10","afterId","9","page","1"),
+                Map.of("scope","processed","afterId","9","page","2"))) {
+            assertEquals(400,assertThrows(OfficeError.class,()->ArchiveQuery.read(null,finance,args)).status);
+        }
+    }
+
     @Test void administrativeAndOutsideAccountsCannotReadArchiveSummaries() {
         for(String role:List.of("super_admin","administrator","repairer","vendor")){
             var actor=PilotTest.person(9,1,role,"finance");

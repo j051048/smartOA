@@ -18,7 +18,7 @@ import * as resume from '../../shared/draft-resume.ts'
 function form(api, draft) {
   const script = readFileSync(new URL('../src/pages/precheck/index.vue', import.meta.url), 'utf8')
     .split('<script setup lang="ts">')[1].split('</script>')[0]
-  const { outputText } = ts.transpileModule(script + '\nexport { amount, category, result, checking, files, updateFiles, submit, error, chooseProject, estimate, budgetIssue, refreshBudget, project, storeDraft, repair, loadError, title, description, syncDraft, reload, conflict, cloud, rejection, resubmissionNote, applyScan, scanMessage, scanForm, fileRules, step, showFiles, continueForm, review, dirty, autoBusy, saveError, recognize, previewEpoch, autoFill, automatic, undoScan, advance, guide, attachments, primaryLabel, previews, locateCorrection, replaceCorrection, fillTitle, applySentence, amountChanged, differences, compareCloud, applyMerge, failedTransfers, reconnect }', {
+  const { outputText } = ts.transpileModule(script + '\nexport { amount, category, result, checking, files, updateFiles, submit, error, chooseProject, estimate, budgetIssue, refreshBudget, project, storeDraft, repair, loadError, title, description, syncDraft, reload, conflict, cloud, rejection, resubmissionNote, applyScan, scanMessage, scanForm, fileRules, step, showFiles, continueForm, review, dirty, autoBusy, saveError, recognize, previewEpoch, autoFill, automatic, undoScan, advance, guide, attachments, primaryLabel, previews, locateCorrection, replaceCorrection, fillTitle, applySentence, amountChanged, differences, compareCloud, applyMerge, failedTransfers, reconnect, editFromConfirmation, editFocus, editFile }', {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
   })
   const page = { user: { id: 1, roles: ['teacher'] } }
@@ -112,6 +112,66 @@ test('新上传发票自动补全，缺件直接指定签收单上传，齐件�
   await page.submit()
   assert.equal(submitted[0].amountCents, 250000)
   assert.deepEqual([...submitted[0].materialCodes], ['invoice', 'receipt'])
+})
+
+test('确认页退回金额、事由或附件会保留其余内容，修改后重新预检并再次确认', async () => {
+  const sent=[]
+  const page=form({precheck:()=>policy,submitClaim(data){sent.push(data);return { id:9 }}})
+  await page.load({})
+  page.continueForm()
+  page.title.value='购置耗材'
+  page.description.value='年级组使用'
+  page.amount.value='120.00'
+  page.updateFiles([{id:31,code:'voucher'},{id:49,code:'voucher'}])
+  await page.timer()
+  await page.review()
+  assert.equal(page.step.value,3)
+  await page.editFromConfirmation(23)
+  assert.equal(page.step.value,3)
+  await page.editFromConfirmation(49)
+  assert.equal(page.anchor,'#attachment-49')
+  assert.equal(page.editFile.value,49)
+  assert.equal(page.step.value,2)
+  await page.review()
+  const staleSubmit=page.submit()
+  await page.editFromConfirmation('amount')
+  await staleSubmit
+  assert.equal(page.editFocus.value,'#claim-amount')
+  assert.equal(page.anchor,'#claim-amount')
+  assert.equal(page.confirmation,undefined)
+  assert.equal(page.title.value,'购置耗材')
+  page.amount.value='0'
+  await page.advance()
+  assert.equal(page.step.value,2)
+  page.amount.value='151.50'
+  await page.timer()
+  await page.review()
+  await page.editFromConfirmation('description')
+  assert.equal(page.editFocus.value,'#claim-description')
+  assert.equal(page.description.value,'年级组使用')
+  page.description.value='教研活动'
+  await page.review()
+  assert.equal(page.step.value,3)
+  assert.equal(sent.length,0)
+  await page.submit()
+  assert.equal(sent.length,1)
+  assert.equal(sent[0].amountCents,15150)
+  assert.deepEqual([...sent[0].attachmentIds],[31,49])
+  assert.equal(sent[0].description,'教研活动')
+})
+
+test('确认页不允许编辑已验收的维修金额，切换账号不执行旧定位',async()=>{
+  const page=form({})
+  await page.load({})
+  page.repair.value={id:11}
+  page.step.value=3
+  await page.editFromConfirmation('amount')
+  assert.equal(page.step.value,3)
+  page.user={id:2,roles:['teacher']}
+  await page.editFromConfirmation('description')
+  assert.equal(page.step.value,3)
+  assert.equal(page.anchor,undefined)
+  assert.match(page.loadError.value,/登录身份已变化/)
 })
 
 test('人工清空、修改、撤销、换票、二次核对和多票到达均不覆盖手填字段', async () => {

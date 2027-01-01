@@ -19,6 +19,7 @@
 | `CAMPUS_OCR_PYTHON` | 按操作系统选择 | Windows 使用 `.local/ocr-venv/Scripts/python.exe`，Linux 使用 `.local/ocr-venv/bin/python3`。覆盖值必须是 Python 可执行文件的绝对路径。 |
 | `CAMPUS_OCR_RUNTIME` | `.local/ocr-runtime` | 允许使用绝对路径指定本机模型根目录，其下包含 `official_models`。 |
 | `CAMPUS_OCR_MAX_CONCURRENCY` | 独立 Java 进程默认 `5`，学校容器 `2`，演示容器 `1` | 每个 API 实例最多同时处理 1 至 5 个后台识别任务。资源较少时可先用 1 至 2，结合峰值内存和排队时间调整。 |
+| `CAMPUS_OCR_REUSE_MODEL` | 默认 `true`，可设 `false` | 合并财务与联合审核使用的本机 Paddle 模型最多保留 1 个空闲进程，空闲 30 秒或处理满 6 份即退出。保留原并发上限，繁忙时不排队等同一个模型。内存紧张时可关闭，重启 API 后生效。 |
 | `CAMPUS_ALERT_QUEUE_AGE_SECONDS` | `600` | 正整数。排队或执行中的任务自上次状态更新起达到此秒数即告警。 |
 | `CAMPUS_ALERT_FAILURES` | `3` | 正整数。每类队列最近一小时更新且当前仍为失败的任务数达到阈值即告警。 |
 

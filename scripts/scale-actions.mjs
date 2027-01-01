@@ -20,7 +20,7 @@ function largeVoucher(revision){
   const padding=randomBytes(1024*1024).toString('base64').replace(/.{1,120}/g,line=>'%'+line+'\n')
   return Buffer.from(doc.slice(0,offset)+padding+doc.slice(offset).replace('startxref\n'+offset,'startxref\n'+(offset+padding.length)))
 }
-async function approvals({api,measure,sql,report}) {
+async function approvals({api,measure,sql,report,health,log}) {
   const options=()=>api('teacher','budgets/options')
   let b=await options()
   if(!b.version) {
@@ -84,11 +84,8 @@ async function approvals({api,measure,sql,report}) {
         for(const clients of [50,100,200]) await measure('mixed'+clients,clients*2,clients,read,false)
         const minutes=Number(process.argv.find(s=>s.startsWith('--minutes='))?.split('=')[1]||0)
         if(Number.isInteger(minutes)&&minutes>0&&minutes<=60){
-          const end=Date.now()+minutes*60000
-          for(let i=0;Date.now()<end;i++){
-            await measure('sustained'+i,100,50,read,false)
-            await new Promise(ok=>setTimeout(ok,1500))
-          }
+          const {sustained}=await import('./scale-stability.mjs')
+          await sustained({minutes,measure,read,report,health,log})
         }
       }
     }
@@ -121,6 +118,11 @@ async function approvals({api,measure,sql,report}) {
   const counts=sql(['campus_archive','campus_approval_record','campus_budget_entry','campus_archive_evidence'].map(t=>
     'SELECT COUNT(*) FROM '+t+' WHERE school_id=1 AND revision_id IN ('+ids.join(',')+')').join(';\n'))
   assert.deepEqual(counts.split(/\s+/).map(Number),[n,n*4,n*2,n])
+  // Conversions do not free funds. Every concurrently inserted terminal entry
+  // must preserve the post-reservation balance, including after an HTTP replay.
+  const at=sql('SELECT MIN(available_after_cents),MAX(available_after_cents) FROM campus_budget_entry WHERE school_id=1 AND phase=2 AND revision_id IN ('+ids.join(',')+')')
+  assert.deepEqual(at.split(/\s+/).map(Number),[after.availableCents,after.availableCents])
+  console.log('PASS each archived revision preserved the exact reserved project balance')
   const notices=(await api('teacher','notifications')).items
   assert.equal(notices.filter(t=>t.claimNo===docs[0].claimNo&&t.kind==='archived').length,1)
   const record=business+docs[0].id+'/archive-evidence'
@@ -145,6 +147,49 @@ async function approvals({api,measure,sql,report}) {
   report.packages={bytes:zip.length,completed:delivered.length,busy:responses.length-delivered.length,retry:true}
   console.log('PASS multi-block ZIP, overload and retry',JSON.stringify(report.packages))
   console.log('PASS 32 replays,',n,'archives,',n*4,'signatures,',n*2,'journal entries, one final notification, verified ZIP')
+  if(!peak)return
+  // Interleave independent conversions with writes that actually change headroom.
+  // Every journal row is independently replayed in insertion order, not just the net sum.
+  const mixed=[], count=8
+  const create=async i=>{
+    const input=new FormData()
+    input.append('file',new Blob([samplePdf(run+n+i)],{type:'application/pdf'}),'mixed-'+i+'.pdf')
+    const file=await api('teacher','attachments',input)
+    mixed[i]=await api('teacher','claims',{...forms[1],attachmentIds:[file.id],amountCents:amountCents+i,
+      title:'隔离交错审批 '+run+'-'+i,requestId:randomUUID()})
+  }
+  const sign=(i,stage,reject=false)=>api(roles[stage-1],business+mixed[i].id+'/decisions',
+    reject?{stage,decision:'rejected',opinion:'隔离测试释放预算'}:vote(stage))
+  await Promise.all(Array.from({length:2*count},async(_,i)=>{
+    await create(i)
+    for(let stage=1;stage<4;stage++)await sign(i,stage)
+  }))
+  await Promise.all(Array.from({length:3*count},async(_,k)=>{
+    const index=Math.floor(k/3),kind=k%3
+    if(kind===2) return create(2*count+index)
+    const d=await sign(index+kind*count,4,kind===1)
+    assert.equal(d.budget.state,kind===1?'released':'spent')
+  }))
+  await Promise.all(mixed.slice(2*count).map((_,i)=>sign(2*count+i,1,true)))
+  const keys=mixed.map(d=>d.id)
+  assert.equal(new Set(keys).size,3*count)
+  assert.ok(keys.every(k=>Number.isSafeInteger(k)&&k>0))
+  const entries=sql('SELECT revision_id,kind,available_after_cents FROM campus_budget_entry WHERE school_id=1 AND revision_id IN ('+keys.join(',')+') ORDER BY id')
+  let remaining=after.availableCents
+  const events=keys.map(()=>[])
+  for(const row of entries.split(/\r?\n/)){
+    const [key,kind,balance]=row.split('\t'),i=keys.indexOf(Number(key))
+    events[i].push(kind)
+    remaining+=(kind==='hold'?-1:kind==='release'?1:0)*(amountCents+i)
+    assert.equal(Number(balance),remaining,'Every write must see all earlier holds and releases')
+  }
+  events.forEach((pair,i)=>assert.deepEqual(pair,['hold',i<count?'spend':'release']))
+  const end=await balance()
+  assert.equal(end.heldCents,after.heldCents)
+  assert.equal(end.availableCents,remaining)
+  assert.equal(end.spentCents-after.spentCents,after.availableCents-remaining)
+  report.interleaved={holds:keys.length,spent:count,released:2*count,entries:keys.length*2}
+  console.log('PASS interleaved holds, releases and shared-lock final approvals',JSON.stringify(report.interleaved))
 }
 
 function checkSheet(file,first,last){
@@ -196,6 +241,16 @@ async function ledger({api,measure,sql,report}) {
     assert.equal(processed.items.at(-1).id,100000)
     assert.equal(processed.totalCents,all.totalCents)
   })
+  const done=await api('finance',history)
+  const bound=done.items.at(-1)
+  const continuation=await api('finance',history+'&page=2&snapshot='+done.snapshot+'&afterId='+bound.id)
+  assert.deepEqual(continuation.items,(await api('finance',history+'&page=2')).items)
+  assert.equal(continuation.total,done.total)
+  assert.equal(continuation.totalCents,done.totalCents)
+  const shortPage=await api('finance',page+query+'&scope=processed&size=97&page=1031')
+  assert.deepEqual(shortPage.items.map(r=>r.id),Array.from({length:100000%97},(_,i)=>100000+100000%97-1-i))
+  assert.equal((await api('finance',history+'&page=2001')).items.length,0)
+  assert.deepEqual((await api('finance',history+'&keyword=DA-S00000000001')).items.map(r=>r.id),[100001])
   assert.equal((await api('head',history)).total,0)
   await api('teacher',history,null,403)
   const teacher=await api('other',page+query)

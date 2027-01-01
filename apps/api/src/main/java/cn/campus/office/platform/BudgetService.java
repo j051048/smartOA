@@ -130,10 +130,16 @@ class BudgetService {
     // Adapted from nexus-ai-command enterprise_call_budget: lock the scope, then read
     // current obligations under READ COMMITTED. Publishing takes the exclusive school lock.
     private Overview lockYear(int year) {
+        return lockYear(year,YearLock.EXCLUSIVE);
+    }
+    private enum Settlement { RELEASE, LINKED_SPEND, CONVERT_ONLY }
+    private enum YearLock { EXCLUSIVE, SHARED }
+    private Overview lockYear(int year,YearLock mode) {
+        String lock=mode==YearLock.SHARED?"FOR SHARE":"FOR UPDATE";
         db.queryForList("""
             SELECT version_no FROM campus_budget_plan WHERE school_id=1 AND budget_year=?
-            ORDER BY version_no DESC LIMIT 1 FOR UPDATE
-            """,Integer.class,year);
+            ORDER BY version_no DESC LIMIT 1
+            """+lock,Integer.class,year);
         return overview(year,null);
     }
     private void entry(Account actor,long id,String kind,Choice choice,long balance,boolean warning) {
@@ -215,12 +221,25 @@ class BudgetService {
             if(claim!=null) entry(actor,claim,"hold",choice,funds.availableCents(),warning);
         }
     }
+    // A stand-alone final approval moves held -> spent on the same project.
+    // The available balance is unchanged. No later operation in this transaction
+    // may release a reservation or take an exclusive year lock (travel can do both).
+    void spendHeld(Account actor,ClaimAccess.Claim claim) {
+        settle(actor,claim,Settlement.CONVERT_ONLY);
+    }
     void settle(Account actor,ClaimAccess.Claim claim,boolean spend) {
+        settle(actor,claim,spend?Settlement.LINKED_SPEND:Settlement.RELEASE);
+    }
+    private void settle(Account actor,ClaimAccess.Claim claim,Settlement operation) {
         var source=claim.budget();
         if(source==null) return;
         if(!"held".equals(source.state())) throw conflict("该笔经费已处理，请刷新单据");
         // Settle in the submission year, even after rollover or a change of department.
-        var current=lockYear(source.year());
+        // The revision is already locked exclusively. A concurrent conversion
+        // on another revision preserves held + spent. Any hold, release, plan
+        // revision or linked settlement must wait for all conversions to commit.
+        var current=lockYear(source.year(),operation==Settlement.CONVERT_ONLY?YearLock.SHARED:YearLock.EXCLUSIVE);
+        boolean spend=operation!=Settlement.RELEASE;
         var funds=current.units().stream().flatMap(u->u.projects().stream()).filter(p->p.code().equals(source.projectCode()))
             .findFirst().orElseThrow(()->conflict("原经费项目不存在")).balance();
         if(funds.heldCents()<claim.amountCents()) throw conflict("占用金额异常，请核对原经费流水");

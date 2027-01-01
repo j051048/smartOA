@@ -3,6 +3,10 @@
 [CmdletBinding()]
 param([switch]$Baseline,[switch]$ProfileOnly,[switch]$People,[switch]$Peak,[ValidateRange(0,60)][int]$Minutes=0)
 $ErrorActionPreference='Stop'
+if(@($Baseline,$ProfileOnly,$People,$Peak | Where-Object { $_ }).Count -gt 1){
+    throw 'Choose one load scenario per run.'
+}
+if($Minutes -gt 0 -and !$Peak){throw 'Use -Peak when requesting a sustained interval.'}
 Push-Location (Split-Path $PSScriptRoot -Parent)
 $mysql=Join-Path $PSScriptRoot 'mysql.ps1'
 $lease=$null

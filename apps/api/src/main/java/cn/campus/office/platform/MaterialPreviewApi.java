@@ -5,6 +5,7 @@ import org.springframework.context.annotation.Profile;
 import org.springframework.http.*;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.transaction.annotation.*;
+import org.springframework.util.MultiValueMap;
 import org.springframework.web.bind.annotation.*;
 import cn.campus.office.platform.OfficeSecurity.Ticket;
 import cn.campus.office.platform.OfficeStore.Account;
@@ -26,6 +27,33 @@ class MaterialPreviewApi {
         DocumentReview voucher,ContractReview.Analysis contract,List<Edit> history,List<ScanFields.Suggestion> scan) {}
     record Report(int ruleVersion,int riskVersion,long thresholdCents,List<Item> items,List<Issue> issues,
         Long invoiceTotalCents,Long receiptTotalCents,RiskPolicies.Basis thresholdBasis) {}
+    record Progress(List<MaterialPreviews.Status> items) {}
+
+    @GetMapping("/material-previews") @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    public ResponseEntity<Progress> progress(@AuthenticationPrincipal Ticket ticket,
+                                             @RequestParam MultiValueMap<String,String> query) {
+        var actor=ticket.user();
+        if(!actor.enabled() || !actor.has("teacher") || actor.repairWorker() || actor.has("administrator")
+                || actor.has("super_admin")) throw forbidden();
+        if(query.size()!=1 || !query.containsKey("ids") || query.get("ids").size()!=1)
+            throw invalid("请指定一组预审任务");
+        var items=previews.status(actor.id(),taskIds(query.getFirst("ids")));
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new Progress(items));
+    }
+
+    static List<Long> taskIds(String value) {
+        if(value==null || value.length()>159) throw invalid("请选择 1 至 8 份预审任务");
+        String[] parts=value.split(",",-1);
+        if(parts.length>8) throw invalid("请选择 1 至 8 份预审任务");
+        var ids=new LinkedHashSet<Long>();
+        for(String part:parts) {
+            if(!part.matches("[1-9][0-9]{0,18}")) throw invalid("预审任务编号无效");
+            try {
+                if(!ids.add(Long.parseLong(part))) throw invalid("请勿重复查询同一预审任务");
+            } catch(NumberFormatException tooLarge) { throw invalid("预审任务编号无效"); }
+        }
+        return List.copyOf(ids);
+    }
 
     private Account writer(Ticket ticket) {
         var user=store.writing(ticket.token(),false);

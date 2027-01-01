@@ -16,6 +16,7 @@ services:
       CAMPUS_DEMO_DB_PORT: ${CAMPUS_DEMO_DB_PORT:-3306}
       CAMPUS_MYSQL_PASSWORD: ${CAMPUS_MYSQL_PASSWORD:?set campus_app demo password}
       CAMPUS_OCR_MAX_CONCURRENCY: "1"
+      CAMPUS_OCR_REUSE_MODEL: "${CAMPUS_OCR_REUSE_MODEL:-true}"
     networks:
       frontend: {aliases: [smartoa-api]}
       database: {}

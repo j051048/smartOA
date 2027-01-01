@@ -29,8 +29,11 @@ class MaterialPreviews {
     record Upload(long id,String name,byte[] hash) {}
     record Task(long id,Upload file,String code,String state,String error,long version,Extraction raw,Facts corrected) {
         Facts facts() { return corrected!=null?corrected:raw==null?null:raw.voucher(); }
-        String displayState() { return state.equals("queued")?"running":state; }
+        String displayState() { return publicState(state); }
     }
+    private static String publicState(String state) { return state.equals("queued")?"running":state; }
+    record Status(long taskId,String state,long version) {}
+    record Probe(long id,String state,long version,boolean current) {}
     record Snapshot(long id,String name,String code,boolean reused,List<Edit> history) {}
     static String normalized(String value) { return value.isEmpty()?"voucher":value; }
     private static final Set<String> TYPES=Set.of("invoice","receipt","voucher","contract");
@@ -49,6 +52,34 @@ class MaterialPreviews {
           ON c.school_id=a.school_id AND c.id=a.revision_id
           WHERE a.school_id=u.school_id AND a.object_key=u.object_key AND c.state<>'rejected')
         """;
+    // Poll all private uploads in one snapshot. No user/queue locks, document bytes,
+    // extracted fields, policy JSON, corrections, or enqueue writes on this path.
+    List<Probe> probes(long owner,List<Long> ids) {
+        var params=new ArrayList<Object>();
+        params.add(PreflightEngine.version());
+        params.add(owner);
+        params.addAll(ids);
+        String slots=String.join(",",Collections.nCopies(ids.size(),"?"));
+        return store.db.query("""
+            SELECT p.id,p.state,p.edit_version,
+                (p.engine_version=? AND p.rule_version_id=(
+                  SELECT id FROM campus_rule_version WHERE school_id=1 ORDER BY version_no DESC LIMIT 1)
+                 AND p.risk_version=(SELECT MAX(version_no) FROM campus_risk_policy WHERE school_id=1))
+            FROM campus_material_preview p JOIN campus_upload u
+              ON u.school_id=p.school_id AND u.id=p.upload_id AND u.owner_id=p.owner_id AND u.content_sha256=p.content_sha256
+            WHERE p.school_id=1 AND p.owner_id=? AND p.id IN (
+            """+slots+") "+AVAILABLE,
+            (r,n)->new Probe(r.getLong(1),r.getString(2),r.getLong(3),r.getBoolean(4)),params.toArray());
+    }
+    List<Status> status(long owner,List<Long> ids) {
+        var indexed=new HashMap<Long,Probe>();
+        for(var row:probes(owner,ids)) indexed.put(row.id,row);
+        // A stale task must not disclose another task's existence through a partial reply.
+        if(!indexed.keySet().containsAll(ids)) throw forbidden();
+        if(indexed.values().stream().anyMatch(row->!row.current)) throw conflict("识别规则已更新，请重新预审");
+        return ids.stream().map(indexed::get)
+            .map(row->new Status(row.id,publicState(row.state),row.version)).toList();
+    }
     private Upload file(long owner,long upload) {
         return store.db.query("""
             SELECT u.id,u.file_name,u.content_sha256 FROM campus_upload u

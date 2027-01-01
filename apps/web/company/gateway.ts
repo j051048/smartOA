@@ -7,18 +7,22 @@ export const failureLabels:Record<string,string>={
 }
 export const checks={open:'账期进行中',matched:'模型流水已对平',mismatch:'模型流水有差异',pending:'待核对'}
 export const states={running:'已预扣',success:'已结算',released:'已退还'}
+export function duration(ms:number|null){
+  if(ms==null)return '—'
+  return ms>=1000?(ms/1000).toLocaleString('zh-CN',{maximumFractionDigits:2})+' 秒':ms+' 毫秒'
+}
 type Usage={
   inputTokens:number;outputTokens:number;settled:string;released:string;revenue:string;cost:string;profit:string
 }
 export type Call=Usage & {
-  requestId:string;scene:string;route:string;state:keyof typeof states;reason:string;hold:string;createdAt:string
+  requestId:string;scene:string;route:string;state:keyof typeof states;reason:string;hold:string;createdAt:string;elapsedMs:number|null
 }
 export type GatewayBoard=Usage & {
   schoolCode:string;month:string;routes:string[];route:string;enabled:boolean;unitPriceCents:number
   inputCostCents:number;outputCostCents:number;version:number;keyHint:string;keyActive:boolean;keyAt:string
   configured:boolean;serial:string;quota:string;available:string;reserved:string;calls:number;success:number
   failed:number;running:number;unpriced:number;reconciliation:keyof typeof checks;differences:string[]
-  events:Call[];page:number;size:number;total:number
+  events:Call[];page:number;size:number;total:number;state:keyof typeof states|''
 }
 // Keep the ledger's original decimal precision, even for calls costing less than a fen.
 export function amount(value:string,yuan=false){

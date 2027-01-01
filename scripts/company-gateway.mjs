@@ -101,9 +101,16 @@ export function reconcileGateway(db,doc,sha256,ensure){
 export const eventCost=r=>BigInt(r.inputTokens)*BigInt(r.inputCostCents)+BigInt(r.outputTokens)*BigInt(r.outputCostCents)
 export const eventRevenue=r=>BigInt(r.charged)*BigInt(r.unitPriceCents)
 export const money=(revenue,cost)=>({revenue:fixed(revenue,8),cost:fixed(cost,8),profit:fixed(revenue-cost,8)})
+// An interrupted call is dated by the recovery sweep, not by a response from the provider.
+export function elapsedMs(r){
+  if(r.state==='running'||r.reason==='INTERRUPTED')return null
+  const ms=Date.parse(r.finishedAt)-Date.parse(r.createdAt)
+  return Number.isSafeInteger(ms)&&ms>=0?ms:null
+}
+export const failureCode=reason=>reasonCodes.includes(reason)||reason==='INTERRUPTED'?reason:'UNAVAILABLE'
 function rowView(r){
   const {requestId,scene,route,state,reason,inputTokens,outputTokens,createdAt}=r
-  return {requestId,scene,route,state,reason,inputTokens,outputTokens,createdAt,hold:fixed(r.hold),settled:fixed(r.charged),
+  return {requestId,scene,route,state,reason,inputTokens,outputTokens,createdAt,elapsedMs:elapsedMs(r),hold:fixed(r.hold),settled:fixed(r.charged),
     released:fixed(state==='running'?0:r.hold-r.charged),...money(eventRevenue(r),eventCost(r))}
 }
 
@@ -173,16 +180,21 @@ export function createGateway({db,publicKey,ensure,transaction,clock=()=>new Dat
     }
     return {base,quota:amount*1000000}
   }
-  function report(s,m,page=1){
+  function report(s,m,page=1,state=''){
     ensure(validSchool(s)&&validMonth(m)&&integer(page,1000000,1),'请核对学校、月份或页码')
+    ensure(['','success','released','running'].includes(state),'请选择有效的结算状态')
     ensure(get('SELECT schoolCode FROM customers WHERE schoolCode=?',s),'学校不存在',404)
     const v=account(s)??zero,{version,route,enabled,keyHint,keyAt,unitPriceCents,inputCostCents,outputCostCents}=v
     const now=clock(),catalog=liveRoutes(now),{base,quota}=funding(s,m)
-    const rows=db.prepare('SELECT requestId,scene,route,state,reason,inputTokens,outputTokens,createdAt,hold,charged,unitPriceCents,inputCostCents,outputCostCents FROM gateway_calls WHERE schoolCode=? AND month=? ORDER BY createdAt DESC,rowid DESC')
+    const rows=db.prepare('SELECT requestId,scene,route,state,reason,inputTokens,outputTokens,createdAt,finishedAt,hold,charged,unitPriceCents,inputCostCents,outputCostCents FROM gateway_calls WHERE schoolCode=? AND month=? ORDER BY createdAt DESC,rowid DESC')
     const events=[],size=20,start=(page-1)*size
     let revenue=0n,cost=0n,charged=0,held=0,released=0n,total=0,running=0,success=0,unpriced=0,inputTokens=0,outputTokens=0
+    let matched=0
     for(const r of rows.iterate(s,m)){
-      if(total>=start&&events.length<size)events.push(rowView(r))
+      if(!state||r.state===state){
+        if(matched>=start&&events.length<size)events.push(rowView(r))
+        matched++
+      }
       total++
       if(r.state==='running'){running++;held+=r.hold;continue}
       if(r.state==='success')success++
@@ -201,7 +213,7 @@ export function createGateway({db,publicKey,ensure,transaction,clock=()=>new Dat
       keyActive:!!v.keyHash,routes:catalog.map(r=>r.route),configured:catalog.some(r=>r.route===route&&r.fingerprint===v.fingerprint),
       serial:base?.serial??'',quota:fixed(quota),available:fixed(quota-held-charged),reserved:fixed(held),settled:fixed(charged),
       released:fixed(released),calls:total,success,running,failed:total-running-success,inputTokens,outputTokens,unpriced,
-      ...money(revenue,cost),reconciliation,differences,events,page,size,total}
+      ...money(revenue,cost),reconciliation,differences,events,page,size,total:matched,state}
   }
   const lookup=(s,m,id)=>get('SELECT * FROM gateway_calls WHERE schoolCode=? AND month=? AND requestId=?',s,m,id)
   function response(r){

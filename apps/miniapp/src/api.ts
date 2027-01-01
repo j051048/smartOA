@@ -88,7 +88,7 @@ export function request<T>(path: string, data?: object, authenticated = true, la
         if (!response.data || typeof response.data !== 'object') return reject(new Error('服务返回的数据格式不正确。'))
         resolve(response.data as T)
       },
-      fail: () => reject(new Error(offline)),
+      fail: () => reject(Object.assign(new Error(offline), { disconnected: true })),
     })
     registerAbort?.(() => task.abort())
   })

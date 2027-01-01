@@ -27,7 +27,13 @@ async function pageFor(user) {
       failure ||= 'blocked unexpected request '+(business?url.pathname:'asset')
       return route.abort()
     }
-    try {
+    if(!business && process.env.CAMPUS_QA_BUILD==='release'){
+      const root=path.resolve('apps/web/dist')
+      const file=path.resolve(root,url.pathname==='/'?'index.html':url.pathname.slice(1))
+      if(!file.startsWith(root+path.sep)||!fs.existsSync(file))return route.abort()
+      return route.fulfill({path:file})
+    }
+    try{
       const options={maxRedirects:0,timeout:15000}
       if(business) options.url=api+url.pathname+url.search
       const response=await route.fetch(options)
@@ -125,6 +131,22 @@ async function inspect(p) {
   assert.ok(receipt?.history.some(e=>e.changes.some(c=>c.field==='totalCents' && c.after==='200000')))
   assert.equal(receipt.voucher.totalCents,200000)
   assert.equal(invoice.voucher.kind,'invoice')
+  // A reused fixture may flag a duplicate first. A new fixture can flag the receipt mismatch.
+  step='preview advice links back to the selected voucher'
+  const targetAdvice=p.locator('[data-preview-advice] [data-advice-target]').first()
+  const id=Number(await targetAdvice.getAttribute('data-advice-target'))
+  assert.ok(id===invoiceId||id===receiptId)
+  const task=initial.find(item=>item.id===id).taskId
+  const [origin]=await Promise.all([
+    p.waitForResponse(r=>new URL(r.url()).pathname.startsWith('/api/v1/material-previews/'+task+'/pages/')),
+    targetAdvice.click()
+  ])
+  assert.equal(origin.status(),200)
+  await photo(p,'priority','#preview-detail')
+  await p.waitForSelector('#preview-detail .document-page img')
+  assert.match(await p.locator('#preview-detail').innerText(),/优先核对依据/)
+  await close(p)
+  console.log('PASS Web priority advice opens the selected original in this draft')
   if(input.scan){
     step='continue the scanned draft'
     const description=invoice.scan.find(r=>r.field==='description').value

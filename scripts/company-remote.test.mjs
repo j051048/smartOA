@@ -38,15 +38,20 @@ test('实名限时访问、跨校隔离、异常合并、派单、恢复及工�
   assert.throws(()=>pulse({schoolCode:'south'}),{status:403})
   assert.throws(()=>pulse({health:{...health,teacher:'sensitive'}}),{status:400})
   assert.equal(view().status,'waiting')
+  const monitored=()=>app.business('ops').rows.find(r=>r.schoolCode===schoolCode).site
+  assert.equal(monitored(),'waiting')
   advance(181)
+  assert.equal(monitored(),'offline')
   app.remoteSweep()
   assert.equal(view().status,'offline')
   pulse()
   assert.equal(view().status,'online')
+  assert.equal(monitored(),'online')
   const warn={...health,database:'down',diskFreePercent:14}
   pulse({health:warn})
   pulse({health:warn})
   assert.equal(view().status,'warning')
+  assert.equal(monitored(),'warning')
   assert.equal(view('support').health,null)
   assert.equal(view().alerts.filter(a=>a.state==='open').length,2)
   const alarm=view().alerts[0]

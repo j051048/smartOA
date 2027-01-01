@@ -8,13 +8,15 @@ import { basisLabel, formatAmount } from './reimbursement'
 import PreviewDetail from './PreviewDetail.vue'
 import ScanFill from './ScanFill.vue'
 import type { ScanForm, ScanPatch, ScanSource } from '../../shared/scan-fill'
+import { previewAdvice } from '../../shared/preview-advice'
 import type { CorrectionItem } from '../../shared/correction-items'
 
 const props = defineProps<{ files: Material[]; amount: number | null; acceptsContracts: boolean; locked: boolean; scanForm: ScanForm }>()
 const emit = defineEmits<{ apply: [patch: ScanPatch] }>()
 const input = computed(() => previewInput(props.files, props.amount))
 const { report, refresh, busy, running, error } = usePreviews(() => input.value)
-const opened = shallowRef<{ item: Preview; report: Report; risk?: string; source?: ScanSource; requirement?: CorrectionItem }>()
+const opened = shallowRef<{ item: Preview; report: Report; risk?: string; source?: ScanSource; priority?: boolean; requirement?: CorrectionItem }>()
+const advice = computed(() => !error.value && !busy.value ? previewAdvice(report.value) : undefined)
 const detail = ref<InstanceType<typeof PreviewDetail>>()
 const labels = { invoice: '发票', receipt: '签收单', unknown: '类型待核对' }
 const amountText = (n: number) => '¥ ' + formatAmount(n)
@@ -36,9 +38,15 @@ function title(item: Preview) {
 function show(item: Preview, risk?: string) {
   if (item.state === 'ready' && report.value) opened.value = { item, report: report.value, risk }
 }
-function locate(source: ScanSource) {
+function locate(source: ScanSource, priority = false) {
   const item = report.value?.items.find(i => i.id === source.attachmentId && i.taskId === source.taskId)
-  if (item?.state === 'ready' && report.value) opened.value = { item, report: report.value, source }
+  if (item?.state === 'ready' && report.value) opened.value = { item, report: report.value, source, priority }
+}
+function openAdvice(id: number) {
+  const target = advice.value?.targets.find(t => t.id === id)
+  if (!target || opened.value || props.locked) return
+  if (advice.value?.retry) void refresh(target.source.taskId)
+  else locate(target.source, true)
 }
 function locateCorrection(requirement: CorrectionItem) {
   const file = props.files.find(f => f.id === requirement.attachmentId)
@@ -61,6 +69,14 @@ defineExpose({ canLeave: () => detail.value?.canLeave() ?? true, alertCount, run
 
 <template>
   <section id="material-previews" aria-labelledby="preview-heading" :data-state="error ? 'error' : !report || running ? 'running' : 'ready'">
+    <aside v-if="advice" class="priority" :data-preview-advice="advice.code" aria-label="优先核对">
+      <div><strong>优先核对</strong> <small>· 本地规则</small><p>{{ advice.action }}</p></div>
+      <div class="links">
+        <button v-for="target in advice.targets" :key="target.id" class="action-link" type="button"
+          :data-advice-target="target.id" :title="target.source.name" :disabled="locked || !!opened"
+          @click="openAdvice(target.id)">{{ target.label }}</button>
+      </div>
+    </aside>
     <ScanFill v-if="report && !running" :form="scanForm" :report="report" :refresh="refresh"
       :locked="locked || busy || !!opened" @apply="emit('apply', $event)" @locate="locate" />
     <div class="bar">
@@ -114,12 +130,17 @@ defineExpose({ canLeave: () => detail.value?.canLeave() ?? true, alertCount, run
       <p class="muted">提交后由财务独立复核。</p>
     </template>
     <PreviewDetail v-if="opened" ref="detail" :item="opened.item" :report="opened.report" :amount="amount ?? 0"
-      :risk="opened.risk" :source="opened.source" :requirement="opened.requirement" @dismiss="dismiss" />
+      :risk="opened.risk" :source="opened.source" :priority="opened.priority" :requirement="opened.requirement" @dismiss="dismiss" />
   </section>
 </template>
 
 <style scoped>
 #material-previews { font-size: 13px; border-top: 1px solid var(--line); margin-top: 18px; padding-top: 18px; }
+.priority, .links { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; }
+.priority { margin-bottom: 14px; padding: 10px 12px; background: #f2f8f7; border-radius: 8px; }
+.priority p { margin: 3px 0 0; }
+.links { margin-left: auto; }
+.links button { min-height: 32px; }
 .bar, h3, button, .risks { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 h3 { font-size: 16px; }
 .bar button { margin-left: auto; }

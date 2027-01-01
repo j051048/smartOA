@@ -1,0 +1,89 @@
+{
+  "at": "2027-01-01T06:01:28.267Z",
+  "source": {
+    "release": "1.0.0-rc.3",
+    "schema": 50,
+    "api": "0.48.0",
+    "baseline": "b9d9021c19f7fe9f7812171f8b329d32dd0deeb6fb7fe8975fcc6b9c85d5b1d1",
+    "commit": "a24922c5247cd997437bbac82970fc61bf472509",
+    "tree": "743c5135668fb04bbdd29414522b1b1bb6032591",
+    "clean": false
+  },
+  "results": {
+    "types": {
+      "ok": true,
+      "ms": 3900
+    },
+    "build": {
+      "ok": true,
+      "ms": 2913
+    },
+    "identity": {
+      "ok": true,
+      "tests": 16,
+      "ms": 10947
+    },
+    "gateway": {
+      "ok": true,
+      "tests": 24,
+      "ms": 4320
+    },
+    "operations": {
+      "ok": true,
+      "tests": 38,
+      "ms": 45285
+    },
+    "delivery": {
+      "ok": true,
+      "tests": 11,
+      "ms": 7311
+    },
+    "school": {
+      "ok": true,
+      "tests": 86,
+      "ms": 8676
+    },
+    "tls": {
+      "ok": true,
+      "ms": 1992
+    },
+    "probe": {
+      "ok": true,
+      "success": 5,
+      "refunded": 1,
+      "replay": true,
+      "ms": 1482
+    },
+    "login": {
+      "ok": true,
+      "ms": 4304
+    },
+    "console": {
+      "ok": true,
+      "ms": 36864
+    }
+  },
+  "offline": true,
+  "pending": [
+    "候选源码有未提交变更",
+    "现场记录缺失或版本不匹配",
+    "学校代码",
+    "公司及学校交付包摘要",
+    "签名发行包和回退版本",
+    "真实岗位激活与撤权",
+    "管理端受限访问",
+    "客户范围与跨校隔离",
+    "异机灾备与恢复时间",
+    "HTTPS、续期及告警签收",
+    "真机报账引导及账单",
+    "真机合同风险及账单",
+    "真机票据异常及账单",
+    "真机材料补正及账单",
+    "校方授权票据的 OCR 复核",
+    "签约、授权与安装回执",
+    "首笔业务、归档与四方对账",
+    "工单、限时授权与评价",
+    "升级失败回退与原件校验"
+  ],
+  "readyForHumanReview": false
+}

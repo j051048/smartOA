@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, ref, shallowRef, watch } from 'vue'
 import { onHide, onPullDownRefresh, onShow, onUnload } from '@dcloudio/uni-app'
 import * as api from '@/api'
 import { archiveLookup, archivePath, emptyArchives, type ArchiveRow, type ArchivePage } from '../../../../shared/archive-query'
+import { claimPage, ledgerPage } from '../../../../shared/claim-navigation'
 import { expandClaims, type SearchBatch } from '../../../../shared/desk-query'
 import { currentUser, errorText, getWorkbench, listClaims, requireUser } from '@/api'
 import { categoryLabels, formatCents } from '@/domain'
@@ -27,7 +28,23 @@ const paged=computed(()=>scope.value==='archive'||scope.value==='processed')
 const archiveSize=20
 const page=ref(1)
 const recordCount=ref(0)
+const lastPage=computed(()=>Math.ceil(recordCount.value/archiveSize))
+const jumpValue=ref('')
+const lastViewed=ref(0)
 let snapshot=0
+let previous:ArchivePage|undefined
+let abortPage:(()=>void)|undefined
+function cancelPage() {
+  abortPage?.()
+  abortPage=undefined
+  previous=undefined
+}
+function resetPage() {
+  cancelPage()
+  page.value=1
+  jumpValue.value=''
+  lastViewed.value=recordCount.value=snapshot=0
+}
 let debounce:ReturnType<typeof setTimeout>|undefined
 const entries = ref<(Entry & { priority?: Priority })[]>([])
 const priority = ref<Priority>('')
@@ -114,6 +131,7 @@ watch([scope,search,category,busy,error],()=>{
   lookup.schedule(enabled?jobs.find(j=>j.archive)?.archive:undefined,search.value)
 })
 function clearRows() {
+  cancelPage()
   cancelHistory()
   abortArchive?.()
   abortArchive=undefined
@@ -148,6 +166,7 @@ const filtered = computed(() => {
 const hasReturns = computed(() => entries.value.some(row => row.kind === 'mine' && row.item.canResubmit))
 
 function selectFilter(requested: Filter) {
+  resetPage()
   search.value = ''
   category.value = ''
   priority.value = ''
@@ -166,37 +185,66 @@ watch(search,()=>{
   if(!paged.value)return
   clearTimeout(debounce)
   ++sequence
+  resetPage()
   busy.value=true
   error.value=''
   rows.value=[]
   debounce=setTimeout(()=>void refresh(),240)
 },{flush:'sync'})
-async function readArchive(target:number,cutoff=0) {
+async function readArchive(target:number,cutoff=0,restore=0) {
   const id=++sequence
+  const live=()=>id===sequence && currentUser()?.id===owner
+  abortPage?.()
   busy.value=true
   error.value=''
   try {
-    const result=await api.listArchived(target,archiveSize,search.value,cutoff,false,scope.value==='processed')
-    if(id!==sequence || currentUser()?.id!==owner)return
-    if(cutoff && recordCount.value!==result.total){
-      error.value='记录已变化，请刷新后重新查看。'
-      return
-    }
+    const result=await ledgerPage(target,archiveSize,cutoff,recordCount.value,(index,stamp)=>
+      api.request<ArchivePage>('/'+archivePath(index,archiveSize,{keyword:search.value},stamp,false,scope.value==='processed',previous),
+        undefined,true,undefined,cancel=>{abortPage=cancel}),live)
+    if(!result || !live())return
+    previous=result
     rows.value=result.items
     page.value=result.page
     snapshot=result.snapshot
     recordCount.value=result.total
-    if(cutoff)uni.pageScrollTo({scrollTop:0,duration:0})
+    jumpValue.value=''
+    lastViewed.value=restore && result.items.some(row=>row.id===restore) ? restore : 0
+    if(cutoff) {
+      await nextTick()
+      if (!live()) return
+      if (lastViewed.value) uni.pageScrollTo({selector:'#ledger-row-'+lastViewed.value,duration:0})
+      else uni.pageScrollTo({scrollTop:0,duration:0})
+    }
   } catch(e) {
-    if(id===sequence)error.value=errorText(e)
+    if(live()){
+      rows.value=[]
+      previous=undefined
+      lastViewed.value=0
+      error.value=errorText(e)
+    }
   } finally {
-    if(id===sequence)busy.value=false
+    if(id===sequence){ busy.value=false; abortPage=undefined }
   }
+}
+function inspect(id:number) {
+  if (busy.value) return
+  if (paged.value) lastViewed.value=id
+  openDetail(id)
+}
+function jumpToPage() {
+  if(!paged.value || busy.value || !jumpValue.value.trim())return
+  const target=claimPage(jumpValue.value,recordCount.value,archiveSize)
+  if(!target) {
+    uni.showToast({title:'请填写 1 至 '+lastPage.value+' 的整数页码',icon:'none'})
+    return
+  }
+  jumpValue.value=''
+  if(target!==page.value)void readArchive(target,snapshot)
 }
 function turnPage(delta:number){
   if(!busy.value && paged.value)void readArchive(page.value+delta,snapshot)
 }
-async function refresh() {
+async function refresh(restore=0) {
   clearTimeout(debounce)
   if (!tabs.value.length) return
   const id = ++sequence
@@ -226,7 +274,7 @@ async function refresh() {
       updateBadge(desk)
     } else if(paged.value) {
       void refreshBadge()
-      await readArchive(1)
+      await readArchive(page.value,restore?snapshot:0,restore)
     } else {
       void refreshBadge()
       const data = await listClaims(scope.value)
@@ -259,7 +307,7 @@ onShow(() => {
   focus.value = requested === 'search'
   if (requested) selectFilter(requested)
   else if (!tabs.value.some(tab => tab.scope === scope.value)) selectFilter('todo')
-  void refresh()
+  void refresh(lastViewed.value)
 })
 onPullDownRefresh(async () => {
   try { await refresh() } finally { uni.stopPullDownRefresh() }
@@ -306,7 +354,13 @@ onPullDownRefresh(async () => {
         <button v-if="scope === 'todo' && !busy && !error && entries.length" class="link"
           :aria-expanded="explain" @tap="explain = !explain">优先排序 {{ explain ? '⌃' : '⌄' }}</button>
         <text class="hint">{{ busy ? '正在更新…' : error ? '读取失败' : scope === 'search' && !search.trim() && !category ? '按业务或关键词查找' : (scope==='search' && archive.more?'已加载 ':'共 ') + visible + ' 项' }}</text>
-        <button class="link" :disabled="busy" hover-class="pressed" @tap="refresh">刷新</button>
+        <view v-if="paged && !busy && !error && lastPage>2" class="row jump-page">
+          <input id="ledger-page" v-model="jumpValue" type="number" maxlength="10" placeholder="页码"
+            aria-label="跳转到指定页" confirm-type="go" @confirm="jumpToPage" />
+          <text>/ {{lastPage}}</text>
+          <button class="link" :disabled="!jumpValue" @tap="jumpToPage">跳转</button>
+        </view>
+        <button class="link" :disabled="busy" hover-class="pressed" @tap="refresh()">刷新</button>
       </view>
       <view v-if="scope === 'todo' && explain && entries.length" class="hint guide">{{ priorityGuide }}</view>
       <view v-if="error" class="card error">{{ error }}</view>
@@ -335,7 +389,8 @@ onPullDownRefresh(async () => {
         <image src="/static/tasks-selected.png" class="empty-icon" />
         <view class="heading">{{ search ? '没有匹配的报账单' : '暂无相关单据' }}</view>
       </view>
-      <button class="card item" hover-class="pressed" v-for="row in filtered" :key="row.id" @tap="openDetail(row.id)">
+      <button class="card item" hover-class="pressed" v-for="row in filtered" :key="row.id"
+        :id="'ledger-row-'+row.id" :class="{recent:paged && row.id===lastViewed}" :disabled="busy" @tap="inspect(row.id)">
         <view class="between">
           <text class="subject">{{ row.title }}</text>
           <text class="state" :class="row.state">{{ statusText({state:row.state,stage:row.stage,canResubmit:'canResubmit' in row && row.canResubmit}) }}</text>
@@ -352,7 +407,7 @@ onPullDownRefresh(async () => {
       </button>
       <view class="between caption" v-if="paged && recordCount>archiveSize">
         <button class="link" id="archive-prev" :disabled="busy || page<=1" @tap="turnPage(-1)">上一页</button>
-        <text>第 {{page}} / {{Math.ceil(recordCount/archiveSize)}} 页</text>
+        <text>第 {{page}} / {{lastPage}} 页</text>
         <button class="link" id="archive-next" :disabled="busy || page*archiveSize>=recordCount" @tap="turnPage(1)">下一页</button>
       </view>
       </template>
@@ -381,7 +436,11 @@ onPullDownRefresh(async () => {
 .filters { gap: 15rpx; margin-top: 24rpx; }
 .filters button { padding: 12rpx 27rpx; border-radius: 32rpx; background: white; color: var(--muted); font-size: 26rpx; }
 .filters .chosen { background: var(--brand); color: white; font-weight: 600; }
-.caption { padding: 24rpx 8rpx; }
+.caption { padding: 24rpx 8rpx; flex-wrap:wrap; gap:12rpx; }
+.jump-page {gap:12rpx;font-size:25rpx;color:var(--muted)}
+.jump-page input {width:112rpx;height:68rpx;border:1px solid var(--line);border-radius:14rpx;background:white;text-align:center}
+.jump-page button {padding:16rpx 8rpx}
+.item.recent {box-shadow:inset 5rpx 0 var(--brand)}
 .empty-icon { width: 84rpx; height: 84rpx; margin-bottom: 24rpx; }
 .item { width: 100%; text-align: left; }
 .subject { font-size: 32rpx; font-weight: 650; margin-right: 16rpx; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

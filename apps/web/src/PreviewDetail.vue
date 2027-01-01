@@ -15,7 +15,7 @@ import { lineEdited, lineFields } from '../../shared/voucher-lines'
 import { isDigitalInvoice, type ScanSource } from '../../shared/scan-fill'
 import type { CorrectionItem } from '../../shared/correction-items'
 
-const props = defineProps<{ item: Preview; report: Report; amount: number; risk?: string; source?: ScanSource; requirement?: CorrectionItem }>()
+const props = defineProps<{ item: Preview; report: Report; amount: number; risk?: string; source?: ScanSource; priority?: boolean; requirement?: CorrectionItem }>()
 const emit = defineEmits<{ dismiss: [reload: boolean] }>()
 // Keep the original snapshot and base version intact while another upload finishes.
 const { item, report } = props
@@ -118,8 +118,8 @@ async function save() {
               {{ linked ? ' · ' + linked.e.text : ' · 未找到对应标注，请核对此页原文' }}
             </template>
           </p>
-          <p v-if="source" class="note">扫描填单依据 · {{ source.page ? '第 ' + source.page + ' 页' : '请核对原件' }}
-            <br />{{ source.text }}</p>
+          <p v-if="source" class="note">{{ priority ? '优先核对依据' : '扫描填单依据' }} · {{ source.page ? '第 ' + source.page + ' 页' : '请核对原件' }}
+            <template v-if="source.text"><br />{{ source.text }}</template></p>
           <p v-for="(issue,i) in issues" :key="i" :class="issue.level === 'warning' ? 'warn' : 'note'">{{ issue.message }}</p>
           <template v-if="contract">
             <h3>合同原文与风险</h3>

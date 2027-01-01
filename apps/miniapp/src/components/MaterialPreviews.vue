@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { computed, onUnmounted, ref, shallowRef, watch } from 'vue'
-import { correctMaterial, errorText, previewMaterials } from '@/api'
+import { pollDelay, previewProgress } from '../../../shared/preview-poll'
+import { correctMaterial, errorText, previewMaterials, request as readStatus } from '@/api'
 import { formatCents } from '@/domain'
 import { localTime, type Attachment } from '@/office'
 import { correction, correctionOriginal, editFields, fieldLabel, fieldValue, kind, matchingReport, original, previewInput, scanOriginal, lineEdited,
   type Editable, type PreviewItem, type PreviewReport } from '@/material-previews'
 import { isDigitalInvoice, scanConflict, scanPatch, scanPlan, type ScanForm, type ScanPatch, type ScanSource } from '../../../shared/scan-fill'
 import ContractResults from './ContractResults.vue'
+import { previewAdvice } from '../../../shared/preview-advice'
 import { voucherBanner } from '../../../shared/approval-brief'
 import ContractViewer from './ContractViewer.vue'
 import VoucherLines from './VoucherLines.vue'
@@ -58,19 +60,33 @@ const general = computed(() => report.value?.issues.filter(issue => !issue.attac
 
 let timer: ReturnType<typeof setTimeout> | undefined
 let request = 0
+let abortStatus: (() => void) | undefined
 function cancel() {
   clearTimeout(timer)
   ++request
+  abortStatus?.()
+  abortStatus = undefined
   loading.value = false
 }
-async function refresh(retryId?: number) {
+async function refresh(retryId?: number, poll?: number, failures = 0) {
   cancel()
   if (!props.active || !props.files.length || editing.value) return
   const key = request
   const current = input.value
-  loading.value = true
+  loading.value = poll === undefined
   failure.value = ''
   try {
+    if (poll !== undefined && report.value && pending.value) {
+      const progress = await previewProgress(report.value.items, path =>
+        readStatus('/' + path, undefined, true, undefined, abort => { abortStatus = abort }), failures)
+      if (key !== request) return
+      abortStatus = undefined
+      if (progress !== 'refresh') {
+        const retry = progress === 'retry' ? failures + 1 : 0
+        timer = setTimeout(() => refresh(undefined, poll + 1, retry), pollDelay(poll + 1))
+        return report.value
+      }
+    }
     const result = await previewMaterials(retryId ? { ...current, retryId } : current)
     if (key !== request) return
     if (!matchingReport(result, current)) throw new Error('预审材料与当前附件不一致，请刷新。')
@@ -81,10 +97,17 @@ async function refresh(retryId?: number) {
       if (item.state === 'ready' && !item.code && code && ['invoice', 'receipt', 'contract'].includes(code))
         emit('recognized', item.id, code)
     }
-    if (pending.value) timer = setTimeout(() => refresh(), 2000)
+    if (key === request && pending.value) timer = setTimeout(() => refresh(undefined, 0), pollDelay(0))
     return result
   } catch (error) {
-    if (key === request) failure.value = errorText(error)
+    if (key === request) {
+      abortStatus = undefined
+      if (poll !== undefined || [401, 403].includes((error as {status?: number})?.status ?? 0)) {
+        report.value = undefined
+        closeDetail()
+      }
+      failure.value = errorText(error)
+    }
   } finally {
     if (key === request) loading.value = false
   }
@@ -158,8 +181,18 @@ const picks = ref<string[]>([])
 const confirmed = ref(false)
 const scanHint = ref('')
 const scanView = shallowRef<ReturnType<typeof scanOriginal | typeof correctionOriginal>>()
+// Travel claims have no scan form, so their document viewer cannot rely on the scan plan changing.
+watch([report, () => props.active], () => { scanView.value = undefined }, { flush: 'sync' })
 const conflict = computed(() => scanConflict(plan.value, picks.value))
 const blocked = computed(() => props.disabled || loading.value || !props.active || !!editing.value)
+const advice = computed(() => !failure.value && !blocked.value && report.value && matchingReport(report.value, input.value)
+  ? previewAdvice(report.value) : undefined)
+function openAdvice(id: number) {
+  const target = advice.value?.targets.find(t => t.id === id)
+  if (!target || scanView.value || view.value) return
+  if (advice.value?.retry) void refresh(target.source.taskId)
+  else locate(target.source)
+}
 watch([report, blocked], ([data, busy]) => {
   if (!busy && data && !failure.value && matchingReport(data, input.value)) emit('analyzed', data)
 }, { flush: 'post' })
@@ -224,6 +257,14 @@ async function applyScan(merge = false) {
     <view v-if="pending || (!report && !failure)" class="hint tip">正在预审{{ pending ? ' ' + pending + ' 份材料' : '' }}，可以继续填表。</view>
     <view v-if="report && opened" class="hint tip">{{ report.thresholdBasis === 'line_amount' ? '行合计' : '单价' }}达到 ¥{{ formatCents(report.thresholdCents) }} 预警。正式提交后由财务复核。</view>
     <view v-if="saved" class="notice">{{ saved }}</view>
+    <view v-if="advice" id="preview-advice" class="priority">
+      <text class="name">优先核对</text><text class="hint">· 本地规则</text>
+      <view class="tip wrap">{{ advice.action }}</view>
+      <view class="links">
+        <button v-for="target in advice.targets" :id="'advice-target-' + target.id" :key="target.id"
+          class="link" hover-class="pressed" :disabled="!!scanView || !!view" @tap="openAdvice(target.id)">{{ target.label }}</button>
+      </view>
+    </view>
     <view v-if="report && report.items.length > 1 && ((!batch && report.invoiceTotalCents != null) || report.receiptTotalCents != null)" class="totals">
       <text v-if="!batch && report.invoiceTotalCents != null">发票 ¥{{ formatCents(report.invoiceTotalCents) }}</text>
       <text v-if="report.receiptTotalCents != null">签收 ¥{{ formatCents(report.receiptTotalCents) }}</text>
@@ -373,6 +414,9 @@ async function applyScan(merge = false) {
 
 <style scoped>
 .tip { margin-top: 12rpx; }
+.priority { margin-top: 16rpx; padding: 18rpx 20rpx 0; background: var(--mist); border-radius: 16rpx; font-size: 27rpx; }
+.links { display: flex; flex-wrap: wrap; gap: 0 24rpx; }
+.links button { padding: 18rpx 0; text-align: left; }
 .batch { padding:20rpx; margin-bottom:16rpx; border-radius:16rpx; background:var(--mist); }
 .ticket { width:100%; text-align:left; padding:16rpx 0; border-bottom:1px solid var(--line); font-size:27rpx; color:var(--brand); }
 .ticket .hint { font-size:23rpx; }

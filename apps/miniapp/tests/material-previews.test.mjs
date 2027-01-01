@@ -6,6 +6,8 @@ import ts from 'typescript'
 import * as vue from 'vue'
 import * as previews from '../src/material-previews.ts'
 import { appendLine, editCell, toggleLine } from '../../shared/voucher-lines.ts'
+import * as poll from '../../shared/preview-poll.ts'
+import * as guidance from '../../shared/preview-advice.ts'
 import * as scan from '../../shared/scan-fill.ts'
 import { pageMarks } from '../src/contracts.ts'
 
@@ -60,12 +62,12 @@ function panel(api){
     scanForm: { title:'原题', amount:'', description:'已有手填事由' } })
   const script=readFileSync(new URL('../src/components/MaterialPreviews.vue',import.meta.url),'utf8')
     .split('<script setup lang="ts">')[1].split('</script>')[0]
-  const { outputText } = ts.transpileModule(script + '\nexport { report, refresh, cancel, toggle, selected, view, stale, failure, edit, save, cancelEdit, fields, reason, applyScan, pick, picks, confirmed, plan, conflict, scanHint, scanView, locate, shown, digital, modified, choices, summaries }', {
+  const { outputText } = ts.transpileModule(script + '\nexport { report, refresh, cancel, toggle, selected, view, stale, failure, edit, save, cancelEdit, fields, reason, applyScan, pick, picks, confirmed, plan, conflict, scanHint, scanView, locate, shown, digital, modified, choices, summaries, openAdvice, advice }', {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
   })
   const app = { props, patches:[] }
   const modules = { vue:{...vue,onUnmounted(f){app.cleanup=f}},'@/material-previews': previews,
-    '../../../shared/scan-fill':scan,
+    '../../../shared/scan-fill':scan, '../../../shared/preview-poll':poll, '../../../shared/preview-advice':guidance,
     '@/api':{ ...api, errorText:e=>e.message } }
   runInNewContext(outputText, {
     defineExpose(methods) { Object.assign(app, methods) },
@@ -282,7 +284,10 @@ test('维修锁定金额仍能采纳其他建议，页面隐藏或刷新失败�
 test('页面自动发起预审、轮询，换件后清空定位，拒绝迟到旧响应和错分类响应', async () => {
   let finish
   const calls=[]
-  const app=panel({previewMaterials(input){
+  const app=panel({request(path){
+    assert.equal(path, '/material-previews?ids=31')
+    return report(item)
+  },previewMaterials(input){
     calls.push(input)
     if(calls.length===1)return report({...item,state:'running'})
     if(calls.length===2)return report(item)
@@ -331,5 +336,55 @@ test('跨端修正冲突不丢输入，取消编辑后刷新到最新版本', as
   app.cancelEdit()
   await vue.nextTick()
   assert.equal(app.selected.value.version,1)
+  app.cleanup()
+})
+
+test('小程序等待期间轮询不重发整单，隐藏页面中止请求，忽略迟到结果',async () => {
+  let posts=0, reads=0, finish, aborted=false
+  const pending = report({...item,state:'running'})
+  const app=panel({
+    previewMaterials(){ posts++; return pending },
+    request(path, body, auth, landing, register) {
+      assert.equal(path, '/material-previews?ids=31')
+      assert.equal(body, undefined)
+      if (++reads===1) return pending
+      register(()=>{aborted=true})
+      return new Promise(resolve=>{finish=resolve})
+    }
+  })
+  await app.timer()
+  await app.timer()
+  assert.equal(posts,1)
+  assert.equal(app.delay,4000)
+  const late=app.timer()
+  app.props.active=false
+  await vue.nextTick()
+  assert.equal(aborted,true)
+  finish(report(item))
+  await late
+  assert.equal(posts,1)
+  assert.equal(app.timer,undefined)
+  app.cleanup()
+})
+
+test('优先核对打开当前原件的合计行，换件后撤销旧入口及原文，不自动写表', async () => {
+  const app=panel({previewMaterials:()=>({items:[item],issues:[
+    {code:'low_confidence',attachmentId:5,page:1},
+    {code:'tax_sum_mismatch',attachmentId:5,page:null},
+  ]})})
+  app.props.scanForm=undefined
+  await app.timer()
+  assert.equal(app.advice.value.code,'tax_sum_mismatch')
+  app.openAdvice(6)
+  assert.equal(app.scanView.value,undefined)
+  app.openAdvice(5)
+  assert.equal(app.scanView.value.taskId,31)
+  assert.equal(app.scanView.value.initial.page,2)
+  assert.equal(app.scanView.value.initial.line,12)
+  app.props.files=[{ id:6, code:'invoice' }]
+  app.openAdvice(5)
+  assert.equal(app.advice.value,undefined)
+  assert.equal(app.scanView.value,undefined)
+  assert.deepEqual(app.patches,[])
   app.cleanup()
 })

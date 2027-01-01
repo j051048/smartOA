@@ -130,15 +130,15 @@ test('按已识别的原件匹配清单，不覆盖人工类型、修正记录�
 // Run the real setup logic, substituting only network, view components and browser events.
 const script=readFileSync(new URL('../src/DraftEditor.vue',import.meta.url),'utf8')
   .split('<script setup lang="ts">')[1].split('</script>')[0]
-const {outputText}=ts.transpileModule(script+'\nexport { form, budget, amount, result, dirty, step, save, load, saved, syncState, retrying, syncFailure, continueForm, canLeave, previews, chooseType, project, upload, fillTitle, fill, failure, compareCloud, applyMerge, differences, primaryLabel, transfer, failedTransfers, reconnect }',
+const {outputText}=ts.transpileModule(script+'\nexport { form, budget, amount, result, dirty, step, save, load, saved, syncState, retrying, syncFailure, continueForm, canLeave, previews, chooseType, project, upload, fillTitle, fill, failure, compareCloud, applyMerge, differences, primaryLabel, transfer, failedTransfers, reconnect, top }',
   {compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}})
-async function editor(request,target={category:'procurement',amountCents:0}){
+async function editor(request,target={category:'procurement',amountCents:0},confirm=async()=>true){
   const state={},events=[],timers=new Map()
   let generation=1
   const rule={ruleVersion:7,requirements:[{code:'voucher',label:'凭证',min:1,max:8}]}
   const modules={
     vue:{...vue,onMounted:()=>{},onBeforeUnmount:cb=>{state.unmount=cb}},
-    'element-plus':{ ElMessage:{success:()=>{}},ElMessageBox:{confirm:async()=>true} },
+    'element-plus':{ ElMessage:{success:()=>{}},ElMessageBox:{confirm} },
     './api':{...api,request,sessionGeneration:()=>generation},
     './scoped-read':guards,'./claim-drafts':drafts,'./draft-sync':sync,'./invoice-fill':invoice,
     '../../shared/correction-replies':replies,'../../shared/teacher-entry':teacherEntry,
@@ -252,6 +252,60 @@ test('编辑器保存过程中再编辑，保留后续输入，冲突保留现�
   await state.load()
   assert.equal(state.form.value.title,stored.title)
   assert.equal(state.syncState.value,'saved')
+  state.unmount()
+})
+
+test('确认页可退回指定字段或指定附件，弹窗关闭后才聚焦，再次确认前不得提交',async()=>{
+  let target='amount', cancellations=0, afterClose
+  const calls=[],focused=[]
+  const state=await editor(async(path,body)=>{
+    if(!body)return stored
+    calls.push(path)
+    return path.endsWith('/submit')?{claimNo:'TEST',revision:1}:ack(body)
+  },{id:25},async render=>{
+    if(!target)return true
+    const card=render({cancel(){cancellations++}})
+    afterClose=card.props.onVnodeUnmounted
+    card.props.onEdit(target)
+    // Even a spurious positive result must never send the previous snapshot.
+    return true
+  })
+  state.top.value={querySelector(selector){return {scrollIntoView(){},focus(){focused.push(selector)}}}}
+  await state.save(true)
+  assert.equal(state.step.value,2)
+  assert.equal(focused.length,0)
+  await afterClose()
+  assert.deepEqual(focused,['#draft-amount'])
+  target=3
+  state.form.value.description='核对后用途'
+  await state.save(true)
+  await afterClose()
+  assert.equal(focused.at(-1),'[data-draft-code="3"]')
+  assert.equal(state.saved.value.description,'核对后用途')
+  assert.deepEqual(calls,['claim-drafts/25'])
+  assert.equal(cancellations,2)
+  target=undefined
+  await state.save(true)
+  assert.equal(calls.at(-1),'claim-drafts/25/submit')
+  assert.equal(state.events.length,1)
+  state.unmount()
+})
+
+test('确认页关闭期间更换账号或换件，放弃旧定位，维修工单不允许改金额',async()=>{
+  assert.equal(teacherEntry.confirmationAnchor('amount',[],true),undefined)
+  assert.equal(teacherEntry.confirmationAnchor(3,[{id:4}],false),undefined)
+  let close
+  const state=await editor(async()=>stored,{id:25},async render=>{
+    const card=render({cancel(){}})
+    close=card.props.onVnodeUnmounted
+    card.props.onEdit('description')
+    throw Error('cancel')
+  })
+  state.top.value={querySelector(){assert.fail('旧账号的返回定位已失效')}}
+  await state.save(true)
+  state.switchUser()
+  await close()
+  assert.deepEqual(state.events,[])
   state.unmount()
 })
 

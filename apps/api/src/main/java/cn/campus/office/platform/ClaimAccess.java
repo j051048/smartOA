@@ -66,7 +66,7 @@ class ClaimAccess {
           ((a.stage=1 AND :head=1 AND c.unit_id=:unit) OR (a.stage=2 AND :finance=1) OR
            (a.stage=3 AND :leader=1) OR (a.stage=4 AND :principal=1)))
         """;
-    private static final String MY_DECISION="""
+    static final String MY_DECISION="""
           p.actor_id=:uid AND
           ((p.stage=1 AND :head=1 AND c.unit_id=:unit) OR (p.stage=2 AND :finance=1) OR
            (p.stage=3 AND :leader=1) OR (p.stage=4 AND :principal=1))

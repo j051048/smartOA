@@ -16,6 +16,10 @@ final class ArchiveQuery {
     private static final String SUBMISSION=" JOIN campus_submission s ON s.school_id=ar.school_id AND s.revision_id=ar.revision_id ";
     private static final String SUBMISSION_BY_REVISION=" JOIN campus_submission s ON s.school_id=c.school_id AND s.revision_id=c.id ";
     private static final String ARCHIVE=" LEFT JOIN campus_archive ar ON ar.school_id=c.school_id AND ar.revision_id=c.id ";
+    private static final String SIGNED="""
+         FROM campus_approval_record p
+         JOIN campus_claim_revision c ON c.school_id=p.school_id AND c.id=p.revision_id
+        """;
     private static final String SORT=" ORDER BY ar.archived_at DESC,ar.revision_id DESC LIMIT :limit OFFSET :offset";
     private final NamedParameterJdbcTemplate jdbc;
     private final Map<String,Object> params;
@@ -78,8 +82,18 @@ final class ArchiveQuery {
         if(processed) {
             // Finance's school-wide archive grant must not expand their own processed history.
             if(Collections.disjoint(actor.roles(),OfficeStore.STEPS))throw forbidden();
-            from=" FROM campus_claim_revision c "+ARCHIVE+(search?SUBMISSION_BY_REVISION:"");
-            sql.append(" WHERE c.school_id=1 AND ").append(ClaimAccess.PROCESSED);
+            // Within LedgerApi's repeatable-read snapshot, an account with no incoming
+            // handover can use the actor index directly. uq_flow_signature guarantees
+            // one row per actor and revision even with co-signatures and delegates.
+            // A historical handover only selects the general plan. The responsibility
+            // view in PROCESSED still checks the *current* owner of every revision.
+            boolean transfers=finance && Boolean.TRUE.equals(jdbc.queryForObject("""
+                SELECT EXISTS (SELECT 1 FROM campus_finance_handover WHERE school_id=1 AND to_id=:uid)
+                """,params,Boolean.class));
+            boolean archive=search || exact.startsWith("DA-") || !f.state.isEmpty();
+            from=(transfers?" FROM campus_claim_revision c ":SIGNED)
+                +(archive?ARCHIVE:"")+(search?SUBMISSION_BY_REVISION:"");
+            sql.append(" WHERE c.school_id=1 AND ").append(transfers?ClaimAccess.PROCESSED:ClaimAccess.MY_DECISION);
             if(f.state.equals("archived"))sql.append(" AND ar.revision_id IS NOT NULL");
             else if(!f.state.isEmpty()){
                 sql.append(" AND ar.revision_id IS NULL AND c.state=:state");
@@ -148,14 +162,19 @@ final class ArchiveQuery {
     }
     static Page read(NamedParameterJdbcTemplate jdbc,Account actor,Map<String,String> args) {
         var fields=new Fields(new HashMap<>(args)).only("scope","state","page","size","keyword","terms","category","start","end","snapshot","afterId","afterTime");
-        var query=new ArchiveQuery(jdbc,actor,Filter.parse(fields,number(args,"snapshot",0,253402271999999L)));
+        var filter=Filter.parse(fields,number(args,"snapshot",0,253402271999999L));
         int page=(int)number(args,"page",1,Integer.MAX_VALUE);
+        int size=(int)number(args,"size",20,100);
+        long id=0,time=0;
         if(args.containsKey("afterId") || args.containsKey("afterTime")) {
-            long id=number(args,"afterId",0,999999999999999L);
-            long time=number(args,"afterTime",0,253402271999999L);
-            if(page<=1 || id==0 || query.snapshot==0 ||
-                    (query.processed ? time!=0 || id>query.snapshot : time==0 || time>query.snapshot))
+            id=number(args,"afterId",0,999999999999999L);
+            time=number(args,"afterTime",0,253402271999999L);
+            if(page<=1 || id==0 || filter.snapshot==0 ||
+                    (filter.processed ? time!=0 || id>filter.snapshot : time==0 || time>filter.snapshot))
                 throw invalid("翻页位置已失效，请刷新后重试");
+        }
+        var query=new ArchiveQuery(jdbc,actor,filter);
+        if(id!=0) {
             query.params.put("lastId",id);
             if(query.processed) query.seek=" AND c.id<:lastId";
             else {
@@ -163,7 +182,7 @@ final class ArchiveQuery {
                 query.seek=" AND (ar.archived_at<:lastTime OR (ar.archived_at=:lastTime AND ar.revision_id<:lastId))";
             }
         }
-        return query.page(page,(int)number(args,"size",20,100));
+        return query.page(page,size);
     }
     private Totals totals() {
         String latest=processed?"MAX(c.id)":"MAX(ar.archived_at)";
@@ -171,19 +190,31 @@ final class ArchiveQuery {
             +from+(processed?"":REVISION)+where,params,(r,n)->new Totals(r.getLong(1),r.getBigDecimal(2).toPlainString(),
                 processed?r.getLong(3):r.getTimestamp(3)==null?0:r.getTimestamp(3).getTime()));
     }
-    private String selection(long offset,int limit) {
-        params.put("offset",seek.isEmpty()?offset:0); params.put("limit",limit);
-        if(processed)return "SELECT c.id AS revision_id"+from+where+seek+" ORDER BY c.id DESC LIMIT :limit OFFSET :offset";
+    // A deep random jump can start from the older end of the same authorized
+    // snapshot. Only the inner scan reverses. The outer page always sorts DESC.
+    record Window(long offset,int limit,boolean oldestFirst) {
+        static Window nearest(long offset,int size,long count) {
+            int length=(int)Math.min(size,Math.max(0,count-offset));
+            long reverse=count-offset-length;
+            return length>0 && reverse<offset ? new Window(reverse,length,true) : new Window(offset,length,false);
+        }
+    }
+    private String selection(Window window) {
+        params.put("offset",window.offset); params.put("limit",window.limit);
+        if(processed)return "SELECT c.id AS revision_id"+from+where+seek+
+            (window.oldestFirst?" ORDER BY c.id ASC":" ORDER BY c.id DESC")+" LIMIT :limit OFFSET :offset";
         return "SELECT ar.revision_id,ar.archived_at"+from+(needRevision?REVISION:"")+where+seek+SORT;
     }
     private Page page(int page,int size) {
         Totals totals=totals();
         long offset=(long)(page-1)*size;
+        var window=processed && seek.isEmpty()?Window.nearest(offset,size,totals.count):
+            new Window(seek.isEmpty()?offset:0,size,false);
         List<Row> rows=offset>=totals.count?List.of():jdbc.query("""
             SELECT c.id,c.claim_no,c.revision_no,c.submitter_id,s.submitter_name,s.unit_name,c.category,c.amount_cents,
                    s.title,c.current_stage,c.created_at,ar.archived_at,ar.archive_no,c.state
             FROM (
-            """+selection(offset,size)+"""
+            """+selection(window)+"""
             ) pick JOIN campus_claim_revision c ON c.school_id=1 AND c.id=pick.revision_id
             """+ARCHIVE+SUBMISSION_BY_REVISION+(processed?" ORDER BY pick.revision_id DESC":
                 " ORDER BY pick.archived_at DESC,pick.revision_id DESC"),params,(r,n)->
@@ -203,7 +234,7 @@ final class ArchiveQuery {
         var query=new ArchiveQuery(jdbc,actor,Filter.parse(f,f.id("snapshot")));
         if(f.data().containsKey("total") && query.totals().count!=f.id("total"))
             throw conflict("归档记录已变化，请刷新后重新导出");
-        var ids=jdbc.query(query.selection((batch-1)*BATCH,BATCH),query.params,(r,n)->r.getLong(1));
+        var ids=jdbc.query(query.selection(new Window((batch-1)*BATCH,BATCH,false)),query.params,(r,n)->r.getLong(1));
         if(ids.isEmpty())throw conflict("该卷没有可导出的归档单，请刷新后重试");
         return new LinkedHashSet<>(ids);
     }

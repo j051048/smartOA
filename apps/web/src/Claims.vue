@@ -8,6 +8,7 @@ import { ApiError, downloadArchiveBatch, downloadAttachment, errorText, exportLi
 import type { DeskClaim } from './desk'
 import { currentApproval } from './desk-approval'
 import { archiveAmount, archiveExport, archivePath, type ArchivePage, type ArchiveRow } from '../../shared/archive-query'
+import { afterApproval, claimPage, ledgerPage } from '../../shared/claim-navigation'
 import { approvalPath, categories, formatAmount } from './reimbursement'
 import { fundingStates } from './budgets'
 import ArchiveDocuments from './ArchiveDocuments.vue'
@@ -46,6 +47,7 @@ const loading = ref(false)
 const failure = ref('')
 const page = ref(1)
 const pageSize = 12
+const jumpValue = ref('')
 const initial = { keyword: '', category: '', state: '', start: '', end: '' }
 const filters = reactive({ ...initial })
 const pending = props.scope === 'pending' && permissions(props.user).reviewer
@@ -58,7 +60,13 @@ const batching = ref(false)
 const returnState = ref({text:'',active:false,editing:false})
 const leaving=ref<number>()
 const receipt = ref<{no:string; result:ReturnType<typeof claimReceipt>}>()
+const continuation = ref<{id:number; claimNo:string; order:number[]}>()
 const matches = computed(() => pending ? queue.value?.items ?? [] : items.value.filter(item => matchesClaim(item, props.scope, filters)))
+const following = computed(() => {
+  const signed=continuation.value
+  if (!signed || loading.value || failure.value) return
+  return afterApproval(signed.order,signed,matches.value.filter(mayDecide))
+})
 const currentRows = computed(() => pending ? matches.value : matches.value.slice((page.value - 1) * pageSize, page.value * pageSize))
 const candidates = computed(()=>currentRows.value.filter(c=>oneSigner(c,props.user.id)))
 const selected = computed(()=>candidates.value.filter(c=>votes.value.includes(c.id)))
@@ -88,6 +96,7 @@ const paged = archive || props.scope === 'processed'
 const ledger = ref<ArchivePage>()
 const rows = computed(() => paged ? ledger.value?.items ?? [] : currentRows.value)
 const count = computed(() => pending ? queue.value?.total ?? 0 : paged ? ledger.value?.total ?? 0 : matches.value.length)
+const lastPage = computed(() => Math.ceil(count.value/pageSize))
 const batch = ref(1)
 const volumes = computed(() => Math.ceil(count.value/exportLimit))
 const validVolume = computed(() => Number.isInteger(batch.value) && batch.value > 0 && batch.value <= volumes.value)
@@ -186,6 +195,7 @@ let debounce: ReturnType<typeof setTimeout> | undefined
 onBeforeUnmount(() => clearTimeout(debounce))
 watch(filters, () => {
   page.value = 1
+  jumpValue.value=''
   votes.value=[]
   if (!paged && !pending) return
   clearTimeout(debounce)
@@ -234,15 +244,13 @@ async function readArchive(target:number,snapshot=0) {
   failure.value=''
   try {
     if (filters.end && filters.start>filters.end) { ledger.value=undefined;return }
-    const response=await request<ArchivePage>(archivePath(target,pageSize,filters,snapshot,false,!archive,ledger.value),undefined,undefined,query.signal)
-    if(query.signal.aborted)return
-    if(snapshot && ledger.value && ledger.value.total!==response.total) {
-      ledger.value=undefined
-      failure.value='记录已变化，请刷新后重新查看。'
-      return
-    }
+    const response=await ledgerPage(target,pageSize,snapshot,count.value,
+      (index,cutoff)=>request<ArchivePage>(archivePath(index,pageSize,filters,cutoff,false,!archive,ledger.value),undefined,undefined,query.signal),
+      ()=>!query.signal.aborted && !destroyed && sessionGeneration()===session && actor===props.user.id)
+    if(!response || query.signal.aborted)return
     ledger.value=response
     page.value=response.page
+    jumpValue.value=''
   } catch(err) {
     if(!query.signal.aborted){ledger.value=undefined;failure.value=errorText(err)}
   } finally { if(!query.signal.aborted)loading.value=false }
@@ -268,6 +276,7 @@ async function readPending(target:number,keepSelection=false) {
     queue.value=data
     page.value=data.page
     votes.value=candidates.value.filter(c=>before.has(c.id) && before.get(c.id)===c.flow?.version).map(c=>c.id)
+    return data
   } catch(err) {
     if(!query.signal.aborted){queue.value=undefined;failure.value=errorText(err)}
   } finally { if(!query.signal.aborted)loading.value=false }
@@ -277,10 +286,17 @@ function turnPage(direction:number) {
   if(paged)void readArchive(page.value+direction,ledger.value?.snapshot)
   else page.value+=direction
 }
+function jumpToPage() {
+  if (!paged || loading.value || !jumpValue.value.trim()) return
+  const target=claimPage(jumpValue.value,count.value,pageSize)
+  if (!target) return ElMessage.warning('请输入 1 至 '+lastPage.value+' 的整数页码。')
+  jumpValue.value=''
+  if(target!==page.value)void readArchive(target,ledger.value?.snapshot)
+}
 async function refresh() {
   if (props.quick) return
   if(pending)return readPending(page.value)
-  if(paged && !destroyed)return readArchive(1)
+  if(paged && !destroyed)return readArchive(page.value)
   if (loading.value || batching.value || destroyed) return
   controller?.abort()
   votes.value=[]
@@ -298,7 +314,7 @@ async function refresh() {
 function stateLabel(item: Claim|ArchiveRow) {
   return item.state === 'in_review' ? '待' + approvalPath[item.stage - 1] + '审批' : statuses[item.state]
 }
-async function show(item: Pick<Claim,'id'|'revision'>) {
+async function show(item: Pick<Claim,'id'|'revision'|'claimNo'> & Partial<Pick<Claim,'stage'|'flow'>>) {
   const current = ++detailRequest
   detail.value = undefined
   detailError.value = opinionError.value = opinion.value = ''
@@ -306,10 +322,12 @@ async function show(item: Pick<Claim,'id'|'revision'>) {
   try {
     const value = await request<Claim>('claims/' + item.id)
     if (current === detailRequest) {
-      if (props.quick && !mayDecide(value)) {
+      if ((props.quick || pending) && (!mayDecide(value) || (item.stage!==undefined && item.stage!==value.stage) ||
+        (item.flow && item.flow.version!==value.flow?.version))) {
         detailError.value = '当前待办或审批权限已变化。请关闭详情，核对最新待办。'
-        emit('stale')
-      } else if (value.id !== item.id || value.revision !== item.revision) detailError.value = '报账版本已变化，请刷新列表。'
+        if (props.quick) emit('stale')
+        else void readPending(page.value)
+      } else if (value.id !== item.id || value.claimNo!==item.claimNo || value.revision !== item.revision) detailError.value = '报账版本已变化，请刷新列表。'
       else detail.value = value
     }
   } catch (err) {
@@ -387,7 +405,7 @@ async function decide(decision: Decision, next = false) {
     opinionError.value = '退回时请填写原因，审批意见最多 500 字。'
     return
   }
-  const followingIds=next ? matches.value.filter(c=>c.id!==current.id && mayDecide(c)).map(c=>c.id) : []
+  const order=matches.value.map(c=>c.id)
   confirming.value = true
   try {
     if (!await confirmDecision(current, agree) || !canSubmit()) return
@@ -401,6 +419,7 @@ async function decide(decision: Decision, next = false) {
       throw new ApiError('审批结果未确认，请从已办记录核对。',true)
     }
     receipt.value={no:saved.claimNo,result:claimReceipt(saved,approvalPath,decision)}
+    continuation.value={id:current.id,claimNo:current.claimNo,order}
     ElMessage.success(props.quick ? receipt.value.result.title + ' · ' + receipt.value.result.next
       : saved.state === 'archived' ? '终审通过，已自动归档 ' + (saved.archiveNo ?? '')
       : !agree ? '已退回经办人。' : saved.stage === current.stage ? '已同意，等待本环节其他人签署。' : '已同意，转交下一节点。')
@@ -412,10 +431,9 @@ async function decide(decision: Decision, next = false) {
       await new Promise(resolve=>window.setTimeout(resolve,150))
     }
     leaving.value=undefined
-    await refresh()
-    const following = next && !destroyed && (matches.value.find(c => followingIds.includes(c.id) && mayDecide(c))
-      ?? matches.value.find(c=>c.id!==current.id && mayDecide(c)))
-    if (following && !open.value) await show(following)
+    const updated=await refresh()
+    const candidate=following.value
+    if (next && updated && !destroyed && !open.value && candidate && mayDecide(candidate)) await show(candidate)
   } catch (err) {
     // 网络中断时不重复提交。重新读取服务端状态供用户核对。
     if (err instanceof ApiError && (err.status === 409 || err.status === 403 || err.disconnected)) {
@@ -437,7 +455,7 @@ async function decide(decision: Decision, next = false) {
     <div><b>{{ receipt.result.title }} · {{ receipt.no }}</b>　{{ receipt.result.next }}
       <div v-if="receipt.result.note">{{ receipt.result.note }}</div>
     </div>
-    <button v-if="matches.length && !loading" class="text-link" id="result-next" :disabled="!!busy" @click="inspect(matches[0].id)">继续审批 · {{matches[0].claimNo}}</button>
+    <button v-if="following" class="text-link" id="result-next" :disabled="!!busy" @click="inspect(following.id)">继续审批 · {{following.claimNo}}</button>
     <button class="text-link" @click="receipt=undefined">收起</button>
   </div>
   <section class="panel data-panel">
@@ -518,10 +536,15 @@ async function decide(decision: Decision, next = false) {
       </div>
       <div class="table-footer">
         <span>筛选合计　<strong>¥ {{ amountText }}</strong></span>
-        <div v-if="count > pageSize" class="row-actions">
+        <div v-if="count > pageSize" class="row-actions ledger-pages">
           <button class="icon-link" aria-label="上一页" :disabled="page === 1" @click="turnPage(-1)"><ArrowLeft /></button>
-          {{ page }} / {{ Math.ceil(count / pageSize) }}
+          <span>{{ page }} / {{ lastPage }}</span>
           <button class="icon-link" aria-label="下一页" :disabled="page * pageSize >= count" @click="turnPage(1)"><ArrowRight /></button>
+          <form v-if="paged && lastPage>2" class="jump-page" @submit.prevent="jumpToPage">
+            <input id="ledger-page" v-model="jumpValue" inputmode="numeric" maxlength="10"
+              aria-label="跳转到指定页" placeholder="页码" />
+            <button type="submit" class="text-link" :disabled="!jumpValue.trim()">跳转</button>
+          </form>
         </div>
       </div>
     </template>
@@ -689,6 +712,9 @@ async function decide(decision: Decision, next = false) {
 #result-next{max-width:100%;overflow-wrap:anywhere}
 .volume{display:flex;align-items:center;gap:6px;font-size:14px}
 .volume input{width:76px;border:1px solid var(--line);border-radius:8px;padding:7px;background:white;font:inherit;color:inherit}
+.ledger-pages {flex-wrap:wrap}
+.jump-page {display:flex;align-items:center;gap:8px}
+.jump-page input {width:71px;border:1px solid var(--line);border-radius:8px;padding:7px;text-align:center;font:inherit;color:inherit}
 .subject, .last-result {display:flex;align-items:center}
 .choose {display:inline-flex;vertical-align:middle;margin-right:12px}
 .choose input {accent-color:#007368;width:16px;height:16px;cursor:pointer;margin:0}

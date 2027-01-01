@@ -347,6 +347,10 @@ export async function verifyFormal({api,raw,ready,key,sampleBudget,port,tokens,d
   const temp=await create('tempFinance','临时复核人'),target=await create('newFinance','接手复核人')
   const pendingMessage=async(user,id=late.id)=>(await raw(user,'messages')).items
    .find(m=>m.module==='claim' && m.objectId===id && m.title==='财务复核跟进' && m.openable)
+  const historyPage=(who,state='')=>raw(who,'claims/archive/page?scope=processed&keyword='+
+    encodeURIComponent(late.claimNo)+(state?'&state='+state:''))
+  // Finance can see the archive, but 'my processed' needs a signature or a current handover.
+  assert.equal((await historyPage('newFinance')).total,0)
   await raw('finance',handover,undefined,403)
   await raw('admin',handover,undefined,403)
   const original=await task()
@@ -374,6 +378,9 @@ export async function verifyFormal({api,raw,ready,key,sampleBudget,port,tokens,d
   cases.push(['SubmitFinanceHandover',submit],['FinanceHandover',reassigned])
   const active=find(reassigned)
   assert.ok(active.available && active.ownerId===target.id && active.signer===original.signer)
+  assert.deepEqual((await historyPage('newFinance','in_review')).items.map(r=>r.id),[late.id])
+  assert.equal((await historyPage('newFinance','archived')).total,0)
+  assert.deepEqual((await historyPage('finance')).items.map(r=>r.id),[late.id])
   await raw('root',handover,request(active,temp.id),400)
   const history=await raw('root',center)
   assert.ok(history.history.some(h=>h.action==='财务风险交接' && h.detail.includes(target.username)))
@@ -395,6 +402,9 @@ export async function verifyFormal({api,raw,ready,key,sampleBudget,port,tokens,d
   const frozen=await end(late.id,4)
   assert.equal(frozen.records.find(r=>r.stage===2).actorName,original.signer)
   assert.equal(frozen.budget.state,'spent')
+  assert.deepEqual((await historyPage('newFinance','archived')).items.map(r=>r.id),[late.id])
+  assert.equal((await historyPage('newFinance','in_review')).total,0)
+  console.log('PASS processed ledger, signer and current handover visibility before and after archive')
   console.log('PASS late result, disabled finance handover, stale/role/self/dual-stage denials, reminder redirect, original signatures and settlement')
   const retry=await signedWithFailure()
   await end(retry.id,3)

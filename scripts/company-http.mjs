@@ -147,7 +147,7 @@ export function companyServer(app,{clock=Date.now,demo=false,origin:site,mfaKey,
     }
     if(path==='/ops/gateway'){
       if(post)return json(res,app.gatewayAction(person,payload))
-      return json(res,app.gatewayReport(person,q('schoolCode'),q('month'),Number(q('page')??1)))
+      return json(res,app.gatewayReport(person,q('schoolCode'),q('month'),Number(q('page')??1),q('state')??''))
     }
     if(!post&&path==='/ops/dispatch'){
       const bytes=app.dispatch(q('id'),person)

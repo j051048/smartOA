@@ -2,7 +2,9 @@
 
 仅限经办教师本人，前缀 /api/v1。报账上传成功、草稿载入、材料分类或金额变化时调用，未填金额传 0，未分类传空串，最多 8 件。预审不占预算，也不代表审批通过。
 
-- POST /material-previews 传 {attachmentIds:number[],materialCodes:string[],amountCents:number,retryId?:number}。两数组严格对应，至少 1 件。retryId 是失败项的 taskId，仅手动重试时提交。幂等启动并返回 Report。items 与请求同序，空分类按通用凭证试识别。contract、invoice、receipt、voucher 和未分类支持预审，其他类显示 skipped。约 2 秒轮询至所有项目不再 running。切换文件后立即清空旧结果及原文，忽略迟到响应。支持不等待而保存草稿或提交，正式审核有独立兜底。
+- POST /material-previews 传 {attachmentIds:number[],materialCodes:string[],amountCents:number,retryId?:number}。两数组严格对应，至少 1 件。retryId 是失败项的 taskId，仅手动重试时提交。幂等启动并返回 Report。items 与请求同序，空分类按通用凭证试识别。contract、invoice、receipt、voucher 和未分类支持预审，其他类显示 skipped。仅当任务仍在处理中才查询进度。切换文件后立即清空旧结果及原文，忽略迟到响应。支持不等待而保存草稿或提交，正式审核有独立兜底。
+- GET /material-previews?ids=21,22 仅读取本人未正式提交、可访问的预审任务。按传入顺序返回 `items`，每项仅含 taskId、state、version，不返回票据内容，不入队，不更新核对历史。传 1 至 8 个不重复的正整数任务号，忽略 skipped 材料。任一无权访问返回 403，规则或引擎版本失效返回 409，不返回部分结果。
+- 双端等待间隔从 2 秒增至 4 秒、上限 8 秒。任一状态或修订版本变化、规则过期时重新读取整单。仅状态查询在暂时断网、限流或服务异常时最多补查两次。重试识别始终由用户发起。Web 隐藏时暂停，移动端离开后取消查询，换件和跨端修正不会沿用上次的提示。
 - GET /material-previews/{taskId}/pages/{page} 返回 JPEG，页码从 1 起，box = [左,上,右,下] 均为 0..1。
 - POST /material-previews/{taskId}/corrections 传 {version:number,reason:string,changes:{field:string,lineIndex:number|null,value:string|null}[]}，返回 {ok:true}，刷新 Report。version 是 item.version，冲突 409。reason 必填 <= 500 字，changes 为空数组时仅补充说明。发票/签收单字段沿用 VoucherChanges（number、date、totalCents、invoiceCode、buyer、seller、netCents、taxCents，明细 name、quantity、unitPrice、amountCents、taxRate、taxCents）。Cents 传整数字符串分，明细从 0 编号。合同和未识别材料可提交核对说明，修改合同原件用换件。修正自动同步，与草稿保存独立，不覆盖财务原始识别。
 - GET /claims/{id}/material-previews 仅财务有单据权限时返回 {items:Snapshot[]}，展示经办人提交时的说明、修正前后值、实际复用情况。保留正式财务编辑及合同复核流程。
@@ -19,11 +21,15 @@ type Snapshot = {id:number,name:string,code:string,reused:boolean,history:Edit[]
 
 id 表示上传 ID。风险提示同时展示 Report.issues 和各合同 findings、notices。等额核验用经办人修正后的值，正式复核按原件识别，财务独立判断。
 
+## 优先核对
+
+两端复用 [优先级规则](../apps/shared/preview-advice.ts)。整批预审结束后，按重复、材料类型、识别失败、金额与明细、预警和缺项等已有证据提示一项操作。点击材料可打开原文，定位不唯一时仅打开相关页或原件。跨票合计异常列出相关票据，由经办人确定差异来源。其他问题继续保留在材料清单中。规则在端侧运行，不向模型发送原件，不计费。
+
 ## 从预审结果填入报账单
 
 每个文件的 `scan` 最多返回三项建议。空数组表示没有可用建议。字段由后端提取，两端复用 [scan-fill.ts](../apps/shared/scan-fill.ts) 进行逐项对照与合并。无需另传图片或调用第三方模型。
 
-单张新上传的发票在识别就绪后，Web 和小程序通过 `autoInvoicePatch` 复用原有扫描建议。仅填空白且有页码依据的金额、标题和事由。已手填、读取已有草稿、报修锁定金额、混合合同、多张票、分析失败、校正记录没有原文页码时，不对相关字段自动写入。票面价税或行金额复算不一致时，金额保留给教师手工核对。阈值预警由财务继续处理。撤销仅清除本次仍未修改的自动填入值，手动采纳和手填内容保留。
+单张新上传的发票在识别就绪后，Web 和小程序通过 `autoInvoicePatch` 复用原有扫描建议。仅填空白且有页码依据的金额、标题和事由。已手填、读取已有草稿、报修锁定金额、混合合同、多张票、分析失败、校正记录没有原文页码时，不对相关字段自动写入。票面价税、行金额复算或发票与签收合计不一致时，金额保留给教师手工核对。阈值预警由财务继续处理。撤销仅清除本次仍未修改的自动填入值，手动采纳和手填内容保留。
 
 数电票号码使用 20 位字符串，发票代码允许为空。双栏购销名称用文本位置区分，跨行品名只拼接同页左栏相邻片段。税率和金额粘连时先校验数量乘单价和金额乘税率，再接受修复结果。原件不变，识别和齐套模块的代码版本共同参与预审缓存校验。规则变更后请在原草稿刷新预审，已提交快照保持原样。
 

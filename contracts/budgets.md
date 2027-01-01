@@ -49,7 +49,7 @@ type Ledger = {page:number,total:number,size:number,rows:Event[]}
 ## 事务、版本与复用
 
 - [预算表](../infra/mysql/init/010_budget.sql)按年度追加计划，按报账修订追加流水。每个版本只能有一笔占用和一笔终态，扣减与释放互斥。实时余额由流水和原报账金额汇总，同一笔经费跨计划版本只计算一次。指定 version 时返回该计划发布时的快照。历史项目名称、预算版本和操作余额保留在单据和流水中。
-- [报账事务](../apps/api/src/main/java/cn/campus/office/platform/ClaimsApi.java)复用校级锁、提交请求号、原单行锁、权限判定、四级审批、消息与归档。发布预算持有学校排他锁，报账持有共享锁，额度检查和写流水前串行锁定本年度最新计划。提交与审批使用读已提交隔离级别，等待锁后读取最新余额。拦截或写入失败时单据、审批与经费变动一起回滚。不同项目或版本不得复用同一请求号。
+- [报账事务](../apps/api/src/main/java/cn/campus/office/platform/ClaimsApi.java)复用校级锁、提交请求号、原单行锁、权限判定、四级审批、消息与归档。发布预算持有学校排他锁，报账持有共享锁，凡是新增占用、释放、采购与差旅联动，均排他锁定该年度最新计划。普通报账终审只将同一项目的等额占用转为已支出，可用额不变。因此可共享该年度计划锁，仍分别排他锁定报账版本。若后续增加会改变可用额的操作，须从一开始走排他锁分支，避免事务内升级锁。提交与审批使用读已提交隔离级别，等待锁后读取最新余额。拦截或写入失败时单据、审批与经费变动一起回滚。不同项目或版本不得复用同一请求号。
 - [经费服务](../apps/api/src/main/java/cn/campus/office/platform/BudgetService.java)与[金额校验](../apps/api/src/main/java/cn/campus/office/platform/Budgets.java)移植了同级项目 `nexus-ai-kuaiji/nexus_backend/app/operations/meter.py` 的 period、exposure、reserve、settle 以及 `accounting/invariants.py` 的整数分处理思路。参照 `nexus-ai-command/supabase/migrations/202610020017_enterprise_call_budget.sql` 对同一额度加锁并只结算一次，按校园 Java/MySQL 事务改写。预算判断不调用模型或中台远程服务。
 - 财务归档批量导出复用原有「归档台账」「审批明细」。选中至少一笔纳入预算的归档单时附加「项目经费」，列出项目与版本、操作余额、提交预警和时间。混合导出中旧单保留在原两张表。已退回版本的释放记录在「经费流水」可查。
 

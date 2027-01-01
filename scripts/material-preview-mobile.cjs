@@ -41,6 +41,12 @@ async function main(){
       failure ||= 'blocked request '+(business?url.pathname:'asset')
       return route.abort()
     }
+    if(!business && process.env.CAMPUS_QA_BUILD==='release'){
+      const root=path.resolve('apps/miniapp/dist/build/h5')
+      const file=path.resolve(root,url.pathname==='/'?'index.html':url.pathname.slice(1))
+      if(!file.startsWith(root+path.sep)||!fs.existsSync(file))return route.abort()
+      return route.fulfill({path:file})
+    }
     try{
       if(url.pathname==='/api/v1/auth/login')return route.fulfill({json:{token,user}})
       const options={maxRedirects:0,timeout:30000}
@@ -96,6 +102,11 @@ async function main(){
     await viewer.getByText('关闭',{exact:true}).tap()
     await viewer.waitFor({state:'hidden'})
   }
+  const priority=p.locator('#preview-advice [id^="advice-target-"]').first()
+  const id=Number((await priority.getAttribute('id')).slice('advice-target-'.length))
+  assert.ok(id===invoiceId||id===receiptId)
+  await evidence(report.items.find(t=>t.id===id).taskId,priority,'priority')
+  console.log('PASS mobile priority advice shows the selected voucher with a marked region')
   if(input.scan){
     step='scan on mobile'
     const pick='#scan-pick-'+invoiceId+'-'

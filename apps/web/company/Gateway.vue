@@ -2,14 +2,15 @@
 import {computed,onUnmounted,ref,shallowRef,watch} from 'vue'
 import {CalendarDays,CheckCircle2,ChevronLeft,ChevronRight,CircleAlert,KeyRound,RotateCw,Settings2,ShieldCheck} from '@lucide/vue'
 import {LoginRequired,money,nextMonth,reason,request,stamp,type Draft,type Tab,type View} from './company'
-import {amount,checks,failureLabels,sceneLabels,states,type GatewayAction,type GatewayBoard} from './gateway'
+import {amount,checks,duration,failureLabels,sceneLabels,states,type GatewayAction,type GatewayBoard} from './gateway'
 import GatewayActionDialog from './GatewayAction.vue'
 
-const p=defineProps<{v:View;schoolCode:string;initialMonth:string}>()
+const p=defineProps<{v:View;schoolCode:string;initialMonth:string;initialFailures:boolean}>()
 const emit=defineEmits<{expired:[];go:[tab:Tab,code?:string];edit:[draft:Draft]}>()
 const school=computed(()=>p.v.schools.find(s=>s.schoolCode===p.schoolCode))
 const ops=computed(()=>p.v.role==='ops')
 const month=ref(p.initialMonth||p.v.currentMonth)
+const state=ref<GatewayBoard['state']>(p.initialFailures?'released':'')
 const periods=computed(()=>[...new Set([
   ...Array.from({length:12},(_,i)=>nextMonth(p.v.currentMonth,-i)),
   ...p.v.licenses.filter(l=>l.kind==='plan'&&l.schoolCode===p.schoolCode&&l.month<=p.v.currentMonth).map(l=>l.month),
@@ -37,9 +38,11 @@ async function load(page=1){
   board.value=undefined
   try{
     const params=new URLSearchParams({schoolCode,month:month.value,page:String(page)})
+    if(state.value)params.set('state',state.value)
     const data=await request<GatewayBoard>('gateway?'+params)
     if(id!==latest)return
-    if(data.schoolCode!==schoolCode||data.month!==month.value||data.page!==page)throw Error('学校或账期有变化，请重新查询。')
+    if(data.schoolCode!==schoolCode||data.month!==month.value||data.page!==page||(data.state||'')!==state.value)throw Error('学校、账期或筛选条件有变化，请重新查询。')
+    if(page>1&&data.total<=(page-1)*data.size){await load(1);return}
     board.value=data
   }catch(e){
     if(id!==latest)return
@@ -139,10 +142,10 @@ const count=(n:number)=>n.toLocaleString('zh-CN')
             <small>预扣中 {{amount(board.reserved)}} · 已退还 {{amount(board.released)}}</small>
           </div>
           <div><dt>消耗折算额</dt><dd>{{amount(board.revenue,true)}}</dd><small>按调用时的预设单价折算</small></div>
-          <div><dt>已知模型成本</dt><dd>{{amount(board.cost,true)}}</dd><small>{{board.unpriced?board.unpriced+' 笔成本待核实':'按上游返回用量计算'}}</small></div>
+          <div><dt>已知模型成本</dt><dd>{{board.calls>board.running+board.unpriced?amount(board.cost,true):'—'}}</dd><small>{{board.unpriced?board.unpriced+' 笔成本待核实':'按上游返回用量计算'}}</small></div>
           <div>
             <dt>预估毛利</dt>
-            <dd id="gateway-profit" :class="board.profit.startsWith('-')?'danger':'profit'">{{amount(board.profit,true)}}</dd>
+            <dd id="gateway-profit" :class="board.profit.startsWith('-')?'danger':'profit'">{{board.calls>board.running+board.unpriced?amount(board.profit,true):'—'}}</dd>
             <small>消耗折算额减已知模型成本</small>
           </div>
         </dl>
@@ -164,13 +167,23 @@ const count=(n:number)=>n.toLocaleString('zh-CN')
           <h2>模型调用流水</h2>
           <p class="hint">{{count(board.calls)}} 次调用 · 成功 {{count(board.success)}} · 失败 {{count(board.failed)}} · 处理中 {{count(board.running)}}</p>
         </div>
-        <small>输入 {{count(board.inputTokens)}} Token　输出 {{count(board.outputTokens)}} Token</small>
+        <div class="row wrap">
+          <small>输入 {{count(board.inputTokens)}} Token　输出 {{count(board.outputTokens)}} Token</small>
+          <label class="row">流水状态
+            <select id="gateway-state" v-model="state" @change="paginate(1)">
+              <option value="">全部</option><option value="released">失败退还</option>
+              <option value="success">成功结算</option><option value="running">处理中</option>
+            </select>
+          </label>
+        </div>
       </div>
       <table v-if="board.events.length" id="gateway-events">
         <thead><tr><th>请求编号 / 时间</th><th>业务场景</th><th>输入 / 输出 Token</th><th>预扣 / 退还（积分）</th><th>实扣（积分）</th><th>成本 / 毛利</th><th>结算结果</th></tr></thead>
         <tbody>
           <tr v-for="e in board.events" :key="e.requestId">
-            <td data-label="请求编号"><b>{{e.requestId}}</b><small>{{stamp(e.createdAt)}}</small></td>
+            <td data-label="请求编号"><b>{{e.requestId}}</b><small>{{stamp(e.createdAt)}}</small>
+              <small v-if="e.elapsedMs!=null">处理 {{duration(e.elapsedMs)}}</small>
+            </td>
             <td data-label="场景">{{sceneLabels[e.scene]||e.scene}}<small>{{e.route}}</small></td>
             <td data-label="输入 / 输出">{{count(e.inputTokens)}} / {{count(e.outputTokens)}}</td>
             <td data-label="预扣 / 退还">{{amount(e.hold)}} / {{amount(e.released)}}</td>
@@ -186,7 +199,7 @@ const count=(n:number)=>n.toLocaleString('zh-CN')
           </tr>
         </tbody>
       </table>
-      <p class="empty" v-else><ShieldCheck/>此账期暂无网关模型调用</p>
+      <p class="empty" v-else><ShieldCheck/>{{state?'此账期暂无符合条件的调用':'此账期暂无网关模型调用'}}</p>
       <div class="head footer">
         <small>成功按实际用量结算并释放预扣差额。失败退还全部预扣积分。</small>
         <div v-if="pages>1" class="row">
@@ -214,7 +227,7 @@ dt{font-size:13px;color:var(--muted)}
 .totals .consumed{background:var(--teal);color:#fff}
 .consumed small,.consumed dt{color:#e2f8eb}
 .danger{color:#a33832}
-.statement label{white-space:nowrap}.statement select{width:auto}
+.statement label,.ledger label{white-space:nowrap}.statement select,.ledger select{width:auto}
 .mismatch{background:#fff4ec;border-radius:10px;margin-top:12px;padding:12px 16px;color:var(--amber)}
 .mismatch p{font-size:13px;line-height:1.7;color:inherit}
 table{width:100%;text-align:left;font-size:13px;border-collapse:collapse;table-layout:fixed}

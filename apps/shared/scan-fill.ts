@@ -182,7 +182,7 @@ export function autoInvoicePatch(report: Report | null | undefined, form: ScanFo
   // An internally inconsistent total may still be useful for comparison, but needs manual adoption.
   const conflict = report.issues?.some(issue =>
     (issue.attachmentId == null || issue.attachmentId === invoices[0].id) &&
-    inconsistent.has(issue.code))
+    (inconsistent.has(issue.code) || issue.code === 'document_amount_mismatch'))
   const plan = scanPlan(report, form)
   const rows = plan.rows.filter(r => !(conflict && r.target === 'amount') &&
     r.sources.length === 1 && r.sources[0].attachmentId === invoices[0].id &&

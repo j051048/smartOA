@@ -130,11 +130,21 @@ class ContainerRuntime(unittest.TestCase):
                                          ca + ".crt", "server.crt"], cwd=tls, capture_output=True)
                 self.assertEqual(result.returncode == 0, ok)
 
+    def test_local_ocr_reuse_switch(self):
+        for profile in (self.demo, self.school):
+            for value in ("true", "false"):
+                env = profile | {"CAMPUS_OCR_REUSE_MODEL": value}
+                entry.configure(env, [])
+                self.assertEqual(env["CAMPUS_OCR_REUSE_MODEL"], value)
+            with self.assertRaises(SystemExit):
+                entry.configure(profile | {"CAMPUS_OCR_REUSE_MODEL": "1"}, [])
+
     def test_explicit_profiles_and_no_legacy_dsn(self):
         for mode, expected in [(self.demo, "1"), (self.school, "2")]:
             env = dict(mode)
             entry.configure(env, [])
             self.assertEqual(env["CAMPUS_OCR_MAX_CONCURRENCY"], expected)
+            self.assertEqual(env["CAMPUS_OCR_REUSE_MODEL"], "true")
             self.assertEqual(env["SPRING_PROFILES_ACTIVE"], env["CAMPUS_ENV"])
             self.assertEqual(env["CAMPUS_CONTAINER"], "true")
         for env in ({}, {"CAMPUS_ENV": "development"}, self.school | self.demo,
@@ -378,6 +388,7 @@ class CoolifyDelivery(unittest.TestCase):
             "CAMPUS_DEMO_DB_PORT": "3306",
             "CAMPUS_MYSQL_PASSWORD": "",
             "CAMPUS_OCR_MAX_CONCURRENCY": "1",
+            "CAMPUS_OCR_REUSE_MODEL": "true",
         })
         env = template | {"CAMPUS_DEMO_DB_HOST": "demo-db", "CAMPUS_MYSQL_PASSWORD": "synthetic"}
         entry.configure(env, [])
@@ -396,6 +407,7 @@ class CoolifyDelivery(unittest.TestCase):
             "CAMPUS_SCHOOL_DB_PASSWORD": "",
             "CAMPUS_SCHOOL_DB_CA": "/run/secrets/school-db-ca",
             "CAMPUS_OCR_MAX_CONCURRENCY": "2",
+            "CAMPUS_OCR_REUSE_MODEL": "true",
             "CAMPUS_ALERT_QUEUE_AGE_SECONDS": "600",
             "CAMPUS_ALERT_FAILURES": "3",
             "CAMPUS_AI_ENABLED": "0",

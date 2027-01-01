@@ -127,9 +127,12 @@ test('公司模型网关 · 独立学校密钥、授权、实时结算与恢复'
     matches(a.report(),{calls:1,success:1,reserved:'0',available:'16.8',settled:'1.2',released:'16.208'})
     const ref={schoolCode:a.schoolCode,month,orderNo:'ADD-001'}
     app.perform('ops','order',{schoolCode:a.schoolCode,month,order:{...ref,amount:5,amountCents:500,serial:a.serial}})
+    matches(app.business('finance'),{pendingCents:500,unissuedCents:0,receivedCents:0})
     app.perform('finance','receive',{...ref,amountCents:500,paymentRef:'REC-001',note:'已收款'})
+    matches(app.business('finance'),{pendingCents:0,unissuedCents:500,receivedCents:500})
     assert.equal(a.report().quota,'18')
     approvedExample(app,'credit',ref)
+    matches(app.business('finance'),{pendingCents:0,unissuedCents:0,receivedCents:500})
     await a.call('2')
     matches(a.report(),{quota:'23',available:'20.6',calls:2,settled:'2.4'})
   })
@@ -159,6 +162,36 @@ test('公司模型网关 · 独立学校密钥、授权、实时结算与恢复'
     matches(report,{calls:5,success:2,failed:3,running:0,unpriced:2,reserved:'0',settled:'2.4',available:'97.6',
       inputTokens:3000,outputTokens:300,revenue:'3.6',cost:'0.8',profit:'2.8'})
     assert.ok(!JSON.stringify(report).includes('private'))
+    const row=app.business('finance').rows.find(r=>r.schoolCode===a.schoolCode)
+    matches(row,{calls:5,success:2,failed:3,refunded:'52.224',unpriced:2,cost:'0.8',profit:'2.8',
+      failures:{INVALID_ADVICE:1,TIMEOUT:1,INVALID_RESPONSE:1}})
+    const failures=app.gatewayReport('ops',a.schoolCode,month,1,'released')
+    matches(failures,{total:3,calls:5,profit:'2.8',settled:'2.4'})
+    assert.deepEqual(failures.events.map(r=>r.requestId),['5','4','3'])
+    assert.throws(()=>app.gatewayReport('ops',a.schoolCode,month,1,'unknown'),{status:400})
+  })
+  await t.test('经营趋势按受理时的北京时间分日，排除在途，失败退还与成功返还预扣差额分开',async()=>{
+    now=Date.parse('2027-05-12T15:59:59.900Z')
+    app.refresh()
+    const a=school('trend'),hold=Promise.withResolvers()
+    const metric=()=>app.business('ops').rows.find(r=>r.schoolCode===a.schoolCode)
+    reply=()=>hold.promise
+    const pending=a.call()
+    matches(metric(),{success:0,failed:0,running:1,calls:0,averageMs:null,samples:0,refunded:'0'})
+    now+=200
+    hold.resolve(success)
+    await pending
+    reply=()=>{now+=420;throw Object.assign(new Error('private'),{code:'TIMEOUT'})}
+    await assert.rejects(a.call('2'),{status:502})
+    reply=()=>success
+    matches(metric(),{calls:2,success:1,failed:1,running:0,samples:2,averageMs:310,refunded:'17.408',
+      days:[{date:'2027-05-12',success:1,failed:0,running:0},{date:'2027-05-13',success:0,failed:1,running:0}]})
+    assert.deepEqual(a.report().events.map(e=>e.elapsedMs),[420,200])
+    const report=app.business('finance')
+    assert.equal(report.days.reduce((n,d)=>n+d.success+d.failed,0),report.calls)
+    assert.equal(report.averageMs,Math.round(620/report.samples))
+    const prior=app.business('ops','2027-04')
+    matches(prior,{days:[],calls:0,failures:{},averageMs:null})
   })
   await t.test('同校最多四次并发，学校间仍能独立调用',async()=>{
     const a=school('parallel'),b=school('neighbor'),pending=Promise.withResolvers()
@@ -207,7 +240,9 @@ test('公司模型网关 · 独立学校密钥、授权、实时结算与恢复'
     reply=()=>success
     await assert.rejects(first,{status:502})
     await assert.rejects(next.advise(a.secret,a.request()),{status:502})
-    matches(a.report().events[0],{state:'released',reason:'INTERRUPTED',settled:'0'})
+    matches(a.report().events[0],{state:'released',reason:'INTERRUPTED',settled:'0',elapsedMs:null})
+    matches(app.business('finance').rows.find(r=>r.schoolCode===a.schoolCode),
+      {failed:1,unpriced:1,failures:{INTERRUPTED:1},averageMs:null,samples:0})
     a.action('configure',tariff)
     await next.advise(a.secret,a.request('2'))
     assert.equal(upstream.at(-1).model,'b')

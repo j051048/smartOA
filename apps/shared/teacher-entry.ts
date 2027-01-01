@@ -30,6 +30,19 @@ export function greeting(now = Date.now()) {
 
 export const claimSteps = ['上传凭证', '核对信息', '确认提交']
 
+// File IDs survive sorting and a reopened draft. A replacement must never redirect
+// the user to a different file that happens to occupy the same row.
+export type ConfirmationEdit = 'amount' | 'description' | 'project' | 'resubmission-note' | number
+export function confirmationAnchor(target: ConfirmationEdit, files: { id: number }[], repair: boolean, mini = false) {
+  if (typeof target === 'number') {
+    if (!Number.isSafeInteger(target) || target <= 0 || !files.some(file => file.id === target)) return
+    return mini ? '#attachment-' + target : '[data-draft-code="' + target + '"]'
+  }
+  if (target === 'amount' && repair) return
+  if (mini && target === 'project') return '#budget-panel'
+  return (mini ? '#claim-' : '#draft-') + target
+}
+
 type Requirement = { code: string; label: string; min: number; max: number }
 type Material = { id: number; code?: string; name?: string }
 

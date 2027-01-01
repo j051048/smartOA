@@ -36,6 +36,7 @@ Coolify 的 Dockerfile 应用不会读取 `deploy/compose.*.yml` 里的 `${VAR:-
 - `CAMPUS_DEMO_DB_HOST`：Coolify 内网中**专用** MySQL 资源的主机名，不能用 `127.0.0.1` / `localhost`
 - `CAMPUS_DEMO_DB_PORT=3306`
 - `CAMPUS_MYSQL_PASSWORD`：演示库 `campus_office` 的应用账号 `campus_app` 的密码
+- `CAMPUS_OCR_REUSE_MODEL=true`（演示与学校 API 均适用。内存紧张时可设为 `false`，重启 API 后生效）
 - `CAMPUS_OCR_MAX_CONCURRENCY=1`（默认值，按机器容量调整）
 
 演示库由 API 启动时自动建表和写入合成数据，必须使用独立、可丢弃的数据库。演示 API 不允许出现任何 `CAMPUS_SCHOOL_*`、`CAMPUS_WECHAT_*`、`CAMPUS_OFFICIAL_*`、`CAMPUS_AI_*`、`CAMPUS_COMPANY_AI_*` 或 `CAMPUS_ADMIN_TOTP_*` 变量。请勿复用正式学校库或正式微信凭据。

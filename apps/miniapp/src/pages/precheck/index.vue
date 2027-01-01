@@ -11,7 +11,7 @@ import MaterialPreviews from '@/components/MaterialPreviews.vue'
 import CorrectionChecklist from '@/components/CorrectionChecklist.vue'
 import type { CorrectionItem } from '@/correction-items'
 import { suggestedTitle } from '@/correction-replies'
-import { claimSteps as stepNames, materialIssue as nextMaterialAction } from '../../../../shared/teacher-entry'
+import { claimSteps as stepNames, materialIssue as nextMaterialAction, confirmationAnchor, type ConfirmationEdit } from '../../../../shared/teacher-entry'
 import { draftResolution, type ConflictRow } from '../../../../shared/draft-resume'
 import BudgetPanel from '@/components/BudgetPanel.vue'
 import { currentUser, errorText, getBudgetOptions, getClaim, getRepairDraft, precheck, requireUser, submitClaim } from '@/api'
@@ -33,6 +33,11 @@ const amount = ref('')
 const description = ref('')
 const files = ref<Attachment[]>([])
 const step = ref(1)
+const editFocus = ref('')
+const editFile = ref(0)
+watch(step, value => {
+  if (value !== 2) { editFocus.value = ''; editFile.value = 0 }
+})
 const categoryLabel = computed(() => categories.find(item => item.code === category.value)?.label)
 const previewEpoch = ref(0)
 const invoiceScan = ref(false)
@@ -79,7 +84,7 @@ function sameOwner() {
   cancelCheck()
   return false
 }
-onHide(() => { visible.value = false; cancelSave() })
+onHide(() => { visible.value = false; editFocus.value = ''; cancelSave() })
 onShow(() => {
   visible.value = true
   if (ownerId && sameOwner()) {
@@ -129,6 +134,7 @@ watch(scanForm, (now, before) => {
   }
 }, { flush: 'sync' })
 watch(() => files.value.map(f => f.id).join(','), () => {
+  editFile.value = 0
   if (scanMessage.value) scanMessage.value = '凭证已变更，请重新核对报账信息。'
 }, { flush: 'sync' })
 const progress = computed(() => materialProgress(files.value, rules.value))
@@ -659,6 +665,32 @@ function continueForm() {
   uni.pageScrollTo({ scrollTop: 0, duration: 160 })
 }
 
+async function locateField(selector: string) {
+  await nextTick()
+  if (!visible.value || !sameOwner()) return
+  const canType = step.value === 2 && !locked.value &&
+    ['#claim-amount', '#claim-description', '#claim-title', '#claim-resubmission-note'].includes(selector)
+  const fallback = () => uni.pageScrollTo({ selector: '#claim-files', duration: 180 })
+  uni.pageScrollTo({ selector, duration: canType ? 0 : 180, fail: () => {
+    if (!visible.value || !sameOwner()) return
+    if (selector.startsWith('#attachment-')) {
+      // Native custom components can require a cross-component selector.
+      uni.pageScrollTo({ selector: '#claim-files >>> ' + selector, duration: 180, fail: fallback })
+    } else fallback()
+  } })
+  if (canType) editFocus.value = selector
+}
+
+async function editFromConfirmation(target: ConfirmationEdit) {
+  if (step.value !== 3 || locked.value || busyLabel.value || !visible.value || !sameOwner()) return
+  const anchor = confirmationAnchor(target, files.value, !!repair.value, true)
+  if (!anchor) return
+  step.value = 2
+  error.value = ''
+  editFile.value = typeof target === 'number' ? target : 0
+  await locateField(anchor)
+}
+
 function materialSection() {
   if (!locked.value && visible.value) uni.pageScrollTo({ selector: '#claim-files', duration: 180 })
 }
@@ -840,9 +872,7 @@ async function advance() {
   if (next.action === 'budget') void refreshBudget()
   if (next.action === 'material') attachments.value?.completeMaterial(next.code, next.id)
   if (next.target || next.action === 'material') {
-    await nextTick()
-    uni.pageScrollTo({ selector: next.target || (next.id ? '#material-' + next.id : '#claim-files'), duration: 180,
-      fail: () => uni.pageScrollTo({ selector: '#claim-files', duration: 180 }) })
+    await locateField(next.target || (next.id ? '#material-' + next.id : '#claim-files'))
   }
 }
 
@@ -862,8 +892,9 @@ async function review() {
 
 async function submit() {
   if (autoBusy.value) return
+  const startStep = step.value
   const policy = await validateForm()
-  if (!policy || locked.value || autoBusy.value || !sameOwner() || !visible.value) return
+  if (!policy || startStep !== step.value || locked.value || autoBusy.value || !sameOwner() || !visible.value) return
   cancelSave()
   submitting.value = true
   let submitted = false
@@ -982,7 +1013,8 @@ async function submit() {
         </view>
         <label v-show="step === 2" id="claim-resubmission-note" class="field">
           <view class="between"><text>补正说明{{ result?.formal ? '（重提必填）' : '' }}</text><text class="hint">{{ resubmissionNote.length }} / 1000</text></view>
-          <textarea v-model="resubmissionNote" :disabled="locked" maxlength="1000" placeholder="请回应退回意见，说明本次改动及补充材料。" />
+          <textarea v-model="resubmissionNote" :focus="editFocus === '#claim-resubmission-note'" @blur="editFocus = ''"
+            :disabled="locked" maxlength="1000" placeholder="请回应退回意见，说明本次改动及补充材料。" />
         </label>
       </view>
       <view v-show="step === 2" class="check-fields">
@@ -1013,7 +1045,8 @@ async function submit() {
           </view>
           <view id="claim-amount" class="row amount">
             <text>¥</text>
-            <input v-model="amount" type="digit" :disabled="locked || !!repair" confirm-type="done" placeholder="0.00"
+            <input v-model="amount" :focus="editFocus === '#claim-amount'" @blur="editFocus = ''"
+              type="digit" :disabled="locked || !!repair" confirm-type="done" placeholder="0.00"
               aria-label="报账总金额，单位元" placeholder-style="color:#a7b8bd" @confirm="runCheck" />
             <text class="hint">元</text>
           </view>
@@ -1025,11 +1058,13 @@ async function submit() {
           </view>
           <label id="claim-description" class="field">
             <view class="between"><text>报账事由</text><text class="hint">{{ description.length }} / 1000</text></view>
-            <textarea v-model="description" :disabled="locked" maxlength="1000" @blur="fillTitle" placeholder="填写用途，例如教研活动办公用品采购" />
+            <textarea v-model="description" :focus="editFocus === '#claim-description'" :disabled="locked" maxlength="1000"
+              @blur="editFocus = ''; fillTitle()" placeholder="填写用途，例如教研活动办公用品采购" />
           </label>
           <label id="claim-title" class="field">
             <text>报账标题</text>
-            <input v-model="title" :disabled="locked" maxlength="100" :placeholder="previousId || repair ? '输入报账标题' : '根据事由生成，也可自行填写'" />
+            <input v-model="title" :focus="editFocus === '#claim-title'" @blur="editFocus = ''"
+              :disabled="locked" maxlength="100" :placeholder="previousId || repair ? '输入报账标题' : '根据事由生成，也可自行填写'" />
           </label>
         </view>
         <view v-if="!budget || budget.required" id="budget-panel" class="card">
@@ -1064,7 +1099,7 @@ async function submit() {
           <view v-else-if="step === 2" class="hint checklist">{{ checking ? '正在核对材料清单…' : '填写金额后将显示必交材料。' }}</view>
           <AiAdvice v-if="step === 2 && result && visible && !locked && !checking && values.amountCents"
             :input="guidance" :stamp="result.ruleVersion" />
-          <Attachments ref="attachments" :files="files" :previous-files="original?.attachments" editable resumable @failures="failedTransfers = $event"
+          <Attachments ref="attachments" :files="files" :highlight-id="editFile" :previous-files="original?.attachments" editable resumable @failures="failedTransfers = $event"
             :invoice-scan="invoiceScan" :heading="invoiceScan ? '扫描发票' : '报账凭证'"
             :rules="fileRules" :disabled="locked" @change="updateFiles" @busy="uploading = $event" />
           <button v-if="invoiceScan" id="scan-manual" class="link manual" :disabled="locked" @tap="continueForm">继续填写报账单 ›</button>
@@ -1079,20 +1114,38 @@ async function submit() {
           <text class="state archived">{{ categoryLabel }}报账</text>
           <text class="hint">{{ files.length }} 份凭证</text>
         </view>
-        <view class="total">¥{{ formatCents(values.amountCents) }}</view>
+        <view class="summary-row">
+          <view class="total wrap">¥{{ formatCents(values.amountCents) }}</view>
+          <button v-if="!repair" id="confirm-edit-amount" class="link" :disabled="!!busyLabel" hover-class="pressed"
+            @tap="editFromConfirmation('amount')">改金额</button>
+        </view>
         <view v-if="amountChanged && original" class="notice warning">上版 ¥{{ formatCents(original.amountCents) }}，本次将按新金额提交。</view>
         <view class="heading wrap">{{ values.title }}</view>
-        <view class="wrap tip">{{ values.description }}</view>
+        <view class="summary-row tip">
+          <view class="wrap">{{ values.description }}</view>
+          <button id="confirm-edit-description" class="link" :disabled="!!busyLabel" hover-class="pressed"
+            @tap="editFromConfirmation('description')">改事由</button>
+        </view>
         <view v-if="repair" class="hint tip">维修工单 · {{ repair.no }}</view>
-        <view v-if="resubmissionNote.trim()" class="notice wrap">补正说明　{{ resubmissionNote.trim() }}</view>
+        <view v-if="resubmissionNote.trim()" class="notice summary-row">
+          <view class="wrap">补正说明　{{ resubmissionNote.trim() }}</view>
+          <button id="confirm-edit-note" class="link" :disabled="!!busyLabel" hover-class="pressed"
+            @tap="editFromConfirmation('resubmission-note')">改说明</button>
+        </view>
         <view v-if="project && estimate" class="notice wrap" :class="{ warning: estimate.warning }">
-          <view>经费项目　{{ project.name }} · {{ project.code }}</view>
+          <view class="summary-row">
+            <view class="wrap">经费项目　{{ project.name }} · {{ project.code }}</view>
+            <button id="confirm-edit-project" class="link" :disabled="!!busyLabel" hover-class="pressed"
+              @tap="editFromConfirmation('project')">改项目</button>
+          </view>
           <view>提交后预计可用 ¥{{ formatCents(estimate.after) }}</view>
           <view v-if="estimate.warning">已达预警线，请核实后提交。</view>
         </view>
         <view class="divider">
-          <view v-for="file in files" :key="file.id" class="wrap tip">
-            <text class="hint">{{ file.label }}　</text>{{ file.name }}
+          <view v-for="file in files" :key="file.id" class="summary-row">
+            <view class="wrap"><text class="hint">{{ file.label }}　</text>{{ file.name }}</view>
+            <button :id="'confirm-edit-file-' + file.id" class="link" :disabled="!!busyLabel" hover-class="pressed"
+              :aria-label="'核对材料 ' + file.name" @tap="editFromConfirmation(file.id)">核对</button>
           </view>
         </view>
         <view v-if="result && result.approvalSteps.length" class="divider">
@@ -1178,6 +1231,9 @@ async function submit() {
 .stage.done text { background: #d4efe6; }
 .check-fields, .check-files { margin-top: 22rpx; }
 .total { font-size: 56rpx; font-weight: 650; margin: 20rpx 0 10rpx; color: var(--brand); }
+.summary-row { display: flex; align-items: baseline; justify-content: space-between; gap: 16rpx; }
+.summary-row .wrap { min-width: 0; }
+.summary-row button { flex: none; font-size: 26rpx; padding: 16rpx 0 16rpx 10rpx; }
 .divider { margin-top: 24rpx; padding-top: 16rpx; border-top: 1px solid var(--line); }
 .draft-tools { margin: 8rpx 0; }
 .save { padding: 22rpx 0; font-size: 26rpx; color: var(--muted); }

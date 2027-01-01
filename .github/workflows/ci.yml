@@ -114,7 +114,9 @@ jobs:
         run: node ../../scripts/company-demo.mjs --self-test
       - name: Verify the company gateway and simulated provider over loopback TLS
         if: matrix.node == '24'
-        run: node ../../scripts/company-https-check.mjs
+        run: |
+          node ../../scripts/company-https-check.mjs
+          node ../../scripts/company-gateway-probe.mjs
 
   miniapp:
     name: Miniapp - Node 24
@@ -139,6 +141,8 @@ jobs:
         run: npm run typecheck
       - name: Build WeChat miniapp
         run: npm run build:mp-weixin
+      - name: Check device compatibility, entry points and package size
+        run: npm run check:mp-weixin
       - name: Build H5
         run: npm run build:h5
 

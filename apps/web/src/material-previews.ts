@@ -4,6 +4,7 @@ import type { Material } from './claim-drafts'
 import type { ThresholdBasis } from './reimbursement'
 import { validAnalysis, type ContractDoc } from './contract-review.ts'
 import { validVoucher, type DocumentReview, type Edit, type Issue } from './finance-review.ts'
+import { pollDelay, previewProgress } from '../../shared/preview-poll.ts'
 import { createReadGuard } from './scoped-read.ts'
 import { changedFields, layout, priceLocation } from './voucher.ts'
 import type { ScanCandidate } from '../../shared/scan-fill'
@@ -78,18 +79,32 @@ export function usePreviews(source: () => Input) {
     guard.cancel()
     busy.value = false
   }
-  async function refresh(retryId?: number) {
+  const paused = () => typeof document !== 'undefined' && document.hidden ||
+    typeof navigator !== 'undefined' && navigator.onLine === false
+  function schedule(unchanged = 0, failures = 0) {
+    if (!paused()) timer = setTimeout(() => void refresh(undefined, unchanged, failures), pollDelay(unchanged))
+  }
+  async function refresh(retryId?: number, poll?: number, failures = 0) {
     clearTimeout(timer)
     const input = source()
     if (!input.attachmentIds.length) return
     const ticket = guard.begin()
     error.value = ''
-    busy.value = true
+    busy.value = poll === undefined
     try {
+      if (poll !== undefined && report.value && running.value) {
+        const progress = await previewProgress(report.value.items,
+          path => request(path, undefined, undefined, ticket.signal), failures)
+        if (!guard.accepts(ticket)) return
+        if (progress !== 'refresh') {
+          schedule(poll + 1, progress === 'retry' ? failures + 1 : 0)
+          return report.value
+        }
+      }
       const data = await request<Report>('material-previews', { ...input, retryId }, undefined, ticket.signal)
       if (!guard.accepts(ticket)) return
       report.value = validatePreview(data, input)
-      if (running.value) timer = setTimeout(() => void refresh(), 2000)
+      if (running.value) schedule()
       return report.value
     } catch (err) {
       if (guard.accepts(ticket)) {
@@ -106,6 +121,22 @@ export function usePreviews(source: () => Input) {
     error.value = ''
     if (source().attachmentIds.length) timer = setTimeout(() => void refresh(), 250)
   }, { immediate: true, flush: 'sync' })
-  onScopeDispose(cancel)
+  function resume() {
+    if (!paused() && !busy.value && running.value) void refresh(undefined, 0)
+    else if (paused() && running.value && !busy.value) cancel()
+  }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('online', resume)
+    window.addEventListener('offline', resume)
+    document.addEventListener('visibilitychange', resume)
+  }
+  onScopeDispose(() => {
+    cancel()
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('online', resume)
+      window.removeEventListener('offline', resume)
+      document.removeEventListener('visibilitychange', resume)
+    }
+  })
   return { report, error, busy, running, refresh }
 }

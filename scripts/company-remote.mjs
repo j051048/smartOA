@@ -18,6 +18,18 @@ const states={success:['applied'],rolled_back:['restored'],failed:['not_staged',
 const idFields={issue:['version'],rotate:['version'],disable:['version'],request:['ticket','scope','minutes'],
   queue:['grantId','dispatchId'],ticket:['id','owner']}
 const at=ms=>iso(Date.parse(ms)+180000)
+// Shared read-only projection. A business report must not sweep jobs or change alert state.
+export function remoteFleet(db,me,now){
+  if(!['ops','support'].includes(me.role))return []
+  return db.prepare(`SELECT c.schoolCode,c.name,r.keyHash IS NOT NULL AS linked,r.lastSeen,r.since,
+      (SELECT count(*) FROM remote_alerts a WHERE a.schoolCode=c.schoolCode AND a.state<>'resolved') openAlerts
+      FROM customers c LEFT JOIN remote_sites r USING(schoolCode) ORDER BY c.name`).all()
+    .filter(r=>canSee(me,r.schoolCode)).map(r=>{
+      const {schoolCode,name,openAlerts}=r,lastSeen=r.lastSeen||''
+      const status=!r.linked?'unbound':at(lastSeen||r.since)<=now?'offline':!lastSeen?'waiting':openAlerts?'warning':'online'
+      return {schoolCode,name,lastSeen,status,openAlerts}
+    })
+}
 export function initRemote(db){
   db.exec(`
     CREATE TABLE IF NOT EXISTS remote_sites(
@@ -398,14 +410,7 @@ export function createRemote({db,publicKey,ensure,transaction,clock=()=>new Date
       const now=clock().toISOString(),me=list?directory.identify(ref):who(ref,s)
       ensure(['ops','support'].includes(me.role),'无权查看运维列表',403)
       sweepInside(now)
-      const fleet=all(`SELECT c.schoolCode,c.name,r.keyHash IS NOT NULL AS linked,r.lastSeen,r.since,
-        (SELECT count(*) FROM remote_alerts a WHERE a.schoolCode=c.schoolCode AND a.state<>'resolved') openAlerts
-        FROM customers c LEFT JOIN remote_sites r USING(schoolCode) ORDER BY c.name`)
-        .filter(r=>canSee(me,r.schoolCode)).map(r=>{
-          const {schoolCode,name,openAlerts}=r,lastSeen=r.lastSeen||''
-          const status=!r.linked?'unbound':at(lastSeen||r.since)<=now?'offline':!lastSeen?'waiting':openAlerts?'warning':'online'
-          return {schoolCode,name,lastSeen,status,openAlerts}
-        })
+      const fleet=remoteFleet(db,me,now)
       if(list)return {fleet,now,schoolCode:''}
       const r=site(s),summary=fleet.find(x=>x.schoolCode===s)
       const grants=all(`SELECT id,ticket,scope,minutes,requestedBy,requester,approver,state,reason,note,createdAt,expiresAt

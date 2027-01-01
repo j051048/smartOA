@@ -55,6 +55,7 @@ function forgetStep(){
   error.value=''
 }
 const gatewayMonth=ref('')
+const gatewayFailures=ref(false)
 const serviceTicket=ref(0)
 const panel=shallowRef<Draft>(), schoolCode=ref(''), open=ref(false), busy=ref(false), checking=ref(true)
 const error=ref(''),notice=ref('')
@@ -75,7 +76,7 @@ const selectedCode=computed({
     return v.licenses.find(l=>l.month===v.currentMonth&&l.kind==='plan'&&v.schools.some(s=>s.schoolCode===l.schoolCode&&s.enabled))?.schoolCode
       ||v.schools[0]?.schoolCode||''
   },
-  set:(code:string)=>{schoolCode.value=code}
+  set:(code:string)=>{schoolCode.value=code;gatewayFailures.value=false}
 })
 const scoped=computed(()=>{
   const v=view.value, code=schoolCode.value
@@ -98,6 +99,7 @@ const counts=computed<Partial<Record<Tab,number>>>(()=>({
 function show(key:Tab) {
   open.value=false
   gatewayMonth.value=''
+  gatewayFailures.value=false
   serviceTicket.value=0
   notice.value=''
   tab.value=key
@@ -178,11 +180,12 @@ function edit(d:Draft){
   }
   panel.value={schoolCode:schoolCode.value,...d}
 }
-function go(target:Tab,code?:string,month?:string){
+function go(target:Tab,code?:string,month?:string,failures=false){
   if(!items.value.some(([key])=>key===target))return
   if(code!==undefined)schoolCode.value=code
   show(target)
   if(target==='gateway'&&month)gatewayMonth.value=month
+  if(target==='gateway')gatewayFailures.value=failures
 }
 function saved(data:View,target:Tab,message:string,code:string){
   show(target)
@@ -297,7 +300,7 @@ onUnmounted(()=>{
           @go="go" @expired="expire" @refresh="update('view')"/>
         <Income v-else-if="tab==='income'" :v="scoped"/>
         <Gateway v-else-if="tab==='gateway'" :key="selectedCode" :school-code="selectedCode" :initial-month="gatewayMonth"
-          :v="view" @go="go" @edit="edit" @expired="expire"/>
+          :initial-failures="gatewayFailures" :v="view" @go="go" @edit="edit" @expired="expire"/>
         <Dispatch v-else-if="tab==='dispatch'" :key="schoolCode" :v="scoped" @go="go" @edit="edit"/>
         <Remote v-else-if="tab==='remote'" :key="schoolCode" :school-code="schoolCode" :v="view"
           @go="go" @edit="edit" @expired="expire" @refresh="update('view')"/>

@@ -48,6 +48,7 @@ async function raw(user,path,body,expected=200,method=body?'POST':'GET'){
   if(user)headers.Authorization='Bearer '+tokens[user]
   const response=await fetch(origin+path,{method,headers,body:body instanceof FormData?body:body?JSON.stringify(body):undefined,
     signal:AbortSignal.timeout(60000),redirect:'error'})
+  if (expected===200 && path.startsWith('material-previews?')) assert.match(response.headers.get('cache-control')||'',/no-store/)
   const data=response.headers.get('content-type')?.includes('json')?await response.json():Buffer.from(await response.arrayBuffer())
   assert.equal(response.status,expected,user+' '+path+' '+response.status+' '+(data.message||''))
   return data
@@ -132,6 +133,7 @@ async function edges(){
   const prior=await currentRisk()
   const next=await publishRisk(prior,prior.thresholdCents+1)
   try{
+    await raw('teacher',review+'?ids='+task.taskId,null,409)
     await raw('teacher',edit,{...change,version:1},409)
     const after=await ready(probe)
     assert.equal(after.riskVersion,next.version)
@@ -175,6 +177,16 @@ async function verify(){
   const draft=await api.createClaimDraft(scan?{...body,title:'',description:'',amountCents:0}:body)
   const report=await ready(input)
   const [invoice,receipt,contract]=report.items
+  const progressPath=review+'?ids='+[contract.taskId,invoice.taskId,receipt.taskId].join(',')
+  const progressFor=items=>({items:[items[2],items[0],items[1]].map(({taskId,state,version})=>({taskId,state,version}))})
+  const progress=await raw('teacher',progressPath)
+  assert.deepEqual(progress,progressFor(report.items))
+  schemaCases.push(['MaterialPreviewProgress',progress])
+  for (const actor of ['other','finance','root']) await raw(actor,progressPath,null,403)
+  await raw('teacher',progressPath+','+invoice.taskId,null,400)
+  await raw('teacher',progressPath+'&ids='+invoice.taskId,null,400)
+  await raw('teacher',progressPath+',999999999',null,403)
+  console.log('PASS progress vs report bytes (ready, three files)',Buffer.byteLength(JSON.stringify(progress)),Buffer.byteLength(JSON.stringify(report)))
   console.log('Initial',report.items.map(t=>[t.state,t.voucher?.kind??'contract',t.voucher?.totalCents,t.pages,t.error]))
   assert.ok(report.items.every(t=>t.state==='ready'))
   assert.equal(invoice.voucher.kind,'invoice')
@@ -212,6 +224,7 @@ async function verify(){
   const note={version:0,reason:'请重点核对第 2 页的质保期限',changes:[]}
   await api.correctMaterial(contract.taskId,note)
   const corrected=await api.previewMaterials(input)
+  assert.deepEqual(await raw('teacher',progressPath),progressFor(corrected.items))
   assert.equal(corrected.receiptTotalCents,200000)
   assert.equal(corrected.items[1].history[0].changes[0].before,'180000')
   assert.ok(!corrected.issues.some(i=>i.code==='receipt_amount_mismatch'))
@@ -245,6 +258,7 @@ async function verify(){
     claimId=(await api.submitClaimDraft(draft.id,{version:updated.version})).id
     await raw('head','claims/'+claimId+'/decisions',{stage:1,decision:'approved'})
   }
+  await raw('teacher',progressPath,null,403)
   const claim='claims/'+claimId
   await raw('teacher',claim+'/archive-document',{kind:'print'},409)
   const snapshot=await raw('finance',claim+'/'+review)
