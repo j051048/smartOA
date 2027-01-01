@@ -84,7 +84,19 @@ async function teacher(config,mobile,label){
   await p.waitForSelector('#app-scan')
   for(const key of [...common,'scan','agents','drafts'])
     assert.equal(await p.locator('#app-'+key).count(),1,key)
-  for(const key of ['food','meals','purchases'])assert.equal(await p.locator('#app-'+key).count(),Number(config[key]),key)
+  for(const key of ['food','purchases'])assert.equal(await p.locator('#app-'+key).count(),Number(config[key]),key)
+  // Web joins the teacher's meal roster and food reports under one campus safety entry.
+  // The phone retains a separate shortcut. Verify that the consolidated entry actually opens.
+  assert.equal(await p.locator('#app-meals').count(),Number(mobile && config.meals),'meal shortcut')
+  if(!mobile && config.food){
+    await p.click('#app-food')
+    await p.waitForSelector('#meal-tab-mine')
+    await p.waitForSelector('#food-feedback')
+    assert.equal(await p.locator('#meal-grant').count(),0)
+    await p.click('#nav-home')
+    await p.click('#desk-apps')
+    await p.waitForSelector('#app-claim')
+  }
   assert.equal(await p.locator('#app-budgets,#app-modules,#app-users,#app-pending').count(),0)
   await photo(p,step.replace(' ','-')+'-apps')
   // Both editions must reach the upload screen without an intermediate draft list.

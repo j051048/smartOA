@@ -77,7 +77,7 @@ export async function verifyUI({port,tokens,dir,report}){
     await a.keyboard.press('Home')
     await a.waitForFunction(()=>document.activeElement.dataset.personIndex==='0')
     assert.equal(await top.isChecked(),true)
-    await a.fill('#announcement-audience-search','模拟教师9999')
+    await a.fill('#announcement-audience-search','模拟教师09999')
     await a.waitForSelector('[data-announce-user="19999"]')
     assert.equal(await a.locator('[data-announce-user]').count(),1)
     await a.fill('#announcement-audience-search','')

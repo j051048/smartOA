@@ -16,14 +16,15 @@ import {pilotJava} from './pilot-java.mjs'
 
 process.chdir(fileURLToPath(new URL('../',import.meta.url)))
 const base='.local/verification/',local=base+'formal/pilot/.local/'
-const released=process.argv.includes('--released')
+assert.ok(process.argv.slice(2).every(arg=>['--released','--development'].includes(arg)) && process.argv.length<=3)
+const released=!process.argv.includes('--development')
 const dir=base+'formal/upgrade-'+(released?'8256330':'development')+'/'
 const cfg=JSON.parse(readFileSync(local+'mysql-local.json','utf8'))
 assert.deepEqual([cfg.port,cfg.database,cfg.username],[13356,'campus_office','campus_app'])
 const env=Object.fromEntries(Object.entries(process.env).filter(([key])=>
   !/^(CAMPUS_|SPRING_|MYSQL|JAVA_TOOL_OPTIONS|JDK_JAVA_OPTIONS|_JAVA_OPTIONS|LOADER_)/i.test(key)))
 const hash=value=>createHash('sha256').update(value).digest('hex')
-const old=base+(released?'release/bundles/rc3-8256330/api.jar':'scale/sustained-api.jar')
+const old=base+(released?'release/bundles/rc3-8256330/api.jar':'scale/rc3-development.jar')
 const current=base+'release/target/campus-api.jar'
 const before=hash(readFileSync(old)),after=hash(readFileSync(current))
 assert.equal(before,released?'cc45616e786d68ac9cf7601caef8e8c86f419672324fe63cb6db15db74d4e075':
