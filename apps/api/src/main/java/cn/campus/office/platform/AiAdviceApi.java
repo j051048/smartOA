@@ -136,8 +136,7 @@ class AdviceInputs {
                 task!=null && !"running".equals(bill.status()) && !"not_run".equals(bill.status()));
         }
         var combo=joint.view(finance,bill);
-        return new AdvicePlan(scene,Task.SUPPLEMENT,version+combo.editVersion()+"/"+combo.token(),
-            AdviceMaterials.supplement(combo),!"running".equals(combo.status()) &&
-            !"not_run".equals(combo.status()) && policy.info(actor,AgentCredits.find("guide")).enabled());
+        return AdviceMaterials.financeSupplement(version,combo,finance.archiveNo()!=null,
+            policy.info(actor,AgentCredits.find("guide")).enabled());
     }
 }

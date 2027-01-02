@@ -24,6 +24,15 @@ def fields(source):
     return report(b"synthetic digital invoice", "test", [source])["fields"]
 
 
+def missing_title():
+    source = original(f"发票号码：{NUMBER}")
+    source["lines"][0]["box"] = [.65, .05, .92, .09]
+    source["lines"][1]["box"] = [.65, .09, .88, .13]
+    total = source["lines"][-1]
+    total["text"] = total["text"].replace("） 壹", "） )壹")
+    return source
+
+
 class DigitalJointFieldsTests(unittest.TestCase):
     def check_invoice(self, source):
         found = fields(source)
@@ -36,6 +45,45 @@ class DigitalJointFieldsTests(unittest.TestCase):
 
     def test_stamp_across_title_and_joined_names(self):
         self.check_invoice(original())
+
+    def test_ocr_hidden_title_and_overlapping_total_cells_keep_exact_evidence(self):
+        source = missing_title()
+        self.check_invoice(source)
+        evidence = {e["field"]: e for e in fields(source)["evidence"]}
+        for field, i in (("kind", 0), ("amountCents", len(source["lines"]) - 1)):
+            self.assertEqual(evidence[field]["text"], source["lines"][i]["text"])
+            self.assertEqual(evidence[field]["box"], source["lines"][i]["box"])
+        self.assertIn("） )", evidence["amountCents"]["text"])
+
+    def test_reference_number_without_invoice_layout_is_insufficient(self):
+        for index, prop, value in (
+            (0, "text", f"发票号码：{NUMBER[:-1]}"),
+            (0, "text", f"请开具发票号码：{NUMBER}"),
+            (0, "box", [.1, .05, .4, .09]),
+            (0, "confidence", .4),
+            (1, "text", "签订日期：2026年03月06日"),
+            (3, "text", "仅有一方信息"),
+            (-1, "text", "合计 106.00"),
+        ):
+            with self.subTest(index=index, prop=prop):
+                source = missing_title()
+                source["lines"][index][prop] = value
+                self.assertEqual(fields(source)["kind"], "unknown")
+        for extra in ("作废", "采购合同", "验收单"):
+            source = missing_title()
+            source["lines"].extend(page(extra)["lines"])
+            self.assertEqual(fields(source)["kind"], "unknown")
+        source = missing_title()
+        source["method"] = "text"
+        self.assertEqual(fields(source)["kind"], "unknown")
+
+    def test_ocr_label_normalization_does_not_join_money_or_rewrite_native_text(self):
+        source = missing_title()
+        source["lines"][-1]["text"] += " 300.00"
+        self.assertIsNone(fields(source)["amountCents"])
+        native = original(f"电子发票（普通发票） 发票号码：{NUMBER}", score=1)
+        native["lines"][-1]["text"] = missing_title()["lines"][-1]["text"]
+        self.assertIsNone(fields(native)["amountCents"])
 
     def test_joint_verification_never_uses_a_shared_total_from_multiple_forms(self):
         for number in (NUMBER, "26900000001234567892"):

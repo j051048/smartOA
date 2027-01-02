@@ -133,11 +133,15 @@ test('独立进程绑定同一签发主体并写入在线路由，不加载签�
   write(pub,pem(publicKey))
   const db=new DatabaseSync(dbPath)
   try{
+    // Reproduce the original v7 schema when the listener starts before the upgraded console.
+    db.exec('ALTER TABLE gateway_calls DROP COLUMN cacheHitTokens; ALTER TABLE gateway_calls DROP COLUMN cacheMissTokens')
     db.exec('PRAGMA user_version=6')
     await assert.rejects(launch())
+    assert.equal(db.prepare('PRAGMA table_info(gateway_calls)').all().some(r=>r.name==='cacheHitTokens'),false)
     db.exec('PRAGMA user_version=7')
     const server=await launch()
     try{
+      assert.equal(db.prepare('SELECT cacheHitTokens,cacheMissTokens FROM gateway_calls').get(),undefined)
       assert.equal(server.address().address,'127.0.0.1')
       assert.equal((await client(server)({method:'GET',url:health,body:''}))[0],200)
       assert.equal((await client(server)())[0],401)

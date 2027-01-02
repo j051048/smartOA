@@ -5,6 +5,8 @@ param([ValidateSet('All','Build','Office','Finance','Formal','Accounts','Release
       [ValidatePattern('\A[A-Za-z0-9][A-Za-z0-9_-]{0,39}\z')][string]$ReleaseId=('pilot-'+(Get-Date -Format yyyyMMdd-HHmmss)))
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
+. "$PSScriptRoot/test-lifecycle.ps1"
+Write-CampusTestSpaceWarning
 $logDir=Join-Path $root ('.local/verification/runs/'+[guid]::NewGuid().ToString('N'))
 $null=New-Item -ItemType Directory -Path $logDir
 $history=[Collections.Generic.List[object]]::new()
@@ -37,6 +39,7 @@ function Write-PilotSummary {
     }
 }
 function Invoke-PilotGate([string]$Name,[string]$Command,[string[]]$Parameters){
+    Write-CampusTestSpaceWarning
     $file=Join-Path $logDir "$Name.log"
     $watch=[Diagnostics.Stopwatch]::StartNew()
     Write-Host "RUN $Name"
@@ -157,5 +160,7 @@ try{
     }
     $lease.Dispose()
     Pop-Location
+    Write-CampusTestSpaceWarning
+    Invoke-CampusTestSweep
     if ($stopErrors.Count){throw ('Check local test instances: '+($stopErrors -join ', '))}
 }

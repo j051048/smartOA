@@ -86,6 +86,29 @@ final class AdviceMaterials {
         return hints;
     }
 
+    // A sealed historical review is not an input to a new model call. This path only reads
+    // the authorized current projection and never enqueues a material recheck.
+    static AdvicePlan financeSupplement(String version,JointReview.Result result,boolean archived,boolean enabled) {
+        var revision=version+result.editVersion()+"/"+result.token();
+        boolean ready="ready".equals(result.status());
+        if(ready && result.documents().stream().anyMatch(d->"ready".equals(d.state())))
+            return new AdvicePlan("supplement",Task.SUPPLEMENT,revision,supplement(result),enabled);
+
+        boolean running="running".equals(result.status());
+        boolean changed=result.differentEngineCount()!=null;
+        String reason=changed?result.differentEngineCount()+" 份材料的核验结果来自其他版本的识别引擎，当前联审无法沿用。本次未调用模型。"
+            :running?"材料联合审核仍在进行，本次未调用模型。"
+            :"当前没有可用的联合审核结果，缺少生成补正建议的依据。本次未调用模型。";
+        var hint=new Hint(Field.QUALITY,running?Fact.PENDING:Fact.UNCERTAIN,List.of("missing_evidence"),
+            archived?"核对归档时的审核记录":"核对材料联合审核",
+            archived?"本单已归档，请以归档时的审核记录和原件为准。"
+                :running?"请等待材料识别和联合核验完成。":"尚未取得当前版本的有效识别结果，无法据此判断是否缺件。",
+            archived?"请在电子档案中查看封存记录。":changed?"请财务在 Web 端「材料联合审核」中重新核验，完成后再查看补正建议。"
+                :running?"完成后刷新，再查看补正建议。"
+                :"请财务在 Web 端「材料联合审核」中核对原件和核验状态。",!running,null);
+        return new AdvicePlan("supplement",Task.SUPPLEMENT,revision,List.of(hint),false,reason);
+    }
+
     static List<Hint> supplement(JointReview.Result result) {
         var hints=new ArrayList<Hint>();
         var countedGaps=new HashSet<List<Long>>();

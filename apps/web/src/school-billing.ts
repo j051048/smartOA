@@ -129,9 +129,9 @@ export function statementCsv(b:Board) {
   ])
 }
 export function usageCsv(r:Report, licensed=false) {
-  const month=licensed?'授权月份':'试算月份',settled=licensed?'结算':'模拟结算',reserved=licensed?'预留':'模拟预留'
+  const month=licensed?'授权月份':'试算月份',settled=licensed?'结算（积分）':'模拟结算（积分）',reserved=licensed?'预留（积分）':'模拟预留（积分）'
   if(r.group==='event')return csv([
-    [month,'类型','编号','服务','账号编号','姓名','部门编号','部门','受理时间','状态','版本','模型','输入 Token','输出 Token',settled,reserved],
+    [month,'类型','模型请求号或智能体运行编号','服务','账号编号','姓名','部门编号','部门','受理时间','状态','版本','模型','输入 Token','输出 Token',settled,reserved],
     ...r.events.map(e=>[r.month,e.source==='agent'?'按次':'按 Token',e.id,serviceName(e),e.userId,e.person,e.unitId,e.unit,
       e.createdAt,states[e.state],e.version,e.model,e.inputTokens,e.outputTokens,e.settled,e.reserved]),
   ])

@@ -56,7 +56,7 @@ docker compose --env-file infra/.env -f infra/compose.yaml ps
 
 ## 初始化与约束
 
-[开发用 Compose](compose.yaml) 把 `mysql/init` 只读挂载至 `/docker-entrypoint-initdb.d`。首次初始化空卷时，MySQL 按文件名顺序执行目录内的 SQL（当前 001–050）。已有卷不会因容器重建而自动执行新增脚本或改写账号密码。正式学校升级由[迁移工具](../contracts/schema-migrations.md)校验历史与待执行版本。RC4.1 升至 RC4.2 仍为 050，保留原卷和迁移记录。
+[开发用 Compose](compose.yaml) 把 `mysql/init` 只读挂载至 `/docker-entrypoint-initdb.d`。首次初始化空卷时，MySQL 按文件名顺序执行目录内的 SQL（当前 001–050）。已有卷不会因容器重建而自动执行新增脚本或改写账号密码。正式学校升级由[迁移工具](../contracts/schema-migrations.md)校验历史与待执行版本。RC4.2 升至 RC4.3 仍为 050，保留原卷和迁移记录。
 
 - 第一个脚本的 9 张表涵盖学校、组织、用户、角色范围、规则版本、报账修订、四审记录、附件和风险任务。时间按 UTC，金额按整数分。SQL 文件本身没有预置用户或真实业务数据。
 - 退回重提产生新修订。学校标准四级依次为部门负责人、财务、分管领导、校领导。[审批配置](../contracts/approval-center.md)支持会签、加签、代理与交接。核对历史单据时需结合当次审批节点、签署记录和必经岗位，不能仅统计四条同意记录。

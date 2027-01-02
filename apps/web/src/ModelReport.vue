@@ -4,7 +4,7 @@ import { ArrowLeft, ArrowRight, ChartColumn, ChevronRight, History } from '@luci
 import { request, errorText } from './api'
 import { createReadGuard } from './scoped-read'
 import { localTime } from './office'
-import { accuracy, money, ratings, reasons, sceneNames, slotLabels, statuses, type Code, type Config, type Usage } from './model-center'
+import { accuracy, money, pointDetail, ratings, reasons, sceneNames, slotLabels, statuses, type Code, type Config, type Usage } from './model-center'
 
 const props = defineProps<{ config: Config; logs: boolean }>()
 const emit = defineEmits<{ logs: [] }>()
@@ -116,16 +116,23 @@ onScopeDispose(guard.cancel)
       <div class="panel-title"><h2><History/>调用日志 <small>共 {{ data.total }} 条</small></h2><small>{{ config.companyManaged?'同一请求号的重试只结算一次':'供应商名称和模型按调用时记录' }}</small></div>
       <div v-if="data.logs.length" class="scroll">
         <table class="office-table" aria-label="模型调用日志">
-          <thead><tr><th>场景与时间</th><th>发起人</th><th>{{ config.companyManaged?'请求号':'供应商与模型' }}</th><th>状态与耗时</th><th>输入 / 输出 Token</th><th v-if="!config.companyManaged">估算费用</th><th>使用反馈</th></tr></thead>
+          <thead><tr><th>场景与时间</th><th>发起人</th><th>{{ config.companyManaged?'请求号':'供应商与模型' }}</th><th>状态与耗时</th><th>输入 / 输出 Token</th><th>{{ config.companyManaged?'学校积分':'估算费用' }}</th><th>使用反馈</th></tr></thead>
           <tbody><tr v-for="row in data.logs" :key="row.id">
-            <td><strong>{{ sceneNames[row.scene] }}</strong><small>{{ localTime(row.createdAt) }} · #{{ row.id }}</small></td>
+            <td><strong>{{ sceneNames[row.scene] }}</strong><small>{{ localTime(row.createdAt) }} · 日志 #{{ row.id }}</small></td>
             <td>{{ row.actor }}</td>
             <td v-if="config.companyManaged" class="wrap">{{ row.requestId || '—' }}</td>
             <td v-else class="wrap">{{ row.provider || slotLabels[row.slot] }}<small>{{ row.model || '—' }}</small></td>
             <td><b :class="{warn:row.status!=='OK'}">{{ statuses[row.status] || row.status }}</b>
               <small>{{ row.latencyMs }} ms · 第 {{ row.attempt }} 次</small></td>
             <td>{{ count(row.inputTokens) }} / {{ count(row.outputTokens) }}</td>
-            <td v-if="!config.companyManaged">{{ money(row.cost) }}</td>
+            <td v-if="config.companyManaged" class="wrap">
+              <details v-if="row.points && row.requestId">
+                <summary>{{ pointDetail(row).title }}</summary>
+                <small>{{ pointDetail(row).detail }}</small>
+              </details>
+              <template v-else>{{ pointDetail(row).title }}</template>
+            </td>
+            <td v-else>{{ money(row.cost) }}</td>
             <td><template v-if="row.scene==='probe' || row.scene==='evaluation' || row.status!=='OK'">不适用</template>
               <template v-else>{{ ratings[row.rating || 'unrated'] }}{{ row.reason ? ' · '+reasons[row.reason] : '' }}
                 <small v-if="row.feedbackAt">{{ localTime(row.feedbackAt) }}</small></template></td>
@@ -141,7 +148,7 @@ onScopeDispose(guard.cancel)
     </section>
     <div class="notes">
       <p>准确率来自使用者反馈。准确数除以已评价数，部分准确和不准确都计入分母。仅成功生成的业务建议可评价，无评价时显示“—”。</p>
-      <p v-if="config.companyManaged">调用次数含重试。复用已有建议不重复扣分，积分以「AI 用量与账单」为准。</p>
+      <p v-if="config.companyManaged">调用次数含重试。请用请求号对账，积分只在同一请求的最后一次尝试展示。展开可查看受理月份、积分单价和预留释放情况，最终以「AI 用量与账单」为准。</p>
       <p v-else>复用缓存不重复计量。连通测试和质量评测计入用量与费用，费用以供应商账单为准。按供应商汇总时按服务端连接分组，名称显示当前配置。</p>
     </div>
   </template>
@@ -163,6 +170,7 @@ onScopeDispose(guard.cancel)
 .bar i { display:block; height:100%; background:#289887; border-radius:inherit }
 .office-table .wrap { max-width:210px; min-width:132px; white-space:normal; overflow-wrap:anywhere }
 .office-table .warn { color:#9a501e }
+.office-table summary { cursor:pointer; color:var(--teal) }
 .action-link { display:inline-flex; align-items:center; gap:5px; overflow-wrap:anywhere; text-align:left }
 .table-footer { padding-block:10px }
 .table-footer :disabled { opacity:.45 }

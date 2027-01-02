@@ -3,6 +3,8 @@
 [CmdletBinding()]
 param([switch]$Large,[switch]$SustainedOnly,[switch]$Baseline,[switch]$ProfileOnly,[switch]$People,[switch]$Peak,[ValidateRange(0,60)][int]$Minutes=0)
 $ErrorActionPreference='Stop'
+. "$PSScriptRoot/test-lifecycle.ps1"
+Write-CampusTestSpaceWarning
 if(@($Baseline,$ProfileOnly,$People,$Peak | Where-Object { $_ }).Count -gt 1){
     throw 'Choose one load scenario per run.'
 }
@@ -37,4 +39,5 @@ try {
 } finally {
     if($lease){$lease.Dispose()}
     Pop-Location
+    Write-CampusTestSpaceWarning
 }

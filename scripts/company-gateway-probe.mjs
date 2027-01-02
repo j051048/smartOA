@@ -129,7 +129,8 @@ async function offline(){
     const advice={[Object.keys(facts)[0]]:invalid?'UNSUPPORTED':'COMPARE_ORIGINAL'}
     calls++
     return Response.json({choices:[{finish_reason:'stop',message:{role:'assistant',content:JSON.stringify({advice})}}],
-      usage:{prompt_tokens:100,completion_tokens:20,total_tokens:120}})
+      usage:{prompt_tokens:100,completion_tokens:20,total_tokens:120,
+        prompt_cache_hit_tokens:64,prompt_cache_miss_tokens:36,prompt_tokens_details:{cached_tokens:64}}})
   }
   const app=createCompany({path:':memory:',key,gateway:{routes:{test:{baseUrl:'https://synthetic.invalid/v1',
     model:'offline',key:'synthetic'}},infer:(route,data)=>infer(route,data,{fetchImpl:adapter})}})
@@ -162,6 +163,8 @@ async function offline(){
     guard((await run('6',tasks[0])).status===502)
     const bill=app.gatewayReport('finance',schoolCode,month)
     guard(calls===6&&bill.success===5&&bill.failed===1&&bill.reserved==='0'&&bill.settled==='0.004'&&
+      bill.events.length===6&&bill.events.every(e=>e.cacheHitTokens===64&&e.cacheMissTokens===36)&&
+      bill.events.some(e=>e.scene==='supplement'&&e.state==='success'&&e.settled==='0.0008')&&
       bill.events.some(e=>e.requestId==='6'&&e.state==='released'&&e.settled==='0'&&e.reason==='INVALID_ADVICE'))
     return {mode:'offline',ok:true,tasks,success:bill.success,refunded:bill.failed,replay:true,settled:bill.settled}
   }finally{

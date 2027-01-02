@@ -57,6 +57,7 @@ test('区分同名场景，试算表不包含业务原文，转义分隔符、�
     person:'  =1+2',unitId:5,unit:'经费,"中心"',createdAt:'2026-12-03',version:2,model:'',state:'released',
     inputTokens:0,outputTokens:0,settled:'0',reserved:'0',prompt:'业务原文'}]})
   assert.ok(file.startsWith('\ufeff"试算月份"'))
+  assert.match(file,/模型请求号或智能体运行编号.*模拟结算（积分）.*模拟预留（积分）/)
   assert.ok(file.includes('"\'  =1+2"'))
   assert.ok(file.includes('"经费,""中心"""'))
   assert.ok(!file.includes('业务原文'))

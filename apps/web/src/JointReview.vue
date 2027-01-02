@@ -9,7 +9,7 @@ import { localTime, type Claim } from './office'
 import { formatAmount } from './reimbursement'
 import { percent } from './risk-center'
 import {
-  countLabel, fields, groups, marksFor, shortage, shown, useJointReview, type Field, type Group, type JointDoc,
+  countLabel, fields, groups, jointPendingMessage, marksFor, shortage, shown, useJointReview, type Field, type Group, type JointDoc,
 } from './joint-review'
 
 const props = defineProps<{ claim: Claim; assigned: boolean; saving: boolean; editing: boolean }>()
@@ -32,7 +32,9 @@ const warnings = computed(() => risks.value.filter(f => f.level === 'high').leng
 const retry = computed(() => result.value?.status === 'not_run' || documents.value.some(d => d.state === 'failed' || d.state === 'not_run'))
 const status = computed(() => {
   if (!result.value) return failure.value ? '读取失败' : '读取中'
-  if (!ready.value) return result.value.status === 'running' ? '核验中' : '尚未核验'
+  if (!ready.value) return result.value.status === 'running' ? '核验中'
+    : result.value.differentEngineCount ? '识别引擎版本已变化'
+    : props.claim.archiveNo ? '当前版本暂无核验结果' : '尚未核验'
   if (result.value.confirmed) return '已记录意见'
   if (result.value.history.length) return '结果有更新'
   return result.value.canConfirm ? '待人工复核' : '只读'
@@ -68,6 +70,14 @@ function toggle() {
   expanded.value = !expanded.value
   if (!expanded.value) closePage()
 }
+async function run() {
+  if (disabled.value || !retry.value) return
+  if (!props.claim.archiveNo) return load('run')
+  const token = result.value?.token
+  const ok = await ElMessageBox.confirm('将用当前识别引擎核验材料，可能产生新的风险跟进事项。归档时的审核记录仍保留在电子档案中。',
+    '对已归档材料重新核验？', { confirmButtonText: '重新核验', cancelButtonText: '取消', type: 'warning' }).catch(() => false)
+  if (ok && !disabled.value && retry.value) await load('run', token)
+}
 async function canLeave(deciding = false) {
   if (submitting.value) return false
   if (!note.value.trim()) return true
@@ -99,8 +109,8 @@ onMounted(() => void load())
       </h3>
       <div class="buttons">
         <ElButton v-if="retry && result?.status !== 'running'" id="joint-run" type="primary" plain
-          :loading="operation === 'run'" :disabled="disabled" @click="load('run')">
-          {{ result?.status === 'not_run' ? '开始核验' : '重试识别' }}
+          :loading="operation === 'run'" :disabled="disabled" @click="run">
+          {{ claim.archiveNo || result?.differentEngineCount ? '重新核验' : result?.status === 'not_run' ? '开始核验' : '重试识别' }}
         </ElButton>
         <button v-if="result || failure" id="joint-refresh" class="action-link" :disabled="!!operation || saving" @click="load()">
           <RefreshCw :size="14" />{{ failure ? '重新读取' : '刷新' }}
@@ -125,7 +135,7 @@ onMounted(() => void load())
         </div>
       </div>
       <p v-if="!ready" class="warn" role="status">
-        {{ result.status === 'running' ? '正在核验各份材料，完成后会自动更新。' : '点击「开始核验」检查内容、份数和跨材料差异。' }}
+        {{ jointPendingMessage(result, !!claim.archiveNo) }}
       </p>
       <template v-else>
         <AiAdvice v-if="!saving && !editing && !operation && !stale"

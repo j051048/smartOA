@@ -62,7 +62,7 @@ async function showSchools(id:string){
 const failedOnly=computed(()=>['failed','unpriced'].includes(filter.value)||reasons.value.some(r=>r.id===filter.value))
 const pages=computed(()=>Math.ceil(rows.value.length/size))
 const rating=(s:BusinessRow|BusinessReport)=>s.rated?s.score.toLocaleString('zh-CN',{minimumFractionDigits:1,maximumFractionDigits:2})+' 分':'暂无评分'
-const titles=['学校 / 续费','可用积分','合同 / 充值实收','AI 成本 / 毛利','工单 / 评价','跟进']
+const titles=['学校 / 续费','可用积分','合同 / 充值实收','预估成本 / 毛利','工单 / 评价','跟进']
 let seq=0
 async function load(){
   const id=++seq
@@ -114,14 +114,14 @@ onUnmounted(()=>seq++)
         <div><b>预估 AI 毛利</b>
           <template v-if="totals.calls>totals.unpriced">
             <strong :class="{warn:totals.profit.startsWith('-')}">{{amount(totals.profit,true)}}</strong>
-            <small>已知成本 {{amount(totals.cost,true)}} · 折算收入 {{amount(totals.revenue,true)}}</small>
+            <small>预估成本 {{amount(totals.cost,true)}} · 折算收入 {{amount(totals.revenue,true)}}</small>
           </template>
           <template v-else><strong>—</strong><small>{{totals.unpriced?'成本待核实':'暂无已计价调用'}}</small></template>
         </div>
         <div><b>校方满意度</b><strong>{{rating(totals)}} <span v-if="totals.rated"> · {{totals.rated}} 份评价</span></strong><small>新增 {{totals.opened}} 单 · 结单 {{totals.closed}} 单</small></div>
       </div>
       <div class="head explanation">
-        <small>合同额、充值实收与 AI 折算收入独立统计。<span class="warn" v-if="totals.unpriced">{{totals.unpriced}} 次未返回用量，实际成本可能更高。</span></small>
+        <small>合同额、充值实收与 AI 折算收入独立统计。模型成本按调用时的采购价估算，实际扣款以供应商账单为准。<span class="warn" v-if="totals.unpriced">{{totals.unpriced}} 次未返回用量，实际成本可能更高。</span></small>
       </div>
       <div v-if="!schoolCode&&data.wecom" class="row wrap alert-line">
         <Bell/><b>企业微信告警</b>

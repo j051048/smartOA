@@ -121,6 +121,43 @@ class JointFieldTests(unittest.TestCase):
 
 
 class JointWorkerTests(unittest.TestCase):
+    def test_table_sides_numbered_total_and_original_sources(self):
+        from services.risk.contract_agent import analyze
+        for score in (1, .97):
+            pages = [page("试验箱订货合同\n甲方／供方 星河设备有限公司\n乙方/需方：星河实验学校\n签订时间：2026年8月5日",
+                          confidence=score),
+                     page("1、合同总价为人民币 ¥1680.00 元（大写：人民币壹仟陆佰捌拾元整），已包含服务费。\n"
+                          "2、合同签订后支付合同总价款的30%，即人民币504元。", 2, score)]
+            original = deepcopy(pages)
+            a = analyze(pages)
+            fields = joint_worker.report(b"test table", "fixture", pages)["fields"]
+            self.assertEqual((a["partyA"], a["partyB"], a["schoolRole"]), (SELLER, BUYER, "B"))
+            self.assertEqual((fields["buyer"], fields["seller"]), (BUYER, SELLER))
+            self.assertEqual((a["amountCents"], fields["amountCents"]), (168000, 168000))
+            self.assertEqual(fields["date"], "2026-08-05")
+            evidence = {x["field"]: x for x in fields["evidence"]}
+            self.assertEqual(evidence["amountCents"]["page"], 2)
+            self.assertEqual(evidence["seller"]["text"], original[0]["lines"][1]["text"])
+            scan = {x["field"]: x["value"] for x in contract_worker.scan_fields(pages, a, fields)}
+            self.assertEqual(scan, dict(partyA=SELLER, partyB=BUYER, project="试验箱订货"))
+            self.assertEqual(pages, original)
+
+    def test_contract_table_does_not_invent_trading_roles_or_resolve_conflicts(self):
+        from services.risk.contract_agent import analyze
+        pages = [page("设备订货合同\n甲方/需方 星河设备有限公司\n乙方/供方 月光科技有限公司")]
+        self.assertEqual(analyze(pages)["schoolRole"], "unknown")
+        extra = page("甲方/需方 其他实验学校", 2)
+        self.assertIsNone(analyze(pages+[extra])["partyA"])
+        self.assertIsNone(extract(pages+[extra])["buyer"])
+        for line in ("甲方/需方应支付给星河设备有限公司", "甲方/供方：待定", "甲方/需方\n星河实验学校"):
+            sample = [page("订货合同\n" + line)]
+            self.assertIsNone(analyze(sample)["partyA"])
+            self.assertIsNone(extract(sample)["buyer"])
+            self.assertIsNone(extract(sample)["seller"])
+        for text in ("1、合同总价为1680元（大写：1600元）", "1、合同总价为1680元或1600元",
+                     "1、合同总价为人民币1 680元", "1、合同总价为1680元\n2、合同总价为1800元"):
+            self.assertIsNone(extract([page("采购合同\n" + text)])["amountCents"])
+
     def test_scan_prioritizes_explicit_project_only_when_supported(self):
         def hints(*pages):
             from services.risk.contract_agent import analyze

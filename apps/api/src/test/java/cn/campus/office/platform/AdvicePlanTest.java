@@ -105,6 +105,82 @@ class AdvicePlanTest {
             "2026-01-01","学校","供应商",List.of(),List.of(),List.of(),false,null);
     }
 
+    @Test void onlyCompletedSourcesFromAnotherEngineAreReportedAsIncompatible() {
+        assertEquals(new JointReports.SourceState("not_run",true),JointReports.classify("ready","old","new"));
+        var missing=new JointReports.SourceState("not_run",false);
+        assertEquals(missing,JointReports.classify(null,null,"new"));
+        assertEquals(missing,JointReports.classify("failed","old","new"));
+        assertEquals(missing,JointReports.classify("ready","old","unavailable"));
+        assertEquals(new JointReports.SourceState("ready",false),JointReports.classify("ready","new","new"));
+        assertEquals(new JointReports.SourceState("running",false),JointReports.classify("queued","new","new"));
+    }
+
+    @Test void incompatibleSourcesAreExplainedWithoutCallingAProviderOrChangingArchiveShape() {
+        var docs=new ArrayList<JointReview.Document>();
+        for(String code:List.of("invoice","invoice","receipt","contract")) {
+            docs.add(new JointReview.Document(docs.size()+1L,"附件",code,code,"not_run","unknown",0,null,
+                false,null,null,null,List.of(),List.of(),List.of(),false,null));
+        }
+        var result=new JointReview.Result("not_run",19210,1,"制度",0,"a".repeat(64),false,false,List.of(),
+            docs,List.of(),List.of(),4);
+        assertTrue(JSON.writeValueAsString(result).contains("\"differentEngineCount\":4"));
+        var archive=ArchiveReviews.readOnly(result);
+        var old=JSON.writeValueAsString(archive);
+        assertFalse(old.contains("differentEngineCount"));
+        assertEquals(archive,JSON.readValue(old,JointReview.Result.class));
+        for(boolean archived:List.of(false,true)) {
+            var plan=AdviceMaterials.financeSupplement("4/2/",result,archived,true);
+            assertFalse(plan.enabled());
+            var report=plan.unavailable();
+            assertTrue(report.manualReview());
+            assertNull(report.adviceId());
+            assertTrue(report.message().contains("4 份材料"));
+            assertTrue(report.message().contains("其他版本"));
+            assertTrue(report.message().contains("未调用模型"));
+            assertTrue(report.items().getFirst().action().contains(archived?"电子档案":"重新核验"));
+        }
+        for(var body:List.<Map<String,Object>>of(Map.of(),Map.of("archiveToken","b".repeat(64)))) {
+            assertEquals(409,assertThrows(OfficeError.class,()->JointApi.checkArchiveRetry(body,result)).status);
+        }
+        assertDoesNotThrow(()->JointApi.checkArchiveRetry(Map.of("archiveToken",result.token()),result));
+    }
+
+    @Test void missingJointInputNeverStartsAdviceOrReportsMissingAttachments() {
+        var env=new org.springframework.mock.env.MockEnvironment().withProperty("CAMPUS_AI_ENABLED","1");
+        var gateway=new cn.campus.office.ai.CampusAiGateway(env,null);
+        var jobs=new AdviceJobs(new OfficeStore(null),null,gateway,JSON,null,null,null);
+        var rules=List.of(new JointReview.Count("receipt","签收单",1,1,0,0));
+        for(var status:List.of("not_run","running","ready")) {
+            var failed=List.of(document(1,"invoice",null,0));
+            var result=new JointReview.Result(status,10000,2,"制度",1,"token",false,false,
+                List.of(),failed,rules,List.of());
+            var plan=AdviceMaterials.financeSupplement("4/2/",result,true,true);
+            assertFalse(plan.enabled());
+            var report=jobs.lookup(1L,plan,Map.of());
+            assertEquals("fallback",report.state());
+            assertEquals("rule",report.source());
+            assertTrue(report.manualReview());
+            assertNull(report.adviceId());
+            assertTrue(report.message().contains("未调用模型"));
+            assertTrue(report.message().contains(status.equals("running")?"仍在进行":"缺少生成补正建议的依据"));
+            assertEquals(1,report.items().size());
+            assertTrue(report.items().getFirst().action().contains("电子档案"));
+            assertFalse(JSON.writeValueAsString(report).contains("签收单"));
+            assertTrue(AdviceMaterials.financeSupplement("4/2/",result,false,true).unavailable()
+                .items().getFirst().action().contains(status.equals("running")?"刷新":"材料联合审核"));
+        }
+        var valid=new JointReview.Result("ready",10000,2,"制度",1,"token",true,false,List.of(),
+            List.of(document(1,"invoice","invoice",10000)),rules,List.of());
+        var eligible=AdviceMaterials.financeSupplement("4/2/",valid,false,true);
+        assertTrue(eligible.enabled());
+        assertEquals(Task.SUPPLEMENT,eligible.project().task());
+        assertEquals(Fact.MISSING,eligible.project().facts().get(Field.RECEIPT));
+        var resolved=eligible.resolved(eligible.project(),Map.of(Field.RECEIPT,Advice.ADD_RECEIPT));
+        assertEquals("llm",resolved.source());
+        assertTrue(resolved.manualReview());
+        assertFalse(AdviceMaterials.financeSupplement("4/2/",valid,false,false).enabled());
+    }
+
     @Test void jointChecklistSeparatesInvoiceReceiptAndInvalidOriginalFromShortCount() {
         var docs=List.of(document(1,"invoice","invoice",11000),document(2,"receipt","receipt",12000),
             document(3,"contract","minutes",10000),document(4,"application_c",null,0));

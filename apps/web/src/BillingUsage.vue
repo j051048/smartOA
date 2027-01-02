@@ -92,22 +92,22 @@ onScopeDispose(guard.cancel)
       <div class="grid-scroll">
         <table v-if="data.group!=='event'" class="office-table">
           <thead><tr><th>{{ groups[data.group] }}</th><th>调用 / 成功</th><th>处理中 / 释放</th><th>输入 / 输出 Token</th>
-            <th class="money">已结算（分）</th><th class="money">预留（分）</th><th>明细</th></tr></thead>
+            <th class="money">已结算（积分）</th><th class="money">预留（积分）</th><th>明细</th></tr></thead>
           <tbody>
             <tr v-for="row in data.groups" :key="row.id">
               <td><strong>{{ row.label }}</strong><small>编号 {{ row.id }}</small></td>
               <td data-field="调用 / 成功">{{ row.calls }} / {{ row.success }}</td>
               <td data-field="处理中 / 释放">{{ row.running }} / {{ row.released }}</td>
               <td data-field="输入 / 输出 Token">{{ points(row.inputTokens) }} / {{ points(row.outputTokens) }}</td>
-              <td data-field="已结算（分）" class="money">{{ points(row.settled) }}</td>
-              <td data-field="预留（分）" class="money">{{ points(row.reserved) }}</td>
+              <td data-field="已结算（积分）" class="money">{{ points(row.settled) }}</td>
+              <td data-field="预留（积分）" class="money">{{ points(row.reserved) }}</td>
               <td><button class="action-link" @click="drill(row)">查看明细</button></td>
             </tr>
           </tbody>
         </table>
         <table v-else class="office-table">
           <thead><tr><th>业务与价格版本</th><th>账号 / 部门</th><th>受理时间</th><th>输入 / 输出 Token</th><th>状态</th>
-            <th class="money">已结算 / 预留（分）</th></tr></thead>
+            <th class="money">已结算 / 预留（积分）</th></tr></thead>
           <tbody>
             <tr v-for="event in data.events" :key="event.source+event.id">
               <td><strong>{{ serviceName(event) }}</strong><small>{{ event.source==='model'?'模型请求号':'智能体' }} #{{ event.id }} · V{{ event.version }}</small><small v-if="event.model">{{ event.model==='company'?'中合众 AI 服务':event.model }}</small></td>
@@ -115,7 +115,7 @@ onScopeDispose(guard.cancel)
               <td data-field="受理时间">{{ localTime(event.createdAt) }}</td>
               <td data-field="输入 / 输出 Token">{{ event.source==='model'? points(event.inputTokens)+' / '+points(event.outputTokens) : '按次' }}</td>
               <td data-field="状态"><span class="tag" :class="{in_review:event.state==='running'}">{{ states[event.state] }}</span></td>
-              <td data-field="已结算 / 预留（分）" class="money">{{ points(event.settled) }} / {{ points(event.reserved) }}</td>
+              <td data-field="已结算 / 预留（积分）" class="money">{{ points(event.settled) }} / {{ points(event.reserved) }}</td>
             </tr>
           </tbody>
         </table>

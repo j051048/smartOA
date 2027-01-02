@@ -5,7 +5,7 @@ import cn.campus.office.ai.CampusAiProvider.*;
 import cn.campus.office.platform.AdviceEvidence.Hint;
 
 /** The model gets only task, fact and evidence codes. Display strings stay on the same side as the claim. */
-record AdvicePlan(String scene,Task task,String revision,List<Hint> hints,boolean enabled) {
+record AdvicePlan(String scene,Task task,String revision,List<Hint> hints,boolean enabled,String blockedReason) {
     record Item(String title,String detail,String action,String level,Integer page) {}
     record Report(String scene,String source,String state,String message,List<Item> items,boolean manualReview,
                   Long adviceId,String rating,String reason) {
@@ -15,8 +15,13 @@ record AdvicePlan(String scene,Task task,String revision,List<Hint> hints,boolea
         }
     }
 
+    AdvicePlan(String scene,Task task,String revision,List<Hint> hints,boolean enabled) {
+        this(scene,task,revision,hints,enabled,null);
+    }
+
     AdvicePlan {
         hints=List.copyOf(hints);
+        if(blockedReason!=null) enabled=false;
     }
 
     Request project() {
@@ -39,6 +44,9 @@ record AdvicePlan(String scene,Task task,String revision,List<Hint> hints,boolea
         };
     }
 
+    Report unavailable() {
+        return local(blockedReason==null?"本次使用本地规则，请结合原件人工核对。":blockedReason);
+    }
     Report local(String reason) { return render("fallback",reason,Map.of()); }
     Report pending() { return render("pending","正在分析，先按本地规则核对。可继续办理。",Map.of()); }
     Report resolved(Request request,Map<Field,Advice> actions) {

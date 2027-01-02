@@ -43,7 +43,7 @@ const headers={
   tickets:['工单与问题','负责人','最近更新','状态'],
   audit:['时间','岗位','操作','记录']
 }
-const statementStates={mismatch:'模型流水有差异',matched:'模型已对平',legacy:'历史账单未核对模型'}
+const statementStates={mismatch:'校方与网关有差异',matched:'校方与网关已对平',legacy:'历史账单未核对模型'}
 const mismatchCount=computed(()=>p.v.statements.filter(s=>s.gatewayStatus==='mismatch').length)
 const options=computed(()=>{
   switch(p.tab){

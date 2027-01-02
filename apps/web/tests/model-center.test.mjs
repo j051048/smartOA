@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { accuracy, asCents, budgetState, configuration, initialDraft, money, sceneConfiguration, yuan } from '../src/model-center.ts'
+import { accuracy, asCents, budgetState, configuration, initialDraft, money, pointDetail, sceneConfiguration, yuan } from '../src/model-center.ts'
 import { appGroups } from '../src/desk-apps.ts'
 import { permissions } from '../src/office.ts'
 
@@ -53,6 +53,17 @@ test('反馈分母仅含已评价结果，无评价不会显示 0%',()=>{
   assert.equal(accuracy({accurate:0,rated:0,eligible:40}),'—')
   assert.equal(accuracy({accurate:0,rated:1}),'0.0%')
   assert.equal(accuracy({accurate:2,rated:3,eligible:17}),'66.7%')
+})
+test('统一网关按请求号显示学校积分，隐藏的供应商费用、旧版空数据和重试行不作为免费依据',()=>{
+  const row={id:6,requestId:'5',cost:'0',points:{month:'2027-01',version:1,state:'success',inputPrice:3,outputPrice:10,
+    held:'0.054272',settled:'0.002247',released:'0.052025',reserved:'0'}}
+  const result=pointDetail(row)
+  assert.equal(result.title,'已扣 0.002247')
+  assert.match(result.detail,/2027-01 · V1.*输入 3、输出 10 积分.*初始预留 0.054272.*释放 0.052025.*仍预留 0/)
+  assert.equal(pointDetail({...row,points:null}).title,'按请求号查账单')
+  assert.equal(pointDetail({...row,requestId:null}).title,'不适用')
+  assert.equal(pointDetail({...row,points:{...row.points,state:'released'}}).title,'已全额释放')
+  assert.equal(pointDetail({...row,points:{...row.points,state:'running',reserved:'0.054272'}}).title,'预留中 0.054272')
 })
 test('发布仅投影可修改字段，部署许可、主机和凭证不进入请求',()=>{
   const draft=initialDraft(config)

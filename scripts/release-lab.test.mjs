@@ -1,8 +1,9 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {retireTargets} from './lab-retire.mjs'
-import {checkEngines,parameters,saveReport,validate} from './release-lab.mjs'
-import {mkdtempSync,readFileSync,readdirSync,rmdirSync,unlinkSync} from 'node:fs'
+import {checkEngines,parameters,saveReport,validate,spaceWatch} from './release-lab.mjs'
+import {managedBatch,rotateBatches} from './lab-retention.mjs'
+import {mkdtempSync,readFileSync,readdirSync,rmdirSync,unlinkSync,mkdirSync,writeFileSync,realpathSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {labContext} from './lab-context.mjs'
@@ -74,6 +75,79 @@ test('retirement can only name temporary release archives for the requested batc
   for(const run of ['','schooltest','../etc',id+'1'])assert.throws(()=>retireTargets(run,releases,releases))
   assert.throws(()=>retireTargets(id,[sha,sha,sha],releases))
   assert.throws(()=>retireTargets(id,releases,[sha,'..',sha]))
+})
+
+test('low space warns on each drive under 50 GiB and rearms only after recovery',()=>{
+  const warnings=[],observe=spaceWatch(w=>warnings.push(w)),limit=50*2**30
+  observe('host',limit)
+  assert.equal(warnings.length,0)
+  observe('host',limit-1)
+  observe('host',1)
+  observe('DR',0)
+  assert.equal(warnings.length,2)
+  observe('host',limit)
+  observe('host',limit-1)
+  assert.equal(warnings.length,3)
+})
+
+test('only a marked, parked, complete run can rotate; failures age from the last attempt',t=>{
+  const root=realpathSync(mkdtempSync(join(tmpdir(),'campus-retention-')))
+  const labs=join(root,'lab'),reports=join(root,'reports'),lab=join(labs,id),folder=join(reports,id)
+  mkdirSync(lab,{recursive:true})
+  mkdirSync(folder,{recursive:true})
+  t.after(()=>{
+    for(const d of [lab,folder])for(const f of readdirSync(d))unlinkSync(join(d,f))
+    for(const d of [lab,folder,labs,reports,root])rmdirSync(d)
+  })
+  const time=Date.UTC(2027,0,1),week=7*86400000
+  const date=n=>new Date(time+n).toISOString()
+  const read=delta=>managedBatch(labs,reports,id,time+delta)
+  const attempt={school,run:id,started:date(-1),ended:date(0),result:'failed'}
+  const report='111111111111.json',log=join(folder,report)
+  saveReport(log,attempt)
+  assert.equal(read(week),undefined)
+  writeFileSync(join(lab,'retention.owner'),'campus-release-lab-v1 '+id+'\n')
+  assert.equal(read(week-1),undefined)
+  assert.deepEqual(read(week),{run:id,overdue:true})
+  const retry=join(folder,'222222222222.json')
+  saveReport(retry,{...attempt,ended:date(1)})
+  assert.equal(read(week),undefined)
+  saveReport(retry,{...attempt,result:'running'})
+  assert.equal(read(week*2),undefined)
+  unlinkSync(retry)
+  saveReport(log,{...success(),...attempt,result:'passed',step:'SmartOA-Lab2404 park'})
+  assert.throws(()=>read(0))
+  saveReport(join(folder,'passed.json'),{report,revision})
+  assert.throws(()=>read(0))
+  writeFileSync(join(lab,'park.ok'),date(0))
+  assert.deepEqual(read(0),{run:id,parked:time,source:sourceEngine,target:targetEngine})
+  saveReport(join(folder,'passed.json'),{report:'../other.json',revision})
+  assert.throws(()=>read(0))
+  saveReport(join(lab,'retired.json'),{})
+  assert.equal(read(0),undefined)
+})
+
+test('retirement requires three newer verified batches from the same engines and skips the active batch',()=>{
+  const batches=[2,6,3,5,4,1].map(n=>({run:String(n).repeat(12),parked:n,source:sourceEngine,target:targetEngine}))
+  batches.push({run:'7'.repeat(12),parked:7,source:sourceEngine,target:'x'},{run:'a'.repeat(12),overdue:true})
+  const current='6'.repeat(12),removed=[]
+  function mock(run,apply){
+    assert.notEqual(run,'7'.repeat(12))
+    assert.notEqual(run,'a'.repeat(12))
+    if(run==='4'.repeat(12))throw Error('busy')
+    if(apply)removed.push(run)
+    return {school:'rc'+run,bytes:500,packages:41,containers:4,networks:2,applied:apply}
+  }
+  assert.deepEqual(rotateBatches(batches,'0'.repeat(12),mock),{retired:[],review:[]})
+  assert.deepEqual(rotateBatches(batches,current,mock),{retired:['2'.repeat(12),'1'.repeat(12)],review:['4'.repeat(12)]})
+  assert.deepEqual(removed,['2'.repeat(12),'1'.repeat(12)])
+  removed.length=0
+  batches[0].parked=3
+  rotateBatches(batches.slice(0,5),current,mock)
+  assert.deepEqual(removed,[])
+  assert.deepEqual(rotateBatches(batches,'1'.repeat(12),mock),{retired:[],review:['1'.repeat(12)]})
+  assert.deepEqual(rotateBatches(batches,current,()=>{throw Error('bad current receipt')}),{retired:[],review:[current]})
+  assert.throws(()=>rotateBatches([...batches,batches[0]],current,mock))
 })
 
 test('gate joins build, schema, backup, patch upgrade, issuer, business and independent DR fingerprints',()=>{

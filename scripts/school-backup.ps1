@@ -3,12 +3,13 @@
 [CmdletBinding()]
 param([Parameter(Mandatory)][ValidateSet('backup','verify','restore','scheduled','health')][string]$Action,
       [ValidatePattern('\A\d{8}T\d{6}Z-[a-f0-9]{32}\z',Options='None')][string]$BackupId,
-      [string]$Directory)
+      [string]$Directory,[object]$TestRun)
 . "$PSScriptRoot/backup-common.ps1"
 $watch=[Diagnostics.Stopwatch]::StartNew()
 $code=$env:CAMPUS_SCHOOL_CODE
 if($code -cnotmatch '\A[a-z][a-z0-9_]{2,31}\z' -or $code -in 'pilot','office','campus_pilot'){throw 'Dedicated school code required.'}
 $Action=$Action.ToLowerInvariant()
+if($TestRun -and ($Action -ne 'restore' -or $code -cne 'schooltest')){throw 'Only a synthetic school restore can join a test run.'}
 $scheduled=$Action -in 'scheduled','health'
 if($Action -ne 'health'){
     $backupKey=$env:CAMPUS_SCHOOL_BACKUP_KEY
@@ -119,6 +120,9 @@ if($Action -eq 'scheduled'){
         if($Action -eq 'restore'){
             if(Test-Path -LiteralPath $rootPath){throw 'Recovery location already exists.'}
             New-CampusProtectedDirectory $rootPath
+            # Only explicit rehearsals may register a fresh restore. The parent
+            # still has to restart, verify and stop this server before retention.
+            if($TestRun){Add-CampusTestRecovery $TestRun $restoreId $Directory}
             # Neither the local mysqld nor its health checks should inherit the backup key or school credentials.
             $savedEnv=@{}
             try{

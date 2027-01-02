@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { effectScope } from 'vue'
 import { setToken } from '../src/api.ts'
 import { usePageImage } from '../src/contract-review.ts'
-import { confirmation, countLabel, marksFor, shown, useJointReview, validateJoint } from '../src/joint-review.ts'
+import { confirmation, countLabel, jointPendingMessage, marksFor, shown, useJointReview, validateJoint } from '../src/joint-review.ts'
 
 const file = { id: 9, code: 'purchase_approval', name: '审批.pdf', label: '采购审批单' }
 const claim = { id: 34, amountCents: 290000, ruleVersion: 7, policyName: '设备材料', attachments: [file] }
@@ -18,13 +18,43 @@ const note = { note: '已核实', actor: '财务', token: report.token, id: 3, c
 const saved = { ...report, confirmed: true, canConfirm: false, history: [note] }
 const next = { ...report, token: '2'.repeat(64), history: [note], editVersion: 2 }
 
-function setup(t, fetch) {
+function setup(t, fetch, source = claim) {
   const scope = effectScope()
   const api = t.mock.method(globalThis, 'fetch', fetch)
-  const review = scope.run(() => useJointReview(claim))
+  const review = scope.run(() => useJointReview(source))
   t.after(() => { scope.stop(); setToken() })
   return { ...review, api, scope }
 }
+
+test('区分历史核验与从未核验。旧引擎的结果不算缺件，也不参与当次补正', () => {
+  const initial = { ...report, status: 'not_run', canConfirm: false, findings: [],
+    documents: [{ ...doc, state: 'not_run', pages: 0, evidence: [] }] }
+  const different = { ...initial, differentEngineCount: 1 }
+  assert.equal(validateJoint(different, claim), different)
+  assert.match(jointPendingMessage(different, true), /1 份材料.*其他版本.*电子档案/)
+  assert.match(jointPendingMessage(different, false), /重新核验/)
+  assert.match(jointPendingMessage(initial, false), /开始核验/)
+  assert.doesNotMatch(jointPendingMessage(initial, true), /其他版本/)
+  assert.equal(countLabel({ ...item, verified: 0 }, different), '待核验')
+  for (const count of [-1, 0, 2, '1']) assert.throws(() => validateJoint({ ...initial, differentEngineCount: count }, claim))
+  assert.throws(() => validateJoint({ ...report, differentEngineCount: 1 }, claim))
+})
+
+test('归档联审缺少当前版本依据时仅可读取，重新核验必须明确确认当前结果', async t => {
+  const requests = []
+  const ui = setup(t, async (path, opts) => {
+    requests.push(opts.method)
+    return Response.json({ ...report, status: 'not_run', canConfirm: false })
+  }, { ...claim, archiveNo: 'DA-TEST', state: 'archived' })
+  await ui.load()
+  await ui.load()
+  await ui.load('run')
+  await ui.load('run', next.token)
+  assert.deepEqual(requests, ['GET', 'GET'])
+  await ui.load('run', report.token)
+  assert.deepEqual(requests, ['GET', 'GET', 'POST'])
+  assert.deepEqual(JSON.parse(ui.api.mock.calls[2].arguments[1].body), { archiveToken: report.token })
+})
 
 test('联合审核限制在同一批材料和规则，拒绝重复附件、错页、错误确认和越权提示', () => {
   for (const value of [report, saved, next]) assert.equal(validateJoint(value, claim), value)

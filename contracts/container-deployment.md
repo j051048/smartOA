@@ -18,7 +18,7 @@ Coolify 可维持 Web、API、MySQL 独立资源。两个应用以仓库根目�
 
 ## OCR 随学校 API 一起交付
 
-RC4.2 的 `deploy/Dockerfile.api` 在复制业务代码之前安装 PaddlePaddle、模型和中文字体。日常构建保留受信构建器缓存，旧校升级前检查成品中的模型摘要和中文 PDF 渲染。公司批量供货时按校签发，客户机无需重复运行 pip。独立的公司 OCR 基础镜像尚未发布。详见完整源码中的[复用边界、下载排障和离线检查](linux-ocr-image.md)。
+RC4.3 的 `deploy/Dockerfile.api` 在复制业务代码之前安装 PaddlePaddle、模型和中文字体。日常构建保留受信构建器缓存，旧校升级前检查成品中的模型摘要和中文 PDF 渲染。公司批量供货时按校签发，客户机无需重复运行 pip。独立的公司 OCR 基础镜像尚未发布。详见完整源码中的[复用边界、下载排障和离线检查](linux-ocr-image.md)。
 
 ## 先做交付检查
 

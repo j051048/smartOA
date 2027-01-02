@@ -76,6 +76,7 @@ function Invoke-DeviceCheck([string]$Task, [string]$Expected) {
     $vars['NODE_OPTIONS'] = "--permission --allow-fs-read=* --allow-fs-write=""$writeRoot"" --allow-child-process --allow-addons --allow-worker"
     $vars['VITE_CAMPUS_WECHAT_APP_ID'] = 'wxRehearsalOnly123'
     $vars['VITE_CAMPUS_API_BASE_URL'] = 'https://campus-rehearsal.example.org'
+    $vars['CAMPUS_DEVICE_REHEARSAL'] = '1'
     foreach ($arg in @($npm, 'run', $Task)) { $start.ArgumentList.Add($arg) }
     $process = [Diagnostics.Process]::Start($start)
     try {
@@ -92,7 +93,8 @@ function Invoke-DeviceCheck([string]$Task, [string]$Expected) {
         } else {
             if ($process.ExitCode -ne 0 -or
                 $text -notmatch 'PASS WeChat bundle (\d+) pages, (\d+) tabs, (\d+) bytes, HTTPS \+ URL validation' -or
-                !$text.Contains('PASS compiled upload/download')) {
+                !$text.Contains('PASS compiled upload/download') -or
+                !$text.Contains('PASS compiled mismatched photo and chat PDF suffixes')) {
                 $kind = [regex]::Match($text,'\b(?:ERR_[A-Z_]+|AssertionError|SyntaxError|TypeError|ENOENT|EPERM|EACCES)\b').Value
                 throw "$Task failed in isolated copy ($($process.ExitCode)). $kind"
             }

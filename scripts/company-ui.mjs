@@ -25,7 +25,7 @@ async function run(){
   const gateway={routes:{primary:{model:'mock'}},infer:async()=>{
     if(offline)throw Error()
     await new Promise(resolve=>{release=resolve})
-    return {advice:{CATEGORY:'CONFIRM'},inputTokens:2186,outputTokens:102}
+    return {advice:{CATEGORY:'CONFIRM'},inputTokens:2186,outputTokens:102,cacheHitTokens:2048,cacheMissTokens:138}
   }}
   app=createCompany({path:':memory:',key,clock:()=>clock.earlier??new Date(),gateway})
   const passwords=demoStaff(app)
@@ -297,6 +297,12 @@ async function run(){
   assert.match(await p.innerText('#gateway-events'),/已退还/)
   assert.equal(await p.innerText('#gateway-settled'),'0.01246')
   assert.equal(await p.innerText('#gateway-profit'),'¥0.002253')
+  assert.match(await p.innerText('#gateway-events'),/缓存命中 2,048 · 未命中 138/)
+  assert.match(await p.innerText('main'),/实际扣款以供应商账单为准/)
+  const priceDetails=p.locator('#gateway-events details').last()
+  await priceDetails.locator('summary').click()
+  assert.match(await priceDetails.innerText(),/采购 ¥0\.10 \/ ¥0\.20/)
+  await priceDetails.locator('summary').click()
   await photo('gateway')
   await p.setViewportSize({width:390,height:865})
   await photo('gateway-narrow')

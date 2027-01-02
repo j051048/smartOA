@@ -5,7 +5,7 @@ export const failureLabels:Record<string,string>={
   INVALID_RESPONSE:'响应格式异常',INVALID_ADVICE:'建议未通过核验',TIMEOUT:'响应超时',
   THROTTLED:'请求受限',UNAVAILABLE:'服务不可用',INTERRUPTED:'服务中断',INVALID_CONFIG:'配置异常'
 }
-export const checks={open:'账期进行中',matched:'模型流水已对平',mismatch:'模型流水有差异',pending:'待核对'}
+export const checks={open:'账期进行中',matched:'校方与网关已对平',mismatch:'校方与网关有差异',pending:'待核对校方月结'}
 export const states={running:'已预扣',success:'已结算',released:'已退还'}
 export function duration(ms:number|null){
   if(ms==null)return '—'
@@ -16,6 +16,8 @@ type Usage={
 }
 export type Call=Usage & {
   requestId:string;scene:string;route:string;state:keyof typeof states;reason:string;hold:string;createdAt:string;elapsedMs:number|null
+  model:string;version:number;unitPriceCents:number;inputPrice:number;outputPrice:number;inputCostCents:number;outputCostCents:number
+  cacheHitTokens:number|null;cacheMissTokens:number|null
 }
 export type GatewayBoard=Usage & {
   schoolCode:string;month:string;routes:string[];route:string;enabled:boolean;unitPriceCents:number

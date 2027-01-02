@@ -35,7 +35,8 @@ class ModelAdminApi {
             @RequestParam(defaultValue="") String scene,@RequestParam(defaultValue="") String slot,
             @RequestParam(defaultValue="") String status,@RequestParam(defaultValue="") String rating,
             @RequestParam(defaultValue="1") int page) {
-        ModelSettings.requireAdmin(t.user());
+        if(settings.companyManaged())SchoolPoints.requireRoot(t.user());
+        else ModelSettings.requireAdmin(t.user());
         return reports.report(month,scene,slot,status,rating,page);
     }
 }

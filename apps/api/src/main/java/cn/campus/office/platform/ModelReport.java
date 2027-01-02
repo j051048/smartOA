@@ -1,5 +1,6 @@
 package cn.campus.office.platform;
 
+import java.math.BigDecimal;
 import java.time.*;
 import java.util.*;
 import org.springframework.context.annotation.Profile;
@@ -20,9 +21,18 @@ class ModelReport {
     static final Set<String> RATINGS=Set.of("accurate","partial","wrong","unrated");
     record Stats(String key,long calls,long success,long inputTokens,long outputTokens,String cost,
                  long accurate,long partial,long wrong,long rated,long eligible) {}
+    record Charge(String month,long version,String state,long inputPrice,long outputPrice,
+                  String held,String settled,String released,String reserved) {}
+    static Charge charge(LocalDate month,long version,String state,long inputPrice,long outputPrice,
+                         BigDecimal held,BigDecimal settled,BigDecimal reserved) {
+        if(month==null)return null;
+        return new Charge(YearMonth.from(month).toString(),version,state,inputPrice,outputPrice,
+            PointUsage.points(held),PointUsage.points(settled),PointUsage.points(held.subtract(settled).subtract(reserved)),
+            PointUsage.points(reserved));
+    }
     record Log(long id,String createdAt,String actor,String scene,String slot,String provider,String model,
                String status,int attempt,long latencyMs,long inputTokens,long outputTokens,String cost,
-               String rating,String reason,String feedbackAt,String requestId) {}
+               String rating,String reason,String feedbackAt,String requestId,Charge points) {}
     record Report(String month,long total,int page,int pageSize,Stats summary,List<Stats> byScene,
                   List<Stats> byProvider,List<Log> logs) {}
 
@@ -74,15 +84,24 @@ class ModelReport {
         var byScene=totals(SCENE,scope,params);
         List<Stats> byProvider=managed?List.of():totals("m.provider_slot",scope,params);
         params.add(PAGE_SIZE); params.add((page-1)*PAGE_SIZE);
-        var logs=db.query("""
-            SELECT m.id,m.created_at,u.display_name,IF(q.call_id IS NULL,m.scene,'evaluation'),m.provider_slot,m.provider_name,m.model_name,m.status_code,
+        String pageSql="""
+            SELECT m.id,m.created_at,u.display_name,IF(q.call_id IS NULL,m.scene,'evaluation') AS log_scene,m.provider_slot,m.provider_name,m.model_name,m.status_code,
                 m.attempt,m.latency_ms,m.input_tokens,m.output_tokens,m.cost_units,f.rating,f.feedback_reason,f.feedback_at,m.advice_id
-            """+scope+" ORDER BY m.id DESC LIMIT ? OFFSET ?",(r,n)->{
+            """+scope+" ORDER BY m.id DESC LIMIT ? OFFSET ?";
+        if(managed)pageSql="WITH log_page AS ("+pageSql+"), "+PointUsage.CALL_POINTS+"""
+            SELECT l.*,v.month_start,v.version_no,v.outcome,v.input_price,v.output_price,v.hold_units,v.settled,v.reserved
+            FROM log_page l LEFT JOIN valued v ON v.final_call_id=l.id AND v.source_id=l.advice_id
+            ORDER BY l.id DESC
+            """;
+        var logs=db.query(pageSql,(r,n)->{
                 var feedback=r.getTimestamp(16);
+                var points=managed?charge(r.getObject("month_start",LocalDate.class),r.getLong("version_no"),
+                    r.getString("outcome"),r.getLong("input_price"),r.getLong("output_price"),
+                    r.getBigDecimal("hold_units"),r.getBigDecimal("settled"),r.getBigDecimal("reserved")):null;
                 return new Log(r.getLong(1),r.getTimestamp(2).toInstant().toString(),r.getString(3),r.getString(4),
                     managed?"default":r.getString(5),managed?"":r.getString(6),managed?"":r.getString(7),r.getString(8),r.getInt(9),r.getLong(10),
                     r.getLong(11),r.getLong(12),managed?"0":yuan(r.getBigDecimal(13)),r.getString(14),r.getString(15),
-                    feedback==null?null:feedback.toInstant().toString(),r.getString(17));
+                    feedback==null?null:feedback.toInstant().toString(),r.getString(17),points);
             },params.toArray());
         return new Report(month.toString(),summary.calls,page,PAGE_SIZE,summary,byScene,byProvider,logs);
     }

@@ -8,7 +8,7 @@
 
 在受控构建机上准备干净源码、已核准的基础镜像、Docker 本机 Linux x86-64 引擎和独立发行密钥。示例使用校码 `zx01`。发行私钥只保留在签名环境，绝不能交给运营站或学校。商业授权使用另一套密钥。
 
-请从完整源码执行下面的命令。公司运营站 ZIP 仅用于运营与出包，未附带发行构建脚本。发布前用 `node scripts/release-baseline.mjs --clean` 核实目标版本与完整提交，确认工具能识别 `1.0.0-rc.4.2` 这类补丁号。
+请从完整源码执行下面的命令。公司运营站 ZIP 仅用于运营与出包，未附带发行构建脚本。发布前用 `node scripts/release-baseline.mjs --clean` 核实目标版本与完整提交，确认工具能识别 `1.0.0-rc.4.3` 这类补丁号。
 
 ```sh
 node scripts/school-issue.mjs --root /release/library --school zx01 --sequence 1 --private /vault/release.pem --public /vault/release.pub --build --with-mysql

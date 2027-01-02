@@ -4,6 +4,7 @@
 param([switch]$GrantsOnly,[switch]$RcUpgrades,[switch]$ApprovalOnly,[switch]$PaymentOnly,[switch]$ArchiveOnly,[switch]$PurchaseOnly,[switch]$TravelOnly,[switch]$PointsOnly,[switch]$MealOnly,[switch]$DeskOnly)
 $ErrorActionPreference='Stop'
 $base=Split-Path $PSScriptRoot -Parent
+. "$PSScriptRoot/test-lifecycle.ps1"
 $launcher=Join-Path $PSScriptRoot 'mysql.ps1'
 $migration=Join-Path $PSScriptRoot 'school-migrate.mjs'
 $node=(Get-Command node.exe -CommandType Application|Select-Object -First 1).Source
@@ -249,7 +250,7 @@ INSERT INTO campus_pay_dispatch(school_id,revision_id,policy_version,batch_id,re
         if($rows -notmatch "bad_payment_book`t1"){throw 'Damaged receipt missed by reconciliation.'}
         Assert-DamagedBackupRejected
         $env:CAMPUS_SCHOOL_BACKUP_PASSWORD=$null
-        $restored=& $backup -Action restore -Directory $folder -BackupId $saved.id
+        $restored=& $backup -Action restore -Directory $folder -BackupId $saved.id -TestRun $fixtureRun
         if($restored.hash -cne $saved.hash -or $restored.counts.paymentItems -ne 2 -or
            $restored.counts.paymentReceipts -ne 2 -or $restored.counts.paymentVouchers -ne 3 -or
            $restored.counts.archives -ne 1 -or $restored.counts.ledger -ne $expectedLedger){throw 'Payment evidence recovery failed.'}
@@ -403,6 +404,8 @@ function Test-MigrationScenario([int]$Version,[switch]$DenyAlter){
     $secret=[Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
     $service=[Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))+"'\#;"
     $readOnlySecret=[Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+    $fixtureRun=Start-CampusTestRun $schoolId migration
+    $fixturePassed=$false
     try{
         & $launcher -Action start -SchoolTest $schoolId
         . $launcher -Action status -SchoolTest $schoolId
@@ -537,6 +540,7 @@ VALUES(1,1,1,'QA',1,'QA','2026-12-01','guide',2,'success',JSON_OBJECT(),'',UTC_T
                 if((Invoke-IsolatedSql "SELECT state FROM campus_schema_history WHERE version_no=34;") -ne 'running'){throw 'Expected incomplete journal entry.'}
                 Test-Run 'apply' '' 'incomplete migration 034'
                 Write-Host 'PASS interrupted DDL leaves a non-replayable running entry'
+                $fixturePassed=$true
                 return
             }
             Test-Run 'apply' $prefix '' ($files.Count-$Version)
@@ -664,7 +668,11 @@ INSERT INTO campus_archive(school_id,revision_id,claim_no,archive_no) VALUES(1,2
             Test-Run 'check' '' 'checksum mismatch'
         }
         Write-Host "PASS migration from $Version, verified history and no-op rerun"
-    }finally {& $launcher -Action stop -SchoolTest $schoolId}
+        $fixturePassed=$true
+    }finally {
+        & $launcher -Action stop -SchoolTest $schoolId
+        Complete-CampusTestRun $fixtureRun $fixturePassed
+    }
 }
 if(@($GrantsOnly,$RcUpgrades,$ApprovalOnly,$PaymentOnly,$ArchiveOnly,$PurchaseOnly,$TravelOnly,$PointsOnly,$MealOnly,$DeskOnly | Where-Object { $_ }).Count -gt 1){
     throw 'Choose only one subset.'

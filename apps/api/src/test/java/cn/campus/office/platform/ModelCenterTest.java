@@ -7,6 +7,22 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ModelCenterTest {
+    @Test void companyPointLogUsesTheOriginalPeriodAndExactMillionths() {
+        var period=YearMonth.of(2027,1).atDay(1);
+        var held=BigDecimal.valueOf(54272);
+        var spent=ModelReport.charge(period,1,"success",3,10,held,BigDecimal.valueOf(2247),BigDecimal.ZERO);
+        assertEquals("2027-01",spent.month());
+        assertEquals("0.054272",spent.held());
+        assertEquals("0.002247",spent.settled());
+        assertEquals("0.052025",spent.released());
+        assertEquals("0",spent.reserved());
+        var open=ModelReport.charge(period,1,"running",3,10,held,BigDecimal.ZERO,held);
+        assertEquals("0",open.released());
+        assertEquals("0.054272",open.reserved());
+        var failed=ModelReport.charge(period,1,"released",3,10,held,BigDecimal.ZERO,BigDecimal.ZERO);
+        assertEquals("0.054272",failed.released());
+        assertNull(ModelReport.charge(null,0,null,0,0,null,null,null));
+    }
     @Test void exactCostFromRatesAndBudgetEdge() {
         var p=new ModelSettings.Provider("default","合成","fixture",true,120,360);
         assertEquals("0.000204",ModelMeter.yuan(BigDecimal.valueOf(ModelMeter.cost(p,137,11))));

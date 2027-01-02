@@ -34,7 +34,7 @@
 
 1. 常规发版尽量沿用受信构建器，保留 BuildKit 缓存。记录 API 与 Web 的同一提交、镜像 ID、依赖层命中和合成中文 PDF 的检查结果。必要的无缓存验收单独安排。
 2. 先在隔离验收校核对扫描识别、报账、审批和旧档预览，再分批交付。逐校核对校码、发行序号、签名清单、工具版本、恢复点、旧镜像和切换窗口。遇到共性错误，暂停后续批次。
-3. 旧公司包 V9、学校工具 V9 和 V10 中的部分校验工具只接受单段 RC 编号。发放 RC4.2 前，按源码中的 `contracts/rc4.2-delivery.md` 执行 `scripts/delivery-kit.ps1`，校验 `tool-compatibility.json` 和 `SHA256SUMS.txt`，再确认签发、安装、心跳和版本校验工具均支持 `1.0.0-rc.4.2`。不要改短版本号或跳过验签。
+3. 旧公司包 V9、学校工具 V9 和 V10 中的部分校验工具只接受单段 RC 编号。发放 RC4.3 前，按源码中的 `contracts/rc4.3-delivery.md` 执行 `scripts/delivery-kit.ps1`，校验 `tool-compatibility.json` 和 `SHA256SUMS.txt`，再确认签发、安装、心跳和版本校验工具均支持 `1.0.0-rc.4.3`。不要改短版本号或跳过验签。
 
 完整源码中的 `contracts/linux-ocr-image.md`《OCR 镜像复用与构建超时排查》附有断网检查命令。独立的公司 OCR 基础镜像仍是后续建设项。当前跨校交付依靠成品包，构建缓存不能代替交付包或备份。
 

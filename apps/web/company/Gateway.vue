@@ -142,11 +142,11 @@ const count=(n:number)=>n.toLocaleString('zh-CN')
             <small>预扣中 {{amount(board.reserved)}} · 已退还 {{amount(board.released)}}</small>
           </div>
           <div><dt>消耗折算额</dt><dd>{{amount(board.revenue,true)}}</dd><small>按调用时的预设单价折算</small></div>
-          <div><dt>已知模型成本</dt><dd>{{board.calls>board.running+board.unpriced?amount(board.cost,true):'—'}}</dd><small>{{board.unpriced?board.unpriced+' 笔成本待核实':'按上游返回用量计算'}}</small></div>
+          <div><dt>预估模型成本</dt><dd>{{board.calls>board.running+board.unpriced?amount(board.cost,true):'—'}}</dd><small>{{board.unpriced?board.unpriced+' 笔无用量，未计入':'按调用时的采购价估算'}}</small></div>
           <div>
             <dt>预估毛利</dt>
             <dd id="gateway-profit" :class="board.profit.startsWith('-')?'danger':'profit'">{{board.calls>board.running+board.unpriced?amount(board.profit,true):'—'}}</dd>
-            <small>消耗折算额减已知模型成本</small>
+            <small>消耗折算额减预估模型成本</small>
           </div>
         </dl>
         <div class="head wrap">
@@ -178,17 +178,29 @@ const count=(n:number)=>n.toLocaleString('zh-CN')
         </div>
       </div>
       <table v-if="board.events.length" id="gateway-events">
-        <thead><tr><th>请求编号 / 时间</th><th>业务场景</th><th>输入 / 输出 Token</th><th>预扣 / 退还（积分）</th><th>实扣（积分）</th><th>成本 / 毛利</th><th>结算结果</th></tr></thead>
+        <thead><tr><th>请求编号 / 时间</th><th>业务场景</th><th>输入 / 输出 Token</th><th>预扣 / 退还（积分）</th><th>实扣（积分）</th><th>预估成本 / 毛利</th><th>结算结果</th></tr></thead>
         <tbody>
           <tr v-for="e in board.events" :key="e.requestId">
             <td data-label="请求编号"><b>{{e.requestId}}</b><small>{{stamp(e.createdAt)}}</small>
               <small v-if="e.elapsedMs!=null">处理 {{duration(e.elapsedMs)}}</small>
             </td>
-            <td data-label="场景">{{sceneLabels[e.scene]||e.scene}}<small>{{e.route}}</small></td>
-            <td data-label="输入 / 输出">{{count(e.inputTokens)}} / {{count(e.outputTokens)}}</td>
+            <td data-label="场景">{{sceneLabels[e.scene]||e.scene}}<small>{{e.route}}</small>
+              <details v-if="e.version">
+                <summary>计价详情</summary>
+                <small>模型 {{e.model}} · 配置 V{{e.version}}</small>
+                <small>每积分 {{money(e.unitPriceCents)}}</small>
+                <small>每百万 Token（输入 / 输出）</small>
+                <small>扣分 {{count(e.inputPrice)}} / {{count(e.outputPrice)}}</small>
+                <small>采购 {{money(e.inputCostCents)}} / {{money(e.outputCostCents)}}</small>
+              </details>
+            </td>
+            <td data-label="输入 / 输出">{{count(e.inputTokens)}} / {{count(e.outputTokens)}}
+              <small v-if="e.cacheHitTokens!=null&&e.cacheMissTokens!=null">缓存命中 {{count(e.cacheHitTokens)}} · 未命中 {{count(e.cacheMissTokens)}}</small>
+              <small v-else-if="e.inputTokens">无缓存明细</small>
+            </td>
             <td data-label="预扣 / 退还">{{amount(e.hold)}} / {{amount(e.released)}}</td>
             <td data-label="实扣（积分）"><b>{{amount(e.settled)}}</b><small>折算 {{amount(e.revenue,true)}}</small></td>
-            <td data-label="成本 / 毛利">
+            <td data-label="预估成本 / 毛利">
               <span v-if="e.state==='running'">待结算</span>
               <span v-else-if="e.state==='released'&&!e.inputTokens">成本待核</span>
               <template v-else>{{amount(e.cost,true)}}<small :class="{danger:e.profit.startsWith('-')}">{{amount(e.profit,true)}}</small></template>
@@ -201,7 +213,7 @@ const count=(n:number)=>n.toLocaleString('zh-CN')
       </table>
       <p class="empty" v-else><ShieldCheck/>{{state?'此账期暂无符合条件的调用':'此账期暂无网关模型调用'}}</p>
       <div class="head footer">
-        <small>成功按实际用量结算并释放预扣差额。失败退还全部预扣积分。</small>
+        <small>成功按用量结算，释放预扣差额。失败退还全部积分。缓存明细仅供核账，输入按统一费率估算。实际扣款以供应商账单为准。</small>
         <div v-if="pages>1" class="row">
           <button class="btn" :disabled="board.page<=1" @click="paginate(board.page-1)"><ChevronLeft/>上一页</button>
           <small>{{board.page}} / {{pages}}</small>
@@ -236,6 +248,8 @@ th,td{padding:12px 10px;border-block:1px solid var(--line);vertical-align:top}
 th:first-child,td:first-child{padding-left:24px;width:18%}
 th:last-child,td:last-child{padding-right:24px}
 tbody tr:hover{background:#fafcfb}
+summary{cursor:pointer;color:var(--teal);font-size:12px;line-height:1.8}
+details small{display:block;margin-left:0}
 .footer{padding:14px 24px}
 .empty{padding:36px 16px;display:flex;justify-content:center;gap:8px;align-items:center}
 @media(max-width:940px){

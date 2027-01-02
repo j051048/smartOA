@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { wechatTarget, checkPublicSettings } from '../scripts/device-config.ts'
 
 const id = 'wx123456abcdef0987'
-const root = 'https://oa.campus.example.com'
+const root = 'https://oa.test-campus.cn'
 
 test('微信本地游客包和真机包使用独立目标并拒绝混用', () => {
   assert.deepEqual(wechatTarget(), { appId: 'touristappid', device: false })
@@ -12,6 +12,18 @@ test('微信本地游客包和真机包使用独立目标并拒绝混用', () =>
   for (const v of ['', 'touristappid', 'wx0000000000000000', id + ' ']) assert.throws(() => wechatTarget(v, root, true))
   assert.deepEqual(wechatTarget(id, root + '/', true), { appId: id, device: true })
   assert.equal(wechatTarget(id, root).device, true)
+})
+
+test('示例配置仅限离线演练，不能与真机配置混用', () => {
+  const sampleId = 'wxRehearsalOnly123'
+  const sampleUrl = 'https://campus-rehearsal.example.org'
+  assert.deepEqual(wechatTarget(sampleId, sampleUrl, true, true), { appId: sampleId, device: true })
+  for (const [app, url] of [[sampleId, root], [id, sampleUrl], [id, root]]) {
+    assert.throws(() => wechatTarget(app, url, true, true))
+  }
+  for (const [app, url] of [[sampleId, root], [id, sampleUrl], [sampleId, sampleUrl], [id, 'https://oa.example.com']]) {
+    assert.throws(() => wechatTarget(app, url, true))
+  }
 })
 
 test('真机域名检查禁止回环、内网 IP、非根路径、明文和夹带凭据', () => {
@@ -24,7 +36,8 @@ test('真机域名检查禁止回环、内网 IP、非根路径、明文和夹�
 
 test('前端环境变量不得带入服务端凭据，报错中不回显配置值', () => {
   assert.doesNotThrow(() => checkPublicSettings({ VITE_CAMPUS_WECHAT_APP_ID:id, VITE_CAMPUS_API_BASE_URL:root }))
-  for (const key of ['VITE_CAMPUS_WECHAT_APPSECRET','VITE_CAMPUS_API_KEY','VITE_CAMPUS_PASSWORD']) {
+  for (const key of ['VITE_CAMPUS_WECHAT_APPSECRET','VITE_CAMPUS_API_KEY','VITE_CAMPUS_PASSWORD',
+    'VITE_CAMPUS_COMPANY_AI_KEY','VITE_DEEPSEEK_KEY','VITE_DEEPSEEK_APIKEY','VITE_CAMPUS_GATEWAY_KEY']) {
     assert.throws(() => checkPublicSettings({ [key]: 'not-for-output' }), e => !e.message.includes('not-for-output'))
   }
 })

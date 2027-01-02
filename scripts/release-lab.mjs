@@ -28,7 +28,8 @@ export function parameters(args){
 async function hold(distro){
   const proc=spawn('wsl.exe',['-d',distro,'-u','root','--exec','flock','-n','/run/lock/smartoa-release.lock',
     'sh','-c','echo locked && cat >/dev/null'],{...options,stdio:['pipe','pipe','inherit']})
-  const release=()=>proc.stdin.end()
+  const closed=new Promise(done=>proc.once('close',done))
+  const release=()=>{proc.stdin.end();return closed}
   try{
     await new Promise((ok,fail)=>{
       const timer=setTimeout(()=>fail(Error('WSL lock timeout')),60000)
@@ -108,6 +109,16 @@ export async function checkEngines(running,acquire,step,locks){
   return {sourceEngine,targetEngine}
 }
 
+export function spaceWatch(warn=console.warn){
+  const alerted=new Set()
+  return (volume,bytes)=>{
+    if(bytes>=50*2**30){alerted.delete(volume);return}
+    if(alerted.has(volume))return
+    alerted.add(volume)
+    warn('磁盘空间预警 '+volume+' 可用 '+(bytes/2**30).toFixed(2)+' GiB，低于 50 GiB。请检查构建、交付包和灾备空间。')
+  }
+}
+
 async function runLab(o){
   assert.equal(process.platform,'win32','Run on the Windows host')
   const {run,resume,regional}=o
@@ -118,21 +129,42 @@ async function runLab(o){
   const {bavail,bsize}=statfsSync(base)
   const available=bavail*bsize/2**30
   console.log('Host exchange drive free:',available.toFixed(1),'GiB')
-  if(!resume && available<50)console.warn('Check WSL disk capacity before building. Allow for Docker layers, three delivery archives and DR media. See contracts/linux-release-lab.md.')
   if(existsSync(join(base,'passed.json')))throw Error('Run already passed. Choose a fresh run.')
   const transfer=nonce(),log=join(base,transfer+'.json')
   const record={...o,started:now(),hostFreeBytes:bavail*bsize,result:'running',seconds:{}},locks=[]
   const save=()=>saveReport(log,record)
+  const checkSpace=spaceWatch()
+  function sampleHost(){
+    try{
+      const s=statfsSync(base)
+      checkSpace('Windows '+base.slice(0,2),s.bavail*s.bsize)
+    }catch{console.warn('无法读取本机交换盘剩余容量。')}
+  }
+  sampleHost()
+  const timer=setInterval(sampleHost,30000).unref()
+  function labWarnings(distro,stderr){
+    for(const line of stderr.split(/\r?\n/)){
+      if(/^LAB_LOW_SPACE \d+$/.test(line))checkSpace(distro,Number(line.split(' ')[1]))
+      if(/^LAB_OVERDUE [a-f0-9]{12}$/.test(line))console.warn('演练失败已满七天，保留检查点，请人工复核 '+line.slice(-12))
+      if(/^LAB_REVIEW [a-f0-9]{12}$/.test(line))console.warn('演练证据不完整，保留批次 '+line.slice(-12))
+      if(line==='LAB_RETENTION_UNAVAILABLE')console.warn('本轮无法核对失败批次的保留期。')
+    }
+  }
+  async function invoke(action,distro,...args){
+    const {stdout,stderr}=await execute('wsl.exe',['-d',distro,'-u','root','--exec','bash','scripts/lab-run.sh',
+      action,'--confirm','schooltest',run,...args],{...options,maxBuffer:1048576,timeout:7200000})
+    labWarnings(distro,stderr)
+    return stdout.trim()
+  }
   const step=async(action,distro=source,...args)=>{
     assert.ok(locks.every(x=>x.alive()),'Lost release lock')
     const since=Date.now(),label=distro+' '+action
     record.step=label
     save()
     console.log(now(),label)
-    const {stdout}=await execute('wsl.exe',['-d',distro,'-u','root','--exec','bash','scripts/lab-run.sh',
-      action,'--confirm','schooltest',run,...args],{...options,maxBuffer:1048576,timeout:7200000})
+    const output=await invoke(action,distro,...args)
     record.seconds[label]=Math.round((Date.now()-since)/100)/10
-    return stdout.trim()
+    return output
   }
   const json=async(...args)=>JSON.parse(await step(...args))
   try{
@@ -170,14 +202,25 @@ async function runLab(o){
     record.ended=now()
     save()
     writeFileSync(join(base,'passed.json'),JSON.stringify({report:transfer+'.json',revision:record.dr.revision})+'\n',{flag:'wx',flush:true})
+    // Keep DR awake and locked while the maintenance command acquires the same
+    // source flock as a manual retirement. A busy or unsafe lab is left intact.
+    try{
+      assert.ok(locks.length===2&&locks.every(lock=>lock.alive()))
+      await locks.pop().release()
+      const {retired,review}=JSON.parse(await invoke('retention',source))
+      if(retired.length)console.log('已回收旧演练的临时包和停止容器',retired.join(', '))
+      if(review.length)console.warn('无法自动回收，请人工复核',review.join(', '))
+    }catch{console.warn('本次验收已完成，旧批次清理未完成，请检查发布机保留记录。')}
     console.log('PASS',run,log)
   }catch(e){
     record.result='failed'
     if(e.stderr)console.error(e.stderr.trim().slice(-1000))
     throw Error('STOP '+(record.step??'WSL lock')+' '+(e.code??e.message)+' · '+log)
   }finally{
+    clearInterval(timer)
+    sampleHost()
     for(const lock of locks)lock.release()
-    record.ended=now()
+    record.ended??=now()
     save()
   }
 }

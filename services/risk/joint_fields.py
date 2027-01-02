@@ -8,7 +8,7 @@ from collections import defaultdict
 from datetime import date
 import re
 
-from .contract_agent import SCHOOL, _compact
+from .contract_agent import SCHOOL, _compact, table_party
 from .finance_fields import MAX_CENTS, MIN_SCORE, NUM, Row, _box, _layout_rows, _money, _rows, invoice_conflict
 from .recognize import RecognitionError
 
@@ -73,6 +73,8 @@ def _parts(kind, row):
     # Keep digit gaps distinct. OCR columns "200 300" cannot become 200300.
     text = re.sub(r"(?<=[0-9])\s+(?=[0-9]{1,2}:)", "T", row.text)
     text = re.sub(r"(?<=[0-9])\s+(?=[0-9])", "?", text)
+    if kind == "contract":
+        text = re.sub(r"^(?:第[一二三四五六七八九十0-9]{1,4}条|[0-9]{1,3}[、.])\s*(?=合同)", "", text)
     for segment in BOUNDARY.split(_compact(text)):
         found = [m for m in LABELS[kind].finditer(segment)
                  if (m.start() == 0 or segment[m.start()-1] != "("
@@ -118,6 +120,10 @@ def _cash(tail):
 def _read(kind, rows, notices):
     options = defaultdict(dict)
     for row in rows:
+        if kind == "contract" and (trading := table_party(row.raw)):
+            _, role, value = trading
+            options["buyer" if role in BUY else "seller"][value] = row
+            continue
         for label, tail in _parts(kind, row):
             if label in PARTIES:
                 if party := _name(label, tail):
@@ -131,6 +137,10 @@ def _read(kind, rows, notices):
                     value = None
                 options["date"][value] = row
             elif label not in OTHER:
+                if kind == "contract":
+                    # A written-out amount is part of the same quotation. Do not
+                    # discard any second numeric amount or payment condition.
+                    tail = re.sub(r"(?<=元)\(大写:?(?:人民币)?[零壹贰叁肆伍陆柒捌玖拾佰仟万亿圆元角分整正]{2,40}\)$", "", tail)
                 amount = _cash(tail.lstrip(":=为"))
                 limited = label in CEILINGS or bool(amount and amount[1])
                 options["limit" if limited else "amountCents"][amount[0] if amount else None] = row
@@ -159,6 +169,25 @@ def _source(field, row):
     if not row.box or not 0 <= row.score <= 1 or len(row.raw) > 2000:
         raise RecognitionError("invalid_evidence")
     return {"field": field, "text": row.raw, **row.location()}
+
+
+def _untitled_invoice(rows):
+    # A seal may hide the centered heading. A reference number alone, or a
+    # clause asking for an invoice, is never enough to establish the kind.
+    if len(rows) < 4:
+        return False
+    number, issued = rows[:2]
+    if not all(row.score >= MIN_SCORE and row.box and row.box[0] >= .5 and row.box[3] <= .25
+               for row in (number, issued)):
+        return False
+    if not re.fullmatch(r"发票号码:?[0-9]{20}", _compact(number.text)):
+        return False
+    if not re.fullmatch(r"开票日期:?[0-9]{4}年[0-9]{1,2}月[0-9]{1,2}日", _compact(issued.text)):
+        return False
+    labels = [_compact(row.text) for row in rows[2:] if row.score >= MIN_SCORE]
+    return (any(s.startswith("购买方信息销售方信息") for s in labels[:8])
+            and any(s.startswith("价税合计(大写)") and "(小写)" in s for s in labels)
+            and not any(re.search(r"作废|红字|红冲", row.text) for row in rows))
 
 
 def _invoice_parties(pages):
@@ -198,6 +227,8 @@ def extract(pages):
             for kind, pattern in HEADING.items():
                 if pattern.fullmatch(heading) or any(pattern.fullmatch(part) for part in re.split("[和与及、+]", heading)):
                     headings.setdefault(kind, row)
+    if len(pages) == 1 and pages[0]["method"] == "ocr" and _untitled_invoice(rows):
+        headings.setdefault("invoice", rows[0])
     result = dict(kind="unknown", amountCents=None, limit=False, date=None, buyer=None, seller=None,
                   notices=notices, evidence=[])
     if len(headings) != 1:
@@ -211,6 +242,13 @@ def extract(pages):
         if conflict:
             notices.append(conflict[1])
             return result
+        # Adjacent OCR cells sometimes both contain the closing parenthesis.
+        # Normalize just the label for parsing. Source text and bounds stay intact.
+        for i, row in enumerate(rows):
+            if pages[row.page - 1]["method"] == "ocr" and row.score >= MIN_SCORE and "(小写)" in row.text:
+                reading = re.sub(r"^(价税合计\s*\(大写\))\s*\)", r"\1", row.text)
+                if reading != row.text:
+                    rows[i] = Row(row.page, row.raw, row.score, row.line, row.box, reading=reading)
         rows.extend(_invoice_parties(pages))
     options, result["limit"] = _read(kind, rows, notices)
     for field, label in DISPLAY.items():

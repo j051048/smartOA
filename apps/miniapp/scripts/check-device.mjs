@@ -13,7 +13,8 @@ const device = process.argv.includes('--device')
 const build = join(root, 'dist', device ? 'device' : 'build', 'mp-weixin')
 const env = loadEnv(device ? 'device' : 'production', root)
 checkPublicSettings(env)
-const target = wechatTarget(env.VITE_CAMPUS_WECHAT_APP_ID, env.VITE_CAMPUS_API_BASE_URL, device)
+const target = wechatTarget(env.VITE_CAMPUS_WECHAT_APP_ID, env.VITE_CAMPUS_API_BASE_URL, device,
+  process.env.CAMPUS_DEVICE_REHEARSAL === '1')
 const origin = (env.VITE_CAMPUS_API_BASE_URL || 'http://127.0.0.1:8080').replace(/\/+$/, '')
 assert.ok(existsSync(join(build, 'app.json')), '请先构建对应的微信包。')
 
@@ -134,7 +135,7 @@ let component, selection, changed, exposed
 const staged = new Set()
 const storage = {
   copyFile(opts) {
-    assert.equal(opts.srcPath, 'wxfile://tmp/opaque')
+    assert.ok(['wxfile://tmp/opaque', 'wxfile://tmp/mismatch.jpg', 'wxfile://tmp/mismatch.pdf'].includes(opts.srcPath))
     staged.add(opts.destPath)
     opts.success()
   },
@@ -195,6 +196,21 @@ for (const kind of ['camera', 'image', 'pdf']) {
   assert.equal(changed[0].id, 7)
   assert.equal(staged.size, 0)
 }
+// An opaque temporary file may also carry another supported extension.
+// The document picker and image picker must not exchange the upload type.
+for (const [kind, file, suffix] of [
+  ['pdf', { path: 'wxfile://tmp/mismatch.jpg', name: '合同.PDF', size: 120 }, '.pdf'],
+  ['image', { tempFilePath: 'wxfile://tmp/mismatch.pdf', size: 120 }, '.jpeg'],
+]) {
+  click(kind).success({ tempFiles: [file] })
+  await tick()
+  const path = uploaded()
+  assert.ok(staged.has(path) && path.endsWith(suffix))
+  await tick()
+  assert.equal(changed[0].id, 7)
+  assert.equal(staged.size, 0)
+}
+console.log('PASS compiled mismatched photo and chat PDF suffixes, staged copy cleanup')
 props.rules = [{ code: 'receipt', label: '签收单', min: 1, max: 2 }]
 for (const kind of ['pdf','image']) {
   const paths = [1,2,3].map(n => 'wxfile://tmp/invoice-' + n + (kind === 'pdf' ? '.pdf' : '.jpg'))

@@ -30,11 +30,11 @@ test('公司模型网关 · 独立学校密钥、授权、实时结算与恢复'
   const app=open()
   t.after(()=>{app.close();rmSync(dir,{recursive:true,force:true})})
   demoStaff(app)
-  function school(schoolCode,amount=100){
+  function school(schoolCode,amount=100,inputPrice=1000,outputPrice=2000){
     const name='学校'+schoolCode
     app.perform('ops','school',{schoolCode,name})
     app.perform('ops','contract',{schoolCode,contract:'HT-'+schoolCode,plan:'测试套餐',priceVersion:'P1',
-      fromMonth:month,toMonth:month,amount,amountCents:20000,inputPrice:1000,outputPrice:2000,
+      fromMonth:month,toMonth:month,amount,amountCents:20000,inputPrice,outputPrice,
       guide:1,invoice:2,receipt:2,contractPrice:3})
     const {serial}=approvedExample(app,'plan',{schoolCode,month})
     const report=()=>app.gatewayReport('ops',schoolCode,month)
@@ -135,6 +135,60 @@ test('公司模型网关 · 独立学校密钥、授权、实时结算与恢复'
     matches(app.business('finance'),{pendingCents:0,unissuedCents:0,receivedCents:500})
     await a.call('2')
     matches(a.report(),{quota:'23',available:'20.6',calls:2,settled:'2.4'})
+  })
+  await t.test('公司运营先升级旧版流水，历史结算和重放不变，未采集的缓存明细留空',async()=>{
+    const a=school('legacy'),response=await a.call(),count=upstream.length
+    const before=a.report()
+    const db=new DatabaseSync(path)
+    try{
+      db.exec('ALTER TABLE gateway_calls DROP COLUMN cacheHitTokens; ALTER TABLE gateway_calls DROP COLUMN cacheMissTokens')
+    }finally{db.close()}
+    const upgraded=open()
+    try{
+      const after=upgraded.gatewayReport('finance',a.schoolCode,month)
+      assert.deepEqual(after,before)
+      matches(after.events[0],{cacheHitTokens:null,cacheMissTokens:null})
+      assert.deepEqual(await upgraded.advise(a.secret,a.request()),response)
+      assert.equal(upstream.length,count)
+    }finally{upgraded.close()}
+  })
+  await t.test('小额积分和采购估算按历史快照逐笔核对，缓存拆分仅供公司核查',async()=>{
+    const a=school('snapshot',100,3,10)
+    a.action('configure',{...tariff,inputCostCents:220,outputCostCents:870})
+    const old={version:3,model:'a',unitPriceCents:100,inputPrice:3,outputPrice:10,inputCostCents:220,outputCostCents:870}
+    const start=upstream.length
+    const samples=[
+      ['5','guide','CLAIM_GUIDE',549,60,'0.002247','0.052025','0.0017298','0.0005172',{}],
+      ['6','contract','CONTRACT',517,65,'0.002201','0.052071','0.0017029','0.0004981',{cacheHitTokens:512,cacheMissTokens:5}],
+      ['7','voucher','INVOICE',267,15,'0.000951','0.053321','0.0007179','0.0002331',{cacheHitTokens:0,cacheMissTokens:267}]
+    ]
+    for(const [id,scene,task,inputTokens,outputTokens,settled,released,cost,profit,cache] of samples){
+      const payload={scene,evidence:{...evidence,task}}
+      reply=()=>({...success,inputTokens,outputTokens,...cache})
+      const response=await a.call(id,payload)
+      assert.equal('cacheHitTokens' in response||'cacheMissTokens' in response||'model' in response,false)
+      assert.deepEqual(await a.call(id,payload),response)
+      matches(a.report().events[0],{...old,scene,requestId:id,inputTokens,outputTokens,hold:'0.054272',settled,released,
+        revenue:settled,cost,profit,cacheHitTokens:null,cacheMissTokens:null,...cache})
+    }
+    assert.equal(upstream.length-start,3)
+    a.action('configure',tariff)
+    const report=app.gatewayReport('finance',a.schoolCode,month)
+    matches(report,{calls:3,inputTokens:1333,outputTokens:140,settled:'0.005399',reserved:'0',released:'0.157417',
+      revenue:'0.005399',cost:'0.0041506',profit:'0.0012484',inputCostCents:tariff.inputCostCents})
+    for(const row of report.events)matches(row,old)
+    matches(app.business('finance').rows.find(row=>row.schoolCode===a.schoolCode),
+      {calls:3,revenue:report.revenue,cost:report.cost,profit:report.profit})
+    reply=()=>{throw Object.assign(new Error(),{code:'INVALID_ADVICE',inputTokens:150,outputTokens:10,cacheHitTokens:100,cacheMissTokens:50})}
+    await assert.rejects(a.call('8'),{status:502})
+    await assert.rejects(a.call('8'),{status:502})
+    assert.equal(upstream.length-start,4)
+    matches(a.report().events[0],{state:'released',settled:'0',released:'0.054272',cost:'0.017',profit:'-0.017',
+      cacheHitTokens:100,cacheMissTokens:50})
+    reply=()=>({...success,cacheHitTokens:512,cacheMissTokens:512})
+    await a.call('9')
+    matches(a.report().events[0],{cacheHitTokens:null,cacheMissTokens:null,settled:'0.004'})
+    reply=()=>success
   })
   await t.test('在途调价按受理时快照计费，失败退还全部积分并区分供应商成本和待核实成本',async()=>{
     const a=school('cost'),pending=Promise.withResolvers()

@@ -4,9 +4,9 @@
 
 私人服务器联调从[四场景 SSH 试跑](contracts/company-coolify.md)开始。公司员工登录、设备审批和切换回退见[正式生产环境部署说明指南](正式生产环境部署说明指南.md)。本机验证与现场待验项见[联调包验收记录](output/公司网关Coolify/验收记录.md)。
 
-应用 1.0.0-rc.4.2，接口 0.50.0（210 条路径），学校数据库 050（149 张业务表、8 个视图、1394 个业务列）。[版本基线](version-baseline.json)与[接口定义](contracts/campus-api.openapi.json)可直接比对。
+应用 1.0.0-rc.4.3，接口 0.50.0（210 条路径），学校数据库 050（149 张业务表、8 个视图、1394 个业务列）。[版本基线](version-baseline.json)与[接口定义](contracts/campus-api.openapi.json)可直接比对。
 
-收录 94 份现行项目文档、81 份历史与参考资料、29 份上游说明，另含本索引。路线与命令以现行文档为准。历史报告中的路径、旧版本号与当次测试数量按原样留存。
+收录 94 份现行项目文档、82 份历史与参考资料、29 份上游说明，另含本索引。路线与命令以现行文档为准。历史报告中的路径、旧版本号与当次测试数量按原样留存。
 
 在源码根目录运行 `node scripts/markdown-audit.mjs` 复核。增删文档或修改标题后先用 `node scripts/markdown-audit.mjs --write` 更新本页，再检查差异。工具核对仓库本地链接、标题、迁移清单、锁文件及版本摘要，外链和第三方文档正文不参与。
 
@@ -32,7 +32,7 @@
 - [OCR 镜像复用与构建超时排查](contracts/linux-ocr-image.md)
 - [固定 WSL 发布前验收](contracts/linux-release-lab.md)
 - [校园 OA 本机试点验收与发布演练](contracts/pilot-deployment.md)
-- [RC4.2 升级与复验](contracts/rc4.2-delivery.md)
+- [RC4.3 升级与回退](contracts/rc4.3-delivery.md)
 - [学校数据库迁移](contracts/schema-migrations.md)
 - [Windows 独立学校部署与离线验收](contracts/school-deployment.md)
 - [学校部署主机离线预检](contracts/school-host-check.md)
@@ -202,6 +202,7 @@
 - [rc3-delivery](contracts/rc3-delivery.md)
 - [rc4-delivery](contracts/rc4-delivery.md)
 - [rc4.1-delivery](contracts/rc4.1-delivery.md)
+- [rc4.2-delivery](contracts/rc4.2-delivery.md)
 - [Admin后台改版建议与商业化评审](output/Admin后台改版建议与商业化评审.md)　含 2 处交接包外的原始引用
 - [Nexus内核复用评估](output/Nexus内核复用评估.md)
 - [Nexus双项目复用清单](output/Nexus双项目复用清单.md)　含 29 处交接包外的原始引用

@@ -62,6 +62,21 @@ def _compact(text):
     return re.sub(r"\s+", "", unicodedata.normalize("NFKC", text))
 
 
+# A two-column table often has no colon between the label and the name.
+# Require a complete, explicit role pair and a single organization on that row.
+_TABLE_PARTY = re.compile(
+    r"([甲乙])方/(需方|供方|采购方|供应商|买方|卖方|供货方|采购人):?"
+    r"([\u3400-\u9fffA-Za-z0-9()·&-]{2,80}(?:公司|学校|大学|学院|中学|小学|幼儿园|商行|合作社|经营部))"
+)
+
+
+def table_party(text):
+    match = _TABLE_PARTY.fullmatch(_compact(text))
+    if match and not re.search(r"^(?:应|须|负责|不得|有权|支付|指定)|[甲乙]方|或|待确认|待定|见附件", match[3]):
+        return match.groups()
+    return None
+
+
 @dataclass(frozen=True)
 class Rule:
     enabled: bool = True
@@ -221,6 +236,11 @@ def _procurement_notice(pages):
 def _identity(clauses, notices, pages):
     parties = {"甲": set(), "乙": set()}
     amounts = set()
+    for page in pages:
+        for line in page["lines"]:
+            if row := table_party(line["text"]):
+                side, _, name = row
+                parties[side].add(name)
     for text, _ in clauses:
         labeled = re.sub(r"\(([甲乙])方\)(?=:)", r"\1方", text)
         for side, name in PARTY.findall(labeled) or UNLABELLED.findall(labeled):

@@ -28,11 +28,22 @@ class JointReports {
     }
     private record Meta(String category,long amount,String date,int rule,MaterialRules rules) {}
     private record Input(long id,String name,String code,String state,String hash,Source source,String error) {}
+    record SourceState(String state,boolean differentEngine) {}
+    static SourceState classify(String raw,String engine,String current) {
+        if(raw==null || !current.equals(engine)) {
+            // The LEFT JOIN also yields an empty row when this attachment has never been processed.
+            boolean incompatible="ready".equals(raw) && engine!=null && !engine.isBlank()
+                && !"unavailable".equals(engine) && !"unavailable".equals(current);
+            return new SourceState("not_run",incompatible);
+        }
+        return new SourceState("queued".equals(raw)?"running":raw,false);
+    }
     private static class Batch {
         final List<Input> inputs=new ArrayList<>();
         final List<Note> history=new ArrayList<>();
         final Map<Long,Set<String>> changes=new HashMap<>();
         long edits;
+        int differentEngineCount;
     }
 
     Result view(ClaimAccess.Claim claim) {
@@ -76,11 +87,13 @@ class JointReports {
              WHERE a.school_id=1 AND a.revision_id IN (:ids) ORDER BY a.id
             """,args,r->{
                 var hash=r.getBytes(5);
-                var state=JointWorker.VERSION.equals(r.getString(8))?r.getString(6):"not_run";
-                if("queued".equals(state)) state="running";
+                var batch=batches.get(r.getLong(1));
+                var projected=classify(r.getString(6),r.getString(8),JointWorker.VERSION);
+                if(projected.differentEngine()) batch.differentEngineCount++;
+                var state=projected.state();
                 var value="ready".equals(state)?worker.read(r.getString(7),hash):null;
                 if("ready".equals(state) && value==null) state="failed";
-                batches.get(r.getLong(1)).inputs.add(new Input(r.getLong(2),r.getString(3),r.getString(4),state,
+                batch.inputs.add(new Input(r.getLong(2),r.getString(3),r.getString(4),state,
                     HexFormat.of().formatHex(hash),value,r.getString(9)));
             });
         jdbc.query("""
@@ -146,7 +159,7 @@ class JointReports {
         boolean confirmed="ready".equals(status) && data.history.stream().anyMatch(n->n.token().equals(token));
         return new Result(status,m.amount,m.rule,m.rules.name(),data.edits,token,
             assigned && "ready".equals(status) && !confirmed,confirmed,List.copyOf(data.history),List.copyOf(docs),
-            coverage.requirements(),findings);
+            coverage.requirements(),findings,data.differentEngineCount==0?null:data.differentEngineCount);
     }
 
     private static Document document(Input file,String label,FinanceReview.DocumentReview bill,

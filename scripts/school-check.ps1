@@ -4,6 +4,8 @@
 param([switch]$Build,[switch]$Operations,[switch]$OnboardingUI,[string]$WebRoot)
 $ErrorActionPreference='Stop'
 $base=Split-Path $PSScriptRoot -Parent
+. "$PSScriptRoot/test-lifecycle.ps1"
+Write-CampusTestSpaceWarning
 $testId=[guid]::NewGuid().ToString('N')
 $work=Join-Path $base '.local/verification/school'
 $jar=Join-Path $work 'target/campus-api.jar'
@@ -303,6 +305,8 @@ $firstSecret=[Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator
 $adminSecret=[Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(24))
 $staffSecret=[Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
 $serviceSecret=[Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+$fixtureRun=Start-CampusTestRun $testId $(if($Operations){'full'}else{'test'})
+$fixturePassed=$false
 try{
     & $mysqlScript -Action start -SchoolTest $testId
     Initialize-SchoolDatabase
@@ -350,6 +354,8 @@ process.stdout.write(pair.privateKey.export({format:'pem',type:'pkcs8'}))
     }
     foreach($operation in 'no-profile','empty','bad-halls','setup','duplicate','bad-wechat','start','restart'){Start-SchoolJar $operation}
     if($Operations){Test-SchoolRecovery $sample}
+    $fixturePassed=$true
 }finally{
     & $mysqlScript -Action stop -SchoolTest $testId
+    Complete-CampusTestRun $fixtureRun $fixturePassed
 }

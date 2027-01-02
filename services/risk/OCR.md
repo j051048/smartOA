@@ -16,6 +16,22 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/setup-ocr.ps1 -S
 
 [安装脚本](../../scripts/setup-ocr.ps1) 使用独立的 `.local/ocr-venv` 和 [Windows 版本锁](requirements-ocr-win.lock)。[模型准备脚本](../../scripts/prepare-ocr.py) 校验两个 PP-OCRv6 small 模型的六个文件。安装脚本只将校验通过的模型复制到 `.local/ocr-runtime/official_models`，让 PaddleX 在单独的目录写缓存。识别前 [Nexus PaddleEngine](../paddle_ocr/engine.py) 再次按固定清单校验副本。模型缺失或校验失败时停止推理。
 
+## 本机样本复验
+
+在仓库之外的受控目录里放置已获准使用的原件及 UTF-8 编码的 `samples.json`。先由经办人对照原件录入期望值，再运行脚本。支持 JPG、PNG、PDF，单份不超过 5 MiB。Word 合同请先在本机核对后导出 PDF。下面用合成资料说明格式。
+
+```json
+[
+  {"kind":"invoice","file":"invoice.pdf","expected":{"kind":"invoice","number":"26900000001234567891","totalCents":10600,"joint.amountCents":10600}},
+  {"kind":"receipt","file":"receipt.jpg","expected":{"kind":"receipt","number":"QS-001","lineCount":1,"line.1.quantity":"2","line.1.unitPriceCents":5650,"totalCents":11300}},
+  {"kind":"contract","file":"contract.pdf","expected":{"kind":"contract","partyA":"星河实验学校","partyB":"样本公司","amountCents":168000,"joint.seller":"样本公司"}}
+]
+```
+
+在项目根目录执行 `.local/ocr-venv/Scripts/python.exe -B scripts/ocr_sample_check.py "样本目录/samples.json"`。脚本复用本地票据、合同和联合审核，不调用学校或供应商接口。明细从第 1 行计，金额用整数分，数量和编号保留字符串，日期用 YYYY-MM-DD。前缀 `joint.` 表示核验联合审核模块提取的字段。
+
+输出按清单顺序列出各样本匹配数、总数、漏识别和错识别的字段名。未识别的整份材料计入分母。同一文件不允许重复计数，多个分辨率或转换件应作为同一原件的不同输入条件分开报告。退出码 0 表示标注字段均匹配，不代表未标注字段、票据真伪或合同风险结论正确。不要将清单、原件或识别全文加入仓库。
+
 ## 处理方式
 
 学校 API 通过 [finance_pair.py](finance_pair.py) 调用[票据提取逻辑](finance_worker.py)。默认开启 `CAMPUS_OCR_REUSE_MODEL=true`，满足条件的发票、签收单和通用凭证可复用本机识别进程。关闭后按单份材料启动进程。该开关只影响运行时的模型加载，不能解决构建时的依赖下载超时。请用仓库根目录作为工作目录，Windows 原生加载器使用相对路径读取模型。识别时关闭 PaddleX 远端模型探测。原件通过标准输入传入内存，识别模块不上传原件或写入原件文件。标准输出中的证据可能包含个人或业务信息，调用方应避免记录。

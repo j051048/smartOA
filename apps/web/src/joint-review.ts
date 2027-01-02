@@ -27,7 +27,18 @@ type Note = { id: number; actor: string; createdAt: string; note: string; token:
 export type JointResult = {
   status: 'not_run' | 'running' | 'ready'; claimAmountCents: number; ruleVersion: number; policyName: string
   editVersion: number; token: string; canConfirm: boolean; confirmed: boolean; history: Note[]
-  documents: JointDoc[]; requirements: Requirement[]; findings: Finding[]
+  documents: JointDoc[]; requirements: Requirement[]; findings: Finding[]; differentEngineCount?: number
+}
+
+export function jointPendingMessage(report: JointResult, archived: boolean) {
+  if (report.status === 'running') return '正在核验各份材料，完成后会自动更新。'
+  if (report.status !== 'not_run') return ''
+  if (report.differentEngineCount) {
+    const why = report.differentEngineCount + ' 份材料的核验结果来自其他版本的识别引擎，无法直接用于本次补正建议。'
+    return why + (archived ? '请在电子档案中查看归档时的审核记录。' : '请点击「重新核验」，完成后再查看补正建议。')
+  }
+  return archived ? '当前版本缺少联合审核结果，暂时无法生成补正建议。请在电子档案中查看归档时的审核记录。'
+    : '点击「开始核验」检查内容、份数和跨材料差异。'
 }
 
 export function shown(doc: JointDoc, key: Field) {
@@ -84,6 +95,8 @@ export function validateJoint(r: JointResult, claim: Claim) {
       && (d.duplicateOf === null || d.id !== d.duplicateOf && ids.has(d.duplicateOf))
       && strings(d.corrected) && strings(d.notices) && typeof d.contractReviewed === 'boolean'
       && Array.isArray(d.evidence) && d.evidence.every(e => Object.hasOwn(fields, e.field) && validEvidence(e, d.pages)))
+    || r.differentEngineCount !== undefined && (!natural(r.differentEngineCount) || !r.differentEngineCount
+      || r.status === 'ready' || r.differentEngineCount > r.documents.filter(d => d.state === 'not_run').length)
     || !Array.isArray(r.requirements) || !r.requirements.every(c => text(c.code) && text(c.label)
       && [c.min, c.max, c.submitted, c.verified].every(natural) && c.min <= c.max && c.verified <= c.submitted)
     || !Array.isArray(r.findings) || !r.findings.every(f => text(f.code) && Object.hasOwn(groups, f.group)
@@ -124,11 +137,13 @@ export function useJointReview(claim: Claim) {
     notice.value = undefined
   }
 
-  async function load(action: 'read' | 'run' | 'confirm' = 'read') {
+  async function load(action: 'read' | 'run' | 'confirm' = 'read', confirmedArchiveToken?: string) {
     if (guard.released()) return
+    if (action === 'run' && claim.archiveNo && (!confirmedArchiveToken || confirmedArchiveToken !== result.value?.token)) return
     if (submitting.value) { if (action === 'read') pending = true; return }
     const confirm = action === 'confirm'
-    const payload = confirm ? body.value : action === 'run' ? {} : undefined
+    const payload = confirm ? body.value : action === 'run'
+      ? claim.archiveNo ? { archiveToken: confirmedArchiveToken } : {} : undefined
     if (action !== 'read' && (operation.value || !payload || result.value?.status === 'running')) return
     clearTimeout(timer)
     const ticket = guard.begin()

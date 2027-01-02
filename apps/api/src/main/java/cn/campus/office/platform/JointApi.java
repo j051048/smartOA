@@ -34,11 +34,20 @@ class JointApi {
         var actor=store.writing(ticket.token(),false);
         revisions.lock(id);
         var claim=access.finance(actor,id);
-        new Fields(body).only();
+        if(claim.archiveNo()!=null) checkArchiveRetry(body,reports.view(claim));
+        else new Fields(body).only();
         worker.enqueue(id);
         FinanceFollowups.resumed(store,id);
         store.audit(actor.id(),"joint_retry",id);
         return reports.view(claim);
+    }
+    static void checkArchiveRetry(Map<String,Object> body,Result current) {
+        var fields=new Fields(body).only("archiveToken");
+        if(!body.containsKey("archiveToken"))
+            throw conflict("已归档，请刷新页面并确认后再重新核验。归档时的审核记录可在电子档案中查看。");
+        if(!current.token().equals(fields.text("archiveToken",64)) || "running".equals(current.status())
+            || ("ready".equals(current.status()) && current.documents().stream().noneMatch(d->"failed".equals(d.state()))))
+            throw conflict("联合审核结果已变化或无需重试，请刷新页面。");
     }
     @PostMapping("/confirm") @Transactional(isolation=Isolation.READ_COMMITTED)
     public Result confirm(@AuthenticationPrincipal Ticket ticket,@PathVariable long id,@RequestBody Map<String,Object> body) {

@@ -76,7 +76,8 @@ export function validateEvidence(input){
   return safe
 }
 
-const tokenNames=new Set(['prompt_tokens','completion_tokens','total_tokens'])
+const tokenNames=new Set(['prompt_tokens','completion_tokens','total_tokens',
+  'prompt_cache_hit_tokens','prompt_cache_miss_tokens','cached_tokens'])
 // JSON.parse keeps the last duplicate. Reject ambiguous replies including escaped spellings.
 // Walk only strings and container delimiters. JSON.parse itself handles grammar and numeric values.
 export function strictJson(text){
@@ -98,6 +99,17 @@ export function strictJson(text){
   }
   return parsed
 }
+// Pricing metadata stays at the company. Never infer a cache miss from absent usage.
+// The optional breakdown must agree with the independently checked total input.
+function cacheUsage(usage,input){
+  const {prompt_cache_hit_tokens:hit,prompt_cache_miss_tokens:miss,prompt_tokens_details:details}=usage
+  const cached=details?.cached_tokens
+  const valid=n=>Number.isSafeInteger(n)&&n>=0&&n<=input
+  if(hit===undefined&&miss===undefined)
+    return valid(cached)?{cacheHitTokens:cached,cacheMissTokens:input-cached}:{}
+  if(!valid(hit)||!valid(miss)||hit+miss!==input||(cached!=null&&cached!==hit))return {}
+  return {cacheHitTokens:hit,cacheMissTokens:miss}
+}
 function result(text,options){
   let choice,usage
   try{
@@ -109,7 +121,7 @@ function result(text,options){
     guard(Number.isInteger(inputTokens)&&inputTokens>=1&&inputTokens<=16384&&
       Number.isInteger(outputTokens)&&outputTokens>=1&&outputTokens<=512&&
       (total===undefined||total===inputTokens+outputTokens),'INVALID_RESPONSE')
-    usage={inputTokens,outputTokens}
+    usage={inputTokens,outputTokens,...cacheUsage(envelope.usage,inputTokens)}
   }catch{throw new Failure('INVALID_RESPONSE')}
   try{
     const m=choice.message

@@ -139,6 +139,16 @@ function Set-CampusPrivateDirectory([string]$Directory) {
     [IO.FileSystemAclExtensions]::SetAccessControl([IO.DirectoryInfo]::new($Directory), $acl)
 }
 
+# Serialize starting a managed fixture against removal. This never marks a
+# daily database, shared test server or real school recovery as disposable.
+$fixtureLease=$null
+try {
+if (($SchoolTest -or $SchoolRestore) -and $Action -eq 'start') {
+    $fixtureOwner=Join-Path $root ".local/verification/$scenario/.qa-owner"
+    if (Test-Path -LiteralPath $fixtureOwner -PathType Leaf) {
+        $fixtureLease=[IO.File]::Open($fixtureOwner,'Open','Read','None')
+    }
+}
 if (($ScaleTest -or $ReleaseTest -or $SchoolTest -or $SchoolRestore) -and $Action -eq 'start') { Set-CampusPrivateDirectory $local }
 
 $running = Find-CampusMysql
@@ -238,4 +248,7 @@ try {
     throw 'Campus MySQL did not become ready in time.'
 } finally {
     if (Test-Path -LiteralPath $initFile) { Remove-Item -LiteralPath $initFile -Force }
+}
+} finally {
+    if ($fixtureLease) { $fixtureLease.Dispose() }
 }

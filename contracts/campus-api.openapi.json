@@ -74,7 +74,7 @@
         "tags": ["模型管理"],
         "operationId": "getModelUsage",
         "summary": "按月查询模型用量、费用、评价和调用明细",
-        "description": "仅限超级管理员。筛选条件留空表示不限。汇总和分组按全部命中记录计算，明细按调用编号倒序，每页 20 条。重试分次记录。",
+        "description": "仅限超级管理员。筛选条件留空表示不限。汇总和分组按全部命中记录计算，明细按调用编号倒序，每页 20 条。重试分次记录。公司托管的 cost 字段隐藏为零，积分按 requestId 查询，明细只在能关联授权流水的最后一次尝试返回。",
         "parameters": [
           {"name":"month","in":"query","required":false,"description":"按北京时间统计，省略或留空取本月。","schema":{"anyOf":[{"$ref":"#/components/schemas/ModelMonth"},{"const":""}]}},
           {"name":"slot","in":"query","required":false,"schema":{"enum":["","default","a","b","c"]}},
@@ -1608,11 +1608,11 @@
         "tags": ["报账"],
         "operationId": "runJointReview",
         "summary": "启动或重试联合审核",
-        "description": "财务人员传入空对象，复用有效的识别结果。处于 running 时通过 GET 查询进度。",
+        "description": "财务人员对未归档单传空对象，已归档单需明确确认并传入最新联合审核 token。复用同版有效的识别结果，处于 running 时通过 GET 查询进度。",
         "parameters": [{"$ref": "#/components/parameters/Id"}],
         "requestBody": {
           "required": true,
-          "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false}}}
+          "content": {"application/json": {"schema": {"type": "object", "additionalProperties": false, "properties": {"archiveToken": {"$ref": "#/components/schemas/JointToken"}}}}}
         },
         "responses": {
           "200": {"description": "提交识别任务后的当前状态", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/JointReview"}}}},
@@ -2798,12 +2798,29 @@
           "eligible": {"type":"integer","minimum":0,"description":"成功且关联业务建议的调用数，排除连通测试、质量评测和失败尝试。"}
         }
       },
+      "ModelPoints": {"type":"string","pattern":"^(0|[1-9][0-9]*)(\\.[0-9]{1,6})?$","description":"积分数，保留至多六位小数。"},
+      "ModelCharge": {
+        "type": "object", "additionalProperties": false,
+        "required": ["month","version","state","inputPrice","outputPrice","held","settled","released","reserved"],
+        "properties": {
+          "month": {"$ref":"#/components/schemas/ModelMonth","description":"受理账月，跨月重试仍取原值。"},
+          "version": {"type":"integer","minimum":1,"description":"授权积分计划版本。"},
+          "state": {"enum":["running","success","released"]},
+          "inputPrice": {"type":"integer","minimum":0,"description":"每百万输入 Token 的积分单价。"},
+          "outputPrice": {"type":"integer","minimum":0,"description":"每百万输出 Token 的积分单价。"},
+          "held": {"$ref":"#/components/schemas/ModelPoints","description":"初始预留。"},
+          "settled": {"$ref":"#/components/schemas/ModelPoints","description":"已扣。"},
+          "released": {"$ref":"#/components/schemas/ModelPoints","description":"已释放。"},
+          "reserved": {"$ref":"#/components/schemas/ModelPoints","description":"仍预留。"}
+        }
+      },
       "ModelLog": {
         "type": "object",
         "additionalProperties": false,
         "required": ["id","status","model","latencyMs","inputTokens","outputTokens","cost","createdAt","actor","scene","slot","provider","attempt","rating","reason","feedbackAt"],
         "properties": {
           "requestId": {"type":["string","null"],"description":"学校积分流水与公司网关的模型请求号，非业务调用可为空。"},
+          "points": {"anyOf":[{"$ref":"#/components/schemas/ModelCharge"},{"type":"null"}],"description":"空值不能视为已结算零积分。"},
           "id": {"$ref":"#/components/schemas/Id"},
           "status": {"$ref":"#/components/schemas/ModelStatus"},
           "model": {"type":"string","pattern":"^(?:$|(?!.*://)[A-Za-z0-9][A-Za-z0-9_./:-]{0,127})$","description":"正式学校隐藏上游型号。"},
@@ -5895,6 +5912,7 @@
         "required": ["status", "claimAmountCents", "ruleVersion", "policyName", "editVersion", "token", "canConfirm", "confirmed", "history", "documents", "requirements", "findings"],
         "properties": {
           "status": {"type": "string", "enum": ["not_run", "running", "ready"], "description": "ready 表示已有核验结果。须同时查看附件识别状态和人工核对项。"},
+          "differentEngineCount": {"type": "integer", "minimum": 1, "maximum": 8, "description": "已有其他版本引擎结果而当前版本尚未核验的附件数。无此类附件时省略。"},
           "claimAmountCents": {"$ref": "#/components/schemas/AmountCents"},
           "ruleVersion": {"type": "integer", "minimum": 1},
           "policyName": {"type": "string"},

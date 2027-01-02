@@ -1,5 +1,6 @@
 package cn.campus.office.platform;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import java.util.List;
 
 /** Immutable wire format for one revision. Money is in integer fen. */
@@ -18,5 +19,15 @@ final class JointReview {
     record Note(long id,String actor,String createdAt,String note,String token) {}
     record Result(String status,long claimAmountCents,int ruleVersion,String policyName,long editVersion,
                   String token,boolean canConfirm,boolean confirmed,List<Note> history,
-                  List<Document> documents,List<Count> requirements,List<Finding> findings) {}
+                  List<Document> documents,List<Count> requirements,List<Finding> findings,
+                  @JsonInclude(JsonInclude.Include.NON_NULL) Integer differentEngineCount) {
+        // Only the live projection reports incompatible sources. Do not change the archived JSON
+        // or the documents included in existing confirmation tokens.
+        Result(String status,long claimAmountCents,int ruleVersion,String policyName,long editVersion,
+               String token,boolean canConfirm,boolean confirmed,List<Note> history,
+               List<Document> documents,List<Count> requirements,List<Finding> findings) {
+            this(status,claimAmountCents,ruleVersion,policyName,editVersion,token,canConfirm,confirmed,
+                history,documents,requirements,findings,null);
+        }
+    }
 }

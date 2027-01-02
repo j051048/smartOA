@@ -13,6 +13,33 @@ function reply(text=content,reason='stop'){
 const json=r=>new Response(typeof r==='string'?r:JSON.stringify(r),{headers:{'Content-Type':'application/json; charset=utf-8'}})
 const one=r=>infer(config,request,{fetchImpl:()=>json(r)})
 
+test('保留可复算的上游缓存用量，未命中、全命中与无拆分分开记录',async()=>{
+  for(const hit of [0,19,47]){
+    const split={prompt_cache_hit_tokens:hit,prompt_cache_miss_tokens:47-hit}
+    const details={prompt_tokens_details:{cached_tokens:hit}}
+    for(const metadata of [split,details,{...split,...details}]){
+      const data={usage:{...usage,...metadata}}
+      assert.deepEqual(await one({...reply(),...data}),{advice:valid,inputTokens:47,outputTokens:11,
+        cacheHitTokens:hit,cacheMissTokens:47-hit})
+      await assert.rejects(one({...reply('{}'),...data}),e=>e.code==='INVALID_ADVICE'&&
+        e.cacheHitTokens===hit&&e.cacheMissTokens===47-hit)
+    }
+  }
+})
+
+test('缺失或矛盾的缓存拆分不冒充零命中，不改变独立核实的学校总用量',async()=>{
+  const split={prompt_cache_hit_tokens:12,prompt_cache_miss_tokens:35}
+  for(const metadata of [{},{prompt_cache_hit_tokens:12},{prompt_cache_miss_tokens:35},
+    {...split,prompt_cache_hit_tokens:'12'},{...split,prompt_cache_miss_tokens:36},
+    {...split,prompt_tokens_details:{cached_tokens:0}},{prompt_tokens_details:{cached_tokens:48}},
+    {prompt_tokens_details:{cached_tokens:null}}])
+    assert.deepEqual(await one({...reply(),usage:{...usage,...metadata}}),{advice:valid,inputTokens:47,outputTokens:11})
+  const raw=JSON.stringify({...reply(),usage:{...usage,...split}})
+  for(const v of ['12.0','12,"prompt_cache_hit_tokens":12'])
+    await assert.rejects(one(raw.replace('"prompt_cache_hit_tokens":12','"prompt_cache_hit_tokens":'+v)),
+      {code:'INVALID_RESPONSE'})
+})
+
 test('DeepSeek 官方端点只请求非思考 JSON，其他兼容端点仍禁用存储',async()=>{
   for(const host of ['api.deepseek.com','api.deepseek.com.example.org']){
     const body=await infer({...config,baseUrl:'https://'+host,model:'deepseek-flash'},request,{fetchImpl:(url,opts)=>{

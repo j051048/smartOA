@@ -66,8 +66,7 @@ class AdviceJobs {
     }
 
     AdvicePlan.Report lookup(long actor,AdvicePlan plan,Map<String,Object> body) {
-        if(!plan.enabled() || !gateway.enabled())
-            return plan.local("本次使用本地规则，请结合原件人工核对。");
+        if(!plan.enabled() || !gateway.enabled()) return plan.unavailable();
         try {
             var binding=settings.route(plan.scene());
             if(binding==null) return plan.local("该场景当前使用本地规则，请结合原件人工核对。");

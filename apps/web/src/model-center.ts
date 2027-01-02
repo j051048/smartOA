@@ -28,8 +28,24 @@ export type Stats = {
 }
 type Log = Probe & {
   requestId?: string | null
+  points?: {
+    month: string; version: number; state: 'success'|'running'|'released'; inputPrice: number; outputPrice: number
+    held: string; settled: string; released: string; reserved: string
+  } | null
   createdAt: string; actor: string; scene: keyof typeof sceneNames; slot: Code; provider: string; attempt: number
   rating: keyof typeof ratings | null; reason: keyof typeof reasons | null; feedbackAt: string | null
+}
+
+// Use the admission's exact point strings, never the hidden supplier cost or the row number.
+export function pointDetail(row: Pick<Log, 'requestId'|'points'>) {
+  const p = row.points
+  if (!row.requestId) return { title:'不适用', detail:'' }
+  if (!p) return { title:'按请求号查账单', detail:'' }
+  const title = p.state === 'running' ? '预留中 ' + p.reserved
+    : p.state === 'released' ? '已全额释放' : '已扣 ' + p.settled
+  const detail = p.month + ' · V' + p.version + ' · 每百万 Token 输入 ' + p.inputPrice + '、输出 ' + p.outputPrice +
+    ' 积分。初始预留 ' + p.held + '，已扣 ' + p.settled + '，释放 ' + p.released + '，仍预留 ' + p.reserved + '。'
+  return { title, detail }
 }
 export type Usage = {
   month: string; total: number; page: number; pageSize: number; summary: Stats; byScene: Stats[]; byProvider: Stats[]; logs: Log[]

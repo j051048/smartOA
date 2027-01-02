@@ -30,7 +30,7 @@ $inputs=@('scripts/company-school-package.mjs','scripts/school-release.mjs','scr
   'scripts/company-remote.mjs','scripts/company-remote-server.mjs','contracts/company-remote.md',
   'deploy/company/smartoa-remote.service','deploy/company/remote.nginx.conf',
   'scripts/company-server.mjs','scripts/company-core.mjs','scripts/company-ledger.mjs',
-  'scripts/company-gateway.mjs','scripts/company-inference.mjs','scripts/company-gateway-server.mjs',
+  'scripts/company-gateway.mjs','scripts/company-inference.mjs','scripts/company-gateway-server.mjs','scripts/deepseek_bill_check.py',
   'deploy/company/smartoa-gateway.service','deploy/company/gateway.nginx.conf','contracts/company-ai-gateway.md',
   'compose.company-ai.yml','compose.company-ai.local.yml',
   'deploy/company/Dockerfile.coolify','deploy/company/Dockerfile.coolify.dockerignore',
@@ -59,6 +59,7 @@ if errorlevel 1 pause
 $inputs+='contracts/linux-ocr-image.md'
 $inputs+='contracts/rc4.1-delivery.md'
 $inputs+='contracts/rc4.2-delivery.md'
+$inputs+='contracts/rc4.3-delivery.md'
 $guides=@()
 if($IncludeGuides){
     if(!$GuideDirectory){$GuideDirectory=Join-Path $root 'output/商业交付V9'}

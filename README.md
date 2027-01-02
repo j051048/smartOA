@@ -7,20 +7,20 @@
 | 运行学校开发版 | 准备 JDK 25、Maven、Node.js、PowerShell 和 uv → 按[首次启动](contracts/source-handoff.md)安装依赖并构建 → `.\campus.cmd start` → `.\campus.cmd check` |
 | 运行公司演示 | 安装 Web 依赖 → `npm.cmd --prefix apps/web run build:company` → `node scripts/company-demo.mjs`，使用独立内存库 |
 | 公司交付客户 | [运营中心](contracts/company-operations.md) → [签名发行](contracts/school-release.md) → [专属 tar 出包](contracts/company-school-package.md) → [商业交付与验收](contracts/commercial-delivery.md) |
-| 日常升级与下载超时 | [OCR 镜像复用与构建超时排查](contracts/linux-ocr-image.md) → [RC4.1 升级与回退](contracts/rc4.2-delivery.md) → 按校复验版本、中文预览和历史单据 |
+| 日常升级与下载超时 | [OCR 镜像复用与构建超时排查](contracts/linux-ocr-image.md) → [RC4.3 升级与回退](contracts/rc4.3-delivery.md) → 按校复验版本、中文预览和历史单据 |
 | 发布前验收 | [容器联调](contracts/container-deployment.md) → 核对[双 WSL 限制](contracts/linux-release-lab.md) → [跨机灾备](contracts/linux-dr.md)。保留[原 V10 演练校](contracts/linux-lab.md) |
-| 私人 Coolify 四场景试跑 | 先读[公司网关联调与旧包限制](contracts/company-coolify.md)。首次部署公司侧可用[SSH 试跑包](output/公司网关Coolify/知行校园-Coolify-SSH-四场景真机试跑包.zip)和[操作提示](output/公司网关Coolify/发给部署机器人的短指令-SSH四场景.txt)。学校升级另走 RC4.2 流程 |
+| 私人 Coolify 四场景试跑 | 先读[公司网关联调与旧包限制](contracts/company-coolify.md)。首次部署公司侧可用[SSH 试跑包](output/公司网关Coolify/知行校园-Coolify-SSH-四场景真机试跑包.zip)和[操作提示](output/公司网关Coolify/发给部署机器人的短指令-SSH四场景.txt)。学校升级另走 RC4.3 流程 |
 | 公司同事正式上岗 | [正式生产环境部署说明指南](正式生产环境部署说明指南.md) → Tailscale 授权设备和人员 → 私网 HTTPS 与 MFA → 核对岗位、校码及审计 |
 | 校内 Linux 服务器 | [Linux 一键交付](contracts/linux-delivery.md) → [系统依赖和数据库](contracts/linux-host.md) → [主机预检](contracts/school-host-check.md) → [新校开通](contracts/school-onboarding.md) → [备份与恢复](contracts/school-operations.md) |
 | 改动后验证 | [九域质量检查](qa/README.md) → [学校演练](contracts/school-deployment.md) → [微信真机](contracts/mini-device.md) |
 
 [P3 票据识别与 P4 商业验收](output/P3-P4智能审核与商业验收/验收记录.md) · [首校上线验收单](contracts/company-launch.md) · [P2 终审与高频操作验收](output/P2终审与高频操作验收/验收记录.md) · [工作台性能与教师报账体验验收](output/P0-P1性能与教师体验验收/验收记录.md) · [本机复跑](contracts/performance.md) · [050 数据库升级与授权](contracts/schema-migrations.md)
 
-**当前基线**　应用 `1.0.0-rc.4.2`，OpenAPI `0.50.0`，210 条路径。学校数据库 050 含 149 张业务表、8 个视图、1394 个业务列，另有迁移历史表。公司运营库 V7 独立维护。V9 表示交付工具批次。新校采用 Linux + Docker Compose，已有 Coolify 运维团队可走[面板分资源部署](deploy/coolify.md)。Windows 开发预览和公司内存演示均不用于正式校务。
+**当前基线**　应用 `1.0.0-rc.4.3`，OpenAPI `0.50.0`，210 条路径。学校数据库 050 含 149 张业务表、8 个视图、1394 个业务列，另有迁移历史表。公司运营库 V7 独立维护。V9 表示交付工具批次。新校采用 Linux + Docker Compose，已有 Coolify 运维团队可走[面板分资源部署](deploy/coolify.md)。Windows 开发预览和公司内存演示均不用于正式校务。
 
 **批量升级**　学校 API 已包含 PaddlePaddle、OCR 模型和中文字体。更新审批、财务或 UI 时，优先在同一受控构建机复用依赖层，按校签发离线成品。独立的公司 OCR 基础镜像仍在规划中，详见[现有能力与后续验收步骤](contracts/linux-ocr-image.md)。
 
-**RC4.2 验收边界**　按[升级与复验](contracts/rc4.2-delivery.md)重制兼容补丁号的工具，核对 `tool-compatibility.json` 和包摘要。双 WSL 已允许指定中文 PDF 样例的只读挂载，仍需本批冷构建、升级、故障回退与恢复回执。[V11 记录](output/商业交付V11/验收记录.md)和[旧 SSH 包](output/公司网关Coolify/验收记录.md)只覆盖原批次。实际部署、微信真机和 DeepSeek 账单分别留证。
+**RC4.3 验收边界**　按[升级与复验](contracts/rc4.3-delivery.md)重制兼容补丁号的工具，核对 `tool-compatibility.json` 和包摘要。双 WSL 已允许指定中文 PDF 样例的只读挂载，仍需本批冷构建、升级、故障回退与恢复回执。[V11 记录](output/商业交付V11/验收记录.md)和[旧 SSH 包](output/公司网关Coolify/验收记录.md)只覆盖原批次。实际部署、微信真机和 DeepSeek 账单分别留证。
 
 ## V9 从签约到校方验收
 
@@ -53,7 +53,7 @@
 
 [Admin 管理控制台与学校积分试算](contracts/admin-console.md) · [上线前性能验收](contracts/performance.md) · [实测结果与限制](output/上线前性能验收/验收记录.md) · [教师双端操作](contracts/teacher-delivery.md) · [档案存储与下载](contracts/archive-storage.md)
 
-[RC4.2 升级与复验](contracts/rc4.2-delivery.md) · [RC4.1 升级与回退](contracts/rc4.1-delivery.md) · [RC4 逐项核对与实机验收](contracts/rc4-delivery.md) · [RC3 候选交付与验收](contracts/rc3-delivery.md) · [报账流程规则](contracts/approval-center.md) · [RC1 交付与回退](contracts/rc1-delivery.md) · [版本基线](version-baseline.json) · [学校账号安全](contracts/account-security.md) · [存量库权限检查](contracts/schema-migrations.md) · [运行告警](contracts/runtime-health.md)
+[RC4.3 升级与复验](contracts/rc4.3-delivery.md) · [RC4.1 升级与回退](contracts/rc4.1-delivery.md) · [RC4 逐项核对与实机验收](contracts/rc4-delivery.md) · [RC3 候选交付与验收](contracts/rc3-delivery.md) · [报账流程规则](contracts/approval-center.md) · [RC1 交付与回退](contracts/rc1-delivery.md) · [版本基线](version-baseline.json) · [学校账号安全](contracts/account-security.md) · [存量库权限检查](contracts/schema-migrations.md) · [运行告警](contracts/runtime-health.md)
 
 学校安装请先核对发布版本、050 迁移和账号权限，统一更新 API、Web 和小程序。首次使用与重置后必须改密。跨机数据库连接必须校验证书和主机名。以下本机预览账号和样例仅适用于开发演示。
 
@@ -124,6 +124,8 @@ Web 财务打开「归档台账 → 报账详情 → 校验并查看档案」。
 [试点基线验收](output/试点上线准备/验收记录.md) · [部署与回退](contracts/pilot-deployment.md) · [备份恢复](contracts/backup.md) · [微信真机清单](contracts/mini-device.md)
 
 用 PowerShell 7.2 或以上在根目录执行 `.\scripts\pilot-check.ps1 -Phase All`，离线构建并在独立本机库中验证跨端业务、并发与重启。脚本会生成测试数据，保留已运行的本机服务。日常库只读对账可执行 `.\scripts\reconcile-archives.ps1`。备份、真机和校方环境验收单独进行。
+
+临时测试库按[测试数据保留规则](contracts/pilot-deployment.md#测试数据保留规则)自动回收。执行 `pwsh -NoProfile -File scripts/test-lifecycle.ps1` 可预览保留和回收范围。磁盘剩余空间低于 50 GiB 时，测试入口会给出预警。
 
 ## 事前采购与食堂批次对账
 

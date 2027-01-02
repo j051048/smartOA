@@ -109,12 +109,22 @@ export function elapsedMs(r){
 }
 export const failureCode=reason=>reasonCodes.includes(reason)||reason==='INTERRUPTED'?reason:'UNAVAILABLE'
 function rowView(r){
-  const {requestId,scene,route,state,reason,inputTokens,outputTokens,createdAt}=r
-  return {requestId,scene,route,state,reason,inputTokens,outputTokens,createdAt,elapsedMs:elapsedMs(r),hold:fixed(r.hold),settled:fixed(r.charged),
+  const {requestId,scene,route,model,state,reason,inputTokens,outputTokens,cacheHitTokens,cacheMissTokens,createdAt,
+    version,unitPriceCents,inputPrice,outputPrice,inputCostCents,outputCostCents}=r
+  return {requestId,scene,route,model,state,reason,inputTokens,outputTokens,cacheHitTokens,cacheMissTokens,createdAt,
+    version,unitPriceCents,inputPrice,outputPrice,inputCostCents,outputCostCents,
+    elapsedMs:elapsedMs(r),hold:fixed(r.hold),settled:fixed(r.charged),
     released:fixed(state==='running'?0:r.hold-r.charged),...money(eventRevenue(r),eventCost(r))}
 }
 
 export function createGateway({db,publicKey,ensure,transaction,clock=()=>new Date(),gateway={}}){
+  // Either the company console or the independent listener can start first on a v7 ledger.
+  // Nullable columns preserve existing settlements and older writers. Never infer a historical cache split.
+  transaction(()=>{
+    const columns=new Set(db.prepare('PRAGMA table_info(gateway_calls)').all().map(r=>r.name))
+    for(const name of ['cacheHitTokens','cacheMissTokens'])
+      if(!columns.has(name))db.exec('ALTER TABLE gateway_calls ADD COLUMN '+name+' INTEGER')
+  })
   const {routes={},infer:upstream=infer,timeoutMs=30000}=gateway
   const get=(sql,...p)=>db.prepare(sql).get(...p)
   const run=(sql,...p)=>db.prepare(sql).run(...p)
@@ -186,7 +196,9 @@ export function createGateway({db,publicKey,ensure,transaction,clock=()=>new Dat
     ensure(get('SELECT schoolCode FROM customers WHERE schoolCode=?',s),'学校不存在',404)
     const v=account(s)??zero,{version,route,enabled,keyHint,keyAt,unitPriceCents,inputCostCents,outputCostCents}=v
     const now=clock(),catalog=liveRoutes(now),{base,quota}=funding(s,m)
-    const rows=db.prepare('SELECT requestId,scene,route,state,reason,inputTokens,outputTokens,createdAt,finishedAt,hold,charged,unitPriceCents,inputCostCents,outputCostCents FROM gateway_calls WHERE schoolCode=? AND month=? ORDER BY createdAt DESC,rowid DESC')
+    const rows=db.prepare(`SELECT requestId,scene,route,model,state,reason,inputTokens,outputTokens,cacheHitTokens,cacheMissTokens,
+      createdAt,finishedAt,hold,charged,version,unitPriceCents,inputPrice,outputPrice,inputCostCents,outputCostCents
+      FROM gateway_calls WHERE schoolCode=? AND month=? ORDER BY createdAt DESC,rowid DESC`)
     const events=[],size=20,start=(page-1)*size
     let revenue=0n,cost=0n,charged=0,held=0,released=0n,total=0,running=0,success=0,unpriced=0,inputTokens=0,outputTokens=0
     let matched=0
@@ -278,11 +290,16 @@ export function createGateway({db,publicKey,ensure,transaction,clock=()=>new Dat
       input=result.inputTokens
       output=result.outputTokens
     }
+    // Cache usage is supplier-side evidence only. It never alters the school's signed input tariff or replay response.
+    const hit=result?.cacheHitTokens,miss=result?.cacheMissTokens
+    const split=input>0&&integer(hit,input)&&integer(miss,input)&&hit+miss===input
     const final=transaction(()=>{
       run(`UPDATE gateway_calls SET state=?,finishedAt=?,reason=?,inputTokens=?,outputTokens=?,answer=?,
+        cacheHitTokens=?,cacheMissTokens=?,
         charged=CASE WHEN ?='success' THEN inputPrice*?+outputPrice*? ELSE 0 END
         WHERE schoolCode=? AND month=? AND requestId=? AND state='running'`,
-        reason?'released':'success',clock().toISOString(),reason,input,output,answer,reason?'released':'success',input,output,s,m,id)
+        reason?'released':'success',clock().toISOString(),reason,input,output,answer,split?hit:null,split?miss:null,
+        reason?'released':'success',input,output,s,m,id)
       return lookup(s,m,id)
     })
     return response(final)

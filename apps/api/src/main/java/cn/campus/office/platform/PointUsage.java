@@ -22,9 +22,9 @@ final class PointUsage {
 
     // The gateway can return an incomplete map which AdvicePlan.resolved rejects. Require all expected
     // fields, trusted positive counts from the final attempt, and a saved ready result for settlement.
-    static final String EVENTS="""
-        WITH measured AS (
-          SELECT e.*,
+    private static final String MEASURED="""
+        measured AS (
+          SELECT e.*,m.id AS final_call_id,p.input_price,p.output_price,
             CASE
               WHEN r.state='running' OR a.state IN ('queued','running') THEN 'running'
               WHEN r.state='success' THEN 'success'
@@ -44,8 +44,9 @@ final class PointUsage {
           LEFT JOIN campus_agent_run r ON e.source_type='agent' AND r.school_id=e.school_id AND r.id=e.source_id AND r.user_id=e.user_id
           LEFT JOIN campus_ai_advice a ON e.source_type='model' AND a.school_id=e.school_id AND a.id=e.source_id AND a.actor_id=e.user_id
           LEFT JOIN campus_model_call m ON m.school_id=e.school_id AND m.advice_id=a.id AND m.attempt=a.attempt
-          WHERE e.school_id=1 AND e.month_start=?
+          WHERE e.school_id=1
         """;
+    static final String EVENTS="WITH "+MEASURED+" AND e.month_start=? ";
     static final String VALUED="""
         ), valued AS (
           SELECT measured.*,
@@ -56,6 +57,14 @@ final class PointUsage {
           FROM measured
         )
         """;
+    // A call page covers attempts, a point event covers one advisory task. Join the final attempt
+    // only, using the admission's signed plan (which can be in an earlier month than a retry).
+    static final String CALL_POINTS=MEASURED+"""
+          AND e.source_type='model' AND e.service_code=a.scene AND a.scene=m.scene AND m.actor_id=e.user_id
+          AND m.id IN (SELECT id FROM log_page)
+          AND EXISTS (SELECT 1 FROM campus_license_grant g WHERE g.school_id=e.school_id
+                      AND g.month_start=e.month_start AND g.version_no=e.version_no)
+        """+VALUED;
     static final String SUMS="""
         COUNT(*) calls,SUM(outcome='success') successes,SUM(outcome='running') running,SUM(outcome='released') released,
         SUM(inputs) inputs,SUM(outputs) outputs,COALESCE(SUM(settled),0) settled,COALESCE(SUM(reserved),0) reserved

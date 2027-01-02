@@ -117,7 +117,7 @@ function Test-SchoolRecovery($proof) {
         $blocked=$false
         try{$null=& $backup -Action verify -BackupId $saved.id -Directory $copy}catch{if($_.Exception.Message -notlike '*backup authentication*'){throw};$blocked=$true}
         if(!$blocked){throw 'Damaged copy accepted.'}
-        $recovered=& $backup -Action restore -Directory (Join-Path $replica 'schooltest') -BackupId $firstScheduled.id
+        $recovered=& $backup -Action restore -Directory (Join-Path $replica 'schooltest') -BackupId $firstScheduled.id -TestRun $fixtureRun
         $counts=$recovered.counts
         if($recovered.hash -cne $firstScheduled.hash -or $counts.bytes -ne $proof.bytes -or $counts.uploads -ne 7 -or
             $counts.attachments -ne 4 -or $counts.archives -ne 1 -or $counts.ledger -ne 4 -or

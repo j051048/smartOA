@@ -20,6 +20,10 @@ fi
 [[ -S /var/run/docker.sock && ! -L /var/run/docker.sock &&
    $(docker context inspect --format '{{.Endpoints.docker.Host}}') == unix:///var/run/docker.sock &&
    $(docker info --format '{{.DockerRootDir}}') == /var/lib/docker ]] || die 'Expected an independent Docker Engine'
+free_linux=$(df -B1 --output=avail /var/lib/docker | tail -1 | tr -d ' ')
+if [[ $free_linux =~ ^[0-9]+$ ]] && ((free_linux < 50*1024*1024*1024)); then
+  echo "LAB_LOW_SPACE $free_linux" >&2
+fi
 if [[ $1 == check ]]; then
   grep -qx 'VERSION_ID="24.04"' /etc/os-release
   grep -qx 'ID=ubuntu' /etc/os-release
@@ -32,11 +36,16 @@ if [[ $1 == check ]]; then
     python3 -B -c 'import openpyxl'
     docker buildx version >/dev/null
     git rev-parse --verify HEAD >/dev/null
+    node scripts/lab-retention.mjs overdue >&2 || echo LAB_RETENTION_UNAVAILABLE >&2
   fi
   docker info --format '{{.ID}}' | tr -d '\n' | sha256sum | cut -d' ' -f1
   exit
 fi
 case "$1" in
+  retention)
+    [[ $WSL_DISTRO_NAME == SmartOA-Lab2404 && $# == 4 ]] || die 'Not source lab'
+    flock -n /run/lock/smartoa-release.lock node scripts/lab-retention.mjs rotate
+    exit;;
   retire)
     [[ $WSL_DISTRO_NAME == SmartOA-Lab2404 ]] || die 'Not source lab'
     flock -n /run/lock/smartoa-release.lock node scripts/lab-retire.mjs "${@:5}"
@@ -58,7 +67,10 @@ esac
 [[ $WSL_DISTRO_NAME == SmartOA-Lab2404 && ! -L /opt/smartoa-release && ! -L $r ]] || die 'Expected release lab'
 if [[ $1 == checkout ]]; then
   [[ ! -e $r ]] || die 'Run exists'
-  mkdir -p "$r"
+  mkdir -p /opt/smartoa-release
+  mkdir "$r"
+  # Ownership begins here only. A resume must never enroll a pre-policy lab.
+  printf 'campus-release-lab-v1 %s\n' "$run" >"$r/retention.owner"
   git clone -q --no-local --depth=1 "$PWD" "$r/candidate"
   [[ $(git -C "$r/candidate" rev-parse HEAD) == "$(git rev-parse HEAD)" ]] || die 'Revision changed during clone'
   git rev-parse HEAD >"$r/source-revision"

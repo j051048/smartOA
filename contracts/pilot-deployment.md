@@ -29,6 +29,28 @@
 
 运行目录为 `.local/verification/runs/<本次编号>`。逐项检查 `summary.json` 的退出码、最后的停库结果和命令总退出码。某项失败时在同目录查对应日志。部署中的细节在 `.local/verification/release/scenarios`，下一次复查可能更新同名文件。不要对外共享此目录、登录信息、签到码或备份。独立测试库会保留数据，已有演练单据会按编号继续验证。脚本退出时仅关闭本次启动的测试库。异常中断后用 `scripts/mysql.ps1 -Action status` 加对应的测试开关先确认身份，再用相同开关停库。省略开关会选中日常库。
 
+## 测试数据保留规则
+
+Windows 端只管理从启用规则起由脚本创建、带有独立编号的合成学校测试库。日常库、正式校库、人工恢复库、历史无标记目录，以及微信、草稿、审批、预审、制度、审核、发布、压测等复用库均保留。运行前后检查项目盘空间，试点脚本还在每项验收前检查。低于 50 GiB 时控制台会提示，空间紧张也不会扩大清理范围。
+
+| 入口或结果 | 何时回收 |
+| --- | --- |
+| `school-migrate.test.ps1` 各独立场景和普通 `school-check.ps1` | 成功且安全停库后立即回收本轮临时数据库 |
+| `school-check.ps1 -Operations` 或 `pilot-check.ps1 -WithSchool` 触发的完整学校验收 | 按完成时间保留最近 3 次成功环境，主库和对应的恢复库算一组 |
+| 已结束且能确认停库的失败测试 | 从失败结束时保留满 168 小时，到期后在下轮清理时回收，不占用成功名额 |
+| 运行中、强制中断、重启过、发生改动、文件占用或归属不明 | 跳过并保留现场，先核对日志和实例状态 |
+
+只回收 `.local/verification/school/<编号>` 和 `school-restore/<编号>` 内经过验证的 `pilot/.local/mysql-instance/data`。报告、日志、附件、加密备份、恢复介质与发布包原样保留。请勿移动或复制 `.qa-owner` 与 `.local/verification/test-retention/<编号>.json`。回收后记录改为 `.retired`，可按编号追查。WSL 完整演练另按[双机验收规则](linux-release-lab.md)处理。
+
+学校测试结束和试点脚本收尾时会执行清理。长期不跑测试时，可在项目根目录按需执行以下命令，无需安装常驻服务。
+
+```powershell
+# 预览。keep 表示保留，eligible 表示可回收，skip 表示跳过
+pwsh -NoProfile -File scripts/test-lifecycle.ps1
+# 按相同规则复核后执行。不会强制关闭进程
+pwsh -NoProfile -File scripts/test-lifecycle.ps1 -Apply
+```
+
 ## 查看候选包和演练回退
 
 版本位于 `.local/verification/release/bundles/<编号>`。清单覆盖 API JAR、静态文件、风控及识别服务源码和 OpenAPI，另核对运行程序摘要。该目录依赖本机运行时、模型及脚本，不携带账号、数据库或小程序发布凭据。保留独立的清单摘要，校验不一致时停止切换。

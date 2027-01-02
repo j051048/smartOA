@@ -112,8 +112,9 @@ async function send({ path, size, name = '', browserFile }: Picked, active: () =
   let staged = ''
   try {
     // #ifdef MP-WEIXIN
-    // 部分微信临时路径没有原扩展名。仅在需要时准备带后缀的副本，供服务端按文件名和实际内容双重核验。
-    if (!/\.(pdf|png|jpe?g)$/i.test(path)) {
+    // 聊天 PDF 用原名判断，图片用图片后缀。临时路径可能无后缀或带另一类文件的后缀。
+    const matchingPath = /\.pdf$/i.test(name) ? /\.pdf$/i.test(path) : /\.(png|jpe?g)$/i.test(path)
+    if (!matchingPath) {
       const suffix = name ? name.split('.').pop()!.toLowerCase() : await new Promise<string>((resolve, reject) => {
         uni.getImageInfo({
           src: path,
