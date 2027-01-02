@@ -43,6 +43,10 @@ export async function verifyDesk({raw,port,tokens,files,multi,api,ready,dir,expe
         role==='finance' && /^claims\/\d+\/review\/(preview|corrections)$/.test(endpoint))
       const returnRequest=(experience && role==='finance' || webReview && ['finance','leader','principal'].includes(role))
         && req.method()==='POST' && /^claims\/\d+\/decisions$/.test(endpoint)
+      // Only the mobile exercise customizes this teacher's service tiles. No other role or view may write.
+      const favorites=experience && mobile && role==='teacher' && endpoint==='workbench/preferences' &&
+        req.method()==='POST' && req.headers().authorization==='Bearer '+tokens[role] &&
+        req.postDataJSON()?.view==='all'
       const write=meetingPilot ? req.method()==='POST' && (
         role==='admin' && /^(?:attachments|announcements|meetings|meetings\/\d+\/minutes|meetings\/tasks\/\d+\/actions)$/.test(endpoint) ||
         role==='teacher' && /^(?:attachments|meetings\/tasks\/\d+\/actions|announcements\/\d+\/(?:open|ack))$/.test(endpoint)
@@ -50,7 +54,7 @@ export async function verifyDesk({raw,port,tokens,files,multi,api,ready,dir,expe
         role==='teacher' && /^(?:attachments|leaves(?:\/check|\/\d+\/actions)?)$/.test(endpoint) ||
         ['head','leader','principal'].includes(role) && /^leaves\/\d+\/actions$/.test(endpoint) ||
         role==='admin' && endpoint==='leaves/policy'
-      ) : edit || returnRequest || role==='teacher' && req.method()==='POST' &&
+      ) : edit || returnRequest || favorites || role==='teacher' && req.method()==='POST' &&
         /^(?:reimbursements\/precheck|attachments|material-previews|claim-drafts(?:\/\d+(?:\/submit)?)?)$/.test(endpoint)
       if(req.method()!=='GET' && !write){
         errors.push('unexpected '+endpoint);return route.abort()

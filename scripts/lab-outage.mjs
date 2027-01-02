@@ -4,6 +4,7 @@ import {existsSync,lstatSync,readFileSync} from 'node:fs'
 import {join,resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {isDeepStrictEqual as same} from 'node:util'
+import {setTimeout as sleep} from 'node:timers/promises'
 import {beijingMonth,checkDeployment,digest,parseAcceptance,parseDispatch} from './delivery-format.mjs'
 import {installationOptions} from './school-install.mjs'
 import {linux} from './school-linux.mjs'
@@ -123,7 +124,26 @@ export async function exercise({old,next,proof,state,deploy,health,run,image,ins
   return {school,from:2,rejected:3,restored:2,backup,revision:old.revision,healthFailure:true,receiptPreserved:true}
 }
 
-export async function labOutage(args){
+// After a WSL restart the HTTP socket can be listening before Docker marks
+// the original app healthy. Wait only for startup, never retry a failed upgrade.
+export async function waitForOriginal(run,revision,pause=sleep){
+  const services=['web','api']
+  for(let n=0;n<=60;n++){
+    const ready=services.map(service=>{
+      const data=run(['inspect','--type','container','--format',
+        '{{.Config.Image}} {{.State.Running}} {{.State.Health.Status}}',project+'-'+service+'-1'])
+      const prefix=project+'-'+service+':'+revision+' true '
+      guard(data===prefix+'healthy'||data===prefix+'starting','原版本、容器运行状态或健康状态不符')
+      return data===prefix+'healthy'
+    })
+    if(ready.every(Boolean))return
+    if(n<60)await pause(2000)
+  }
+  throw new Refusal('等待演练原版本启动超时，尚未发起升级')
+}
+
+// Run all evidence checks without issuing any upgrade, stop or rollback command.
+export async function inspectOutage(args){
   guard(same(args,['--confirm','schooltest'])&&process.platform==='linux'&&process.arch==='x64'&&process.getuid()===0&&
     process.env.WSL_DISTRO_NAME==='SmartOA-Lab2404'&&/microsoft/i.test(readFileSync('/proc/sys/kernel/osrelease','utf8')),usage)
   engine()
@@ -131,6 +151,12 @@ export async function labOutage(args){
   const original=evidence(o)
   const {target}=await currentBuild(o)
   guard(target.id===original.old.id&&target.sequence===2,'在用签名包不是演练版本 2')
+  return {o,original}
+}
+
+export async function labOutage(args){
+  const {o,original}=await inspectOutage(args)
+  await waitForOriginal(docker,original.old.revision)
   const result=await exercise({...original,deploy:linux,health:schoolHealth,run:docker,
     state:()=>load(o.path('live','state.json')),
     image:build=>{
@@ -151,7 +177,8 @@ if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
   if(process.argv.includes('--help'))console.log(usage)
   else try{console.log(JSON.stringify(await labOutage(process.argv.slice(2))))}
   catch(e){
-    console.error(e instanceof Refusal?e.message:'隔离演练中止，请核对本机材料与安装状态')
+    const where=e.stack?.match(/(?:lab-outage|school-[a-z-]+|delivery-format|version-check)\.mjs:\d+/g)?.slice(0,3).join(' → ')
+    console.error(e instanceof Refusal?e.message:'隔离演练中止，请核对本机材料与安装状态',where??'')
     process.exitCode=1
   }
 }

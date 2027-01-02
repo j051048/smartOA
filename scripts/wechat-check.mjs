@@ -1,6 +1,7 @@
 // Run after campus.cmd build and scripts/mysql.ps1 start -WechatTest. Loopback only.
 import {pilotJava} from './pilot-java.mjs'
-import { readFileSync, openSync, existsSync } from 'node:fs'
+import {listenLocal,startedWxPilot} from './wechat-pilot-ports.mjs'
+import { readFileSync, openSync, closeSync, existsSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { spawn, execFileSync } from 'node:child_process'
 import { randomUUID as key } from 'node:crypto'
@@ -95,15 +96,16 @@ const seed=async u=>{
   }
   if(u!=='teacher')assert.ok((await wx(u,'/bind',{code:issue(u),password:passes.get(u)})).bound)
 }
-const ready=async proc=>{
-  for(let i=0;i<100 && proc.exitCode===null;i++){
+const ready=async (proc,path)=>{
+  for(let i=0;i<100 && proc.exitCode===null && !proc.signalCode;i++){
+    if(!startedWxPilot(readFileSync(path,'utf8'),proc.pid)){await pause(300);continue}
     try{
       const c=await wx(null,'/config')
       if(c.templates.map(t=>t.templateId).join(',')==='pilot_todo,pilot_progress' && existsSync(pilot+'/.local/campus-accounts.txt'))return
     }catch{}
     await pause(300)
   }
-  throw Error('Isolated pilot not ready. See local test log.')
+  throw Error('Isolated WxPilot not ready on 127.0.0.1:18080. Check '+path)
 }
 const {samplePdf}=await import('../apps/miniapp/scripts/sample-pdf.mjs')
 const pixel=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64')
@@ -144,19 +146,27 @@ async function run(){
 // Share the same isolated DB, mock-only transport, fake grants and compiled miniapp adapter.
 export async function runWechatPilot(partner){
   partnerGateway=partner?.gateway
-  const log=openSync(dir+(partner?'/repair-simulator.log':'/simulator.log'),'w')
-  mock.listen(18081,'127.0.0.1')
-  await once(mock,'listening')
+  const path=dir+(partner?'/repair-simulator.log':'/simulator.log')
+  const java=pilotJava()
+  const probe=createServer()
+  await listenLocal(probe,18080)
+  await new Promise(resolve=>probe.close(resolve))
+  await listenLocal(mock,18081)
   const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>!/^CAMPUS_|^SPRING_|^JAVA_TOOL_OPTIONS|^JDK_JAVA_OPTIONS/i.test(k)))
   env.CAMPUS_MYSQL_PASSWORD=cfg.password
-  const proc=spawn(pilotJava(),[
-    ...(partner?.meals?['-Dcampus.meal.scan-ms=1000']:[]),
-    ...(partner?['-Dcampus.isolated-repair-partner=true','-Dcampus.repair.test-seconds=4','-Dcampus.repair.scan-ms=1000']:[]),
-    '-Dloader.path='+resolve(apiBuild,'test-classes'),'-Dloader.main=cn.campus.office.platform.WxPilot',
-    '-cp',resolve(apiBuild,'campus-api.jar'),'org.springframework.boot.loader.launch.PropertiesLauncher'
-  ],{windowsHide:true,env,cwd:pilot,stdio:['ignore',log,log]})
+  let proc
   try{
-    await ready(proc)
+    const log=openSync(path,'w')
+    try{
+      proc=spawn(java,[
+        ...(partner?.meals?['-Dcampus.meal.scan-ms=1000']:[]),
+        ...(partner?['-Dcampus.isolated-repair-partner=true','-Dcampus.repair.test-seconds=4','-Dcampus.repair.scan-ms=1000']:[]),
+        '-Dloader.path='+resolve(apiBuild,'test-classes'),'-Dloader.main=cn.campus.office.platform.WxPilot',
+        '-cp',resolve(apiBuild,'campus-api.jar'),'org.springframework.boot.loader.launch.PropertiesLauncher'
+      ],{windowsHide:true,env,cwd:pilot,stdio:['ignore',log,log]})
+    }finally{closeSync(log)}
+    await once(proc,'spawn')
+    await ready(proc,path)
     loadPilotUsers()
     if(partner){
       await partner.verify({api,compiledClient,pixel,call,wx,issue,origin,login,seed,people,passes,sessions,subscribe})
@@ -164,7 +174,10 @@ export async function runWechatPilot(partner){
     }else if(process.argv.includes('--ui-only'))execFileSync(process.execPath,['scripts/wechat-ui.cjs'],{stdio:'inherit',windowsHide:true,timeout:100000})
     else await run()
   }
-  finally{if(proc.exitCode===null)proc.kill();mock.closeAllConnections();mock.close()}
+  finally{
+    mock.closeAllConnections();mock.close()
+    if(proc?.pid && proc.exitCode===null && !proc.signalCode && proc.kill())await once(proc,'exit')
+  }
 }
 if(resolve(process.argv[1])===fileURLToPath(import.meta.url))runWechatPilot().catch(err=>{
   console.error(err.message,err.stack?.split('\n').filter(l=>l.includes('wechat-check.mjs')).slice(0,3));process.exitCode=1})

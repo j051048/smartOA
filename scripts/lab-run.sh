@@ -45,6 +45,13 @@ case "$1" in
     [[ ${5:-} =~ ^[0-9a-f]{12}$ ]] || die 'Invalid transfer identifier'
     parent=$PWD/.local/verification/release-lab/$run
     [[ $(realpath -e "$parent") == "$parent" ]] || die 'Invalid exchange root'
+    # The exchange media, second WSL filesystem and image import share the
+    # Windows data drive in the standard lab. Check before creating a transfer.
+    if [[ $1 == prepare ]]; then
+      free=$(df -B1 --output=avail "$parent" | tail -1 | tr -d ' ')
+      [[ $free =~ ^[0-9]+$ ]] && ((free >= 4*1024*1024*1024)) ||
+        die 'Insufficient host disk space for offline media and DR import. Free space, then resume the same lab run.'
+    fi
     node scripts/lab-dr.mjs "$1" --dir "$parent/media-$5" --confirm schooltest "${@:6}"
     exit;;
 esac

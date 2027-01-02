@@ -19,13 +19,28 @@ const candidates = [
   { field: 'description', value: '教室设备安装', text: '教室设备安装', page: 1 },
 ]
 const number = '26880000001234567890'
+const reads = new Set(['auth/me', 'auth/modules', 'workbench', 'workbench/preferences', 'schedules',
+  'notifications/unread', 'budgets/options', 'claims/42', 'claims/42/brief', 'claims/42/resubmissions'])
+const preferences = new Set()
 let uploaded = 0, reminded = 0, submitted = 0, confirmed = false, draft, corrected = false, claim
 function api(path, req) {
-  if (path === 'auth/login') return { user, token: 'sample' }
+  assert.equal(req.method(), reads.has(path) ? 'GET' : 'POST', path)
+  if (path === 'auth/login') {
+    assert.equal(req.headers().authorization, undefined)
+    return { user, token: 'sample' }
+  }
   assert.equal(req.headers().authorization, 'Bearer sample')
   if (path === 'auth/me') return user
   if (path === 'auth/modules') return { version: 1, food: false, meals: false, purchases: false, budgets: false }
   if (path === 'workbench') return { today: '2026-12-30', pending: [], mine: [], tasks: [], todayCount: 0 }
+  if (path === 'workbench/preferences') {
+    // A fresh single-role account has no saved favorites or sorting preference.
+    const views = new URL(req.url()).searchParams.getAll('view')
+    assert.equal(views.length, 1)
+    assert.ok(['all', 'todo_order'].includes(views[0]), 'Unexpected preference view')
+    preferences.add(views[0])
+    return { revision: 0, keys: [] }
+  }
   if (path === 'schedules') return []
   if (path === 'notifications/unread') return { unread: 0 }
   if (path === 'budgets/options') return { required: false, projects: [], version: 0, year: 2026,
@@ -36,7 +51,6 @@ function api(path, req) {
     manual: 0, contractsPending: 0, receipts: 1, pendingReceipts: 1, incompleteReceipts: 1, overLimit: 0,
     thresholdCents: 100000, thresholdBasis: 'unit_price', receiptPages: [] }
   if (path === 'claims/42/resubmissions') return { items: [] }
-  assert.equal(req.method(), 'POST', path)
   if (path === 'attachments') return files[uploaded++]
   const body = req.postDataJSON()
   if (path === 'reimbursements/precheck') return { ...body, formal: true, confirmed, fromCents: 1, toCents: 9999999,
@@ -171,6 +185,8 @@ try {
   await noOverflow()
   assert.equal(submitted, 1)
   assert.deepEqual(errors, [])
+  assert.deepEqual(preferences, new Set(['all', 'todo_order']))
+  console.log('PASS authenticated GET for favorites and todo order, fresh teacher defaults')
   console.log('PASS result role fallback, 320px home, suggested title and manual edit retained')
   console.log('PASS H5 invoice auto-fill, digital invoice check, no-edit confirmation, policy reminder, missing receipt and submission (mock API)')
 } catch (error) {

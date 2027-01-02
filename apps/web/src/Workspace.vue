@@ -237,10 +237,12 @@ function pageGroup(key:Page){
   return sections[key].group
 }
 const groups=computed(()=>[...new Set(visiblePages.value.map(k=>sections[k].group))])
+function syncModules(value:Modules) {
+  if(validModules(value) && value.version>=modules.value.version) modules.value=value
+}
 async function readModules(){
   try {
-    const value=await request<Modules>('auth/modules')
-    if(validModules(value) && value.version>=modules.value.version) modules.value=value
+    syncModules(await request<Modules>('auth/modules'))
   } catch { /* 可继续打开核心服务。可选业务同时由服务端校验。 */ }
 }
 
@@ -513,7 +515,9 @@ function submitted(claim: Claim) {
   openNotice('mine', claim)
 }
 
-function openSetup(target: Page | 'import') {
+function openSetup(target: Page | 'import'):void {
+  if (target === 'billing') return void openAdmin('billing',undefined,'license')
+  if (target === 'paymentPolicy' && !modules.value.budgets) return void navigate('modules')
   if (target === 'import') importStaff.value = true
   void navigate(target === 'import' ? 'approvals' : target)
 }
@@ -760,7 +764,7 @@ onBeforeUnmount(() => {
           :data="desk" :user="user" :services="shortcuts" :result="quickResult" :reviewing="!!quickClaim" @dismiss="quickResult=undefined" :loading="loading" :failure="failure" :points="simple ? undefined : desk?.agentWallet?.balance"
           @open="openTask" @edit-services="editingServices = true" @service="service" @day="openCalendar" @leave="openLeave" @refresh="readDesk"
           @resume="id => access.teacher && id === desk?.latestDraft?.id && beginDraft({ id })" />
-        <SchoolOnboarding v-else-if="page==='onboarding' && access.root" v-model:unit-id="setupUnit" @open="openSetup" />
+        <SchoolOnboarding v-else-if="page==='onboarding' && access.root" v-model:unit-id="setupUnit" @open="openSetup" @published="syncModules" />
         <SchoolMaintenance v-else-if="page==='maintenance' && access.root" ref="maintenance" />
         <SchoolService v-else-if="page==='service' && access.root" ref="support" @billing="openAdmin('billing',undefined,'license')" />
         <ModelCenter v-else-if="page==='models' && access.root" ref="models" />

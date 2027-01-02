@@ -59,7 +59,7 @@ class WxPaymentMessages {
             case "post" -> item.state().equals("posted")?
                 new Notice(item.revisionId(),key,"progress","报账已入账","会计已入账，可查看付款进度"):null;
             case "fail" -> item.state().equals("failed")?
-                new Notice(item.revisionId(),key,"progress","报账付款未成功","财务将重新处理，请关注付款进度"):null;
+                new Notice(item.revisionId(),key,"progress","报账付款未成功","审批有效，财务将核对。无需重复报账"):null;
             case "reversed" -> item.state().equals("reversed")?
                 new Notice(item.revisionId(),key,"progress","报账付款已冲正","已恢复待付款，请关注付款进度"):null;
             default -> null;

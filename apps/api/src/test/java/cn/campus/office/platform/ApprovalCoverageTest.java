@@ -70,4 +70,51 @@ class ApprovalCoverageTest {
         assertFalse(c.complete());
         assertTrue(run(List.of(full),bands,1).complete());
     }
+
+    @Test void simpleDispatchWarnsOnOwnerSignerOrActiveProxyButOrdinaryTrialStaysEligible() {
+        var coverage=new ApprovalCoverage(staff,Map.of(new Assignment(1,2,4),7L),List.of(),
+            new Required(1,FOUR),bands,List.of(),true,true);
+        for(long id:List.of(4L,7L,2L)) {
+            var c=coverage.assess(1,owners,fixed,1,id);
+            assertTrue(c.complete());
+            assertEquals(2,c.eligible());
+            assertEquals(id==2?List.of(2L):List.of(1L,2L),c.warnings().stream()
+                .filter(w->w.area().equals("简易派单")).findFirst().orElseThrow().owners());
+        }
+        assertTrue(coverage.assess(1,owners,fixed,1,null).warnings().stream()
+            .noneMatch(w->w.area().equals("简易派单")));
+    }
+    @Test void makerAndCashierMustBeDifferentAndCannotBeTheApplicant() {
+        var two=staff.stream().filter(a->a.id()!=7).toList();
+        var c=new ApprovalCoverage(two,Map.of(),List.of(),new Required(1,FOUR),bands,List.of(),true,true)
+            .assess(1,owners,fixed,1);
+        var warn=c.warnings().stream().filter(w->w.area().equals("付款")).toList();
+        assertEquals(1,warn.size());
+        assertEquals(List.of(2L),warn.getFirst().owners());
+        assertEquals(2,c.eligible());
+    }
+    @Test void preflightCountsEffectiveAppointmentsAndNeverExposesRosterOrTemplateIdentifiers() {
+        var modules=new SchoolModules.Settings(9,true,false,true,true);
+        var off=new Account(99L,"off","停用财务",1,"校办",List.of("finance"),false);
+        var staffWithDisabled=new ArrayList<>(staff);
+        staffWithDisabled.add(off);
+        var config=new WxGateway.Config(true,List.of(new WxGateway.Template("todo","not-for-onboarding")));
+        var ai=new ModelSettings.Readiness("company",2);
+        var r=SchoolOnboarding.preflight(modules,staffWithDisabled,new PaymentPolicyApi.Policy("simple",99L,1),
+            false,List.of(Set.of("fix","inspect","review","lead"),Set.of("inspect"),Set.of()),config,ai);
+        assertEquals(3,r.financeStaff());
+        assertEquals("invalid",r.defaultCashier());
+        assertEquals(Map.of("inspect",1,"fix",2,"review",2,"lead",2),r.hallsMissing());
+        assertTrue(r.todoTemplate());
+        assertFalse(r.progressTemplate());
+        assertFalse(r.travelPublished());
+        assertEquals(9,r.modules().version());
+        assertEquals(2,r.aiScenes());
+        assertFalse(r.toString().contains("not-for-onboarding"));
+        assertFalse(r.toString().contains("姓名"));
+        assertEquals("unset",SchoolOnboarding.preflight(modules,staff,new PaymentPolicyApi.Policy("strict",null,0),
+            true,List.of(),config,ai).defaultCashier());
+        assertEquals("active",SchoolOnboarding.preflight(modules,staff,new PaymentPolicyApi.Policy("simple",7L,1),
+            true,List.of(),config,ai).defaultCashier());
+    }
 }

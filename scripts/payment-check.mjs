@@ -392,6 +392,12 @@ export async function payments({origin,raw,tokens,find,create,decide,center,shif
     await progress(conflict,'failed')
     await notice('teacher',conflict,'报账付款未成功')
     claim(await read(),conflict,'waiting')
+    await teacherPaymentUi({origin,tokens,claim:conflict,failed:true})
+    execFileSync(process.execPath,['scripts/phone-finance-ui.cjs'],{
+      input:JSON.stringify({token:tokens.teacher,port:Number(process.env.CAMPUS_PORT),id:conflict.id,flow:true,payment:'failed'}),
+      windowsHide:true,stdio:['pipe','inherit','inherit']})
+    await progress(conflict,'failed')
+    claim(await read(),conflict,'waiting')
     assert.equal(batch(await read(),b.id).mode,'simple')
     console.log('PASS approval switch, stale edits, role conflict fallback, unchanged existing payments and manual retry only')
   }finally{

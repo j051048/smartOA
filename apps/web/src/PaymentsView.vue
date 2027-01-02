@@ -8,15 +8,16 @@ import { downloadPayments, errorText } from './api'
 import { formatAmount } from './reimbursement'
 import {
   actionLabel, approvalLabel, batchMatches, batchStates, cashierIssue, cashierTask, checkStates, exception, selectionError, sumCents, timestamp, itemStates,
-  type PayBoard, type PayClaim,
+  type PayBoard, type PayClaim, type PayOperation,
 } from './payments'
+import { caseCounts, caseLabels, paymentCases, type PaymentCase } from './payment-exceptions'
 import PaymentDrawer from './PaymentDrawer.vue'
 
 const props = defineProps<{ user: User; focusId?: number }>()
 const emit = defineEmits<{ claim: [number]; opened: [] }>()
 const finance = mayReview(props.user)
 const { read, data, busy, failure } = useBudgetRead<PayBoard>()
-const tabs = { waiting: '待付款 · 待组批', batches: '付款批次', vouchers: '会计凭证', check: '四方对账' }
+const tabs = { waiting: '待付款 · 待组批', batches: '付款批次', vouchers: '会计凭证', check: '四方对账', issues: '异常处理中心' }
 type Tab = keyof typeof tabs
 const tab = ref<Tab>(finance ? 'waiting' : 'batches')
 const query = ref('')
@@ -25,6 +26,7 @@ const page = ref(1)
 const pageSize = 15
 const selected = ref<PayClaim[]>([])
 const open = ref<number>() // 0 为新批次
+const target = ref<{ itemId: number; operation?: PayOperation }>()
 const exporting = ref(false)
 const current = computed(() => data.value?.batches.find(b => b.id === open.value))
 const waiting = computed(() => data.value?.claims.filter(row => row.status === 'waiting') ?? [])
@@ -33,6 +35,11 @@ const cashierWarning = computed(() => finance && data.value && tab.value === 'wa
 const todo = computed(() => data.value?.batches.filter(actionLabel).length ?? 0)
 const cashierItems = computed(() => data.value?.batches.flatMap(b => b.items.filter(cashierTask)) ?? [])
 const exceptions = computed(() => data.value?.claims.filter(exception).length ?? 0)
+const cases = computed(() => finance && data.value ? paymentCases(data.value, props.user.id) : [])
+const matchingCases = computed(() => cases.value.filter(({ row, owner, attempt }) =>
+  matches(row.title, row.claimNo, row.archiveNo, row.unitName, row.submitterName, row.projectCode, owner, attempt?.batch.batchNo)))
+const groups = computed(() => caseCounts(matchingCases.value))
+const filteredCases = computed(() => matchingCases.value.filter(c => !filter.value || c.reasons.some(k => k === filter.value)))
 const voucherLines = computed(() => {
   const details = new Map(data.value?.batches.flatMap(batch => batch.items.map(item => [item.id, { item, batch }] as const)))
   return data.value?.vouchers.map(v => ({ ...v, ...details.get(v.itemId) })) ?? []
@@ -57,14 +64,17 @@ const batches = computed(() => data.value?.batches.filter(batch =>
 const vouchers = computed(() => voucherLines.value.filter(v =>
   (!filter.value || v.direction === (filter.value === 'negative' ? -1 : 1)) &&
   matches(v.voucherNo, v.originalNo, v.debitCode, v.creditCode, v.summary, v.actorName, v.item?.claimNo, v.item?.bankRef, v.batch?.batchNo)))
-const count = computed(() => tab.value === 'batches' ? batches.value.length : tab.value === 'vouchers' ? vouchers.value.length : claims.value.length)
+const count = computed(() => tab.value === 'issues' ? filteredCases.value.length :
+  tab.value === 'batches' ? batches.value.length : tab.value === 'vouchers' ? vouchers.value.length : claims.value.length)
 const placeholders = {
   waiting: '报账单号、归档号、部门、申请人或项目', check: '报账单号、归档号、部门、申请人或项目',
   batches: '批次号、报账单号、审批人或银行流水号', vouchers: '凭证号、科目、摘要或报账单号',
+  issues: '报账单号、归档号、项目、人员或批次号',
 }
 const empty = {
   waiting: '暂无需手动组批的归档单。已派单请查看「付款批次」，暂停付款请查看「四方对账」。', batches: '暂无付款批次。',
   vouchers: '核对银行回单并入账后，可在这里查看凭证。', check: '暂无可核对的归档单。',
+  issues: '当前没有需要核查或跟进的归档单。',
 }
 function slice<T>(rows: T[]) {
   return rows.slice((page.value - 1) * pageSize, page.value * pageSize)
@@ -77,6 +87,18 @@ function show(key: Tab, text = '') {
   page.value = 1
   selected.value = []
 }
+function inspect(entry: PaymentCase, viewOnly = false) {
+  const operation = viewOnly ? undefined : entry.action
+  if (operation === 'waiting') return show('waiting', entry.row.claimNo)
+  if (!entry.attempt) return
+  target.value = { itemId: entry.attempt.item.id, operation }
+  open.value = entry.attempt.batch.id
+}
+function closeDrawer() {
+  target.value = undefined
+  open.value = undefined
+}
+const shortcuts = { waiting: '核对待组批', register: '核实付款', receipt: '上传回单', post: '生成凭证', review: '复核冲正' }
 function disabled(row: PayClaim) {
   return selected.value.includes(row) ? '' : selectionError(row, props.user.id, selected.value)
 }
@@ -86,7 +108,7 @@ function toggle(row: PayClaim) {
   else selected.value.push(row)
 }
 async function refresh() {
-  open.value = undefined
+  closeDrawer()
   selected.value = []
   await read('payments')
   if (props.focusId !== undefined && data.value && !busy.value) {
@@ -136,6 +158,7 @@ onMounted(refresh)
           <strong v-if="key === 'batches'">{{ todo }} <small>批待我办</small></strong>
           <strong v-if="key === 'vouchers'">{{ data.vouchers.length }} <small>张凭证</small></strong>
           <strong v-if="key === 'check'" :class="{ error: exceptions }"><small>全校</small> {{ exceptions }} <small>笔需核查</small></strong>
+          <strong v-if="key === 'issues'">{{ cases.length }} <small>笔需跟进</small></strong>
         </button>
       </div>
       <button v-else id="pay-batches" class="leader" @click="show('batches'); filter='mine'">我的付款审批 · {{ todo }} 批待办理</button>
@@ -149,11 +172,12 @@ onMounted(refresh)
       <div class="filters">
         <label class="search-box"><Search :size="16" /><input id="pay-search" v-model="query" type="search" aria-label="搜索付款记录"
           maxlength="100" :placeholder="placeholders[tab]" /></label>
-        <select v-if="tab !== 'waiting'" v-model="filter" id="pay-filter" aria-label="筛选状态">
+        <select v-if="tab !== 'waiting' && tab !== 'issues'" v-model="filter" id="pay-filter" aria-label="筛选状态">
           <option value="">全部状态</option>
           <option v-for="(label, key) in filters" :key="key" :value="key">{{ label }}</option>
         </select>
         <button v-if="query || filter" class="action-link" @click="query=''; filter=''">清除筛选</button>
+        <span v-if="tab === 'issues'" aria-live="polite">当前 {{ count }} 笔 · 同一单可涉及多项，合计只计一次</span>
         <template v-if="tab === 'waiting'">
           <span v-if="!selected.length && waiting.length">手动组批须经校领导审批</span>
           <span v-if="selected.length" aria-live="polite">{{ selected[0].unitName }} · {{ selected.length }} 笔 · ¥ {{ formatAmount(sumCents(selected)) }}</span>
@@ -161,6 +185,11 @@ onMounted(refresh)
           <ElButton type="primary" id="pay-create" :disabled="!selected.length || !!cashierWarning"
             :aria-describedby="cashierWarning ? 'pay-cashier-issue' : undefined" @click="open=0">发起批量付款</ElButton>
         </template>
+      </div>
+      <div v-if="tab === 'issues'" class="case-groups" role="group" aria-label="按跟进事项筛选">
+        <button id="pay-issue-all" :aria-pressed="!filter" @click="filter=''">全部 <b>{{ matchingCases.length }}</b></button>
+        <button v-for="g in groups.filter(g => g.count || filter === g.key)" :key="g.key" :id="'pay-issue-' + g.key"
+          :aria-pressed="filter === g.key" @click="filter=g.key">{{ g.label }} <b>{{ g.count }}</b></button>
       </div>
       <p v-if="cashierWarning" id="pay-cashier-issue" class="warn" role="status">{{ cashierWarning }}</p>
       <p v-if="!count" class="result-placeholder">{{ query || filter ? '没有匹配的记录。' : empty[tab] }}</p>
@@ -204,6 +233,28 @@ onMounted(refresh)
             <td v-if="v.batch"><button class="action-link" @click="open=v.batch.id">{{ v.item?.claimNo }}</button></td>
           </tr></tbody>
         </table>
+        <table v-else-if="tab === 'issues'" class="office-table budget-rows case-rows" id="pay-issues-table">
+          <thead><tr><th>报账单 / 申请人</th><th class="money">报账金额（元）</th><th>跟进事项</th><th>下一办理人 / 处理建议</th><th>操作</th></tr></thead>
+          <tbody><tr v-for="entry in slice(filteredCases)" :key="entry.row.id" :id="'pay-issue-row-' + entry.row.id">
+            <td><strong>{{ entry.row.title }}</strong>
+              <small>{{ entry.row.claimNo }} · {{ entry.row.archiveNo }}</small>
+              <small>{{ entry.row.unitName }} · {{ entry.row.submitterName }}</small>
+            </td>
+            <td class="money" data-label="报账金额（元）">{{ formatAmount(entry.row.amountCents) }}</td>
+            <td data-label="跟进事项"><div class="states">
+              <span v-for="key in entry.reasons" :key="key" class="tag"
+                :class="['bank','receipt','post','reversing'].includes(key) ? 'in_review' : 'rejected'">{{ caseLabels[key] }}</span>
+            </div></td>
+            <td class="wrap case-next" data-label="下一办理人"><b>{{ entry.owner }}</b><small>{{ entry.next }}</small></td>
+            <td><div class="case-links">
+              <button v-if="entry.action" class="action-link" :id="'pay-handle-' + entry.row.id" @click="inspect(entry)">{{ shortcuts[entry.action] }}</button>
+              <button v-if="entry.attempt && (!entry.action || entry.action === 'waiting')" class="action-link"
+                @click="inspect(entry, true)">查看批次</button>
+              <button class="action-link" @click="show('check', entry.row.claimNo)">四方对账</button>
+              <button class="action-link" @click="$emit('claim', entry.row.id)">核对原单</button>
+            </div></td>
+          </tr></tbody>
+        </table>
         <table v-else class="office-table budget-rows" id="pay-reconciliation">
           <thead><tr><th>报账单 / 项目</th><th class="money">预算扣减</th><th class="money">报账金额</th><th class="money">净付款</th><th class="money">净入账</th><th>核对结果</th><th>追溯</th></tr></thead>
           <tbody><tr v-for="row in slice(claims)" :key="row.id" :id="'pay-row-'+row.id">
@@ -221,7 +272,8 @@ onMounted(refresh)
       </div>
       <div class="table-footer">
         <span>共 {{ count }} 条 · {{ tab === 'waiting' ? '每批可选择同一部门的 1 至 50 笔归档单。' :
-          tab === 'check' ? '单位为元。净额已扣除冲正，冲正后原报账保留预算支出。' : '时间均为北京时间。' }}</span>
+          tab === 'check' ? '单位为元。净额已扣除冲正，冲正后原报账保留预算支出。' :
+          tab === 'issues' ? '含异常和后续待办。银行结果不明时请先核实，切勿重复支付。' : '时间均为北京时间。' }}</span>
         <div v-if="count > pageSize" class="row-actions">
           <button class="icon-link" aria-label="上一页" :disabled="page === 1" @click="page--"><ArrowLeft /></button>
           {{ page }} / {{ Math.ceil(count/pageSize) }}
@@ -229,7 +281,7 @@ onMounted(refresh)
         </div>
       </div>
       <PaymentDrawer v-if="open !== undefined" :board="data" :batch="current" :selected="selected" :user="user"
-        @close="open=undefined" @reload="reload" />
+        :focus-item="target" @close="closeDrawer" @reload="reload" />
     </template>
   </section>
 </template>
@@ -239,7 +291,7 @@ onMounted(refresh)
 #pay-cashier-issue { margin:0; padding:12px 20px; background:#fff7e8; color:#854300; line-height:1.6; }
 #pay-refresh { margin-left:auto; }
 #pay-export svg { margin-right:6px; }
-.steps { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); border-bottom:1px solid var(--line); }
+.steps { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); border-bottom:1px solid var(--line); }
 .steps button,.leader { padding:18px 24px; text-align:left; font-weight:600; color:var(--muted); overflow-wrap:anywhere; }
 .steps button:hover { background:#f6faf9; }
 .steps button[aria-pressed=true] { color:var(--teal); background:#eff9f7; box-shadow:inset 0 -3px var(--teal); }
@@ -254,10 +306,26 @@ onMounted(refresh)
 .pick input:disabled { cursor:not-allowed; }
 .chosen { background:#eff9f7; }
 .states { display:flex; gap:6px; flex-wrap:wrap; max-width:15em; }
+.case-groups { display:flex; gap:8px; flex-wrap:wrap; padding:0 24px 18px; }
+.case-groups button { border:1px solid var(--line); border-radius:8px; padding:7px 10px; font-size:13px; }
+.case-groups b { margin-left:4px; }
+.case-groups button:hover,.case-groups button[aria-pressed=true] { background:#eff9f7; color:var(--teal); border-color:var(--teal); }
+.case-links { display:flex; gap:0 12px; flex-wrap:wrap; }
+.case-next { min-width:13em; }
+.case-next small { line-height:1.6; }
+.case-rows .states { min-width:8em; }
 .wrap,.office-table .action-link { white-space:normal; max-width:19em; overflow-wrap:anywhere; }
 .table-footer { flex-wrap:wrap; }
+@media (max-width:1130px) {
+  .steps button { padding:15px 10px; }
+  .steps strong { font-size:17px; }
+}
 @media (max-width:767px) {
   .steps { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .steps button:last-child { grid-column:1/-1; display:flex; align-items:baseline; justify-content:space-between; }
+  .steps button:last-child strong { margin-top:0; }
+  .case-groups { padding:0 13px 13px; }
+  .case-rows .case-next,.case-rows td:last-child { grid-column:1/-1; min-width:0; max-width:none; }
   .steps button,.leader,#pay-cashier-todo { padding:13px; }
   .steps strong { font-size:17px; margin-top:3px; }
   .office-table .action-link { padding:5px 0; }

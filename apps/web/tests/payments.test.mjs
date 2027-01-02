@@ -72,8 +72,8 @@ test('自动派单免付款二次审批，出纳待办仅含本人可登记或�
 })
 
 test('组批按部门、金额分、单据上限和身份分离校验', () => {
-  const row = { id: 29, selectable: true, submitterId: 9, status: 'waiting', unitId: 3, amountCents: 149 }
-  const previous = { ...row, id: 20, submitterId: 5, amountCents: 1 }
+  const row = { id: 29, selectable: true, submitterId: 9, status: 'waiting', unitId: 3, amountCents: 149, budgetCents: 149 }
+  const previous = { ...row, id: 20, submitterId: 5, amountCents: 1, budgetCents: 1 }
   assert.equal(selectionError(row, 2, [previous]), '')
   assert.match(selectionError(row, 9, []), /本人/)
   assert.match(selectionError(row, 2, [row]), /已勾选/)
@@ -109,7 +109,7 @@ test('银行金额要求独立录入并精确到分，付款失败和冲正驳�
     for (const bankAmount of ['', '0', '-0.29', '0.290', '0.28', '0.30', '2.9e-1'])
       assert.equal(operationBody(key, item, { ...form, bankAmount }), undefined)
     assert.equal(operationBody(key, item, { ...form, bankAmount: '0.29' }).bankAmountCents, 29)
-    assert.ok(!('bankAmountCents' in operationBody(key, item, { ...form, success: false, approve: false })))
+    assert.ok(!('bankAmountCents' in operationBody(key, item, { ...form, success: false, reason: '银行确认未扣款', approve: false })))
   }
 })
 

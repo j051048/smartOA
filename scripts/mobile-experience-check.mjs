@@ -65,7 +65,30 @@ export async function verifyMobile({raw,page,photo,post,api,ready,sampleBudget,t
   await cdp.send('Emulation.setCPUThrottlingRate',{rate:4})
   await p.setViewportSize({width:360,height:780})
   await p.emulateMedia({reducedMotion:'reduce'})
+  const readFavorites=()=>raw('teacher','workbench/preferences?view=all')
+  let cloudFavorites=await readFavorites()
+  async function saveFavorites(reset){
+    if(reset) await p.tap('#favorites-reset')
+    const result=await post(p,/\/workbench\/preferences$/,()=>p.tap('#favorites-save'),body=>{
+      assert.equal(body.view,'all')
+      assert.equal(body.revision,cloudFavorites.revision)
+      if(reset)assert.deepEqual(body.keys,[])
+      else {
+        assert.equal(body.keys[0],'drafts')
+        assert.ok(!body.keys.includes('meetings'))
+      }
+    })
+    assert.equal(result.revision,cloudFavorites.revision+1)
+    cloudFavorites=await readFavorites()
+    assert.deepEqual(cloudFavorites,result)
+    await p.waitForSelector(reset?'.shortcuts #desk-meetings':'.shortcuts #desk-drafts')
+  }
   await p.tap('#desk-edit')
+  // A previous run can have stopped after saving and before restoring the recommended tiles.
+  if(cloudFavorites.keys.length){
+    await saveFavorites(true)
+    await p.tap('#desk-edit')
+  }
   await p.tap('#remove-meetings')
   await p.tap('#favorite-drafts')
   const ordered=()=>p.locator('.pin .label').evaluateAll(nodes=>nodes.map(n=>n.id))
@@ -81,13 +104,10 @@ export async function verifyMobile({raw,page,photo,post,api,ready,sampleBudget,t
   assert.deepEqual(await ordered(),[before[1],before[0],...before.slice(2)])
   await p.tap('#top-drafts')
   await photo(p,'experience-preferences')
-  await p.tap('#favorites-save')
-  await p.waitForSelector('.shortcuts #desk-drafts')
+  await saveFavorites(false)
   assert.equal(await p.locator('.shortcuts .tile').first().getAttribute('id'),'desk-drafts')
   await p.tap('#desk-edit')
-  await p.tap('#favorites-reset')
-  await p.tap('#favorites-save')
-  await p.waitForSelector('.shortcuts #desk-meetings')
+  await saveFavorites(true)
   assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1))
   await cdp.send('Emulation.setCPUThrottlingRate',{rate:1})
   await cdp.detach()

@@ -99,6 +99,21 @@ async function main(){
   if(payment) {
     step='teacher payment status'
     const card=p.locator('#claim-payment')
+    if(payment==='failed'){
+      await card.locator('.status.warning').waitFor()
+      assert.match(await card.locator('.approved').innerText(),/审批已通过.*128\.50/)
+      await Promise.all([p.waitForResponse(r=>new URL(r.url()).pathname===base+'/payment'&&r.request().method()==='GET'&&r.ok()),
+        card.getByText('刷新进度',{exact:true}).tap()])
+      await card.locator('.status.warning').waitFor()
+      assert.equal(await card.locator('.step').count(),0)
+      assert.equal(await card.locator('.status').innerText(),'付款未成功')
+      assert.match(await card.innerText(),/无需重复报账/)
+      assert.doesNotMatch(await card.innerText(),/银行流水|收款账号|开户行|下载回单|TEST-|\.pdf/i)
+      await photo('teacher-failed',card)
+      assert.ok(!failure)
+      console.log('PASS mobile H5 teacher warning persists after refresh, no duplicate claim or bank details')
+      return
+    }
     await card.locator('.status.complete').waitFor()
     assert.equal(await card.locator('.status').innerText(),'已入账')
     const progress=await read(base+'/payment')

@@ -21,9 +21,12 @@ class SchoolOnboarding {
     private final BudgetService budgets;
     private final RiskPolicies risks;
     private final FlowRules flows;
+    private final WxGateway wechat;
+    private final ModelSettings models;
 
-    SchoolOnboarding(OfficeStore store,ApprovalRouting routing,MaterialCatalog materials,BudgetService budgets,RiskPolicies risks,FlowRules flows) {
-        this.flows=flows;
+    SchoolOnboarding(OfficeStore store,ApprovalRouting routing,MaterialCatalog materials,BudgetService budgets,
+                     RiskPolicies risks,FlowRules flows,WxGateway wechat,ModelSettings models) {
+        this.flows=flows; this.wechat=wechat; this.models=models;
         this.store=store; this.routing=routing; this.materials=materials; this.budgets=budgets; this.risks=risks;
     }
 
@@ -33,7 +36,24 @@ class SchoolOnboarding {
                 boolean ready,List<Applicant> applicants,ApprovalCoverage.Check coverage) {}
     record Report(String school,int year,boolean formal,int policyVersion,int confirmed,int bands,List<Band> ranges,
                   int riskVersion,boolean budgetEnabled,boolean budgetRequired,boolean budgetPublished,
-                  boolean foodEnabled,long halls,List<Unit> units,List<Integer> requiredStages) {}
+                  boolean foodEnabled,long halls,List<Unit> units,List<Integer> requiredStages,Preflight preflight) {}
+    record Preflight(SchoolModules.Settings modules,int financeStaff,String paymentMode,String defaultCashier,
+                     boolean travelPublished,Map<String,Integer> hallsMissing,boolean wechat,boolean todoTemplate,
+                     boolean progressTemplate,String ai,int aiScenes) {}
+
+    // Counts only. The school administrator does not need billing, balances, template IDs or keys.
+    static Preflight preflight(SchoolModules.Settings modules,List<Account> staff,PaymentPolicyApi.Policy policy,
+                               boolean travel,Collection<Set<String>> halls,WxGateway.Config wx,ModelSettings.Readiness ai) {
+        var finance=staff.stream().filter(a->Routing.qualified(a,2,0)).toList();
+        String cashier=policy.cashierId()==null?"unset":
+            finance.stream().anyMatch(a->a.id()==policy.cashierId())?"active":"invalid";
+        Map<String,Integer> gaps=new LinkedHashMap<>();
+        for(var duty:List.of("inspect","fix","review","lead"))
+            gaps.put(duty,(int)halls.stream().filter(h->!h.contains(duty)).count());
+        var kinds=wx.templates().stream().map(WxGateway.Template::kind).toList();
+        return new Preflight(modules,finance.size(),policy.mode(),cashier,travel,gaps,wx.enabled(),
+            kinds.contains("todo"),kinds.contains("progress"),ai.state(),ai.scenes());
+    }
 
     @GetMapping("/api/v1/admin/onboarding")
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
@@ -99,17 +119,26 @@ class SchoolOnboarding {
             r->{proxies.put(new Assignment(r.getLong(1),r.getInt(2),r.getLong(3)),r.getLong(4));});
         var required=flows.required();
         var halls=new LinkedHashMap<Long,ApprovalCoverage.Hall>();
-        if(config.purchases() && config.food())store.db.query("""
-            SELECT h.id,h.name,f.user_id FROM campus_food_hall h LEFT JOIN campus_food_effective f
-              ON h.school_id=f.school_id AND h.id=f.hall_id AND f.duty='fix'
+        var duties=new HashMap<Long,Set<String>>();
+        boolean foodPurchase=config.purchases() && config.food();
+        if(detailed || foodPurchase)store.db.query("""
+            SELECT h.id,h.name,f.user_id,f.duty FROM campus_food_hall h LEFT JOIN campus_food_effective f
+              ON h.school_id=f.school_id AND h.id=f.hall_id
             WHERE h.school_id=1 ORDER BY h.id
             """,r->{
                 long id=r.getLong(1);
-                if(!halls.containsKey(id))halls.put(id,new ApprovalCoverage.Hall(r.getString(2),new ArrayList<>()));
-                if(r.getObject(3)!=null)halls.get(id).receivers().add(r.getLong(3));
+                var assigned=duties.computeIfAbsent(id,k->new HashSet<>());
+                if(r.getObject(3)!=null)assigned.add(r.getString(4));
+                if(foodPurchase) {
+                    if(!halls.containsKey(id))halls.put(id,new ApprovalCoverage.Hall(r.getString(2),new ArrayList<>()));
+                    if("fix".equals(r.getString(4)))halls.get(id).receivers().add(r.getLong(3));
+                }
             });
+        boolean travelPublished=store.count("SELECT COUNT(*) FROM campus_travel_policy WHERE school_id=1")>0;
+        var payment=detailed?PaymentPolicyApi.current(store):null;
+        Long autoCashier=config.budgets() && payment!=null && "simple".equals(payment.mode())?payment.cashierId():null;
         var check=new ApprovalCoverage(approvers,proxies,flows.all(),required,bands,List.copyOf(halls.values()),config.budgets(),
-            store.count("SELECT COUNT(*) FROM campus_travel_policy WHERE school_id=1")>0);
+            travelPublished);
         var units=new ArrayList<Unit>();
         for(var d:plan.directory()) {
             var group=people.getOrDefault(d.unitId(),List.of());
@@ -126,12 +155,13 @@ class SchoolOnboarding {
             if(config.budgets() || plan.required())ceiling=fund==null?0:
                 Math.min(Math.min(plan.balance().availableCents(),fund.balance().availableCents()),
                     fund.projects().stream().mapToLong(p->p.balance().availableCents()).max().orElse(0));
-            var coverage=check.assess(d.unitId(),owners,route.approvers(),ceiling);
+            var coverage=check.assess(d.unitId(),owners,route.approvers(),ceiling,autoCashier);
             units.add(new Unit(d.unitId(),d.unitName(),group.size(),owners.size(),routed,projects,usable,coverage.eligible()>0,applicants,coverage));
         }
         return new Report(school,plan.year(),policy.formal(),policy.version(),confirmed,bands.size(),bands,
             risks.current().version(),config.budgets(),plan.required(),plan.version()>0,config.food(),
-            store.count("SELECT COUNT(*) FROM campus_food_hall WHERE school_id=1"),units,required.stages());
+            duties.size(),units,required.stages(),detailed?preflight(config,approvers,payment,travelPublished,
+                duties.values(),wechat.config(),models.readiness()):null);
     }
 
     static String label(Account a) { return a.name()+"（"+a.username()+"）"; }

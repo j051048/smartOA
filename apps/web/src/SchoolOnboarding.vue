@@ -1,22 +1,22 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { ElButton } from 'element-plus'
 import { Check, RefreshCw, ArrowRight, ListChecks } from '@lucide/vue'
 import { request, errorText } from './api'
 import ApprovalCoverage from './ApprovalCoverage.vue'
-import type { Coverage } from './coverage'
-import { approvalPath, categories, formatAmount, type Category } from './reimbursement'
+import { approvalPath, categories, formatAmount } from './reimbursement'
+import { actions, labels, fullRoute, preflightRows, type SetupTarget, type Report, type Delivery } from './onboarding-preflight'
+import type { Modules } from '../../shared/school-modules'
 
-type Applicant = { id:number; name:string; username:string; head:boolean; path:string[]; current:string[]; problem:string }
-type Unit = { id:number; name:string; staff:number; teachers:number; routed:number; projects:number;
-  fundedProjects:number; ready:boolean; applicants:Applicant[]; coverage:Coverage }
-type Report = { school:string; year:number; formal:boolean; policyVersion:number; confirmed:number; bands:number;
-  ranges:{ category:Category; fromCents:number; toCents:number; confirmed:boolean }[]; riskVersion:number
-  budgetEnabled:boolean; budgetRequired:boolean; budgetPublished:boolean; foodEnabled:boolean; halls:number; units:Unit[]; requiredStages:number[] }
-const emit=defineEmits<{open:[target:'users'|'units'|'roles'|'import'|'approvals'|'policies'|'risk'|'modules'|'maintenance']}>()
+const emit=defineEmits<{open:[target:SetupTarget|'units'|'roles'|'import'|'risk']; published:[value:Modules]}>()
 const unitId=defineModel<number>('unitId',{required:true})
 const data=shallowRef<Report>()
 const selected=computed(()=>data.value?.units.find(u=>u.id===unitId.value))
+const delivery=shallowRef<Delivery>(), expanded=ref(false), now=ref(Date.now())
+const findings=computed(()=>data.value && selected.value ? preflightRows(data.value,selected.value,delivery.value,now.value) : [])
+const pending=computed(()=>findings.value.filter(f=>f.state==='block'||f.state==='review'))
+const manual=computed(()=>findings.value.filter(f=>f.state==='verify').length)
+const visible=computed(()=>expanded.value?findings.value:pending.value.slice(0,2))
 const error=ref(''), loading=ref(false), checked=ref(''), issuesOnly=ref(false)
 const step=ref(0)
 const funded=computed(()=>data.value?.budgetEnabled || data.value?.budgetRequired)
@@ -27,9 +27,9 @@ const steps=computed(()=>{
   if(!d || !u) return []
   return [
     {title:'组织与人员', ok:u.teachers>0, note:u.teachers+' 名经办教师'},
-    {title:'审批路线', ok:!!u.teachers && u.coverage.passed===u.coverage.total,
+    {title:'审批路线', ok:fullRoute(d,u),
       note:u.teachers ? u.coverage.passed+' / '+u.coverage.total+' 组可流转':'待导入教师'},
-    {title:'报账制度', ok:!!d.confirmed && d.confirmed===d.bands, note:d.formal?d.confirmed+' / '+d.bands+' 档已核定':'待发布正式制度'},
+    {title:'报账制度', ok:findings.value.some(f=>f.key==='policy' && f.state==='ready'), note:d.formal?d.confirmed+' / '+d.bands+' 档已核定':'待发布正式制度'},
     {title:'预算与试办', ok:u.ready,
       note:!funded.value?'未启用预算':!d.budgetPublished?'年度预算未发布':u.fundedProjects+' 个可用项目'},
   ]
@@ -37,17 +37,27 @@ const steps=computed(()=>{
 function focus(){
   issuesOnly.value=false
   const first=steps.value.findIndex(x=>!x.ok)
-  step.value=first<0 ? 3 : first
+  step.value=first<0 || selected.value?.ready ? 3 : first
 }
 watch(unitId,focus)
+let inspection:AbortController|undefined
 async function inspect(){
   if(loading.value) return
   loading.value=true
   error.value=''
+  inspection?.abort()
+  const {signal}=inspection=new AbortController()
+  delivery.value=undefined
+  // A stalled monitoring endpoint cannot hold up staff import or routing checks.
+  void request<Delivery>('admin/delivery',undefined,undefined,signal).then(result=>{
+    if(!signal.aborted) delivery.value=result
+  }).catch(()=>undefined)
   try {
-    const d=await request<Report>('admin/onboarding')
+    const d=await request<Report>('admin/onboarding',undefined,undefined,signal)
+    now.value=Date.now()
     data.value=d
-    if(!selected.value) unitId.value=(d.units.find(u=>u.teachers) ?? d.units[0])!.id
+    if(d.preflight?.modules) emit('published',d.preflight.modules)
+    if(!selected.value) unitId.value=(d.units.find(u=>u.teachers) ?? d.units[0])?.id ?? 0
     // v-model changes in the parent are applied to this component on the next render.
     await nextTick()
     checked.value=new Date().toLocaleTimeString('zh-CN',{hour12:false})
@@ -55,7 +65,15 @@ async function inspect(){
   } catch(e){ data.value=undefined; error.value=errorText(e) }
   finally{loading.value=false}
 }
-onMounted(inspect)
+let timer:number|undefined
+onMounted(()=>{
+  timer=window.setInterval(()=>{ now.value=Date.now() },30000)
+  void inspect()
+})
+onUnmounted(()=>{
+  inspection?.abort()
+  window.clearInterval(timer)
+})
 </script>
 <template>
   <div id="onboarding" class="setup">
@@ -66,6 +84,7 @@ onMounted(inspect)
         <ElButton id="inspect-school" :loading="loading" @click="inspect"><RefreshCw :size="15"/>重新检查</ElButton>
       </header>
       <p v-if="error" class="error" role="alert">{{ error }}</p>
+      <p v-else-if="data && !data.units.length">尚未建立部门。<button class="text-link" @click="emit('open','units')">维护部门</button></p>
       <template v-if="data && selected">
         <div class="row pick">
           <label for="setup-unit">试办部门</label>
@@ -84,6 +103,26 @@ onMounted(inspect)
       </template>
     </section>
     <template v-if="data && selected">
+      <section id="setup-preflight" class="panel preflight">
+        <header>
+          <h2>开校预检</h2>
+          <span role="status" :class="{warn:pending.length}">{{ pending.length }} 项需处理 · {{ manual }} 项待核验</span>
+          <button class="text-link" @click="emit('open','modules')">学校模块{{ data.preflight ? ' V'+data.preflight.modules.version : '' }}</button>
+          <button class="text-link" id="setup-preflight-toggle" :aria-expanded="expanded" aria-controls="setup-findings" @click="expanded=!expanded">
+            {{ expanded?'收起清单':'全部 '+findings.length+' 项' }}
+          </button>
+        </header>
+        <small>按{{ selected.name }}与全校已发布配置检查。付款、食安与外部服务单独核验，不影响普通报账试办。</small>
+        <ul id="setup-findings">
+          <li v-for="item in visible" :key="item.key" :data-preflight="item.key">
+            <span class="state" :class="item.state">{{ labels[item.state] }}</span>
+            <b>{{ item.title }}</b>
+            <span class="owner">{{ item.owner }}</span>
+            <span class="guide">{{ item.detail }}</span>
+            <button v-if="item.target" class="text-link" @click="emit('open',item.target)">{{ actions[item.target] }} <ArrowRight :size="14"/></button>
+          </li>
+        </ul>
+      </section>
       <section class="panel detail">
         <template v-if="step===0">
           <h2>建立部门，导入教职工</h2>
@@ -155,12 +194,6 @@ onMounted(inspect)
       </section>
       <ApprovalCoverage :key="checked+'-'+unitId" :units="data.units" :selected="selected" :stages="data.requiredStages"
         :funded="!!funded" @configure="emit('open','approvals')" />
-      <section class="panel row extra">
-        <h3>扩展服务</h3>
-        <span>{{ data.halls?'食堂 '+data.halls+' 间 · 食安'+(data.foodEnabled?'已开启':'未开启'):'食堂尚未登记，启用食安前请联系运维登记名册' }}</span>
-        <button class="text-link" @click="emit('open','modules')">学校模块</button>
-        <button class="text-link" @click="emit('open','maintenance')">后台维护</button>
-      </section>
     </template>
   </div>
 </template>
@@ -168,7 +201,7 @@ onMounted(inspect)
 .setup{display:grid;gap:16px;grid-template-columns:minmax(0,1fr)}
 .panel{padding:21px 24px}
 header,.row,footer,.steps button{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
-header h2,.pick strong,.extra span{margin-right:auto}
+header h2,.pick strong{margin-right:auto}
 span,small,label{color:var(--muted);font-size:13px}
 strong{color:var(--teal)}
 .warn{color:#985310}
@@ -186,6 +219,22 @@ footer{border-top:1px solid var(--line);margin-top:20px;padding-top:17px}
 footer button:last-child{margin-left:auto}
 .grid-scroll{max-height:390px;overflow:auto}
 .office-table td{white-space:normal;overflow-wrap:anywhere;line-height:1.55}
+.preflight small{line-height:1.6}
+.preflight ul{list-style:none;padding:0;margin:0}
+.preflight li{display:grid;grid-template-columns:6em 8em 6em 1fr 8em;align-items:center;gap:10px;font-size:14px;padding:10px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.preflight li:first-of-type{margin-top:12px}
+.preflight li:last-child{padding-bottom:0}
+.preflight li button{justify-self:end}
+.guide{line-height:1.65;color:inherit}
+.state{justify-self:start;padding:4px 9px;background:#f1f4f4;border-radius:6px;font-weight:600}
+.state.ready{background:#eaf7f4;color:var(--teal)}
+.state.review,.state.verify{background:#fff4df;color:#89500e}
+.state.block{background:#fff0ed;color:#a53019}
 @media(max-width:1080px){.steps{grid-template-columns:1fr 1fr}.panel{padding:16px}.steps button{padding:10px}}
+@media(max-width:940px){
+  .preflight li{grid-template-columns:auto 1fr auto;gap:6px 10px}
+  .guide{grid-column:1/-1}
+  .preflight li button{grid-column:1/-1;justify-self:start}
+}
 @media(max-width:490px){.steps button{align-content:flex-start}.steps small{font-size:12px}.pick{gap:8px}}
 </style>

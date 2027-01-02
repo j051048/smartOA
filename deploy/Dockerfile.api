@@ -7,6 +7,11 @@ COPY infra/mysql/init /src/infra/mysql/init
 COPY apps/api/src/main src/main
 RUN --mount=type=cache,target=/root/.m2 mvn -B -ntp -DskipTests package
 
+# A private CI checkout can be mode 0600. Normalize only the synthetic test
+# input, outside the runtime image, so the unprivileged PDF probe can read it.
+FROM scratch AS preview
+COPY --chmod=0444 services/risk/tests/digital_invoice_fixture.py /fixture.py
+
 # Linux x86-64 lock. Models and pip layers survive Java or Python source changes.
 FROM python:3.11-slim
 WORKDIR /app
@@ -40,7 +45,7 @@ RUN useradd --uid 10001 --create-home campus \
     && chmod -R a+rX,go-w services scripts .local/ocr-runtime \
     && chown campus:campus .local .local/ocr-runtime
 USER campus
-RUN --mount=type=bind,source=services/risk/tests/digital_invoice_fixture.py,target=/app/preview_check.py \
+RUN --mount=type=bind,from=preview,source=/fixture.py,target=/app/preview_check.py \
     python3 -B -c "from preview_check import check_cjk_preview; check_cjk_preview()"
 RUN java -version && python3 -B -m services.risk.runtime_probe check
 EXPOSE 8080

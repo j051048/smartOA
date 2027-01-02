@@ -74,7 +74,8 @@ export function preferredCashier(choices: Cashier[], defaultId: number | null) {
   return choices.find(c => c.id === defaultId)?.id ?? ''
 }
 export function selectionError(row: PayClaim, self: number, chosen: PayClaim[]) {
-  if (!row.selectable || row.status !== 'waiting') return row.issue || '该单据暂时无法付款'
+  if (!row.selectable || row.status !== 'waiting' || row.issue) return row.issue || '该单据暂时无法付款'
+  if (!row.budgetCents || row.budgetCents !== row.amountCents) return '预算扣减与报账金额不一致，请先核对四方对账'
   if (row.submitterId === self) return '请其他财务为本人申请组批'
   if (chosen.some(c => c.id === row.id)) return '已勾选此单据'
   if (chosen.length && chosen[0].unitId !== row.unitId) return '每批只可选择同一部门'
@@ -114,7 +115,7 @@ export function paymentActions(item: PayItem) {
 }
 export type PayOperation = ReturnType<typeof paymentActions>[number]['key']
 export function paymentForm() {
-  return { date: beijingToday(), bankRef: '', bankAmount: '', success: true, reason: '', approve: true,
+  return { date: beijingToday(), bankRef: '', bankAmount: '', success: true as boolean | null, reason: '', approve: true,
     opinion: '', debitCode: '', creditCode: '', summary: '', file: undefined as File | undefined }
 }
 export function operationBody(key: PayOperation, item: PayItem, f: ReturnType<typeof paymentForm>) {
@@ -123,7 +124,10 @@ export function operationBody(key: PayOperation, item: PayItem, f: ReturnType<ty
   switch (key) {
     case 'register':
     case 'review': {
-      if (key === 'register' && !f.success) return { version, success: false, reason: f.reason.trim() }
+      if (key === 'register') {
+        if (f.success === false && f.reason.trim()) return { version, success: false, reason: f.reason.trim() }
+        if (f.success !== true) return
+      }
       if (key === 'review' && !f.approve) return { version, approve: false, opinion: f.opinion.trim() }
       const bankAmountCents = toCents(f.bankAmount ?? '')
       if (!bankAmountCents || bankAmountCents !== item.amountCents) return

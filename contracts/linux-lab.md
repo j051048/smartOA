@@ -1,6 +1,6 @@
 # 在独立 Ubuntu 24.04 中演练学校交付
 
-下文保留 V10 固定试办校的操作说明。日常发版先查[双 WSL 一键验收](linux-release-lab.md)的适用范围。RC4.1 的中文 PDF 样例挂载会触发冷构建脚本检查，可先按[容器交付](container-deployment.md)做独立联调，保留双 WSL 待验项。
+下文保留 V10 固定试办校的操作说明。日常发版先查[双 WSL 一键验收](linux-release-lab.md)的适用范围。按[容器交付](container-deployment.md)做独立联调，另留双 WSL 完整演练记录。
 
 只使用 `SmartOA-Lab2404`、`schooltest` 和合成数据。学校服务从 Windows 访问 [本机 18080](http://127.0.0.1:18080/)，临时恢复验证占用 18081。MySQL 留在专用内网。公司签发与学校部署在同一台测试机用不同目录演练，正式交付必须按[交付手册](linux-delivery.md)分离密钥、设备和人员。
 

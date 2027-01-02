@@ -3,13 +3,27 @@ import {test} from 'node:test'
 import {generateKeyPairSync} from 'node:crypto'
 import {join} from 'node:path'
 import {writeFileSync} from 'node:fs'
-import {exercise,labOutage,webId} from './lab-outage.mjs'
+import {exercise,labOutage,webId,waitForOriginal} from './lab-outage.mjs'
 import {deliveryFixture,digest} from './school-delivery-fixture.mjs'
 import {release} from './school-release.mjs'
 
 const ref=r=>'school-schooltest-web:'+r
 const web=r=>'sha256:'+digest(ref(r))
 const id=r=>digest('container-'+r)
+test('WSL 恢复只等待原版本的启动中状态，遇到错误镜像或失败立即停止',async()=>{
+  const rev='e'.repeat(40)
+  let count=0
+  const check=state=>args=>{
+    assert.equal(args[0],'inspect')
+    const service=args.at(-1).endsWith('-web-1')?'web':'api'
+    return 'school-schooltest-'+service+':'+rev+' true '+(service==='api'?'healthy':state())
+  }
+  await waitForOriginal(check(()=>count?'healthy':'starting'),rev,async()=>{count++})
+  assert.equal(count,1)
+  await assert.rejects(waitForOriginal(check(()=>'healthy'),'a'.repeat(40)),/不符/)
+  await assert.rejects(waitForOriginal(check(()=>'unhealthy'),rev),/不符/)
+  await assert.rejects(waitForOriginal(check(()=>'starting'),rev,async()=>{}),/超时/)
+})
 const info=r=>[id(r),'true','healthy',web(r),ref(r),'school-schooltest','web',
   '[{"HostIp":"127.0.0.1","HostPort":"18080"}]'].join(' ')
 

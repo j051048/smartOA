@@ -94,9 +94,9 @@ class PaymentPolicyApi {
                 return switch(state) {
                     case "pending" -> status(state,"付款审批中","财务已提交付款批次，等待校领导审批。");
                     case "ready" -> status(state,"待出纳付款","已分配出纳，等待核实银行付款结果。");
-                    case "paid" -> new Progress(state,"已付款",receipt?"回单已上传，等待会计入账。到账以银行实际记录为准。":"出纳已登记付款，等待上传回单。到账以银行实际记录为准。",paid,"",receipt);
+                    case "paid" -> new Progress(state,"已登记付款",receipt?"回单已上传，等待会计入账。到账以银行实际记录为准。":"出纳已登记付款，等待上传回单。到账以银行实际记录为准。",paid,"",receipt);
                     case "posted" -> new Progress(state,"已入账","会计已生成记账凭证。到账以银行实际记录为准。",paid,posted,receipt);
-                    case "failed" -> status(state,"付款未成功","已交回财务重新核对，请勿重复报账。");
+                    case "failed" -> status(state,"付款未成功","审批已通过，财务将重新核对付款。无需重复报账。");
                     case "reversing" -> new Progress(state,"冲正复核中","原付款正在核对，等待冲正确认。",paid,posted,receipt);
                     case "reversed" -> status(state,"已冲正","原付款已冲正，等待财务重新安排。");
                     default -> status("waiting","待重新安排","付款批次已退回，财务将重新核对。");

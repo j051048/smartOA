@@ -62,9 +62,11 @@ final class ApprovalCoverage {
         return List.copyOf(spans);
     }
 
-    private Path check(Account owner,List<Long> fixed,Rule rule) {
+    private record Simulation(Path path,boolean cashierConflict) {}
+    private Simulation check(Account owner,List<Long> fixed,Rule rule,Long autoCashier) {
         try {
             var steps=FlowRules.plan(owner,staff,fixed,rule,required).steps();
+            boolean cashierConflict=Objects.equals(autoCashier,owner.id());
             var original=new ArrayList<String>();
             var current=new ArrayList<String>();
             var excluded=new HashSet<Long>();
@@ -76,14 +78,16 @@ final class ApprovalCoverage {
                 boolean delegated=agent!=null && !excluded.contains(agent) && labels.containsKey(agent);
                 long who=delegated?agent:s.userId();
                 if(!effective.add(who))throw OfficeError.conflict("代理后审批人重复，请检查临时代理");
+                if(autoCashier!=null && (s.stage()==2 || s.stage()==4) &&
+                    (who==autoCashier || s.userId()==autoCashier))cashierConflict=true;
                 String tag=s.stage()+"审"+(s.kind().equals("co")?"会签":"")+" ";
                 original.add(tag+labels.get(s.userId()));
                 current.add(tag+labels.get(who)+(delegated?" · 代理":""));
             }
-            return new Path(rule.id(),rule.stages(),original,current,"");
+            return new Simulation(new Path(rule.id(),rule.stages(),original,current,""),cashierConflict);
         }catch(OfficeError e){
             if(e.status!=409)throw e;
-            return new Path(rule.id(),rule.stages(),List.of(),List.of(),e.getMessage());
+            return new Simulation(new Path(rule.id(),rule.stages(),List.of(),List.of(),e.getMessage()),false);
         }
     }
 
@@ -95,7 +99,8 @@ final class ApprovalCoverage {
         boolean canPay=finance.size()>=2 && staff.stream().anyMatch(a->a.id()!=owner.id() &&
             (principal==null || principal==a.id()) && Routing.qualified(a,4,owner.unitId()) &&
             (finance.size()>2 || !finance.contains(a)));
-        if(!canPay) flag(issues,"付款","缺独立的制单财务、出纳或校领导，请检查岗位与自审回避",owner);
+        if(!canPay)flag(issues,"付款",finance.size()<2?"排除申请人后，制单财务和独立出纳不足两人":
+            "无可独立审批付款的校领导，请核对指定人员与岗位回避",owner);
         if(travel) {
             if(!travelPublished)flag(issues,"差旅","请财务发布出差标准后再发起差旅申请",owner);
             try {
@@ -122,6 +127,9 @@ final class ApprovalCoverage {
     }
 
     Check assess(long unit,List<Account> owners,List<Long> fixed,long ceiling) {
+        return assess(unit,owners,fixed,ceiling,null);
+    }
+    Check assess(long unit,List<Account> owners,List<Long> fixed,long ceiling,Long autoCashier) {
         var active=rules.stream().filter(r->r.enabled() && r.unitId()==unit).toList();
         var spans=partition(unit,bands,active);
         var winners=new LinkedHashMap<Long,Rule>();
@@ -131,8 +139,11 @@ final class ApprovalCoverage {
         int passed=0,eligible=0;
         for(var owner:owners) {
             var valid=new HashSet<Long>();
+            boolean cashierConflict=false;
             for(var rule:winners.values()) {
-                Path path=check(owner,fixed,rule);
+                var simulation=check(owner,fixed,rule,autoCashier);
+                Path path=simulation.path();
+                cashierConflict|=simulation.cashierConflict();
                 grouped.computeIfAbsent(path,k->new ArrayList<>()).add(owner.id());
                 if(path.problem().isEmpty())valid.add(rule.id());
             }
@@ -144,6 +155,7 @@ final class ApprovalCoverage {
             }
             if(trial)eligible++;
             settlement(owner,fixed,issues);
+            if(cashierConflict)flag(issues,"简易派单","默认出纳与部分路线的申请人、财务或校领导签署人重合，请核对当前代理及到期后路线",owner);
         }
         int total=spans.size()*owners.size();
         var conflicts=active.stream().filter(r->!r.stages().equals(FOUR)).map(Rule::name).toList();

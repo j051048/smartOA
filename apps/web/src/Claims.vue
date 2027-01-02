@@ -718,7 +718,7 @@ async function decide(decision: Decision, next = false) {
           <b>{{item.title}}</b><span>{{item.text}}</span>
         </div>
       </details>
-      <ClaimPayment v-if="open && canViewClaimPayment(detail, user)" :key="'payment-'+user.id+'-'+detail.id" :claim-id="detail.id" />
+      <ClaimPayment v-if="open && canViewClaimPayment(detail, user)" :key="'payment-'+user.id+'-'+detail.id" :claim-id="detail.id" :amount-cents="detail.amountCents" />
       <ArchiveDocuments v-if="open && detail.state==='archived' && detail.archiveNo" :key="'doc-'+user.id+'-'+detail.id" :claim="detail" :finance="mayReview(user)" />
       <ApprovalBrief v-if="open" :key="'brief-'+user.id+'-'+detail.id" ref="brief" :claim="detail"
         :finance="mayReview(user)" :contract="!!hasContracts" @jump="jump" @update="updateLights" />

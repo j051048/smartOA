@@ -65,6 +65,7 @@ try{
         Invoke-PilotGate 'company-build' npm.cmd @('--prefix','apps/web','run','build:company')
         Invoke-PilotGate 'school-service-ui' node.exe @('scripts/school-service-ui.mjs')
         Invoke-PilotGate 'school-settings-ui' node.exe @('apps/web/tests/school-settings-ui.mjs')
+        Invoke-PilotGate 'payment-exceptions-ui' node.exe @('apps/web/tests/payment-exceptions-ui.mjs')
         Invoke-PilotGate 'company-demo' node.exe @('scripts/company-demo.mjs','--self-test')
         Invoke-PilotGate 'company-https' node.exe @('scripts/company-https-check.mjs')
         Invoke-PilotGate 'company-gateway-probe' node.exe @('scripts/company-gateway-probe.mjs')
@@ -78,7 +79,21 @@ try{
         Invoke-PilotGate 'invoice-mobile' node.exe @('apps/miniapp/scripts/invoice-editor-ui.mjs')
         Invoke-PilotGate 'meeting-qr' node.exe @('apps/miniapp/scripts/qr-regression.mjs')
         Invoke-PilotGate 'qa' node.exe @('--experimental-strip-types','--test','qa/tests/*.test.mjs','scripts/*.test.mjs')
-        Invoke-PilotGate 'quality-python' '.local/venv/Scripts/python.exe' @('-B','-m','pytest','-q','-p','no:cacheprovider','qa/python')
+        # Git for Windows keeps OpenSSL outside PATH. Enable the two disposable
+        # CA/hostname checks for this subprocess only, including offline builds.
+        $originalPath=$env:PATH
+        try {
+            if (!(Get-Command openssl.exe -CommandType Application -ErrorAction SilentlyContinue)) {
+                foreach ($git in (Get-Command git.exe -CommandType Application -ErrorAction SilentlyContinue)) {
+                    $tools=Join-Path (Split-Path (Split-Path $git.Source -Parent) -Parent) 'usr/bin'
+                    if(Test-Path -LiteralPath (Join-Path $tools 'openssl.exe') -PathType Leaf){
+                        $env:PATH+=";$tools"
+                        break
+                    }
+                }
+            }
+            Invoke-PilotGate 'quality-python' '.local/venv/Scripts/python.exe' @('-B','-m','pytest','-q','-p','no:cacheprovider','qa/python')
+        } finally { $env:PATH=$originalPath }
     }
     if (!(Test-Path '.local/verification/release/target/campus-api.jar')) { throw 'Run -Phase Build first.' }
     if ($Phase -in 'All','Office'){

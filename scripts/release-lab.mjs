@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import {spawn,execFile} from 'node:child_process'
 import {createHash,randomBytes} from 'node:crypto'
-import {existsSync,mkdirSync,writeFileSync,realpathSync,unlinkSync} from 'node:fs'
+import {existsSync,mkdirSync,writeFileSync,realpathSync,renameSync,statfsSync,unlinkSync} from 'node:fs'
 import {join,resolve} from 'node:path'
 import {parseArgs,promisify} from 'node:util'
 import {fileURLToPath} from 'node:url'
@@ -84,6 +84,30 @@ export async function trackedPatch(){
   return stdout
 }
 
+// An interrupted host must not truncate the last readable step report.
+export function saveReport(log,record){
+  const bytes=JSON.stringify(record,null,2)+'\n'
+  const next=log+'.'+nonce()+'.tmp'
+  writeFileSync(next,bytes,{flag:'wx',mode:0o600,flush:true})
+  try{renameSync(next,log)}
+  catch(e){unlinkSync(next);throw e}
+}
+
+// WSL distributions can share the kernel's forwarding rules. Let the empty DR
+// daemon finish initializing before the source restores its existing bridges.
+export async function checkEngines(running,acquire,step,locks){
+  const active=new Set(running.replaceAll('\0','').split(/\r?\n/).map(x=>x.trim()))
+  if(active.has(source)&&!active.has(target)){
+    throw Error('Source WSL is already active. Close idle lab clients and wait for SmartOA-Lab2404 to exit before starting DR. See contracts/linux-release-lab.md.')
+  }
+  locks.push(await acquire(target))
+  const targetEngine=await step('check',target)
+  locks.push(await acquire(source))
+  const sourceEngine=await step('check',source)
+  assert.notEqual(sourceEngine,targetEngine)
+  return {sourceEngine,targetEngine}
+}
+
 async function runLab(o){
   assert.equal(process.platform,'win32','Run on the Windows host')
   const {run,resume,regional}=o
@@ -91,10 +115,14 @@ async function runLab(o){
   if(!resume)assert.ok(!existsSync(base))
   mkdirSync(base,{recursive:true})
   assert.equal(realpathSync.native(base).toLowerCase(),resolve(base).toLowerCase())
+  const {bavail,bsize}=statfsSync(base)
+  const available=bavail*bsize/2**30
+  console.log('Host exchange drive free:',available.toFixed(1),'GiB')
+  if(!resume && available<50)console.warn('Check WSL disk capacity before building. Allow for Docker layers, three delivery archives and DR media. See contracts/linux-release-lab.md.')
   if(existsSync(join(base,'passed.json')))throw Error('Run already passed. Choose a fresh run.')
   const transfer=nonce(),log=join(base,transfer+'.json')
-  const record={...o,started:now(),result:'running',seconds:{}},locks=[]
-  const save=()=>writeFileSync(log,JSON.stringify(record,null,2)+'\n')
+  const record={...o,started:now(),hostFreeBytes:bavail*bsize,result:'running',seconds:{}},locks=[]
+  const save=()=>saveReport(log,record)
   const step=async(action,distro=source,...args)=>{
     assert.ok(locks.every(x=>x.alive()),'Lost release lock')
     const since=Date.now(),label=distro+' '+action
@@ -109,11 +137,8 @@ async function runLab(o){
   const json=async(...args)=>JSON.parse(await step(...args))
   try{
     console.log('Run',run,'report',log)
-    locks.push(await hold(source))
-    locks.push(await hold(target))
-    record.sourceEngine=await step('check')
-    record.targetEngine=await step('check',target)
-    assert.notEqual(record.sourceEngine,record.targetEngine)
+    const {stdout:running}=await execute('wsl.exe',['--list','--running','--quiet'],options)
+    Object.assign(record,await checkEngines(running,hold,step,locks))
     if(!resume){
       const patch=o.workspace?await trackedPatch():null
       if(patch?.length){
@@ -144,7 +169,7 @@ async function runLab(o){
     record.result='passed'
     record.ended=now()
     save()
-    writeFileSync(join(base,'passed.json'),JSON.stringify({report:transfer+'.json',revision:record.dr.revision})+'\n',{flag:'wx'})
+    writeFileSync(join(base,'passed.json'),JSON.stringify({report:transfer+'.json',revision:record.dr.revision})+'\n',{flag:'wx',flush:true})
     console.log('PASS',run,log)
   }catch(e){
     record.result='failed'

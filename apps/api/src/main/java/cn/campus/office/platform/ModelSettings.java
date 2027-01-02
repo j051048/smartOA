@@ -99,6 +99,25 @@ class ModelSettings {
             .filter(r->policy.providers.stream().anyMatch(p->p.slot.equals(r.slot) && p.enabled && !p.model.isBlank()))
             .findFirst().orElse(null);
     }
+    // Local switches only. Do not probe the upstream, allocate points or expose the provider configuration.
+    record Readiness(String state,int scenes) {}
+    Readiness readiness() {
+        if(!gateway.enabled())return new Readiness("off",0);
+        try {
+            if(companyManaged()&&!licensed(AnnouncementRules.today().withDayOfMonth(1)))
+                return new Readiness("unlicensed",0);
+            var rev=current();
+            int count=0;
+            for(var scene:SCENES) {
+                var r=routable(rev.policy,scene);
+                if(permitted.contains(scene) && r!=null && bind(rev,r.slot)!=null)count++;
+            }
+            return new Readiness(companyManaged()?"company":"local",count);
+        } catch(RuntimeException unavailable) {
+            // A malformed optional model policy must not block the core onboarding report.
+            return new Readiness("unknown",0);
+        }
+    }
     Binding route(String scene) {
         if(!gateway.enabled() || !permitted.contains(scene)) return null;
         if(companyManaged() && !licensed(AnnouncementRules.today().withDayOfMonth(1)))return null;

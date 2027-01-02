@@ -3,7 +3,7 @@ import { ref, watch } from 'vue'
 import { paymentView } from '../../shared/claim-payment'
 import { request } from './api'
 
-const props = defineProps<{ claimId: number }>()
+const props = defineProps<{ claimId: number; amountCents?: number }>()
 const payment = ref<ReturnType<typeof paymentView>>()
 const reload = ref(0)
 const failed = ref(false)
@@ -15,7 +15,7 @@ watch([() => props.claimId, reload], async ([id], _, cleanup) => {
   failed.value = false
   try {
     const result = await request('claims/' + id + '/payment', undefined, undefined, controller.signal)
-    if (!controller.signal.aborted) payment.value = paymentView(result)
+    if (!controller.signal.aborted) payment.value = paymentView(result, props.amountCents)
   } catch {
     if (!controller.signal.aborted) failed.value = true
   }
@@ -30,6 +30,10 @@ watch([() => props.claimId, reload], async ([id], _, cleanup) => {
       <button v-if="payment || failed" class="action-link" @click="reload++">{{ failed ? '重新查询' : '刷新进度' }}</button>
     </div>
     <template v-if="payment">
+      <div class="progress-summary">
+        <span>审批已通过<template v-if="payment.amount"> · 报账 ¥{{ payment.amount }}</template></span>
+        <strong>{{ payment.next }}</strong>
+      </div>
       <div v-if="payment.steps.length" class="milestones">
         <div v-for="step in payment.steps" :key="step.name" :class="{ done: step.done }">
           {{ step.name }}<strong>{{ step.text }}</strong>
@@ -49,6 +53,8 @@ watch([() => props.claimId, reload], async ([id], _, cleanup) => {
 .status.complete { background: #e4f5f0; color: #006755; }
 .status.warning { background: #fff4e3; color: #934517; }
 .status.neutral { background: #f1f5f5; color: var(--muted); }
+.progress-summary { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 16px; margin-top:12px; line-height:1.6; font-size:14px; }
+.progress-summary span { color:var(--teal); font-variant-numeric:tabular-nums; }
 .milestones { display: flex; flex-wrap: wrap; gap: 6px; font-size: 13px; margin-top: 10px; }
 .milestones > div { flex: 1 0 80px; text-align: center; color: var(--muted); border-top: 3px solid var(--line); padding-top: 8px; }
 .milestones .done { border-color: var(--teal); color: #006755; }

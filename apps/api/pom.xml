@@ -9,7 +9,7 @@
   </parent>
   <groupId>cn.campus.office</groupId>
   <artifactId>campus-api</artifactId>
-  <version>1.0.0-rc.4.1</version>
+  <version>1.0.0-rc.4.2</version>
   <properties>
     <java.version>25</java.version>
     <campus.build.directory>${project.basedir}/target</campus.build.directory>

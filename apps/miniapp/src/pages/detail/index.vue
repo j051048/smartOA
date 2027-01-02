@@ -409,7 +409,7 @@ onPullDownRefresh(async () => {
             </view>
           </view>
         </view>
-        <ClaimPayment v-if="!suspended && ownArchived" :claim-id="claim.id" :revision-key="revisionKey" />
+        <ClaimPayment v-if="!suspended && ownArchived" :claim-id="claim.id" :revision-key="revisionKey" :amount-cents="claim.amountCents" />
         <view v-if="claim.archiveNo" class="notice">
           <view class="link">归档号 · {{ claim.archiveNo }}</view>
           <view>归档时间 · {{ localTime(claim.archivedAt) }}</view>

@@ -1,10 +1,10 @@
 {
-  "release": "1.0.0-rc.4.1",
-  "miniVersionCode": "103",
+  "release": "1.0.0-rc.4.2",
+  "miniVersionCode": "104",
   "api": {
-    "version": "0.49.0",
+    "version": "0.50.0",
     "paths": 210,
-    "sha256": "b3b675e1c2373877848ef50fbdbdd1ba31f94cdd27d067f3f8dfc24fe3210dc4"
+    "sha256": "25bb847e11a12b56ccebd508a58906c9c5505f1967f6cb81695d21aba55d5489"
   },
   "database": {
     "version": 50,
@@ -66,13 +66,13 @@
     }
   },
   "inputs": {
-    "apps/api/pom.xml": "5192d9cf80a07f0ddf60f55806b6e40f69db7047e3092864968c640b547beac3",
-    "apps/web/package-lock.json": "e4af07f3a3ef2723e4406fe3d29a88decc7362d3746811c8bd26c0cb11bc4060",
-    "apps/miniapp/package-lock.json": "30496216e2ef58f0a3a3b235de6d57b9b2e000b07c03a98d0361c93cd8b7763e",
+    "apps/api/pom.xml": "02b4e07deba1ff601be198dcdeec86085398ab4e5f0247c5a2fb00fe064ae847",
+    "apps/web/package-lock.json": "ccef0a7f84145a8ca32f1a7e66850fd36a5cfbea6475bbcd6376fbdb27429594",
+    "apps/miniapp/package-lock.json": "1189ed7367f56c9300c1f2ffd62d8844483d5bc784e894a3c6d272ff5114006a",
     "services/paddle_ocr/requirements.lock": "0bc2f3c78f03f22681c1257dacf4b67e55b79791e74eff8c953813dfcbbdae5e",
     "services/risk/requirements-ocr-win.lock": "3fea156f3241ff2b0cefa30ce5f503ca01b9badd9ba9ddcc6acf08768d4f0356",
     "services/paddle_ocr/model_manifest.json": "02a481da5d74722961ec065739f2adc26a0970e005359da0e7ac5d240ce0f55b",
-    "deploy/Dockerfile.api": "94362183d18eb3c4a4b9973d979ad107cfa54f1b2652b77ec10eb36281039175",
+    "deploy/Dockerfile.api": "725fa17d8bd826d98ded8e03d290e2e388c19eac8a9fadf34e08f25c48d23dd0",
     "deploy/Dockerfile.web": "eb8b990cef2f54c6dcee53bb145b11175226af8dfd56ed9be3db30aa0dfdbe1f",
     "deploy/Dockerfile.migrate": "61ac426c1880fd9503ee149fbb0c5297a71087bd2157aeed379fdb747cf3539e",
     "deploy/Dockerfile.backup": "9762555f600e371dc4205a9e8b60e74a874f4a40a7fcfbf162424056946ed3f4"

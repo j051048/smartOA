@@ -29,6 +29,13 @@ async function check(){
   assert.deepEqual(health.queues.map(q=>q.code).sort(),['contract','finance','joint','preview'])
   assert.ok(!/password|username|jdbc:|[a-z]:\\\\|127\.0\.0\.1/i.test(JSON.stringify(health)))
   const report=await request('root',inspect),status=await request('root',maintenance),tasks=await request('root',transfer)
+  if(report.preflight){
+    assert.deepEqual(report.preflight.modules,await request('root','auth/modules'))
+    assert.ok(!/username|password|token|cashierId|templateId|https?:|secret/i.test(JSON.stringify(report.preflight)))
+    assert.equal(report.foodEnabled,report.preflight.modules.food)
+    assert.equal(report.budgetEnabled,report.preflight.modules.budgets)
+    for(const count of Object.values(report.preflight.hallsMissing))assert.ok(count>=0 && count<=report.halls)
+  }
   assert.ok(!status.purgeEnabled && status.retentionDays===30)
   await request('root',maintenance,{action:'apply'},409)
   await request('root',maintenance,{action:'preview',unknown:1},400)
@@ -86,6 +93,29 @@ for name,data in json.load(sys.stdin.buffer):
   step='select department'
   await p.click('#nav-onboarding')
   await p.selectOption('#setup-unit',String(pick.id))
+  if(report.preflight){
+    step='check setup preflight and effective module version'
+    await p.click('#setup-preflight-toggle')
+    const find=key=>p.locator('[data-preflight="'+key+'"]')
+    for(const key of ['modules','staff','route','policy','budget','payment','food','wechat','ai','backup']){
+      assert.equal(await find(key).count(),1,key)
+      assert.ok((await find(key).locator('.owner').innerText()).trim(),key)
+    }
+    assert.ok((await find('modules').innerText()).includes('V'+report.preflight.modules.version))
+    assert.equal(await p.locator('#trial-state').innerText(),pick.ready?'可试办首单':'暂未满足试办条件')
+    assert.equal(await p.locator('#setup-findings .state.block').count()>0,!pick.ready)
+    assert.equal(await find('payment').locator('.state.block').count(),0)
+    assert.equal(await find('wechat').locator('.state.ready').count(),0)
+    assert.equal(await find('ai').locator('.state.ready').count(),0)
+    await p.locator('#setup-preflight').evaluate(node=>node.scrollIntoView({block:'start'}))
+    await photo('preflight')
+    await find('modules').locator('button').click()
+    await p.waitForSelector('#module-budgets')
+    assert.equal(await p.getAttribute('#module-budgets','aria-checked'),String(report.budgetEnabled))
+    await p.click('#nav-onboarding')
+    await p.waitForSelector('#setup-unit')
+    assert.equal(await p.inputValue('#setup-unit'),String(pick.id))
+  }
   await p.click('#setup-step-1')
   await p.waitForSelector('#onboarding .detail tbody')
   assert.equal(await p.locator('#onboarding .detail tbody tr').count(),pick.teachers)

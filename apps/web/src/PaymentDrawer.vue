@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onScopeDispose, ref } from 'vue'
+import { computed, nextTick, onMounted, onScopeDispose, ref } from 'vue'
 import { ElButton, ElDrawer, ElMessage } from 'element-plus'
 import { ArrowLeft, FileDown } from '@lucide/vue'
 import { ApiError, downloadBankReceipt, errorText, request } from './api'
@@ -11,14 +11,23 @@ import {
   type PayBatch, type PayBoard, type PayClaim, type PayItem, type PayOperation,
 } from './payments'
 
-const props = defineProps<{ board: PayBoard; selected: PayClaim[]; batch?: PayBatch; user: User }>()
+const props = defineProps<{
+  board: PayBoard; selected: PayClaim[]; batch?: PayBatch; user: User
+  focusItem?: { itemId: number; operation?: PayOperation }
+}>()
 const emit = defineEmits<{ close: []; reload: [batchId?: number] }>()
 const note = ref('')
 const requestId = props.batch ? '' : crypto.randomUUID()
 const cashiers = computed(() => cashierChoices(props.board, props.selected, props.user.id))
 const cashierId = ref<number | ''>(preferredCashier(cashiers.value, props.board.defaultCashierId))
 const history = computed(() => props.board.events.filter(e => e.batchId === props.batch?.id))
+const inspectOnly = computed(() => !!props.focusItem && !props.focusItem.operation)
 const itemById = computed(() => new Map(props.batch?.items.map(i => [i.id, i])))
+const detailItems = computed(() => {
+  const items = props.batch?.items ?? []
+  const first = props.focusItem && itemById.value.get(props.focusItem.itemId)
+  return first ? [first, ...items.filter(item => item.id !== first.id)] : items
+})
 const vouchers = computed(() => props.board.vouchers.filter(v => itemById.value.has(v.itemId)))
 const saving = ref(false)
 const issue = ref('')
@@ -29,7 +38,8 @@ const f = ref(paymentForm())
 const today = beijingToday()
 const target = computed(() => operation.value?.item)
 const mode = computed(() => operation.value?.key)
-const needsAmount = computed(() => (mode.value === 'register' && f.value.success) || (mode.value === 'review' && f.value.approve))
+const unconfirmed = computed(() => mode.value === 'register' && f.value.success === null)
+const needsAmount = computed(() => (mode.value === 'register' && f.value.success === true) || (mode.value === 'review' && f.value.approve))
 const wrongAmount = computed(() => needsAmount.value && toCents(f.value.bankAmount) !== target.value?.amountCents)
 const earliest = computed(() => {
   const item = target.value
@@ -50,6 +60,14 @@ function act(item: PayItem, action: { key: PayOperation; name: string }) {
   if (action.key === 'post') f.value.summary = item.title.slice(0, 200)
   void nextTick(() => focus.value?.scrollIntoView({ block: 'start' }))
 }
+onMounted(() => {
+  const target = props.focusItem
+  if (!target?.operation) return
+  const item = itemById.value.get(target.itemId)
+  if (!item) return
+  const action = paymentActions(item).find(a => a.key === target.operation)
+  if (action) act(item, action)
+})
 function choose(event: Event) {
   const input = event.target as HTMLInputElement
   f.value.file = input.files?.[0]
@@ -64,7 +82,7 @@ async function download(item: PayItem) {
   finally { saving.value = false }
 }
 async function submit(path: string, body: object, message: string) {
-  if (saving.value || stale.value) return
+  if (saving.value || stale.value || inspectOnly.value) return
   saving.value = true
   issue.value = ''
   try {
@@ -92,10 +110,10 @@ function decide(approve: boolean) {
 }
 function save() {
   const action = operation.value
-  if (!action || !props.batch || wrongAmount.value) return
+  if (!action || !props.batch || wrongAmount.value || unconfirmed.value) return
   const body = operationBody(action.key, action.item, f.value)
-  if (!body) { issue.value = '请上传不超过 5 MB 的 PDF、PNG 或 JPEG 回单。'; return }
-  const messages = { register: f.value.success ? '已登记，请上传银行回单' : '已登记失败原因，可重新组批',
+  if (!body) { issue.value = action.key === 'receipt' ? '请上传不超过 5 MB 的 PDF、PNG 或 JPEG 回单。' : '请核对本次办理内容和权限。'; return }
+  const messages = { register: f.value.success ? '已登记，请上传银行回单' : '已记录未付款原因，退回财务核对',
     receipt: '已关联银行回单', post: '已生成凭证并入账', reverse: '已提交冲正申请',
     review: f.value.approve ? '已冲正，原报账单恢复待付款' : '已驳回冲正申请' }
   void submit('items/' + action.item.id + '/' + action.key, body, messages[action.key])
@@ -136,8 +154,10 @@ function save() {
         <template v-if="mode==='register'">
           <label>实际银行结果<select id="pay-result" v-model="f.success">
             <option :value="true">付款成功</option><option :value="false">付款失败</option>
+            <option :value="null">结果待核实，暂不登记</option>
           </select></label>
-          <p :class="{error: !f.success}">{{ f.success ? '仅登记已付款项。请按银行实际流水填写，不会触发转账。' : '请确认银行未扣款。登记失败后，该单会重新进入待付款。' }}</p>
+          <p v-if="unconfirmed" role="status" class="warn">请向银行核实扣款结果。关闭后仍为待登记，不释放待付，请勿重复转账。</p>
+          <p v-else :class="{error: !f.success}">{{ f.success ? '仅登记已付款项，不会触发转账。结果不明时请选择「结果待核实」。' : '仅在确认银行未扣款后登记失败。操作后该单退回财务核对。' }}</p>
         </template>
         <template v-if="mode==='review'">
           <label>复核结论<select id="pay-verdict" v-model="f.approve">
@@ -158,7 +178,7 @@ function save() {
           {{ mode==='post' ? '记账日期' : mode==='register' ? '付款日期' : '冲正日期' }}
           <input id="pay-date" v-model="f.date" type="date" :min="earliest" :max="today" required />
         </label>
-        <template v-if="mode==='reverse' || (mode==='register' && !f.success)">
+        <template v-if="mode==='reverse' || (mode==='register' && f.success === false)">
           <p v-if="mode==='reverse'">请核实退款依据后提交校领导复核。只有复核通过才会恢复待付款。</p>
           <label>{{ mode==='reverse' ? '冲正原因' : '失败原因' }}<input id="pay-reason" v-model="f.reason" required maxlength="200" /></label>
         </template>
@@ -176,15 +196,16 @@ function save() {
         <div class="actions">
           <button class="text-link" type="button" :disabled="saving" @click="back"><ArrowLeft :size="15" />返回批次</button>
           <ElButton id="pay-submit" type="primary" native-type="submit" :loading="saving"
-            :disabled="stale || wrongAmount || (mode==='post' && f.debitCode.trim()===f.creditCode.trim())">
-            {{ mode==='post' ? '生成凭证并入账' : mode==='register' ? (f.success ? '确认已付款' : '确认付款失败')
+            :disabled="stale || wrongAmount || unconfirmed || (mode==='register' && f.success === false && !f.reason.trim()) || (mode==='post' && f.debitCode.trim()===f.creditCode.trim())">
+            {{ unconfirmed ? '暂不登记' : mode==='post' ? '生成凭证并入账' : mode==='register' ? (f.success ? '确认已付款' : '确认付款失败')
               : mode==='review' ? (f.approve ? '确认冲正' : '驳回冲正') : mode==='receipt' ? '确认关联回单' : '提交冲正申请' }}
           </ElButton>
         </div>
       </form>
       <template v-else-if="batch">
-        <h3>付款明细</h3>
-        <article v-for="item in batch.items" :key="item.id">
+        <h3>付款明细{{ inspectOnly ? ' · 仅供核查' : '' }}</h3>
+        <article v-for="item in detailItems" :key="item.id">
+          <strong v-if="item.id === focusItem?.itemId" class="tag in_review">本次核查明细</strong>
           <div class="line"><b>{{ item.title }}</b><b>¥ {{ formatAmount(item.amountCents) }}</b></div>
           <p>{{ item.submitterName }} · {{ item.claimNo }} · {{ item.archiveNo }}</p>
           <p><span class="tag" :class="{ rejected: item.state==='failed' || item.state==='rejected' }">{{ itemStates[item.state] }}</span>
@@ -197,12 +218,12 @@ function save() {
             {{ v.direction<0 ? '红字凭证' : '记账凭证' }} {{ v.voucherNo }} · {{ v.entryDate }} · {{ v.actorName }}
             <br />借 {{ v.debitCode }}　贷 {{ v.creditCode }}　¥ {{ formatAmount(v.direction * v.amountCents) }}
           </p>
-          <div v-if="paymentActions(item).length" class="actions">
+          <div v-if="!inspectOnly && paymentActions(item).length" class="actions">
             <ElButton v-for="action in paymentActions(item)" :key="action.key" :id="'pay-'+action.key+'-'+item.id"
               :type="action.key==='reverse' ? 'default' : 'primary'" :disabled="saving || stale" @click="act(item, action)">{{ action.name }}</ElButton>
           </div>
         </article>
-        <div v-if="batch.canApprove && !skipsApproval(batch)" class="editor">
+        <div v-if="!inspectOnly && batch.canApprove && !skipsApproval(batch)" class="editor">
           <label>审批意见<input id="pay-opinion" v-model="f.opinion" required maxlength="200" placeholder="核对本批次后填写意见" /></label>
           <div class="actions">
             <ElButton id="pay-reject" :disabled="saving || stale || !f.opinion.trim()" @click="decide(false)">退回批次</ElButton>

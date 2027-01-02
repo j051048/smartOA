@@ -192,10 +192,11 @@ def render(source, name, audience, topic):
 def main():
     parser = argparse.ArgumentParser(description="生成各自独立、可打印的离线 HTML 手册")
     parser.add_argument("--school-only", action="store_true", help="仅生成学校管理员和教师两份")
+    parser.add_argument("--output-directory", type=Path, default=DESTINATION, help="本批次手册目录")
     args = parser.parse_args()
     guides = GUIDES[:2] if args.school_only else GUIDES
-    files = [(DESTINATION / f"{guide[1]}.html", render(*guide)) for guide in guides]
-    DESTINATION.mkdir(parents=True, exist_ok=True)
+    files = [(args.output_directory / f"{guide[1]}.html", render(*guide)) for guide in guides]
+    args.output_directory.mkdir(parents=True, exist_ok=True)
     for path, document in files:
         path.write_bytes(document.encode("utf-8"))
 

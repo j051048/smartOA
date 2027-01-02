@@ -12,13 +12,32 @@ from concurrent.futures import ThreadPoolExecutor
 
 ROLES = ("api", "web", "backup", "migrate")
 
+# BuildKit bind mounts are read-only by default. Allow only this fixture from
+# the read-only fixture stage, with the non-root command and no extra options.
+_FIXTURE = (
+    "FROM scratch AS preview\n"
+    "COPY --chmod=0444 services/risk/tests/digital_invoice_fixture.py /fixture.py\n"
+)
+_PREVIEW = (
+    "USER campus\n"
+    "RUN --mount=type=bind,from=preview,source=/fixture.py,target=/app/preview_check.py \\\n"
+    '    python3 -B -c "from preview_check import check_cjk_preview; check_cjk_preview()"\n'
+)
+
 
 def recipe(role, text, regional):
     # --no-cache does not invalidate BuildKit RUN cache mounts. Remove those too.
     # Keep Maven dependency resolution and compilation inside the same disposable stage.
     text = text.removeprefix("# syntax=docker/dockerfile:1\n")
-    text = re.sub(r"--mount=type=cache,target=/root/(?:\.m2|\.cache/pip|\.npm) ", "", text)
-    if "type=cache" in text or "--mount=" in text or "type=secret" in text:
+    text = re.sub(r"^RUN --mount=type=cache,target=/root/(?:\.m2|\.cache/pip|\.npm) ", "RUN ", text, flags=re.M)
+    # Remove the approved instruction only from the inspection copy. Both the
+    # build and its recorded digest must include the PDF rendering probe.
+    inspect = text
+    if role == "api":
+        if text.count("\n" + _FIXTURE) != 1 or text.count("\n" + _PREVIEW) != 1:
+            raise ValueError("Review API preview mount before running a cold build")
+        inspect = text.replace("\n" + _PREVIEW, "\n", 1)
+    if re.search(r"--mount\b|type=(cache|secret)\b", inspect.replace("\\\n", ""), re.I):
         raise ValueError("Review new build mounts before running a cold build")
     if role == "api":
         text = text.replace("RUN mvn -B -ntp dependency:go-offline\n", "")

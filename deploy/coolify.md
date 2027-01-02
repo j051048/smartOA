@@ -146,13 +146,13 @@ node scripts/version-check.mjs \
   --web https://office.school.example
 ```
 
-成功时输出 `{"ok":true,"version":"1.0.0-rc.4.1","revision":"<同一提交或标签>","api":"https://office.school.example/api/v1/status","web":"https://office.school.example/version.json"}`。脚本分别读取 `<API>/api/v1/status` 与 `<Web>/version.json`，要求两者为 JSON、版本一致且构建标识非空一致；不允许 HTML 回退页、重定向、凭据或非本机 HTTP。失败时先看两个应用的构建日志，确认本次 API 与 Web 都由同一提交、同一 `CAMPUS_BUILD_REVISION` 重新构建并部署。
+成功时输出 `{"ok":true,"version":"1.0.0-rc.4.2","revision":"<同一提交或标签>","api":"https://office.school.example/api/v1/status","web":"https://office.school.example/version.json"}`。脚本分别读取 `<API>/api/v1/status` 与 `<Web>/version.json`，要求两者为 JSON、版本一致且构建标识非空一致；不允许 HTML 回退页、重定向、凭据或非本机 HTTP。失败时先看两个应用的构建日志，确认本次 API 与 Web 都由同一提交、同一 `CAMPUS_BUILD_REVISION` 重新构建并部署。
 
 使用 Compose 时，在环境文件中填写该变量，或在执行构建的 shell 中导出 `CAMPUS_BUILD_REVISION="$(git rev-parse HEAD)"`（shell 变量优先于 `--env-file`），再执行 `docker compose ... build api web migrate backup`。`migrate`、`backup` 镜像不带版本端点，但仍使用同一发布标签和同一提交构建。手工构建镜像也可显式传入 `--build-arg CAMPUS_BUILD_REVISION=<提交或标签>`。
 
 ### 常规升级保留 OCR 缓存
 
-RC4.1 学校 API 已含 PaddlePaddle、OCR 模型和中文字体。日常修改审批、财务和 UI 时，沿用受信构建器，检查实际构建命令未强制加 `--no-cache`。查看 pip、模型准备、字体安装步骤有无 `CACHED`。换机或缓存失效时仍可能重新下载。先保留旧镜像，尽可能在切换前完成新镜像检查。切换后除两端一致外，还要把 `version` 和 `revision` 与指定发布目标逐项比对。
+RC4.2 学校 API 已含 PaddlePaddle、OCR 模型和中文字体。日常修改审批、财务和 UI 时，沿用受信构建器，检查实际构建命令未强制加 `--no-cache`。查看 pip、模型准备、字体安装步骤有无 `CACHED`。换机或缓存失效时仍可能重新下载。先保留旧镜像，尽可能在切换前完成新镜像检查。切换后除两端一致外，还要把 `version` 和 `revision` 与指定发布目标逐项比对。
 
 构建参数只传本次需要的非秘密标识。核对学校网关 Key、数据库及其他业务凭据仅供运行时使用。公司跨校交付可使用按校签发的离线成品。专用 OCR 基础镜像仍在规划中，无需新增 Coolify 资源或填写自定义镜像变量。参见完整源码中的[OCR 下载排障和离线检查](../contracts/linux-ocr-image.md)。
 
@@ -198,9 +198,9 @@ python3 -B scripts/container-check.py --live   # 有 Docker + OpenSSL 的 Linux 
 `scripts/school-ops.mjs` 强制显式传入镜像、环境文件、网络（`restore` 固定断网）、校码确认和需要的 CA 挂载，打印不含密钥摘要后调用本机 `docker run`。示例（把引号里的内容换成实际镜像引用、学校专用网络、校码和宿主机 CA 路径）：
 
 ```sh
-MIGRATE_IMAGE='registry.example/school-migrate:1.0.0-rc.4.1'
-API_IMAGE='registry.example/school-api:1.0.0-rc.4.1'
-BACKUP_IMAGE='registry.example/school-backup:1.0.0-rc.4.1'
+MIGRATE_IMAGE='registry.example/school-migrate:1.0.0-rc.4.2'
+API_IMAGE='registry.example/school-api:1.0.0-rc.4.2'
+BACKUP_IMAGE='registry.example/school-backup:1.0.0-rc.4.2'
 NET='school-example-net'
 CA='/etc/campus/school-db-ca.pem'
 CODE='schoolcode'
@@ -262,7 +262,7 @@ node scripts/school-ops.mjs restore 20261230T010203Z-0123456789abcdef0123456789a
 | API 启动日志提示 `TLS certificate verification failed` / `PKIX path building failed` / 主机名不匹配 | 属于数据库 TLS 校验失败，不是账号问题。核对 CA 挂载、证书链、有效期与证书 SAN 是否覆盖当前数据库主机名，使用 `config --probe-db` 复核 |
 | `DEPLOY_CONFIG_ERROR: SPRING_DATASOURCE_*` 或 `SPRING_PROFILES_ACTIVE` | 删掉旧 Spring 覆盖变量；容器入口会从 `CAMPUS_ENV` 自动设置 profile 和监听地址 |
 | 版本核对提示“缺少构建标识”“构建标识不一致”或 `/version.json` 返回 HTML | 在 API 和 Web 应用的构建参数中设置同一个非空 `CAMPUS_BUILD_REVISION` 并重新构建两个镜像；确认 Web 的 `/version.json` 未被 SPA 回退成 `index.html`，不要靠运行期替换文件绕过 |
-| 版本核对提示“版本不一致”或 API 未返回有效 version | API 与 Web 不是同一次发布：用同一提交和发布标签构建并部署两个镜像，API 日志或 `/api/v1/status` 应返回语义化版本（如 `1.0.0-rc.4.1`） |
+| 版本核对提示“版本不一致”或 API 未返回有效 version | API 与 Web 不是同一次发布：用同一提交和发布标签构建并部署两个镜像，API 日志或 `/api/v1/status` 应返回语义化版本（如 `1.0.0-rc.4.2`） |
 | 建校后没有食堂或启动时报 `CAMPUS_SCHOOL_HALLS` 格式错误 | `CAMPUS_SCHOOL_HALLS` 只在独立 `init.env` 中写一行单引号 JSON 数组、双引号名称、无尾逗号；不传则初始为零个食堂，随后在学校后台创建 |
 | `school-ops.mjs` 提示 `--image`、网络、校码确认或环境文件被拒绝 | 检查镜像角色、完整不可变 tag/digest、`CAMPUS_ENV=school`、`--confirm` 与 `CAMPUS_SCHOOL_CODE` 一致、对应任务环境文件是否含禁止字段；`restore` 不要传 `--network` |
 | 配置了公司网关但仍走本地规则 | 检查 `CAMPUS_AI_ENABLED=1`、网关 HTTPS 证书链、学校专属密钥、当月套餐与余额、`CAMPUS_AI_SCENES` 和 Web 场景开关。在调用日志中取得请求号供公司核对，请勿传递密钥。 |

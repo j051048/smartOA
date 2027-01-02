@@ -1,12 +1,27 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {retireTargets} from './lab-retire.mjs'
-import {parameters,validate} from './release-lab.mjs'
+import {checkEngines,parameters,saveReport,validate} from './release-lab.mjs'
+import {mkdtempSync,readFileSync,readdirSync,rmdirSync,unlinkSync} from 'node:fs'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
 import {labContext} from './lab-context.mjs'
 
 const id='0abc123456ef',sha='7'.repeat(64),newSha='6'.repeat(64),revision='c'.repeat(40),prior='a'.repeat(40)
 const school='rc'+id,sourceEngine='b'.repeat(64),targetEngine='c'.repeat(64)
 const args=['--confirm','schooltest']
+
+test('WSL restores the school bridges last and never wakes an idle DR engine under a running source',async()=>{
+  const dr='SmartOA-DR2404',lab='SmartOA-Lab2404',calls=[],locks=[]
+  const acquire=async d=>{calls.push('hold '+d);return d}
+  const probe=async (op,d)=>{calls.push(op+' '+d);return d===dr?targetEngine:sourceEngine}
+  await assert.rejects(checkEngines(Buffer.from(lab+'\r\n','utf16le').toString(),acquire,probe,locks),/already active/)
+  assert.deepEqual(calls,[])
+  assert.deepEqual(await checkEngines('Ubuntu\n',acquire,probe,locks),{sourceEngine,targetEngine})
+  assert.deepEqual(calls,['hold '+dr,'check '+dr,'hold '+lab,'check '+lab])
+  assert.deepEqual(locks,[dr,lab])
+  await assert.rejects(checkEngines(dr+'\r\n'+lab,acquire,async()=>sourceEngine,[]),{code:'ERR_ASSERTION'})
+})
 
 function success(){
   const version={baseline:sha,schema:47,clean:true}
@@ -37,6 +52,18 @@ test('release runs use synthetic schools only, with explicit consent and no call
   assert.equal(lab.port,28080)
   assert.notEqual(lab.company,lab.site)
   assert.throws(()=>labContext(''))
+})
+
+test('interrupted lab writes preserve the last complete checkpoint report',t=>{
+  const dir=mkdtempSync(join(tmpdir(),'campus-lab-log-'))
+  const log=join(dir,'run.json')
+  t.after(()=>{unlinkSync(log);rmdirSync(dir)})
+  saveReport(log,{step:'cold'})
+  assert.throws(()=>saveReport(log,{step:'bad',value:1n}))
+  assert.deepEqual(JSON.parse(readFileSync(log)),{step:'cold'})
+  saveReport(log,{step:'warm'})
+  assert.deepEqual(JSON.parse(readFileSync(log)),{step:'warm'})
+  assert.deepEqual(readdirSync(dir),['run.json'])
 })
 
 test('retirement can only name temporary release archives for the requested batch',()=>{

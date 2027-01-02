@@ -1,11 +1,13 @@
 #requires -Version 7.2
 # Build artifacts are kept separate from the signed, school-specific Docker release.
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$OutputFile,[switch]$SchoolTools,[switch]$IncludeGuides)
+param([Parameter(Mandatory)][string]$OutputFile,[switch]$SchoolTools,[switch]$IncludeGuides,[string]$GuideDirectory)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
 $destination=[IO.Path]::GetFullPath($OutputFile)
 if([IO.Path]::GetExtension($destination) -ne '.zip'){throw 'Expected a fresh .zip path'}
+$baseline=Get-Content -LiteralPath (Join-Path $root 'version-baseline.json') -Raw -Encoding utf8|ConvertFrom-Json
+$compat=[ordered]@{format='campus-tool-compatibility-v1';schoolRelease=$baseline.release;api=$baseline.api.version;schema=$baseline.database.version}
 if($SchoolTools){
 $inputs=@('scripts/school-linux.sh','scripts/school-linux.mjs','scripts/school-mysql-image.mjs',
   'scripts/school-intake.mjs','scripts/school-restore-drill.mjs','scripts/linux-https.mjs','deploy/compose.restore.yml',
@@ -54,9 +56,18 @@ node scripts\company-demo.mjs --show
 if errorlevel 1 pause
 '@
 }
+$inputs+='contracts/linux-ocr-image.md'
+$inputs+='contracts/rc4.1-delivery.md'
+$inputs+='contracts/rc4.2-delivery.md'
+$guides=@()
 if($IncludeGuides){
+    if(!$GuideDirectory){$GuideDirectory=Join-Path $root 'output/商业交付V9'}
     $guideNames=if($SchoolTools){'01-学校管理员使用手册','02-教师操作教程','04-标准化安装说明','06-Linux一键交付'}else{'03-公司运维手册','07-公司后台出包'}
-    foreach($name in $guideNames){$inputs+='output/商业交付V9/'+$name+'.html'}
+    foreach($name in $guideNames){
+        $guide=Get-Item -LiteralPath (Join-Path $GuideDirectory ($name+'.html'))
+        if(!$guide.Length -or $guide.LinkType){throw 'Expected regular handbooks'}
+        $guides+=$guide
+    }
 }
 foreach($relative in $inputs){
     $source=Get-Item -LiteralPath (Join-Path $root $relative)
@@ -64,8 +75,14 @@ foreach($relative in $inputs){
 }
 $archive=[IO.Compression.ZipFile]::Open($destination,[IO.Compression.ZipArchiveMode]::Create)
 try {
+    $stream=$archive.CreateEntry('tool-compatibility.json').Open()
+    try { $stream.Write([Text.Encoding]::UTF8.GetBytes(($compat|ConvertTo-Json -Compress))) }
+    finally { $stream.Dispose() }
     foreach($relative in $inputs){
-        [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive,(Join-Path $root $relative),($relative -replace '^output/商业交付V9/',''))
+        [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive,(Join-Path $root $relative),$relative)
+    }
+    foreach($guide in $guides){
+        [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive,$guide.FullName,$guide.Name)
     }
     if(!$SchoolTools){
         $file=$archive.CreateEntry('start-demo.cmd')

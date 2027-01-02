@@ -118,7 +118,7 @@ export async function policyUi({origin,tokens,cashierId}){
   })
 }
 
-export async function teacherPaymentUi({origin,tokens,claim}){
+export async function teacherPaymentUi({origin,tokens,claim,failed=false}){
   return withPaymentBrowser({origin,tokens,claim},async({open,photo,mark})=>{
     const p=await open('teacher')
     mark('find my archived claim')
@@ -129,22 +129,45 @@ export async function teacherPaymentUi({origin,tokens,claim}){
       p.waitForResponse(r=>r.request().method()==='GET'&&r.url()===target),
       p.click('tr[data-claim-id="'+claim.id+'"] .claim-open'),
     ])
-    mark('verify posted progress and teacher privacy')
+    mark('verify payment progress and teacher privacy')
     assert.ok(response.ok())
     const result=await response.json()
     assert.deepEqual(Object.keys(result).sort(),['description','entryDate','label','paidOn','receiptUploaded','state'])
-    assert.deepEqual([result.state,result.receiptUploaded],['posted',true])
     const card=p.locator('.claim-detail .claim-payment')
-    await card.locator('.status.complete').waitFor()
-    assert.equal(await card.locator('.status').innerText(),'已入账')
-    assert.deepEqual(await card.locator('.milestones .done strong').allInnerTexts(),[result.paidOn,'已上传',result.entryDate])
+    assert.deepEqual([result.state,result.receiptUploaded],failed?['failed',false]:['posted',true])
+    await card.locator(failed?'.status.warning':'.status.complete').waitFor()
+    assert.match(await card.locator('.progress-summary').innerText(),/审批已通过.*128\.50/)
+    if(failed){
+      assert.equal(await card.locator('.milestones').count(),0)
+      assert.match(await card.innerText(),/无需重复报账/)
+      await Promise.all([p.waitForResponse(r=>r.url()===target&&r.request().method()==='GET'&&r.ok()),
+        card.getByRole('button',{name:'刷新进度'}).click()])
+      await card.locator('.status.warning').waitFor()
+      assert.equal(await card.locator('.status').innerText(),'付款未成功')
+    }else{
+      assert.equal(await card.locator('.status').innerText(),'已入账')
+      assert.deepEqual(await card.locator('.milestones .done strong').allInnerTexts(),[result.paidOn,'已上传',result.entryDate])
+    }
     assert.ok((await p.innerText('.claim-detail .claim-summary')).includes(claim.claimNo))
     assert.ok(!/银行流水|银行账号|收款账号|开户行|下载回单|\.pdf|TEST-[\da-f-]{36}/i.test(await card.innerText()))
     assert.ok(!/TEST-[\da-f-]{36}/i.test(await p.innerText('.claim-detail')))
     assert.equal(await p.locator('#nav-payments,.claim-payment a').count(),0)
     await card.scrollIntoViewIfNeeded()
-    await photo(p,'teacher-posted')
-    console.log('PASS Web teacher archived claim -> posted status, receipt indicator and dates without bank details')
+    await photo(p,failed?'teacher-failed':'teacher-posted')
+    if(failed){
+      mark('failed payment in finance worklist, read-only')
+      const desk=await open('finance')
+      await desk.click('#pay-issues')
+      await desk.fill('#pay-search',claim.claimNo)
+      await desk.click('#pay-issue-failed')
+      const row=desk.locator('#pay-issue-row-'+claim.id)
+      await row.waitFor()
+      assert.equal(await desk.locator('#pay-issues-table tbody tr').count(),1)
+      assert.match(await row.innerText(),/付款失败/)
+      assert.match(await row.locator('.case-next').innerText(),/核实银行未扣款/)
+      await photo(desk,'finance-failed')
+      console.log('PASS failed payment -> unique finance case, teacher warning after refresh without bank details')
+    }else console.log('PASS Web teacher archived claim -> posted status, receipt indicator and dates without bank details')
   })
 }
 

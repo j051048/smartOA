@@ -42,7 +42,7 @@ export function testPaymentCard(source, mobile) {
     })
     const scope = vue.effectScope()
     try {
-      const props = vue.reactive({ claimId: 41, revisionKey: 1 })
+      const props = vue.reactive({ claimId: 41, revisionKey: 1, amountCents: 19210 })
       const render = scope.run(() => exports.default.setup(props, { expose() {} }))
       const html = async () => { await new Promise(setImmediate); return renderToString(render({}, [])) }
       assert.match(await html(), /正在查询付款进度/)
@@ -56,7 +56,7 @@ export function testPaymentCard(source, mobile) {
       calls[1].resolve(paid)
       calls[0].resolve({ ...paid, state: 'posted', label: '前一笔已入账' })
       const current = await html()
-      for (const word of ['已登记付款', '2027-01-06', '待上传', '待入账', '到账以银行记录为准']) assert.ok(current.includes(word), current)
+      for (const word of ['审批已通过', '192.10', '已登记付款', '2027-01-06', '待上传', '待入账', '到账以银行记录为准','下一步由出纳补充银行回单']) assert.ok(current.includes(word), current)
       assert.doesNotMatch(current, /前一笔|private-reference/)
       if (mobile) props.revisionKey++
       else render({}, []).children[0].children.at(-1).props.onClick()
@@ -70,6 +70,12 @@ export function testPaymentCard(source, mobile) {
       await vue.nextTick()
       calls[3].resolve({ ...paid, state: 'posted', label: '已入账', entryDate: '2027-01-09', receiptUploaded: true })
       assert.match(await html(), /已上传.*2027-01-09/s)
+      render({}, []).children[0].children.at(-1).props[mobile ? 'onTap' : 'onClick']()
+      await vue.nextTick()
+      calls[4].resolve({ ...paid, state: 'failed', label: '付款未成功', receiptUploaded: true })
+      const released = await html()
+      assert.match(released, /审批已通过.*财务将重新核对付款.*无需重复报账/s)
+      assert.doesNotMatch(released, /已上传|2027-01-06|已入账|private-reference/)
     } finally { scope.stop() }
   })
 }

@@ -37,8 +37,11 @@ const baseline=JSON.parse(read('version-baseline.json'))
 const existing=[...names].filter(f=>/\.md$/i.test(f)&&f!==index).sort()
 const firstParty=existing.filter(f=>!f.startsWith('vendor/'))
 const pilotGuide='output/公司网关Coolify/个人Coolify服务器-AI全场景试跑与Tailscale教程.md'
-const history=f=>f!==pilotGuide&&/^(output[s]?\/|contracts\/(?:rc[0-9]+-delivery|performance)\.md$)/.test(f)
+const currentRc=baseline.release.match(/-rc\.(\d+(?:\.\d+)*)$/)?.[1]
+const releaseGuide=currentRc ? `contracts/rc${currentRc}-delivery.md` : null
+const history=f=>f!==pilotGuide&&f!==releaseGuide&&/^(output[s]?\/|contracts\/(?:rc\d+(?:\.\d+)*-delivery|performance)\.md$)/.test(f)
 function group(f){
+  if(f===releaseGuide)return '首校交付与升级'
   if(f===pilotGuide)return '公司运营、授权和计费'
   if(f.startsWith('vendor/'))return '上游与参考代码'
   if(history(f))return /验收记录\.md$/.test(f)?'历次验收证据':'阶段评审、历史基线与参考资料'
